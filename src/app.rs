@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
 use crate::docs::{blank_graph, Doc};
+use crate::env::EnvVar;
 use crate::model::{Graph, Kind, NodeId};
 use crate::runview::RunState;
 use crate::theme::*;
@@ -24,7 +25,7 @@ pub enum Sel {
     Edge(usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Graph,
     StateSchema,
@@ -62,6 +63,8 @@ pub struct App {
     /// Open workflows; the slot at `active` is a placeholder (that document lives in the fields below).
     pub docs: Vec<Doc>,
     pub active: usize,
+    /// Environment variables for every run (stored in the per-user settings file).
+    pub global_env: Vec<EnvVar>,
     pub graph: Graph,
     pub workflow_name: String,
     pub workspace: String,
@@ -100,9 +103,14 @@ pub struct App {
 
 impl App {
     pub fn new() -> Self {
+        let mut run = RunState::new();
+        if let Some(mock) = crate::env::load_run_mock() {
+            run.mock = mock; // the last Mock / Live choice survives restarts
+        }
         Self {
             docs: vec![Doc::empty()],
             active: 0,
+            global_env: crate::env::load_global(),
             graph: Graph::sample(),
             workflow_name: "Support ticket triage".to_string(),
             workspace: "Support ops".to_string(),
@@ -125,10 +133,17 @@ impl App {
             pending: None,
             project_path: None,
             export_path: None,
-            run: RunState::new(),
+            run,
             notes: vec![],
             open_error: None,
             insp_scroll: 0.0,
+        }
+    }
+
+    /// Persist the global variables (called after they are edited).
+    pub fn save_global_env(&mut self, now: f64) {
+        if let Err(e) = crate::env::save_global(&self.global_env) {
+            self.show_toast(format!("Couldn't save the global environment: {e}"), now);
         }
     }
 
@@ -334,6 +349,13 @@ pub fn button(ui: &Ui, rect: Rect, id: &str) -> Response {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.app_ui(ui);
+    }
+}
+
+impl App {
+    /// The whole window: top bar, tabs, the active tab's panels and the status bar.
+    fn app_ui(&mut self, ui: &mut Ui) {
         let screen = ui.max_rect();
         let now = ui.input(|i| i.time);
 
@@ -411,14 +433,20 @@ impl eframe::App for App {
         let tabs = Rect::from_min_max(doctabs.left_bottom(), pos2(screen.right(), doctabs.bottom() + TABS_H));
         let status = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STATUS_H), screen.max);
         let (y0, y1) = (tabs.bottom(), status.top());
-        let lib = Rect::from_min_max(pos2(screen.left(), y0), pos2(screen.left() + LIBRARY_W, y1));
-        let insp_w = if self.inspector_open { INSPECTOR_W } else { 0.0 };
+        // The node library and the inspector are for building the graph: they show on the Graph tab only.
+        let on_graph = self.tab == Tab::Graph;
+        let lib_w = if on_graph { LIBRARY_W } else { 0.0 };
+        let lib = Rect::from_min_max(pos2(screen.left(), y0), pos2(screen.left() + lib_w, y1));
+        let show_inspector = on_graph && self.inspector_open;
+        let insp_w = if show_inspector { INSPECTOR_W } else { 0.0 };
         let insp = Rect::from_min_max(pos2(screen.right() - insp_w, y0), pos2(screen.right(), y1));
         let canvas = Rect::from_min_max(pos2(lib.right(), y0), pos2(insp.left(), y1));
 
         self.canvas_ui(ui, canvas);
-        self.library_ui(ui, lib, canvas);
-        if self.inspector_open {
+        if on_graph {
+            self.library_ui(ui, lib, canvas);
+        }
+        if show_inspector {
             self.inspector_ui(ui, insp);
         }
         self.tabs_ui(ui, tabs);
@@ -635,6 +663,48 @@ mod smoke_tests {
         frame(&mut app, |a, ui, r| a.inspector_ui(ui, Rect::from_min_max(pos2(r.right() - 306.0, 118.0), pos2(r.right(), r.bottom() - 34.0))));
     }
 
+    /// Every text the whole window paints in `tab`.
+    fn window_texts(app: &mut App, tab: Tab) -> Vec<String> {
+        app.tab = tab;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let mut texts = vec![];
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+            texts = out
+                .shapes
+                .iter()
+                .filter_map(|cs| match &cs.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+            out.textures_delta.clear();
+        }
+        texts
+    }
+
+    /// The node library, the inspector and the canvas settings belong to the Graph tab; Run and State & tools use the width.
+    #[test]
+    fn the_library_inspector_and_canvas_status_show_on_the_graph_tab_only() {
+        let mut app = demo();
+        app.global_env.clear();
+        let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        let graph = window_texts(&mut app, Tab::Graph);
+        assert!(has(&graph, "Node library") && has(&graph, "Grid: 16 px") && has(&graph, "Graph valid"), "{graph:?}");
+        assert!(has(&graph, "Run data"), "the inspector shows the selected node on the Graph tab: {graph:?}");
+        for tab in [Tab::StateSchema, Tab::RunHistory] {
+            let t = window_texts(&mut app, tab);
+            assert!(!has(&t, "Node library") && !has(&t, "Drag blocks onto the canvas"), "no library on {tab:?}");
+            assert!(!has(&t, "Grid: 16 px") && !has(&t, "Snap on"), "no grid / snap on {tab:?}");
+            assert!(!has(&t, "Run data") && !has(&t, "Nothing selected"), "no inspector on {tab:?}");
+        }
+        let run = window_texts(&mut app, Tab::RunHistory);
+        assert!(has(&run, "Ready") && !has(&run, "Graph valid"), "the status bar tells about the run: {run:?}");
+        app.run.mock = false;
+        assert!(window_texts(&mut app, Tab::RunHistory).iter().any(|x| x == "Live models"));
+    }
+
     #[test]
     fn chrome_library_and_blank_workflow_render() {
         let mut app = App::new();
@@ -656,8 +726,8 @@ mod smoke_tests {
         app.tab = Tab::RunHistory;
         app.run.status = RunStatus::Waiting;
         app.run.prompt = "Approve?".into();
-        app.run.lines.push(RunLine { kind: LineKind::Update, title: "answerer".into(), body: "{}".into() });
-        app.run.lines.push(RunLine { kind: LineKind::Error, title: "Error".into(), body: "boom".into() });
+        app.run.lines.push(RunLine::new(LineKind::Update, "answerer", "{}", "", 0.5, "", None));
+        app.run.lines.push(RunLine::new(LineKind::Error, "Error", "boom", "", 0.9, "", None));
         frame(&mut app, |a, ui, _| a.run_view(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(1134.0, 886.0))));
     }
 
@@ -713,9 +783,127 @@ mod smoke_tests {
         }
         assert_eq!(app.docs[runner_tab].run.status, RunStatus::Finished, "{:?}", app.docs[runner_tab].run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
         assert!(app.docs[runner_tab].run.node_run.contains_key("update_state_1"));
+        // what the canvas badge tooltip shows: how often it ran and what it wrote
+        assert_eq!(app.docs[runner_tab].run.node_count.get("update_state_1"), Some(&1));
+        let prev = app.docs[runner_tab].run.node_preview.get("update_state_1").cloned().unwrap_or_default();
+        assert!(prev.iter().any(|(k, v)| k == "counter" && v == "1"), "{prev:?}");
         // the tab we are on was not touched by the other run
         assert_eq!(app.run.status, RunStatus::Idle);
         app.switch_to(runner_tab);
         assert!(app.run.final_state.is_some());
+    }
+
+    /// A run in progress: a node that is running (halo, spinner, pill), one that failed, model and
+    /// tool lines in the log. Only checks that every part renders.
+    #[test]
+    fn canvas_and_run_tab_render_a_run_in_progress() {
+        use crate::json;
+        use crate::runview::NodeRun;
+        let mut app = demo();
+        let idents: Vec<String> = app.graph.nodes.iter().map(|n| n.ident.clone()).collect();
+        let (a, b) = (idents[1].clone(), idents[2].clone());
+        app.run.started = Some(0.0);
+        for ev in [
+            format!(r#"{{"event":"node_start","node":"{a}"}}"#),
+            format!(r#"{{"event":"llm_start","node":"{a}","model":"claude-sonnet-5-5","prompt":"hi"}}"#),
+            format!(r#"{{"event":"node_start","node":"{b}"}}"#),
+            format!(r#"{{"event":"tool_start","node":"{b}","tool":"bash","input":"ls"}}"#),
+        ] {
+            app.run.apply_event(&json::parse(&ev).unwrap(), 1.0);
+        }
+        app.run.status = crate::runview::RunStatus::Running;
+        assert_eq!(app.run.node_run.get(&a), Some(&NodeRun::Running));
+        for tab in [Tab::Graph, Tab::RunHistory] {
+            app.tab = tab;
+            frame(&mut app, |a, ui, r| {
+                if a.tab == Tab::Graph {
+                    a.canvas_ui(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(r.right() - 306.0, r.bottom() - 34.0)))
+                } else {
+                    a.run_view(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(1134.0, 886.0)))
+                }
+            });
+        }
+        let ev = format!(r#"{{"event":"node_error","node":"{a}","message":"boom"}}"#);
+        app.run.apply_event(&json::parse(&ev).unwrap(), 2.0);
+        app.tab = Tab::Graph;
+        frame(&mut app, |a, ui, r| a.canvas_ui(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(r.right() - 306.0, r.bottom() - 34.0))));
+    }
+
+    #[test]
+    fn state_tab_renders_the_environment_section_with_secret_and_plain_variables() {
+        let mut app = demo();
+        app.graph.env = vec![EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), EnvVar::new("OPENAI_API_KEY", "sk-x", true), EnvVar::default()];
+        app.global_env = vec![EnvVar::new("ANTHROPIC_API_KEY", "sk-y", true), EnvVar::new("ANTHROPIC_API_KEY", "", true)];
+        app.tab = Tab::StateSchema;
+        frame(&mut app, |a, ui, r| a.settings_view(ui, r));
+    }
+
+    #[test]
+    fn mock_run_with_a_model_variable_that_is_not_set_still_finishes() {
+        use crate::runview::RunStatus;
+        use std::time::{Duration, Instant};
+        let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let mut app = App::new();
+        app.global_env.clear();
+        app.open_graph(crate::docs::blank_graph(), "Env".into(), false);
+        let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
+        let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
+        app.graph.node_mut(a).unwrap().cfg.system_prompt = "Be brief.".into();
+        app.graph.node_mut(a).unwrap().cfg.prompt = "{state.input}".into();
+        app.graph.settings.default_model = "$RELAY_UNSET_MODEL_VAR".into();
+        app.graph.connect(s, 0, a, 0);
+        app.graph.connect(a, 0, e, 0);
+        app.run.python = "python3".into();
+        app.run.mock = true;
+        assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        let t = Instant::now();
+        while app.run.active() && t.elapsed() < Duration::from_secs(60) {
+            app.run.poll(1.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let log: Vec<String> = app.run.lines.iter().map(|l| l.body.clone()).collect();
+        assert_eq!(app.run.status, RunStatus::Finished, "{log:?}");
+        let ident = app.graph.node(a).unwrap().ident.clone();
+        let prev = app.run.node_preview.get(&ident).cloned().unwrap_or_default();
+        assert!(prev.iter().any(|(_, v)| v.contains("[mock")), "the agent's reply is shown: {prev:?}");
+        // detail events: the agent's model call is counted and logged, and nothing is left "running"
+        assert_eq!(app.run.node_stats.get(&ident).map(|s| s.llm_calls), Some(1));
+        assert!(app.run.lines.iter().any(|l| l.kind == crate::runview::LineKind::Llm && l.node == ident && l.group.is_some()), "no model line in the log");
+        assert!(app.run.activity.is_empty());
+        assert!(app.run.node_run.values().all(|v| *v != crate::runview::NodeRun::Running));
+    }
+
+    #[test]
+    fn a_run_with_the_bash_tool_starts_commands_in_the_saved_projects_folder() {
+        use std::time::{Duration, Instant};
+        let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let mut app = App::new();
+        app.global_env.clear();
+        app.open_graph(crate::docs::blank_graph(), "Bash".into(), false);
+        let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
+        let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
+        app.graph.node_mut(a).unwrap().cfg.tools = vec!["bash".into()];
+        app.graph.node_mut(a).unwrap().cfg.model = "mock:offline".into();
+        app.graph.connect(s, 0, a, 0);
+        app.graph.connect(a, 0, e, 0);
+        app.project_path = Some(PathBuf::from("/work/flows/bash.relay.json"));
+        app.run.python = "python3".into();
+        app.run.mock = true;
+        assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        let t = Instant::now();
+        while app.run.active() && t.elapsed() < Duration::from_secs(60) {
+            app.run.poll(1.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let log: Vec<String> = app.run.lines.iter().map(|l| l.body.clone()).collect();
+        assert!(log.iter().any(|l| l == "bash and codegraph start in /work/flows"), "{log:?}");
+        assert!(log.iter().all(|l| !l.contains("RELAY_PROJECT_DIR")), "the variable is explained by the Bash line, not listed twice: {log:?}");
+        assert_eq!(app.run.status, crate::runview::RunStatus::Finished, "{log:?}");
     }
 }

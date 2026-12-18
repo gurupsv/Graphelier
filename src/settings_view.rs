@@ -4,8 +4,9 @@
 use egui::{pos2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
 
 use crate::app::App;
+use crate::env::{self, EnvVar};
 use crate::export;
-use crate::model::{is_py_ident, ToolDef, MESSAGES_TYPE};
+use crate::model::{is_py_ident, ToolDef, BASH_TOOL, BUILTIN_TOOLS, MESSAGES_TYPE};
 use crate::theme::*;
 use crate::ui_kit as kit;
 
@@ -36,6 +37,8 @@ impl App {
         ScrollArea::vertical().id_salt("settings_scroll").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.set_width(width);
             changed |= self.general_section(ui);
+            changed |= self.env_section(ui, now);
+            self.observability_section(ui);
             changed |= self.state_section(ui);
             changed |= self.tools_section(ui);
             self.code_preview(ui);
@@ -53,6 +56,10 @@ impl App {
         changed |= kit::field(ui, "Workspace", &mut self.workspace, false);
         let s = &mut self.graph.settings;
         changed |= kit::area(ui, "Description (written to the module docstring)", &mut s.description, 2, false);
+        ui.add_space(4.0);
+        kit::label(ui, "Default model");
+        changed |= kit::line(ui, &mut s.default_model, true);
+        kit::hint(ui, "Used by every agent and LLM router that has no model of its own. \"$LLM_MODEL|anthropic:claude-sonnet-5-5\" reads the model from the LLM_MODEL environment variable (see below) and falls back to the name after |.");
         ui.add_space(4.0);
         let forced = self.graph.nodes.iter().any(|n| n.kind == crate::model::Kind::Human || n.cfg.pause_before || n.cfg.pause_after);
         let s = &mut self.graph.settings;
@@ -75,6 +82,60 @@ impl App {
         });
         if self.graph.provenance.is_some() {
             kit::hint(ui, "This graph was opened from Python: these settings apply to nodes and graphs built in Relay; the original compile() call is kept as is.");
+        }
+        changed
+    }
+
+    /// Langfuse tracing: what a run started now would do, and how to turn it on.
+    fn observability_section(&mut self, ui: &mut Ui) {
+        kit::separator(ui);
+        kit::section(ui, "Observability");
+        kit::hint(ui, "Runs started from Relay are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Relay. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_HOST for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
+        kit::hint(ui, "Only runs from Relay are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. RELAY_LANGFUSE=0 switches tracing off without removing the keys.");
+        ui.add_space(4.0);
+        let (text, color) = tracing_line(&env::tracing_for(&self.global_env, &self.graph.env));
+        ui.label(RichText::new(text).size(12.0).color(color));
+    }
+
+    /// Environment variables: the workflow's own, and the global ones shared by every run.
+    fn env_section(&mut self, ui: &mut Ui, now: f64) -> bool {
+        kit::separator(ui);
+        kit::section(ui, "Environment");
+        kit::hint(ui, "Set for the Python process of every run started from Relay. Workflow variables override global ones of the same name; both override the environment Relay was started from. Secret values are masked, are never saved in the project file and never appear in exported code (the code only reads os.environ).");
+        ui.add_space(4.0);
+        let mut changed = false;
+
+        kit::label(ui, "This workflow");
+        kit::hint(ui, "Saved with the project (secret values are not). Use them for a base URL or model that belongs to this workflow.");
+        changed |= env_table(ui, "env_workflow", &mut self.graph.env);
+        let problems = env::problems(&self.graph.env, "Workflow");
+        for p in &problems {
+            ui.label(RichText::new(p).size(11.0).color(DANGER));
+        }
+        if self.graph.env.iter().any(|v| v.secret && v.value.is_empty() && !v.name.trim().is_empty()) {
+            kit::hint(ui, "A secret with no value (for example after opening a project file) is skipped when running: enter it again or set it as a global variable.");
+        }
+        if !self.graph.env.is_empty() && kit::small_button(ui, "Copy .env.example", "Copies the variable names (no secret values) to the clipboard") {
+            ui.ctx().copy_text(env::example_file(&self.graph.env));
+            self.show_toast(".env.example copied to the clipboard", now);
+        }
+
+        ui.add_space(10.0);
+        kit::label(ui, "Global (all workflows, stored on this computer)");
+        kit::hint(ui, &match env::settings_path() {
+            Some(p) => format!("Saved in {} (readable only by you).", p.display()),
+            None => "No settings folder was found on this system: global variables cannot be saved.".to_string(),
+        });
+        if env_table(ui, "env_global", &mut self.global_env) {
+            self.save_global_env(now);
+        }
+        for p in env::problems(&self.global_env, "Global") {
+            ui.label(RichText::new(p).size(11.0).color(DANGER));
+        }
+        let missing = self.graph.missing_env(&self.global_env);
+        if !missing.is_empty() {
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("Real runs will probably need: {}", missing.join(", "))).size(11.5).color(DANGER));
         }
         changed
     }
@@ -158,6 +219,35 @@ impl App {
         kit::hint(ui, "Python functions an AI agent can decide to call (LangChain @tool). Enable them per agent in the inspector.");
         let mut remove: Option<usize> = None;
         let used: Vec<String> = self.graph.nodes.iter().flat_map(|n| n.cfg.tools.clone()).collect();
+        for name in BUILTIN_TOOLS {
+            if self.graph.tools.iter().any(|t| t.name == name) {
+                continue;
+            }
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("@tool").monospace().size(11.0).color(PRIMARY));
+                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(INK));
+                    ui.label(RichText::new("built in").size(11.0).color(MUTED));
+                });
+                if name == BASH_TOOL {
+                    kit::hint(ui, "Runs a shell command (cat, grep, sed, awk, echo, python3, …) and returns its output and exit code. Commands start in the project directory: the folder of the saved .relay.json file (or of the imported .py file), else the folder Relay was started in. Set RELAY_PROJECT_DIR in Environment to use another folder.");
+                    kit::hint(ui, "It is not a sandbox: a command can still reach files outside that folder. Give it only to agents you trust to run commands on this computer.");
+                } else {
+                    kit::hint(ui, "Asks the project's CodeGraph index (the `codegraph` command) for the symbols, source and call paths that answer a question about the code. Needs a .codegraph/ index in the project directory: run `codegraph init` there once. Relay never builds the index for you. It only reads.");
+                }
+                ui.horizontal(|ui| {
+                    if kit::small_button(ui, "Customize…", "Add an editable copy of this tool to the workflow (it replaces the built-in one)") {
+                        if let Some(copy) = ToolDef::builtin(name) {
+                            self.graph.tools.insert(0, copy);
+                            changed = true;
+                        }
+                    }
+                    if used.iter().any(|t| t == name) {
+                        kit::hint(ui, "used by an agent");
+                    }
+                });
+            });
+        }
         let mut renames: Vec<(String, String)> = vec![];
         for (i, t) in self.graph.tools.iter_mut().enumerate() {
             kit::card(ui, |ui| {
@@ -235,4 +325,68 @@ impl App {
             ui.add(egui::TextEdit::multiline(&mut code).font(egui::FontId::monospace(10.5)).desired_width(f32::INFINITY).desired_rows(18).interactive(true));
         });
     }
+}
+
+/// One line for the Observability section and the Run tab, with its colour.
+pub fn tracing_line(t: &env::Tracing) -> (String, egui::Color32) {
+    match t {
+        env::Tracing::Off => ("Langfuse tracing: off (no LANGFUSE_* keys set)".to_string(), MUTED),
+        env::Tracing::Disabled => ("Langfuse tracing: off (RELAY_LANGFUSE=0)".to_string(), MUTED),
+        env::Tracing::Incomplete(missing) => (format!("Langfuse tracing: off, {missing} is not set"), DANGER),
+        env::Tracing::On { host: None } => ("Langfuse tracing: on (Langfuse Cloud)".to_string(), SUCCESS),
+        env::Tracing::On { host: Some(h) } => (format!("Langfuse tracing: on ({h})"), SUCCESS),
+    }
+}
+
+/// An editable list of environment variables (name, value, secret) with an "Add" menu.
+/// Returns true when anything changed.
+fn env_table(ui: &mut Ui, id: &str, vars: &mut Vec<EnvVar>) -> bool {
+    let mut changed = false;
+    let mut remove: Option<usize> = None;
+    for (i, v) in vars.iter_mut().enumerate() {
+        let show_id = ui.scope_id().with((id, "show", i));
+        let shown = ui.data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
+        ui.horizontal(|ui| {
+            let w = ui.available_width();
+            changed |= ui
+                .add(egui::TextEdit::singleline(&mut v.name).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text("NAME").desired_width(w * 0.32))
+                .changed();
+            ui.label(RichText::new("=").monospace().color(MUTED));
+            let mask = v.secret && !shown;
+            changed |= ui
+                .add(egui::TextEdit::singleline(&mut v.value).password(mask).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text(if v.secret { "secret value" } else { "value" }).desired_width((w * 0.40).max(120.0)))
+                .changed();
+            changed |= ui.checkbox(&mut v.secret, RichText::new("secret").size(11.0).color(MUTED)).changed();
+            if v.secret {
+                let label = if shown { "hide" } else { "show" };
+                if ui.small_button(label).clicked() {
+                    ui.data_mut(|d| d.insert_temp(show_id, !shown));
+                }
+            }
+            if ui.small_button("×").on_hover_text("Remove variable").clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        vars.remove(i);
+        changed = true;
+    }
+    egui::ComboBox::from_id_salt((id, "add")).selected_text("+ Add variable…").show_ui(ui, |ui| {
+        if ui.selectable_label(false, "Empty variable").clicked() {
+            vars.push(EnvVar::default());
+            changed = true;
+        }
+        for (label, names) in env::PRESETS {
+            if ui.selectable_label(false, label).clicked() {
+                for (name, secret) in names {
+                    if !vars.iter().any(|v| v.name == *name) {
+                        vars.push(EnvVar::new(name, "", *secret));
+                    }
+                }
+                changed = true;
+            }
+        }
+    });
+    changed
 }

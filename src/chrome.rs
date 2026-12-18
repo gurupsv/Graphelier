@@ -137,7 +137,7 @@ impl App {
             .on_hover_text("Export target: LangGraph (Python)");
 
         // Re-open the inspector when it has been collapsed.
-        if !self.inspector_open {
+        if !self.inspector_open && self.tab == Tab::Graph {
             let b = Rect::from_center_size(pos2(chip.left() - 24.0, cy), vec2(28.0, 28.0));
             let resp = button(ui, b, "open_inspector");
             if resp.hovered() {
@@ -156,38 +156,57 @@ impl App {
         border_line(&p, r.left_top(), r.right_top());
         let cy = r.center().y;
 
-        let issues = self.graph.issues();
-        let valid = issues.is_empty();
-        let (icon, label, color) = if valid {
-            (Icon::Check, "Graph valid".to_string(), SUCCESS)
+        let now = ui.input(|i| i.time);
+        if self.tab == Tab::RunHistory {
+            // On the Run tab the status bar tells how the run is going, not about the canvas.
+            let (headline, color) = crate::runlog::status_line(&self.run, now);
+            let mut x = r.left() + 18.0;
+            if self.run.active() {
+                let c = pos2(x + 4.0, cy);
+                p.circle_filled(c, 4.0, color);
+                x += 14.0;
+            }
+            let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &headline, 11.0, W::Semi, false, color);
+            let totals = crate::runlog::totals_line(&self.run);
+            if !totals.is_empty() {
+                let d = text(&p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, DOT_SEP);
+                text(&p, pos2(d.right() + 10.0, cy), Align2::LEFT_CENTER, &totals, 11.0, W::Medium, true, MUTED);
+            }
         } else {
-            let n = issues.len();
-            (
-                Icon::Alert,
-                format!("{} issue{}", n, if n == 1 { "" } else { "s" }),
-                DANGER,
-            )
-        };
-        icons::paint(&p, icon, pos2(r.left() + 18.0 + 7.0, cy), 14.0, color);
-        let mut x = r.left() + 18.0 + 24.0;
-        let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &label, 11.0, W::Semi, false, color);
-        x = t.right() + 10.0;
-        let hover = ui.interact(
-            Rect::from_min_max(pos2(r.left() + 18.0, r.top()), pos2(t.right(), r.bottom())),
-            ui.scope_id().with("issues"),
-            egui::Sense::hover(),
-        );
-        if !valid {
-            hover.on_hover_text(issues.join("\n"));
-        }
-        for part in [
-            format!("{} nodes", self.graph.nodes.len()),
-            format!("{} edges", self.graph.edges.len()),
-        ] {
-            let d = text(&p, pos2(x, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, DOT_SEP);
-            x = d.right() + 10.0;
-            let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &part, 11.0, W::Medium, true, MUTED);
+            let issues = self.graph.issues();
+            let valid = issues.is_empty();
+            let (icon, label, color) = if valid {
+                (Icon::Check, "Graph valid".to_string(), SUCCESS)
+            } else {
+                let n = issues.len();
+                (
+                    Icon::Alert,
+                    format!("{} issue{}", n, if n == 1 { "" } else { "s" }),
+                    DANGER,
+                )
+            };
+            icons::paint(&p, icon, pos2(r.left() + 18.0 + 7.0, cy), 14.0, color);
+            let mut x = r.left() + 18.0 + 24.0;
+            let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &label, 11.0, W::Semi, false, color);
             x = t.right() + 10.0;
+            let hover = ui.interact(
+                Rect::from_min_max(pos2(r.left() + 18.0, r.top()), pos2(t.right(), r.bottom())),
+                ui.scope_id().with("issues"),
+                egui::Sense::hover(),
+            );
+            if !valid {
+                hover.on_hover_text(issues.join("\n"));
+            }
+            for part in [
+                format!("{} nodes", self.graph.nodes.len()),
+                format!("{} edges", self.graph.edges.len()),
+            ] {
+                let d = text(&p, pos2(x, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, DOT_SEP);
+                x = d.right() + 10.0;
+                let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &part, 11.0, W::Medium, true, MUTED);
+                x = t.right() + 10.0;
+            }
+
         }
 
         // Right: grid / snap / keyboard shortcuts
@@ -196,13 +215,23 @@ impl App {
         ui.interact(kb, ui.scope_id().with("kbd"), egui::Sense::hover()).on_hover_text(
             "V select · H pan · C connect · A add node\n/ search library · Del delete\nCtrl/Cmd: N new · O open · S save · Enter run\nCtrl+scroll zoom · scroll pan",
         );
-        let snap_label = if self.snap { "Snap on" } else { "Snap off" };
-        let snap_r = text(&p, pos2(kb.left() - 8.0 - 9.0, cy), Align2::RIGHT_CENTER, snap_label, 11.0, W::Medium, true, MUTED);
-        let resp = button(ui, snap_r.expand2(vec2(4.0, 6.0)), "snap");
-        if resp.on_hover_text("Toggle snap-to-grid").clicked() {
-            self.snap = !self.snap;
+        match self.tab {
+            // Grid and snap belong to the canvas only.
+            Tab::Graph => {
+                let snap_label = if self.snap { "Snap on" } else { "Snap off" };
+                let snap_r = text(&p, pos2(kb.left() - 8.0 - 9.0, cy), Align2::RIGHT_CENTER, snap_label, 11.0, W::Medium, true, MUTED);
+                let resp = button(ui, snap_r.expand2(vec2(4.0, 6.0)), "snap");
+                if resp.on_hover_text("Toggle snap-to-grid").clicked() {
+                    self.snap = !self.snap;
+                }
+                text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, MUTED);
+            }
+            Tab::RunHistory => {
+                let (label, color) = if self.run.mock { ("Mock model", MUTED) } else { ("Live models", crate::runlog::AMBER_TEXT) };
+                text(&p, pos2(kb.left() - 14.0, cy), Align2::RIGHT_CENTER, label, 11.0, W::Semi, false, color);
+            }
+            Tab::StateSchema => {}
         }
-        text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, MUTED);
     }
 }
 

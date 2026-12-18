@@ -6,6 +6,7 @@
 
 use egui::pos2;
 
+use crate::env;
 use crate::json::{self, num, obj, string, Value};
 use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, ToolDef};
 
@@ -127,8 +128,11 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
                 ("checkpointer", Value::Bool(g.settings.checkpointer)),
                 ("recursion_limit", num(g.settings.recursion_limit)),
                 ("description", string(&g.settings.description)),
+                ("default_model", string(&g.settings.default_model)),
             ]),
         ),
+        // Secret values stay out of the project file: only their names are saved.
+        ("env", env::to_json(&g.env, false)),
         ("state", Value::Arr(g.state_fields.iter().map(|(k, t)| obj(vec![("name", string(k)), ("type", string(t))])).collect())),
         (
             "tools",
@@ -170,8 +174,10 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
             checkpointer: s.b("checkpointer"),
             recursion_limit: s.f("recursion_limit", d.recursion_limit as f64).clamp(1.0, 10_000.0) as u32,
             description: s.s("description"),
+            default_model: s.get("default_model").and_then(Value::str).map_or(d.default_model, str::to_string),
         };
     }
+    g.env = env::from_json(v.get("env"));
     g.state_fields = v.get("state").map_or(&[][..], Value::arr).iter().map(|f| (f.s("name"), f.s("type"))).filter(|(k, _)| !k.is_empty()).collect();
     g.tools = v
         .get("tools")
@@ -259,7 +265,8 @@ mod tests {
             code: "return q.upper()".into(),
         });
         g.state_fields.push(("topic".into(), "str".into()));
-        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into() };
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into() };
+        g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
         g
     }
 
@@ -277,6 +284,9 @@ mod tests {
         assert_eq!(b.tools, g.tools);
         assert_eq!(b.state_fields, g.state_fields);
         assert_eq!(b.settings, g.settings);
+        // the secret's value is not in the file; everything else is
+        assert!(!text.contains("sk-secret"), "{text}");
+        assert_eq!(b.env, vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "", true)]);
         for (x, y) in g.nodes.iter().zip(&b.nodes) {
             assert_eq!((x.id, x.kind, &x.name, &x.ident, x.pos), (y.id, y.kind, &y.name, &y.ident, y.pos));
             assert_eq!(x.rules, y.rules);
@@ -310,5 +320,33 @@ mod tests {
         let l = from_json(text).unwrap();
         assert!(l.graph.edges.is_empty());
         assert_eq!(l.warnings.len(), 1);
+    }
+
+    #[test]
+    fn the_dev_pipeline_workflow_loads_is_valid_and_has_the_requested_shape() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+        assert!(l.graph.issues().is_empty(), "{:?}", l.graph.issues());
+        let name = |id| l.graph.node(id).map(|n| n.name.clone()).unwrap_or_default();
+        let mut edges: Vec<String> = l.graph.edges.iter().map(|e| format!("{} -> {}", name(e.from), name(e.to))).collect();
+        edges.sort();
+        assert_eq!(
+            edges,
+            [
+                "Developer -> Tester",
+                "Finalizer -> End",
+                "Mark rejected -> Finalizer",
+                "Preflight -> Request valid?",
+                "Request valid? -> Developer",
+                "Request valid? -> Mark rejected",
+                "Review verdict -> Developer",
+                "Review verdict -> Finalizer",
+                "Reviewer -> Review verdict",
+                "Start -> Preflight",
+                "Tester -> Tests clean?",
+                "Tests clean? -> Developer",
+                "Tests clean? -> Reviewer",
+            ]
+        );
     }
 }

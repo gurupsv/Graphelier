@@ -15,7 +15,7 @@ Read this file first. `README.md` is the user-facing description; this file is t
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native "open file" dialog). Nothing else: the Python parser is hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
-| Test | `cargo test` (76 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
+| Test | `cargo test` (123 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `relay --dump file.py`, `relay --export file.py` (see section 6) |
 | Ground-truth check | `python tools/check_langgraph.py` (needs `pip install langgraph`) |
@@ -50,10 +50,16 @@ src/
   nodegen.rs    Python for nodes built in Relay: agent / router / tool / human functions, `@tool` defs,
                 import lines + `_fmt` / `_text` helpers (added only when missing from the target module)
   project.rs    `*.relay.json` save/load (source of truth for graphs built in Relay)
+  env.rs        environment variables: `EnvVar`, global settings file (0600, also holds the remembered Mock / Live choice `run_mock`), `merge`, `$VAR|fallback` model refs, `.env.example`
   docs.rs       document tabs: `Doc` (everything per workflow), `App::docs` / `active`, switch/open/close
   json.rs       dependency-free JSON; also parses the runner's event lines
   runner.rs     spawns tools/relay_runner.py (embedded with include_str!), JSON-lines events, stdin replies
-  runview.rs    RunState, start/stop/answer/poll, the "Run" tab, per-node run status for canvas badges
+  runlog.rs     the "Run" tab UI: status headline, control bar (Mock | Live switch), input pane, draggable split, grouped log
+                (node headers, one-line turn rows, code blocks, filters, search), Result view. Painted headers/tags/times;
+                egui layout only for text blocks. `status_line` / `totals_line` are also used by the status bar
+  runturn.rs    pure log logic, no egui: turns (a model call plus the tool calls after it), folding of earlier turns
+                (`plan`), one-line tool input, `[exit code N]` outcome
+  runview.rs    RunState, start/stop/answer/poll, event handling (`apply_event`), log groups, per-node run status for canvas badges (`node_run`, plus `node_count` / `node_preview` for the badge tooltip)
   settings_view.rs  "State & tools" tab (state fields, tools, settings, generated-code preview)
   ui_kit.rs     plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
 fixtures/       sample LangGraph files; used by importer tests (include_str!) and tools/
@@ -109,6 +115,27 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
 
 ### Authoring model (graphs built in Relay)
 
+* **Environment (`src/env.rs`)**: `Graph.env` (per workflow, in the project file) and `App.global_env`
+  (`settings.json` in `env::config_dir()`, override with `RELAY_CONFIG_DIR`). `env::merge(global, local)` is what
+  `Handle::spawn` puts into the Python process environment. **Secret values must never reach project files,
+  exported Python, logs or toasts**: `env::to_json(.., false)` drops them, the run log prints names only.
+* Model fields (`cfg.model`, `cfg.router_model`) are `provider:model`, `$VAR`, `$VAR|fallback`, or empty = use
+  `Settings.default_model` (default `$LLM_MODEL|anthropic:claude-sonnet-5-5`). Always go through
+  `Graph::model_of` / `Graph::resolved(node)` before generating code; nodegen turns `$VAR` into
+  `os.environ[..]` / `os.environ.get(..)`. Mock runs fill unset model variables with a placeholder.
+
+* **Built-in tools** (`BUILTIN_TOOLS` = `bash`, `codegraph`; `ToolDef::builtin(name)`): not stored in `Graph.tools`.
+  `Graph::available_tools()` / `find_tool()` add them to every workflow, `nodegen::tools_for` writes a built-in's `@tool` only when an agent enables it, and a
+  tool of the workflow with the same name (State & tools -> "Customize…") shadows it. Commands run through
+  `subprocess.run(shell=True, cwd=root, stdin=DEVNULL, timeout)` with `root = $RELAY_PROJECT_DIR or os.getcwd()`, output
+  capped at 10 000 characters, ends with `[exit code N]`. `runview::project_dir` (saved `.relay.json` folder, else the
+  imported source's folder, else the working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses
+  `bash`, unless the Environment table already sets it. It is a default directory, **not a sandbox**; the generated
+  module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human replies.
+  `codegraph(query, max_files=0)` runs `codegraph --no-color explore --path <root> -- <query>` and answers with an error
+  (never an index build: indexing is the user's decision) when the command or `<root>/.codegraph` is missing. `start_run`
+  sets `RELAY_PROJECT_DIR` when an agent uses any built-in. Tests: `export.rs` (generated code), `runner.rs` (real Python;
+  the codegraph one is skipped without the `codegraph` command).
 * `Node.cfg: NodeCfg` is one flat struct for every kind (agent model/prompts/tools/output key, tool code,
   updates, LLM-router settings, human question/answer key, retry, breakpoints, notes). Defaults per kind:
   `NodeCfg::for_kind`. `Graph.tools: Vec<ToolDef>`, `Graph.settings` (checkpointer, recursion limit,
@@ -220,6 +247,34 @@ next to the source for imported ones) and spawns the runner. The runner protocol
 `interrupt`, `breakpoint`, `done`, `error`; replies as one line on stdin) is documented at the top of
 `tools/relay_runner.py`. `--mock` replaces `init_chat_model` with an offline fake: an LLM router picks its
 first route. Never run workflow code inside the editor process.
+
+Run details: `relay_runner.py` always attaches a small callback handler (`make_tracer`) that emits `node_start`,
+`node_end`, `node_error`, `llm_start/end/error` and `tool_start/end/error` events (format at the top of the
+script). Work is attributed to the **top-level** node it ran in (also for agents that run an inner graph).
+`RunState::apply_event` (runview.rs) turns them into `NodeRun::Running/Failed`, `activity` (what a running node is
+doing, shown as a pill under the node on the canvas), `node_stats` (time, calls, tokens) and log lines
+(`LineKind::Node/Llm/Tool`, with `at` = seconds since start). The log is **grouped**: `RunState::groups` has one
+`LogGroup` per node execution (a loop gives several) plus the "Run started" block; a `RunLine` points to its group
+with `group`, the `Node` line is the header's position. Finished groups are folded by default, running / paused /
+failed ones open, the user's click wins (`LogGroup::open`). Rendering rule learned the hard way: **a `Frame` inherits
+the layout of the ui it is shown in**, so a frame inside `horizontal` lays its title, body and time out in one row;
+`runlog::child_row` builds a vertical child ui of fixed width instead and paints tag and time at computed positions.
+`runlog::tests` check this by reading the text positions of a rendered frame.
+Inside a node execution the log shows **turns** (`runturn::build`): one row per model call plus the tool calls after it
+(number, model time, tokens, tool, one-line input, outcome, time). A click opens the turn's lines (`child_row`); a turn with a
+failed call is open by default and never folds away; when a node ran more than `FOLD_ABOVE` turns all but the last
+`KEEP_TURNS` fold into one "N earlier turns" row (`RunState::turns_all`, `turn_open` hold the user's choices; `fold_all`
+resets them). `RunLine::call` (`CallInfo`) keeps duration, tokens and model / tool name as numbers: use it, never parse titles.
+Tokens are always shown through `runlog::tokens` (`65.3k`, `1.7M`). The Node library and the inspector are drawn on the Graph tab only; on the
+Run tab the status bar shows `status_line`, on State & tools it shows neither Grid / Snap nor run status. All detail events are optional: an older runner or
+a missing field changes nothing. Add new event kinds there, with a test feeding JSON lines to `apply_event`.
+
+Tracing: `relay_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`RELAY_LANGFUSE=0` disables it), and calls
+`get_client().flush()` after the last event (the process is short-lived). It degrades to a stderr message if the
+package is missing, never to a failed run. The same rule lives in `env::tracing` (UI status line in State & tools
+-> Observability and the Run tab): keep the two in step. The tests use a fake `langfuse` package on PYTHONPATH.
+Generated/exported code is deliberately free of Langfuse code.
 
 ### Testing rules of thumb
 

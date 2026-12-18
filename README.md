@@ -31,14 +31,69 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask.
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages), the tools agents may
-   call (`@tool` functions; presets included), the checkpointer and recursion limit, and a live preview
-   of the generated Python.
+   call (`@tool` functions; presets included, plus a built-in `bash` tool that runs shell commands in the project directory), the checkpointer and recursion limit, and a live preview
+   of the generated Python. The `bash` tool starts commands in the project directory (the folder of the saved
+   `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). It is not a sandbox: it can
+   reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
+   the code from the project's CodeGraph index (`codegraph init` once in
+   the project directory; Relay never builds the index).
 6. **Save** (`Ctrl/Cmd+S`) writes a `*.relay.json` project; **Export** writes a runnable LangGraph module.
 7. **Run workflow** (`Ctrl/Cmd+Enter`) generates the module and runs it with your Python
    (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use). The **Run**
    tab shows each node's result live, asks you when a Human input block pauses, and badges the nodes
-   on the canvas. "Offline mock model" (on by default) runs without an API key; turn it off to call real
-   models using the API key in your environment.
+   on the canvas. The **Mock | Live** switch (Mock is the default) decides whether the run uses an offline fake
+   model without an API key, or real models using the API keys from the Environment section (see below) or
+   your shell. Relay remembers your choice when you restart. The log shows one line per model call and its tool
+   calls, opens the details on a click, and folds the earlier turns of a long loop into one row.
+
+### Example: `workflows/dev_pipeline.relay.json`
+
+A ready-made preflight → developer → tester → reviewer → finalizer workflow (open it with **Open**). Preflight
+sends invalid requests straight to the finalizer; the tester and the reviewer can send work back to the developer.
+Agent system prompts are placeholders (`dev_prompt_text`, ...) to fill in from the inspector; the user messages
+already pass the right state keys between agents.
+
+### Environment variables and the default model
+
+The **State & tools** tab has an **Environment** section with two lists:
+
+* **This workflow**: saved in the project file; use it for a base URL or model that belongs to one
+  workflow (for example `OPENAI_BASE_URL`).
+* **Global**: stored on this computer in `~/Library/Application Support/Relay/settings.json` (macOS),
+  `$XDG_CONFIG_HOME/relay/settings.json` (Linux) or `%APPDATA%\Relay\settings.json` (Windows), readable only by
+  you, and applied to **every run from every tab**. Use it for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...
+
+A workflow variable overrides a global one of the same name; both override the environment Relay was started
+from. "Add variable…" offers presets (OpenAI key + base URL, Anthropic, Groq, Gemini, `LLM_MODEL`). Mark a
+variable **secret** to mask it: secret values are never written to the project file or to exported Python
+(the generated code only reads `os.environ`; the module docstring lists the variable *names*). "Copy
+.env.example" gives you the names for your own `.env`.
+
+**One provider for every agent:** the workflow's **Default model** (State & tools → Workflow) is used by every
+agent and LLM router whose own model field is empty. It defaults to `$LLM_MODEL|anthropic:claude-sonnet-5-5`,
+meaning "read the model from the `LLM_MODEL` variable, else use Claude Sonnet". Set `LLM_MODEL=openai:gpt-4o`
+(plus `OPENAI_API_KEY`, and `OPENAI_BASE_URL` for a compatible server) and all agents switch provider. Any model
+field accepts `provider:model`, `$NAME` or `$NAME|fallback`. Before a real run Relay lists keys that look
+missing for the providers in use.
+
+**Watching a run:** while a workflow runs, the node being worked on pulses on the canvas with a spinner, and a
+pill under it says what it is doing ("calling claude-sonnet-5-5 · 3.2s", "tool bash · 0.4s"). Finished nodes get a
+green dot (hover for time, model and tool calls, tokens, output), a failed node a red one. The Run tab
+groups its log by node: one row per node run (status, name, time, model and tool calls, tokens) that folds
+its model calls (reply, tokens; "prompt" shows what was sent), tool calls (input and output) and result. Running
+and failed nodes are open, finished ones folded (click a row, or "Expand all" / "Collapse all"). Code-like text scrolls sideways in its own block
+(or wraps with "Wrap"); long output is cut with "Show more lines"; "copy" appears when you hover an entry.
+Filter chips (All, Nodes, Model, Tools, Errors), a search box, "Follow" (stay at the newest line, with "Jump to
+latest" when you scroll away) and "Copy log" are above the log. Run / Stop and the status sit in a bar at the top;
+the input is folded once a run starts, and the divider between input and log can be dragged. The "Result" tab holds
+the final state.
+
+**Observability (Langfuse):** set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (preset "Langfuse tracing" in
+"Add variable…"; add `LANGFUSE_HOST` for a self-hosted instance) in Environment or in the shell that started
+Relay, and install `langfuse` in the Python you run with (`pip install langfuse`). Every run from Relay is then
+traced: nodes, LLM calls and tool calls. The State & tools tab (Observability) and the Run tab show whether
+tracing is on. `RELAY_LANGFUSE=0` turns it off. Only runs from Relay are traced; the exported module has no
+Langfuse code, so a graph you run yourself needs its own callback handler.
 
 The analysis of what LangGraph offers and what is built is in
 [`docs/LANGGRAPH_CAPABILITIES.md`](docs/LANGGRAPH_CAPABILITIES.md).
@@ -47,10 +102,10 @@ The analysis of what LangGraph offers and what is built is in
 
 | Area | Behaviour |
 | --- | --- |
-| **Node library** | Live search (`/` focuses it). Drag a card onto the canvas, or click it to drop a node at the centre of the view. |
-| **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). Nodes show run badges (done / waiting). |
+| **Node library** | Shown on the Graph tab only. Live search (`/` focuses it). Drag a card onto the canvas, or click it to drop a node at the centre of the view. |
+| **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). Nodes show run badges (green = finished, amber = paused); hover a badge to see what the node produced, and how many times it ran in a loop. |
 | **Nodes & edges** | Drag nodes. Drag from an output port to another node's input port to connect (the Connect tool lets you drag from anywhere on a node). Click an edge to select it. `Delete` removes the selection. |
-| **Inspector** | Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
+| **Inspector** | Shown on the Graph tab only. Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
 | **State & tools** | Edit state fields and types, tools, workflow name/description, checkpointer, recursion limit; preview generated code. |
 | **Status bar** | Real validation: unconnected outputs, unreachable nodes, invalid or duplicate names, agents without model/output key, unknown tools, … |
 | **New / Open / Save** | New workflow; open `.py` (LangGraph code) or `.relay.json`; save a project. Unsaved-changes prompt. |

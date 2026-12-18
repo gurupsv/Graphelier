@@ -1,0 +1,142 @@
+{
+  "format": "relay-workflow",
+  "version": 1,
+  "name": "Bash tool",
+  "workspace": "Demo",
+  "settings": {
+    "checkpointer": false,
+    "recursion_limit": 25,
+    "description": "An agent with the built-in bash tool; commands start in the project directory.",
+    "default_model": "$LLM_MODEL|anthropic:claude-sonnet-5-5"
+  },
+  "state": [
+    {
+      "name": "input",
+      "type": "str"
+    },
+    {
+      "name": "answer",
+      "type": "str"
+    }
+  ],
+  "tools": [],
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "start",
+      "name": "Start",
+      "ident": "__start__",
+      "x": 368,
+      "y": 60,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 3,
+      "kind": "agent",
+      "name": "Shell helper",
+      "ident": "shell_helper",
+      "x": 120,
+      "y": 330,
+      "rules": [],
+      "cfg": {
+        "model": "",
+        "system_prompt": "Use the bash tool to look at files in the project, then answer briefly.",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [
+          "bash"
+        ],
+        "output_key": "answer",
+        "use_history": true,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 2,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 9,
+      "kind": "end",
+      "name": "End",
+      "ident": "__end__",
+      "x": 368,
+      "y": 900,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": 1,
+      "port": 0,
+      "to": 3,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 3,
+      "port": 0,
+      "to": 9,
+      "to_port": 0,
+      "kind": "static"
+    }
+  ],
+  "env": [
+    {
+      "name": "OPENAI_BASE_URL",
+      "value": "http://localhost:8000/v1",
+      "secret": false
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": "",
+      "secret": true
+    }
+  ]
+}

@@ -104,7 +104,7 @@ fn draw_port(p: &Painter, c: Pos2, z: f32, color: Color32, hot: bool) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered: bool, run: Option<NodeRun>) {
+fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered: bool, run: Option<NodeRun>, now: f64, activity: Option<&str>) {
     let rr = cr(10.0 * z);
     p.add(
         Shadow {
@@ -116,8 +116,19 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
         .as_shape(rect, rr),
     );
     p.rect_filled(rect, rr, WHITE);
+    let running = run == Some(NodeRun::Running);
+    if running {
+        // A soft halo that breathes, so the node being worked on stands out from far away.
+        let pulse = (0.5 + 0.5 * (now * 4.0).sin()) as f32;
+        let grow = (3.0 + 4.0 * pulse) * z;
+        p.rect_stroke(rect.expand(grow), cr(10.0 * z + grow), Stroke::new((3.0 * z).max(2.0), PRIMARY.gamma_multiply(0.10 + 0.22 * (1.0 - pulse))), StrokeKind::Outside);
+    }
     let stroke = if selected {
         Stroke::new((2.0 * z).max(1.5), SELECTED)
+    } else if running {
+        Stroke::new((2.0 * z).max(1.5), PRIMARY)
+    } else if run == Some(NodeRun::Failed) {
+        Stroke::new((2.0 * z).max(1.5), DANGER)
     } else if hovered {
         Stroke::new((1.0 * z).max(1.0), LABEL_BORDER)
     } else {
@@ -140,12 +151,33 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
     text(&tp, pos2(rect.left() + 55.0 * z, y_top + 26.75 * z), Align2::LEFT_CENTER, &n.ident, 10.5 * z, W::Medium, true, MUTED);
     if let Some(st) = run {
         let (col, ring) = match st {
+            NodeRun::Running => (PRIMARY, PRIMARY_SOFT),
             NodeRun::Done => (SUCCESS, rgb(0xd5efe4)),
             NodeRun::Waiting => (GLYPH_AMBER, TILE_AMBER),
+            NodeRun::Failed => (DANGER, rgb(0xfdf0ee)),
         };
         let c = pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z);
         p.circle_filled(c, 7.0 * z, ring);
-        p.circle_filled(c, 4.0 * z, col);
+        if st == NodeRun::Running {
+            // A spinner: an arc that turns.
+            let a0 = (now * 5.0) as f32;
+            let pts: Vec<Pos2> = (0..=14).map(|i| {
+                let a = a0 + i as f32 * 0.11 * std::f32::consts::PI;
+                c + vec2(a.cos(), a.sin()) * 4.4 * z
+            }).collect();
+            p.add(egui::Shape::line(pts, Stroke::new((1.8 * z).max(1.2), col)));
+        } else {
+            p.circle_filled(c, 4.0 * z, col);
+        }
+    }
+    if let (true, Some(what)) = (running && z >= 0.55, activity) {
+        // What it is doing, under the node.
+        let size = 10.5 * z;
+        let w = measure(p, what, size, false) + 16.0 * z;
+        let pill = Rect::from_center_size(pos2(rect.center().x, rect.bottom() + 14.0 * z), vec2(w, 18.0 * z));
+        p.rect_filled(pill, cr(9.0 * z), PRIMARY_SOFT);
+        p.rect_stroke(pill, cr(9.0 * z), Stroke::new(1.0, LABEL_BORDER), StrokeKind::Inside);
+        text(p, pill.center(), Align2::CENTER_CENTER, what, size, W::Medium, false, PRIMARY);
     }
     if (selected || hovered) && n.kind == Kind::Conditional && z > 0.5 {
         icons::paint(p, Icon::Dots, pos2(rect.right() - 13.0 * z - 8.0 * z, cy), 16.0 * z, MUTED);
@@ -365,7 +397,19 @@ impl App {
                     _ => CursorIcon::PointingHand,
                 });
             }
-            draw_node(&p, n, rect, z, selected, resp.hovered(), self.run.node_run.get(&n.ident).copied());
+            let node_run = self.run.node_run.get(&n.ident).copied();
+            let activity = if node_run == Some(NodeRun::Running) { self.run.activity_label(&n.ident, now) } else { None };
+            draw_node(&p, n, rect, z, selected, resp.hovered(), node_run, now, activity.as_deref());
+            if let Some(st) = node_run {
+                // Hovering the run-status dot explains it and shows what the node produced.
+                let badge = Rect::from_center_size(pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z), vec2(16.0, 16.0) * z.max(1.0));
+                let tip = ui.interact(badge.intersect(hit), ui.scope_id().with(("badge", *id)), Sense::hover());
+                if tip.hovered() && connecting.is_none() {
+                    ui.ctx().set_cursor_icon(CursorIcon::Help);
+                }
+                let (name, ident) = (n.name.clone(), n.ident.clone());
+                tip.on_hover_ui(|ui| self.run.badge_tooltip(ui, &name, &ident, st, now));
+            }
 
             if resp.clicked() || resp.drag_started() {
                 self.sel = Sel::Node(*id);

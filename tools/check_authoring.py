@@ -1,6 +1,6 @@
 """Ground-truth check for workflows authored in Relay (needs `cargo build` and `pip install langgraph langchain`).
 
-For every fixtures/*.relay.json project it
+For every fixtures/*.relay.json and workflows/*.relay.json project it
   1. exports Python with `relay --export`,
   2. imports the module with real LangGraph and checks that it compiles and that the compiled graph's
      nodes and edges match the project,
@@ -25,7 +25,7 @@ def check(cond, msg):
         failures += 1
 
 
-for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json"))):
+for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")) + glob.glob(os.path.join(ROOT, "workflows", "*.relay.json"))):
     proj = json.load(open(proj_path))
     name = os.path.basename(proj_path)
     code = subprocess.run([RELAY, "--export", proj_path], capture_output=True, text=True)

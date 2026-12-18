@@ -2,6 +2,7 @@
 
 use egui::{pos2, vec2, Color32, Pos2, Rect, Vec2};
 
+use crate::env::{self, EnvVar};
 use crate::icons::Icon;
 use crate::importer::Provenance;
 use crate::theme::*;
@@ -118,7 +119,9 @@ pub struct Rule {
 }
 
 /// Model used for new agents. `provider:model` is what LangChain's `init_chat_model` accepts.
-pub const DEFAULT_MODEL: &str = "anthropic:claude-sonnet-5-5";
+/// Workflow default model: read from `LLM_MODEL` when set, else Claude Sonnet. Agents with no model of
+/// their own use it, so one environment variable switches the provider for every agent.
+pub const DEFAULT_MODEL_SPEC: &str = "$LLM_MODEL|anthropic:claude-sonnet-5-5";
 
 /// Models offered as suggestions in the inspector (any `provider:model` string is accepted).
 pub const MODEL_SUGGESTIONS: [&str; 4] = [
@@ -133,6 +136,8 @@ pub const MODEL_SUGGESTIONS: [&str; 4] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeCfg {
     // --- AI agent ---------------------------------------------------------------------------
+    /// `provider:model`, `$VAR` / `$VAR|fallback` (read from an environment variable), or empty to
+    /// use the workflow's default model.
     pub model: String,
     pub system_prompt: String,
     /// User message template. `{state.key}` is replaced by the value from the graph state.
@@ -154,6 +159,7 @@ pub struct NodeCfg {
     // --- Conditional ------------------------------------------------------------------------
     /// Let a model choose the branch instead of evaluating the rules.
     pub llm_router: bool,
+    /// Same forms as `model`; empty uses the workflow default.
     pub router_model: String,
     pub router_prompt: String,
     // --- Human input ------------------------------------------------------------------------
@@ -172,7 +178,7 @@ pub struct NodeCfg {
 impl Default for NodeCfg {
     fn default() -> Self {
         Self {
-            model: DEFAULT_MODEL.into(),
+            model: String::new(),
             system_prompt: String::new(),
             prompt: "{state.input}".into(),
             temperature: None,
@@ -182,7 +188,7 @@ impl Default for NodeCfg {
             code: String::new(),
             updates: vec![],
             llm_router: false,
-            router_model: DEFAULT_MODEL.into(),
+            router_model: String::new(),
             router_prompt: "Pick the best route for this input:\n{state.input}".into(),
             question: "Please review and reply.".into(),
             answer_key: String::new(),
@@ -232,6 +238,8 @@ pub struct Settings {
     pub recursion_limit: u32,
     /// Free-form description, written to the module docstring.
     pub description: String,
+    /// Model for agents and LLM routers that don't set their own (see `DEFAULT_MODEL_SPEC`).
+    pub default_model: String,
 }
 
 impl Default for Settings {
@@ -240,6 +248,7 @@ impl Default for Settings {
             checkpointer: false,
             recursion_limit: 25,
             description: String::new(),
+            default_model: DEFAULT_MODEL_SPEC.into(),
         }
     }
 }
@@ -289,6 +298,8 @@ pub struct Graph {
     /// Tools agents can call (written as `@tool` functions on export).
     pub tools: Vec<ToolDef>,
     pub settings: Settings,
+    /// Environment variables for this workflow's runs (override the global ones).
+    pub env: Vec<EnvVar>,
     /// Set when the graph was imported from Python; lets Export patch the original source.
     pub provenance: Option<Box<Provenance>>,
 }
@@ -594,14 +605,14 @@ impl Graph {
             }
             match n.kind {
                 Kind::Agent => {
-                    if n.cfg.model.trim().is_empty() {
-                        out.push(format!("{} has no model", n.name));
+                    if self.model_of(&n.cfg.model).trim().is_empty() {
+                        out.push(format!("{} has no model (set one, or a default model on the State & tools tab)", n.name));
                     }
                     if n.cfg.output_key.trim().is_empty() {
                         out.push(format!("{} has no output key", n.name));
                     }
                     for t in &n.cfg.tools {
-                        if !self.tools.iter().any(|d| &d.name == t) {
+                        if self.find_tool(t).is_none() {
                             out.push(format!("{} uses the unknown tool “{t}”", n.name));
                         }
                     }
@@ -620,13 +631,14 @@ impl Graph {
                             out.push(format!("{} has an unnamed branch", n.name));
                         }
                     }
-                    if n.cfg.llm_router && n.cfg.router_model.trim().is_empty() {
+                    if n.cfg.llm_router && self.model_of(&n.cfg.router_model).trim().is_empty() {
                         out.push(format!("{} has no router model", n.name));
                     }
                 }
                 _ => {}
             }
         }
+        out.extend(env::problems(&self.env, "Workflow"));
         let mut tool_names: Vec<&str> = vec![];
         for t in &self.tools {
             if !is_py_ident(&t.name) {
@@ -657,6 +669,69 @@ impl Graph {
                 if !seen.contains(&n.id) && n.kind.inputs() > 0 && self.edges.iter().any(|e| e.to == n.id) {
                     out.push(format!("{} can't be reached from Start", n.name));
                 }
+            }
+        }
+        out
+    }
+
+    /// The model spec an agent / router uses: its own, or the workflow default when it has none.
+    pub fn model_of<'a>(&'a self, own: &'a str) -> &'a str {
+        if own.trim().is_empty() {
+            &self.settings.default_model
+        } else {
+            own
+        }
+    }
+
+    /// A copy of `n` whose model fields are filled in from the workflow default (for code generation).
+    pub fn resolved(&self, n: &Node) -> Node {
+        let mut c = n.clone();
+        c.cfg.model = self.model_of(&n.cfg.model).trim().to_string();
+        c.cfg.router_model = self.model_of(&n.cfg.router_model).trim().to_string();
+        c
+    }
+
+    /// Names of the variables model references read (`$VAR`), for nodes built in Relay.
+    pub fn model_vars(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let mut add = |spec: &str| {
+            if let Some((v, _)) = env::model_var(spec) {
+                if !out.iter().any(|o| o == v) {
+                    out.push(v.to_string());
+                }
+            }
+        };
+        add(&self.settings.default_model);
+        for n in self.nodes.iter().filter(|n| !self.is_imported(n.id)) {
+            add(&n.cfg.model);
+            add(&n.cfg.router_model);
+        }
+        out
+    }
+
+    /// Environment variables that real model calls will probably need but that are not set
+    /// anywhere (workflow, global, or the environment Relay was started in).
+    pub fn missing_env(&self, global: &[EnvVar]) -> Vec<String> {
+        let merged = env::merge(global, &self.env);
+        let lookup = |k: &str| merged.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
+        let mut out: Vec<String> = vec![];
+        let mut need = |spec: &str| {
+            let model = env::resolve_model(spec, &lookup);
+            if model.is_empty() {
+                if let Some((var, _)) = env::model_var(spec) {
+                    out.push(format!("{var} (the model name; no fallback is set)"));
+                }
+            } else if let Some(key) = env::required_key(&model) {
+                if lookup(key).is_none_or(|v| v.is_empty()) && !out.iter().any(|o| o == key) {
+                    out.push(key.to_string());
+                }
+            }
+        };
+        for n in self.nodes.iter().filter(|n| !self.is_imported(n.id)) {
+            match n.kind {
+                Kind::Agent => need(self.model_of(&n.cfg.model)),
+                Kind::Conditional if n.cfg.llm_router => need(self.model_of(&n.cfg.router_model)),
+                _ => {}
             }
         }
         out
@@ -799,7 +874,78 @@ impl Graph {
     }
 }
 
+/// Name of the built-in shell tool (see `ToolDef::bash`).
+pub const BASH_TOOL: &str = "bash";
+
+/// Name of the built-in code search tool (see `ToolDef::codegraph`).
+pub const CODEGRAPH_TOOL: &str = "codegraph";
+
+/// Tools every workflow offers without being added, in display order.
+pub const BUILTIN_TOOLS: [&str; 2] = [BASH_TOOL, CODEGRAPH_TOOL];
+
+/// Environment variable that tells the `bash` tool which folder is the project directory.
+pub const PROJECT_DIR_VAR: &str = "RELAY_PROJECT_DIR";
+
+impl Graph {
+    /// Tool names an agent can enable: the built-in ones first, then the workflow's own.
+    pub fn available_tools(&self) -> Vec<String> {
+        let mut names: Vec<String> = BUILTIN_TOOLS.iter().filter(|b| !self.tools.iter().any(|t| t.name == **b)).map(|b| b.to_string()).collect();
+        names.extend(self.tools.iter().map(|t| t.name.clone()));
+        names
+    }
+
+    /// The definition behind a tool name. A tool of the workflow wins over a built-in of the same name.
+    pub fn find_tool(&self, name: &str) -> Option<ToolDef> {
+        self.tools.iter().find(|t| t.name == name).cloned().or_else(|| ToolDef::builtin(name))
+    }
+
+    /// True when an AI agent has a built-in tool switched on (or a customized copy of one): those
+    /// tools work in the project directory.
+    pub fn agents_use_project_dir(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| BUILTIN_TOOLS.contains(&t.as_str())))
+    }
+
+    /// True when the built-in `name` is in use by an agent and the workflow has no tool of that name.
+    pub fn uses_builtin(&self, name: &str) -> bool {
+        !self.tools.iter().any(|t| t.name == name) && self.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| t == name))
+    }
+}
+
 impl ToolDef {
+    /// A built-in tool by name.
+    pub fn builtin(name: &str) -> Option<ToolDef> {
+        match name {
+            BASH_TOOL => Some(ToolDef::bash()),
+            CODEGRAPH_TOOL => Some(ToolDef::codegraph()),
+            _ => None,
+        }
+    }
+
+    /// The built-in code search tool: asks the project's CodeGraph index (the `codegraph` command
+    /// line tool) for the symbols and call paths that answer a question about the code. It never
+    /// builds an index itself.
+    pub fn codegraph() -> ToolDef {
+        ToolDef {
+            name: CODEGRAPH_TOOL.into(),
+            description: "Search the project's code with CodeGraph. Give a question or a few symbol or file names (for example 'how does login create a session' or 'AuthService loginUser') and get back the relevant functions' source with line numbers plus the call paths between them. Prefer this over grep or cat to understand or locate code. Needs a CodeGraph index (.codegraph/) in the project directory.".into(),
+            params: "query: str, max_files: int = 0".into(),
+            returns: "str".into(),
+            code: CODEGRAPH_CODE.into(),
+        }
+    }
+
+    /// The built-in shell tool every workflow offers. Commands run in the project directory
+    /// (`RELAY_PROJECT_DIR`, set by Relay for each run; the current folder when it is unset).
+    pub fn bash() -> ToolDef {
+        ToolDef {
+            name: BASH_TOOL.into(),
+            description: "Run a shell command (cat, ls, grep, sed, awk, echo, python3, git, ...) in the project directory and return its output, error output and exit code. Use it to read, search and change files in the project. Each call starts a new shell, so `cd` does not carry over.".into(),
+            params: "command: str, timeout: int = 60".into(),
+            returns: "str".into(),
+            code: BASH_CODE.into(),
+        }
+    }
+
     /// Names of the ready-made tools offered by "Add tool".
     pub const PRESETS: [&'static str; 4] = ["Blank tool", "Calculator", "Current time", "Fetch a URL"];
 
@@ -834,6 +980,49 @@ impl ToolDef {
         }
     }
 }
+
+const BASH_CODE: &str = r#"import subprocess
+import sys
+
+root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
+env = dict(os.environ)
+if sys.prefix != sys.base_prefix:  # inside a virtualenv: `python` means this interpreter
+    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
+limit = max(1, min(timeout, 600))
+try:
+    done = subprocess.run(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=limit)
+except subprocess.TimeoutExpired:
+    return f"error: the command did not finish within {limit} seconds"
+out = done.stdout
+if done.stderr:
+    out += ("\n" if out else "") + "[stderr]\n" + done.stderr
+if len(out) > 10000:
+    out = out[:10000] + f"\n[truncated: {len(out)} characters in total]"
+return f"{out or '(no output)'}\n[exit code {done.returncode}]""#;
+
+const CODEGRAPH_CODE: &str = r#"import shutil
+import subprocess
+
+root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
+exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
+if not exe:
+    return "error: the codegraph command is not installed on this computer"
+if not os.path.isdir(os.path.join(root, ".codegraph")):
+    return f"error: {root} has no CodeGraph index. Ask the user to run `codegraph init` in that folder, or use another tool."
+cmd = [exe, "--no-color", "explore", "--path", root]
+if max_files > 0:
+    cmd += ["--max-files", str(min(max_files, 20))]
+cmd += ["--", query]
+try:
+    done = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
+except subprocess.TimeoutExpired:
+    return "error: codegraph did not answer within 120 seconds"
+out = done.stdout.strip()
+if done.returncode != 0:
+    return f"error: codegraph failed (exit code {done.returncode}): {(done.stderr.strip() or out)[:2000]}"
+if len(out) > 20000:
+    out = out[:20000] + f"\n[truncated: {len(out)} characters in total]"
+return out or "(codegraph found nothing for that query)""#;
 
 #[cfg(test)]
 mod tests {
@@ -887,6 +1076,23 @@ mod tests {
     }
 
     #[test]
+    fn missing_env_reports_keys_for_the_providers_in_use() {
+        let mut g = Graph::default();
+        let a = g.add_node(Kind::Agent, pos2(0.0, 0.0));
+        g.node_mut(a).unwrap().cfg.model = "openai:gpt-4o".into();
+        let none = |_: &str| -> Vec<EnvVar> { vec![] };
+        // Only meaningful when the test machine has no such key; clear the lookup by naming a fresh variable.
+        g.node_mut(a).unwrap().cfg.model = "$RELAY_TEST_MODEL_UNSET".into();
+        assert_eq!(g.missing_env(&none("")), vec!["RELAY_TEST_MODEL_UNSET (the model name; no fallback is set)".to_string()]);
+        let set = vec![EnvVar::new("RELAY_TEST_MODEL_UNSET", "no-provider-model", false)];
+        assert!(g.missing_env(&set).is_empty());
+        let set = vec![EnvVar::new("RELAY_TEST_MODEL_UNSET", "groq:llama", false)];
+        let missing = g.missing_env(&set);
+        assert!(missing.is_empty() || missing == vec!["GROQ_API_KEY".to_string()], "{missing:?}");
+        assert_eq!(g.model_vars(), vec!["LLM_MODEL".to_string(), "RELAY_TEST_MODEL_UNSET".to_string()]);
+    }
+
+    #[test]
     fn update_state_infers_numeric_and_literal_types() {
         let mut g = Graph::default();
         let u = g.add_node(Kind::UpdateState, pos2(0.0, 0.0));
@@ -912,6 +1118,23 @@ mod tests {
             Some("state.priority == \"high\" and state.priority != state.tier".into());
         let reads = g.state_reads(g.node(route).unwrap());
         assert_eq!(reads, vec!["priority".to_string(), "tier".to_string()]);
+    }
+
+    #[test]
+    fn bash_is_a_built_in_tool_every_agent_can_use() {
+        let mut g = Graph::default();
+        let a = g.add_node(Kind::Agent, pos2(0.0, 0.0));
+        assert_eq!(g.available_tools(), vec!["bash".to_string(), "codegraph".to_string()]);
+        assert!(g.tools.is_empty(), "built-ins are not stored in the workflow");
+        assert!(!g.agents_use_project_dir());
+        g.node_mut(a).unwrap().cfg.tools = vec!["bash".into(), "codegraph".into()];
+        assert!(g.agents_use_project_dir() && g.uses_builtin("bash") && g.uses_builtin("codegraph"));
+        assert!(!g.issues().iter().any(|i| i.contains("unknown tool")), "{:?}", g.issues());
+        // a customised copy replaces the built-in one instead of duplicating it
+        g.tools.push(ToolDef::bash());
+        assert_eq!(g.available_tools(), vec!["codegraph".to_string(), "bash".to_string()]);
+        assert!(g.agents_use_project_dir() && !g.uses_builtin("bash") && g.uses_builtin("codegraph"));
+        assert!(!g.issues().iter().any(|i| i.contains("Two tools")), "{:?}", g.issues());
     }
 
     #[test]

@@ -294,26 +294,40 @@ impl App {
         changed
     }
 
-    fn model_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, model: &mut String) -> bool {
-        let mut changed = kit::field(ui, "Model", model, true);
+    /// Model field. Empty means "the workflow default" (`default`); `$VAR` / `$VAR|fallback` reads the
+    /// name from an environment variable when the workflow runs.
+    fn model_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, model: &mut String, default: &str) -> bool {
+        kit::label(ui, "Model");
+        let mut changed = ui
+            .add(egui::TextEdit::singleline(model).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text(format!("workflow default: {default}")).desired_width(f32::INFINITY))
+            .changed();
         egui::ComboBox::from_id_salt(id).selected_text("Pick a suggestion…").show_ui(ui, |ui| {
+            if ui.selectable_label(model.trim().is_empty(), "Workflow default").clicked() {
+                model.clear();
+                changed = true;
+            }
             for m in MODEL_SUGGESTIONS {
                 if ui.selectable_label(model == m, m).clicked() {
                     *model = m.to_string();
                     changed = true;
                 }
             }
+            if ui.selectable_label(false, "From environment: $LLM_MODEL").clicked() {
+                *model = "$LLM_MODEL".into();
+                changed = true;
+            }
         });
-        kit::hint(ui, "provider:model, as accepted by LangChain's init_chat_model (e.g. anthropic:…, openai:…).");
+        kit::hint(ui, "provider:model (init_chat_model). Empty uses the workflow default. $NAME or $NAME|fallback reads the model from an environment variable.");
         changed
     }
 
     fn agent_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let mut changed = false;
-        let tool_names: Vec<String> = self.graph.tools.iter().map(|t| t.name.clone()).collect();
+        let tool_names: Vec<String> = self.graph.available_tools();
         let nid = self.graph.nodes[idx].id;
+        let default_model = self.graph.settings.default_model.clone();
         let c = &mut self.graph.nodes[idx].cfg;
-        changed |= Self::model_picker(ui, ("model", nid), &mut c.model);
+        changed |= Self::model_picker(ui, ("model", nid), &mut c.model, &default_model);
         ui.add_space(4.0);
         let mut set = c.temperature.is_some();
         if kit::check(ui, &mut set, "Set temperature") {
@@ -333,9 +347,6 @@ impl App {
         changed |= kit::check(ui, &mut c.use_history, "Keep conversation history (state.messages)");
         ui.add_space(4.0);
         kit::label(ui, "Tools the agent may call");
-        if tool_names.is_empty() {
-            kit::hint(ui, "No tools yet. Add some on the State & tools tab.");
-        }
         for t in &tool_names {
             let mut on = c.tools.contains(t);
             if kit::check(ui, &mut on, t) {
@@ -404,6 +415,7 @@ impl App {
 
     fn conditional_form(&mut self, ui: &mut Ui, id: NodeId, idx: usize, imported: bool, act: &mut Option<Act>) -> bool {
         let mut changed = false;
+        let default_model = self.graph.settings.default_model.clone();
         // Where each branch goes (read before the rules are borrowed mutably).
         let n_rules = self.graph.nodes[idx].rules.len();
         let dests: Vec<Option<String>> = (0..n_rules)
@@ -432,7 +444,7 @@ impl App {
             }
             ui.add_space(4.0);
             if node.cfg.llm_router {
-                changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model);
+                changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model, &default_model);
                 changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
                 kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is the fallback.");
             }

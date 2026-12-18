@@ -51,7 +51,8 @@ pub fn default_python(cwd: &Path) -> String {
 }
 
 impl Handle {
-    pub fn spawn(python: &str, module: &Path, input: &str, recursion_limit: u32, mock: bool) -> Result<Handle, String> {
+    /// `env` is added to (and overrides) the environment of the Python process.
+    pub fn spawn(python: &str, module: &Path, input: &str, recursion_limit: u32, mock: bool, env: &[(String, String)]) -> Result<Handle, String> {
         let script = script_path()?;
         let dir = module.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let mut cmd = Command::new(python);
@@ -62,6 +63,7 @@ impl Handle {
             .arg("--recursion-limit")
             .arg(recursion_limit.to_string())
             .current_dir(dir)
+            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -175,7 +177,7 @@ mod tests {
         let module = dir.join("authoring_demo.py");
         std::fs::write(&module, crate::export::langgraph_python(&loaded.graph, &loaded.name)).unwrap();
         let input = loaded.graph.default_input_json();
-        let mut h = Handle::spawn(&py, &module, &input, 25, true).unwrap();
+        let mut h = Handle::spawn(&py, &module, &input, 25, true, &[]).unwrap();
 
         let mut events: Vec<Value> = vec![];
         let t = Instant::now();
@@ -201,6 +203,12 @@ mod tests {
         assert_eq!(state.f("counter", -1.0), 1.0);
         let order: Vec<String> = events.iter().filter(|e| e.s("event") == "update").map(|e| e.s("node")).collect();
         assert_eq!(order, ["answerer", "approve", "stamp"]);
+        // detail events: the agent's model call happens between its start and its update
+        let pos = |ev: &str, node: &str| events.iter().position(|e| e.s("event") == ev && e.s("node") == node);
+        let (start, llm, end, upd) = (pos("node_start", "answerer"), pos("llm_end", "answerer"), pos("node_end", "answerer"), pos("update", "answerer"));
+        assert!(start < llm && llm < end && end < upd && start.is_some(), "{start:?} {llm:?} {end:?} {upd:?}");
+        assert!(events[llm.unwrap()].s("text").starts_with("[mock"));
+        assert!(pos("node_start", "approve").is_some(), "the human node starts before it asks");
     }
 
     #[test]
@@ -210,7 +218,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("broken.py");
         std::fs::write(&module, "raise ValueError('boom')\n").unwrap();
-        let mut h = Handle::spawn(&py, &module, "{}", 25, true).unwrap();
+        let mut h = Handle::spawn(&py, &module, "{}", 25, true, &[]).unwrap();
         let msgs = collect(&mut h);
         let err = msgs.iter().find_map(|m| match m {
             Msg::Event(v) if v.s("event") == "error" => Some(v.s("message")),
@@ -220,8 +228,178 @@ mod tests {
     }
 
     #[test]
+    fn environment_variables_reach_the_python_process() {
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join("relay-test-run");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("reads_env.py");
+        std::fs::write(&module, "import os\nraise ValueError(os.environ['RELAY_TEST_VAR'])\n").unwrap();
+        let env = vec![("RELAY_TEST_VAR".to_string(), "http://localhost:8000/v1".to_string())];
+        let mut h = Handle::spawn(&py, &module, "{}", 25, true, &env).unwrap();
+        let msgs = collect(&mut h);
+        let err = msgs.iter().find_map(|m| match m {
+            Msg::Event(v) if v.s("event") == "error" => Some(v.s("message")),
+            _ => None,
+        });
+        assert_eq!(err.as_deref(), Some("ValueError: http://localhost:8000/v1"));
+    }
+
+    /// A stand-in `langfuse` package (on PYTHONPATH) records what the runner does with it, so the
+    /// wiring is tested without a Langfuse server: the handler is created only when both keys are
+    /// set, it receives the node callbacks, and `flush` runs before the process exits.
+    fn run_with_fake_langfuse(name: &str, env: &[(&str, &str)]) -> (Vec<Msg>, String) {
+        let py = python().expect("checked by the caller");
+        let dir = std::env::temp_dir().join(format!("relay-test-langfuse-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pkg = dir.join("fake").join("langfuse");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let log = dir.join("calls.log");
+        std::fs::write(
+            pkg.join("__init__.py"),
+            "import os\n\nclass _C:\n    def flush(self):\n        open(os.environ['FAKE_LF_LOG'], 'a').write('flush\\n')\n\ndef get_client():\n    return _C()\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg.join("langchain.py"),
+            "import os\nfrom langchain_core.callbacks import BaseCallbackHandler\n\nclass CallbackHandler(BaseCallbackHandler):\n    def __init__(self):\n        open(os.environ['FAKE_LF_LOG'], 'a').write('handler\\n')\n\n    def on_chain_start(self, serialized, inputs, **kw):\n        open(os.environ['FAKE_LF_LOG'], 'a').write('chain_start\\n')\n",
+        )
+        .unwrap();
+        let module = dir.join("one_node.py");
+        std::fs::write(
+            &module,
+            "from typing import TypedDict\nfrom langgraph.graph import StateGraph, START, END\n\nclass S(TypedDict):\n    x: int\n\ndef bump(state):\n    return {\"x\": state[\"x\"] + 1}\n\ng = StateGraph(S)\ng.add_node(\"bump\", bump)\ng.add_edge(START, \"bump\")\ng.add_edge(\"bump\", END)\napp = g.compile()\n",
+        )
+        .unwrap();
+        let mut vars: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        vars.push(("PYTHONPATH".into(), dir.join("fake").display().to_string()));
+        vars.push(("FAKE_LF_LOG".into(), log.display().to_string()));
+        let mut h = Handle::spawn(&py, &module, "{\"x\": 1}", 25, true, &vars).unwrap();
+        let msgs = collect(&mut h);
+        (msgs, std::fs::read_to_string(&log).unwrap_or_default())
+    }
+
+    #[test]
+    fn langfuse_handler_is_attached_and_flushed_when_both_keys_are_set() {
+        if python().is_none() {
+            return;
+        }
+        let (msgs, log) = run_with_fake_langfuse("on", &[("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk")]);
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Event(v) if v.s("event") == "done")), "run did not finish");
+        let calls: Vec<&str> = log.lines().collect();
+        assert_eq!(calls.first(), Some(&"handler"), "{calls:?}");
+        assert!(calls.contains(&"chain_start"), "the handler got no callbacks: {calls:?}");
+        assert_eq!(calls.last(), Some(&"flush"), "{calls:?}");
+    }
+
+    #[test]
+    fn langfuse_is_not_touched_without_both_keys_or_when_disabled() {
+        if python().is_none() {
+            return;
+        }
+        let (_, log) = run_with_fake_langfuse("one-key", &[("LANGFUSE_PUBLIC_KEY", "pk")]);
+        assert_eq!(log, "", "one key is not enough");
+        let (_, log) = run_with_fake_langfuse("off", &[("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk"), ("RELAY_LANGFUSE", "0")]);
+        assert_eq!(log, "", "RELAY_LANGFUSE=0 switches tracing off");
+    }
+
+    /// Runs the generated `bash` tool with real LangChain: commands start in RELAY_PROJECT_DIR.
+    #[test]
+    fn the_bash_tool_runs_commands_in_the_project_directory() {
+        let Some(py) = python() else { return };
+        let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let dir = std::env::temp_dir().join("relay-test-bash");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        std::fs::write(dir.join("bash_tool.py"), crate::export::langgraph_python(&g, "Bash tool")).unwrap();
+        let script = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import bash_tool as m
+
+def run(command, **kw):
+    return m.bash.invoke({"command": command, **kw})
+
+print(json.dumps({
+    "cat": run("cat notes.txt"),
+    "pipe": run("grep a notes.txt | sed 's/a/A/g' | awk '{print NR\":\"$0}'"),
+    "echo": run("echo hi"),
+    "cwd": run("pwd"),
+    "fail": run("ls nothing-here"),
+    "stdin": run("cat"),
+    "slow": run("sleep 5", timeout=1),
+    "big": run("yes | head -c 30000"),
+    "py": run("python3 -c 'print(6*7)'"),
+}))
+"##;
+        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).env("RELAY_PROJECT_DIR", &project).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        assert_eq!(v.s("cat"), "alpha\nbeta\ngamma\n\n[exit code 0]");
+        assert_eq!(v.s("pipe"), "1:AlphA\n2:betA\n3:gAmmA\n\n[exit code 0]");
+        assert_eq!(v.s("echo"), "hi\n\n[exit code 0]");
+        assert!(v.s("cwd").ends_with("relay-test-bash/project\n\n[exit code 0]"), "{}", v.s("cwd"));
+        let fail = v.s("fail");
+        assert!(fail.contains("[stderr]") && !fail.contains("[exit code 0]"), "{fail}");
+        assert_eq!(v.s("stdin"), "(no output)\n[exit code 0]", "stdin is closed, so `cat` cannot steal the runner's input");
+        assert!(v.s("slow").contains("did not finish within 1 seconds"), "{}", v.s("slow"));
+        let big = v.s("big");
+        assert!(big.contains("[truncated: 30000 characters in total]") && big.len() < 10100, "{}", big.len());
+        assert_eq!(v.s("py"), "42\n\n[exit code 0]");
+    }
+
+    /// The generated `codegraph` tool asks a real CodeGraph index (skipped without the `codegraph` command).
+    #[test]
+    fn the_codegraph_tool_queries_the_index_in_the_project_directory() {
+        let Some(py) = python() else { return };
+        let have_cli = Command::new("codegraph").arg("--version").output().is_ok_and(|o| o.status.success());
+        if !have_cli {
+            return;
+        }
+        let g = crate::project::from_json(include_str!("../fixtures/codegraph_tool.relay.json")).unwrap().graph;
+        let dir = std::env::temp_dir().join("relay-test-codegraph");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (indexed, bare) = (dir.join("indexed"), dir.join("bare"));
+        std::fs::create_dir_all(&indexed).unwrap();
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(indexed.join("auth.py"), "class AuthService:\n    def login_user(self, name):\n        return self.create_session(name)\n\n    def create_session(self, name):\n        return {\"user\": name}\n").unwrap();
+        let init = Command::new("codegraph").arg("init").arg(&indexed).output().unwrap();
+        assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
+        std::fs::write(dir.join("codegraph_tool.py"), crate::export::langgraph_python(&g, "CodeGraph tool")).unwrap();
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import codegraph_tool as m
+
+def run(root, query, **kw):
+    os.environ["RELAY_PROJECT_DIR"] = root
+    return m.codegraph.invoke({"query": query, **kw})
+
+print(json.dumps({
+    "found": run(sys.argv[2], "how does login_user create a session"),
+    "limited": run(sys.argv[2], "AuthService", max_files=1),
+    "dashed": run(sys.argv[2], "--help"),
+    "bare": run(sys.argv[3], "anything"),
+}))
+"##;
+        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&indexed).arg(&bare).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        assert!(v.s("found").contains("create_session") && v.s("found").contains("auth.py"), "{}", v.s("found"));
+        assert!(v.s("limited").contains("AuthService"), "{}", v.s("limited"));
+        assert!(!v.s("dashed").starts_with("Usage:"), "a query that looks like an option is still a query: {}", v.s("dashed"));
+        let bare = v.s("bare");
+        assert!(bare.starts_with("error:") && bare.contains("codegraph init"), "{bare}");
+        assert!(!bare_dir_has_index(&dir.join("bare")), "the tool never builds an index");
+    }
+
+    fn bare_dir_has_index(p: &Path) -> bool {
+        p.join(".codegraph").exists()
+    }
+
+    #[test]
     fn a_missing_python_is_a_readable_error() {
-        let e = Handle::spawn("/definitely/not/python", Path::new("x.py"), "{}", 25, true).err().unwrap();
+        let e = Handle::spawn("/definitely/not/python", Path::new("x.py"), "{}", 25, true, &[]).err().unwrap();
         assert!(e.contains("couldn't start"), "{e}");
     }
 }

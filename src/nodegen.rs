@@ -64,10 +64,20 @@ fn body(code: &str, fallback: &str) -> String {
         .join("\n")
 }
 
+/// Python expression for a model reference: a string literal, or an environment lookup for
+/// `$VAR` / `$VAR|fallback`.
+fn model_expr(spec: &str) -> String {
+    match crate::env::model_var(spec) {
+        Some((var, Some(fallback))) => format!("os.environ.get({}, {})", py_str(var), py_str(fallback)),
+        Some((var, None)) => format!("os.environ[{}]", py_str(var)),
+        None => py_str(spec.trim()),
+    }
+}
+
 fn model_call(model: &str, temperature: Option<f32>) -> String {
     match temperature {
-        Some(t) => format!("init_chat_model({}, temperature={})", py_str(model), fmt_f(t)),
-        None => format!("init_chat_model({})", py_str(model)),
+        Some(t) => format!("init_chat_model({}, temperature={})", model_expr(model), fmt_f(t)),
+        None => format!("init_chat_model({})", model_expr(model)),
     }
 }
 
@@ -199,14 +209,21 @@ const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
 /// Tools the given agents use, in registry order.
-pub fn tools_for<'a>(g: &'a Graph, nodes: &[&Node]) -> Vec<&'a ToolDef> {
-    g.tools
-        .iter()
-        .filter(|t| nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.contains(&t.name)))
-        .collect()
+/// Built-in tools (`bash`) come first.
+pub fn tools_for(g: &Graph, nodes: &[&Node]) -> Vec<ToolDef> {
+    let used = |name: &str| nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| t == name));
+    let mut out: Vec<ToolDef> = vec![];
+    for name in crate::model::BUILTIN_TOOLS {
+        if g.uses_builtin(name) && used(name) {
+            out.extend(ToolDef::builtin(name));
+        }
+    }
+    out.extend(g.tools.iter().filter(|t| used(&t.name)).cloned());
+    out
 }
 
-const IMPORTS: [(&str, &str); 15] = [
+const IMPORTS: [(&str, &str); 16] = [
+    ("os.environ", "import os"),
     ("re.sub(", "import re"),
     ("operator.", "import operator"),
     ("lru_cache", "from functools import lru_cache"),
@@ -289,12 +306,23 @@ mod tests {
             n.cfg.tools = vec!["lookup".into()];
             n.cfg.use_history = true;
             n.cfg.temperature = Some(0.2);
+            n.cfg.model = "anthropic:claude-sonnet-5-5".into();
         }
         let py = node_def(g.node(id).unwrap(), "State");
         assert!(py.contains("create_agent(\n        init_chat_model(\"anthropic:claude-sonnet-5-5\", temperature=0.2),\n        tools=[lookup],"), "{py}");
         assert!(py.contains("SystemMessage(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
         assert!(py.contains("\"messages\": [HumanMessage(prompt), AIMessage(reply)]"), "{py}");
         assert!(py.contains("\"\"\"Researcher (AI agent)\"\"\""));
+    }
+
+    #[test]
+    fn model_references_read_environment_variables() {
+        assert_eq!(model_call("$LLM_MODEL", None), "init_chat_model(os.environ[\"LLM_MODEL\"])");
+        assert_eq!(
+            model_call("$LLM_MODEL|openai:gpt-4o", Some(0.0)),
+            "init_chat_model(os.environ.get(\"LLM_MODEL\", \"openai:gpt-4o\"), temperature=0)"
+        );
+        assert!(support_for("x = os.environ[\"A\"]", "").contains("import os\n"));
     }
 
     #[test]

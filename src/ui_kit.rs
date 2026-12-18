@@ -72,6 +72,13 @@ pub fn small_button(ui: &mut Ui, text: &str, tip: &str) -> bool {
     ui.add(b).on_hover_text(tip).clicked()
 }
 
+/// A small pill that is either on or off (filters, view tabs). Returns true when clicked.
+pub fn toggle_chip(ui: &mut Ui, text: &str, on: bool) -> bool {
+    let (fg, fill, edge) = if on { (PRIMARY, PRIMARY_SOFT, LABEL_BORDER) } else { (MUTED, WHITE, BORDER) };
+    let b = egui::Button::new(RichText::new(text).size(11.5).color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(egui::vec2(0.0, 22.0));
+    ui.add(b).clicked()
+}
+
 /// A pill showing `text` (for destinations, state keys, ...).
 pub fn chip(ui: &mut Ui, text: &str, color: Color32, bg: Color32) {
     egui::Frame::new().fill(bg).corner_radius(cr(5.0)).inner_margin(egui::Margin::symmetric(7, 3)).show(ui, |ui| {
