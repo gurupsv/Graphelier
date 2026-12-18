@@ -1,0 +1,191 @@
+//! Left panel: searchable node library with drag-to-canvas.
+
+use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder};
+
+use crate::app::{border_line, App, Sel, GRID};
+use crate::icons::{self, Icon};
+use crate::model::Kind;
+use crate::theme::*;
+
+const SECTIONS: [(&str, &[Kind]); 3] = [
+    ("FLOW CONTROL", &[Kind::Start, Kind::Conditional, Kind::Merge, Kind::End]),
+    ("AGENTS & TOOLS", &[Kind::Agent, Kind::Tool, Kind::Human]),
+    ("STATE", &[Kind::UpdateState]),
+];
+
+impl App {
+    pub fn library_ui(&mut self, ui: &mut Ui, r: Rect, canvas: Rect) {
+        let p = ui.painter_at(r);
+        let now = ui.input(|i| i.time);
+        p.rect_filled(r, 0.0, WHITE);
+        border_line(&p, r.right_top(), r.right_bottom());
+
+        let x0 = r.left() + 18.0;
+        let w = r.width() - 18.0 - 19.0;
+
+        // Heading
+        text(&p, pos2(x0, r.top() + 18.0 + 11.0), Align2::LEFT_CENTER, "Node library", 17.0, W::Bold, false, INK);
+        text(&p, pos2(x0, r.top() + 44.0 + 8.5), Align2::LEFT_CENTER, "Drag blocks onto the canvas", 12.0, W::Regular, false, MUTED);
+
+        // Search field
+        let field = Rect::from_min_size(pos2(x0, r.top() + 78.0), vec2(w, 35.0));
+        let focused = ui.ctx().memory(|m| m.has_focus(Self::search_id()));
+        p.rect_filled(field, cr(7.0), if focused { WHITE } else { SURFACE });
+        p.rect_stroke(
+            field,
+            cr(7.0),
+            Stroke::new(1.0, if focused { SELECTED } else { BORDER }),
+            StrokeKind::Inside,
+        );
+        icons::paint(&p, Icon::Search, pos2(field.left() + 10.0 + 7.5, field.center().y), 15.0, MUTED);
+        let chip = Rect::from_center_size(pos2(field.right() - 7.0 - 8.5, field.center().y), vec2(17.0, 20.0));
+        p.rect_filled(chip, cr(4.0), WHITE);
+        p.rect_stroke(chip, cr(4.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
+        text(&p, chip.center(), Align2::CENTER_CENTER, "/", 11.0, W::Medium, false, MUTED);
+        let ex0 = field.left() + 34.0;
+        let ex1 = chip.left() - 6.0;
+        let edit_rect = Rect::from_center_size(
+            pos2((ex0 + ex1) / 2.0, field.center().y),
+            vec2(ex1 - ex0, 18.0),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(edit_rect));
+        child.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .id(Self::search_id())
+                .frame(egui::Frame::NONE)
+                .font(FontId::proportional(12.0))
+                .text_color(INK)
+                .hint_text(RichText::new("Find a node…").color(MUTED))
+                .desired_width(edit_rect.width()),
+        );
+
+        // Sections
+        let q = self.search.trim().to_lowercase();
+        let matches = |k: Kind| {
+            q.is_empty()
+                || k.label().to_lowercase().contains(&q)
+                || k.subtitle().to_lowercase().contains(&q)
+        };
+
+        let mut y = r.top() + 130.0;
+        let mut any = false;
+        let mut to_add: Option<Kind> = None;
+        for (title, kinds) in SECTIONS {
+            let visible: Vec<Kind> = kinds.iter().copied().filter(|k| matches(*k)).collect();
+            if visible.is_empty() {
+                continue;
+            }
+            any = true;
+            text_tracked(&p, pos2(x0, y + 7.5), title, 10.0, W::Bold, false, 1.05, MUTED);
+            y += 21.0;
+            for kind in visible {
+                let card = Rect::from_min_size(pos2(x0, y), vec2(w, 47.0));
+                let resp = ui
+                    .interact(card, ui.scope_id().with(("lib", kind.label())), Sense::click_and_drag())
+                    .on_hover_cursor(CursorIcon::Grab);
+                let hot = resp.hovered() || self.lib_drag == Some(kind);
+                p.rect_filled(card, cr(7.0), if hot { SURFACE } else { WHITE });
+                p.rect_stroke(card, cr(7.0), Stroke::new(1.0, if hot { LABEL_BORDER } else { BORDER }), StrokeKind::Inside);
+                draw_tile(&p, kind, Rect::from_min_size(card.min + vec2(9.0, 9.5), vec2(28.0, 28.0)), 6.0, 16.0);
+                text(&p, pos2(card.left() + 46.0, card.top() + 7.0 + 8.5), Align2::LEFT_CENTER, kind.label(), 12.0, W::Semi, false, INK);
+                text(&p, pos2(card.left() + 46.0, card.top() + 24.0 + 7.75), Align2::LEFT_CENTER, kind.subtitle(), 10.5, W::Regular, false, MUTED);
+                icons::paint(&p, Icon::DragHandle, pos2(card.right() - 9.0 - 6.5, card.center().y), 13.0, FAINT);
+
+                if resp.drag_started() {
+                    self.lib_drag = Some(kind);
+                }
+                if resp.dragged() {
+                    if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                        ghost(ui, kind, pos, canvas.contains(pos));
+                    }
+                }
+                if resp.drag_stopped() {
+                    if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                        if canvas.contains(pos) {
+                            let world = (pos - canvas.min - self.pan) / self.zoom;
+                            let top_left = pos2(world.x, world.y) - kind.size() / 2.0;
+                            let id = self.graph.add_node(kind, snap_pos(top_left, self.snap));
+                            self.sel = Sel::Node(id);
+                            self.mark_dirty(now);
+                        }
+                    }
+                    self.lib_drag = None;
+                } else if resp.clicked() {
+                    to_add = Some(kind);
+                }
+                y += 53.0;
+            }
+            y += 11.0;
+        }
+
+        if !any {
+            text(
+                &p,
+                pos2(x0, y + 10.0),
+                Align2::LEFT_CENTER,
+                &format!("No nodes match “{}”", self.search.trim()),
+                12.0,
+                W::Regular,
+                false,
+                MUTED,
+            );
+            y += 32.0;
+        }
+
+        if let Some(kind) = to_add {
+            // Click-to-add: drop the node near the centre of the visible canvas, cascading.
+            let c = (canvas.center() - canvas.min - self.pan) / self.zoom;
+            let k = (self.graph.nodes.len() % 6) as f32 * GRID;
+            let top_left = pos2(c.x, c.y) - kind.size() / 2.0 + vec2(k, k);
+            let id = self.graph.add_node(kind, snap_pos(top_left, self.snap));
+            self.sel = Sel::Node(id);
+            self.mark_dirty(now);
+        }
+
+        // Hint card
+        let hint = Rect::from_min_size(pos2(x0, y), vec2(w, 76.0));
+        if hint.bottom() <= r.bottom() {
+            p.rect_filled(hint, cr(8.0), PRIMARY_HINT);
+            icons::paint(&p, Icon::Connector, pos2(hint.left() + 11.0 + 7.5, hint.top() + 11.0 + 8.0), 15.0, PRIMARY);
+            text(&p, pos2(hint.left() + 11.0 + 21.0, hint.top() + 11.0 + 8.5), Align2::LEFT_CENTER, "Connect nodes", 11.5, W::Semi, false, PRIMARY);
+            let galley = p.layout(
+                "Drag from an output port to another node’s input.".to_string(),
+                FontId::proportional(11.0),
+                MUTED,
+                hint.width() - 22.0,
+            );
+            p.galley(pos2(hint.left() + 11.0, hint.top() + 33.0), galley, MUTED);
+        }
+    }
+}
+
+pub fn snap_pos(p: egui::Pos2, snap: bool) -> egui::Pos2 {
+    if snap {
+        pos2((p.x / GRID).round() * GRID, (p.y / GRID).round() * GRID)
+    } else {
+        p
+    }
+}
+
+pub fn draw_tile(p: &egui::Painter, kind: Kind, rect: Rect, radius: f32, glyph: f32) {
+    let (bg, fg) = kind.colors();
+    p.rect_filled(rect, cr(radius), bg);
+    icons::paint(p, kind.icon(), rect.center(), glyph, fg);
+}
+
+/// Floating preview while dragging a library item.
+fn ghost(ui: &Ui, kind: Kind, pos: egui::Pos2, over_canvas: bool) {
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("lib_ghost")));
+    let size = kind.size();
+    let rect = Rect::from_center_size(pos, size);
+    let alpha = if over_canvas { 230 } else { 140 };
+    painter.rect_filled(rect, cr(10.0), Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+    painter.rect_stroke(
+        rect,
+        cr(10.0),
+        Stroke::new(1.5, if over_canvas { SELECTED } else { NODE_BORDER }),
+        StrokeKind::Inside,
+    );
+    draw_tile(&painter, kind, Rect::from_min_size(rect.min + vec2(13.0, (size.y - 32.0) / 2.0), vec2(32.0, 32.0)), 7.0, 18.0);
+    text(&painter, pos2(rect.left() + 55.0, rect.center().y), Align2::LEFT_CENTER, kind.label(), 13.0, W::Semi, false, INK);
+}

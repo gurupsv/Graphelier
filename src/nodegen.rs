@@ -1,0 +1,365 @@
+//! Python code for nodes built in Relay: node functions, routers, `@tool` functions, the import
+//! block and the tiny helpers the generated code relies on.
+//!
+//! Generated code stays plain LangGraph / LangChain (`create_agent`, `init_chat_model`,
+//! `interrupt`, `RetryPolicy`, `InMemorySaver`): Relay is not needed to run it.
+
+use std::collections::BTreeSet;
+
+use crate::model::{Graph, Kind, Node, ToolDef};
+
+pub fn py_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub fn doc_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"").replace('\n', " ")
+}
+
+/// `state.priority == "high"` -> `state["priority"] == "high"`
+pub fn py_expr(expr: &str) -> String {
+    let mut out = String::new();
+    let mut rest = expr;
+    while let Some(i) = rest.find("state.") {
+        // only rewrite whole identifiers named `state`
+        let boundary_ok = i == 0 || !rest[..i].chars().last().is_some_and(|c| c == '_' || c.is_alphanumeric() || c == '.');
+        if !boundary_ok {
+            out.push_str(&rest[..i + 6]);
+            rest = &rest[i + 6..];
+            continue;
+        }
+        out.push_str(&rest[..i]);
+        rest = &rest[i + 6..];
+        let key: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if key.is_empty() {
+            out.push_str("state.");
+        } else {
+            out.push_str(&format!("state[\"{key}\"]"));
+            rest = &rest[key.len()..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Indent a code block; an empty block becomes `fallback`.
+fn body(code: &str, fallback: &str) -> String {
+    let code = code.trim_end();
+    let code = if code.trim().is_empty() { fallback } else { code };
+    code.lines()
+        .map(|l| if l.trim().is_empty() { String::new() } else { format!("    {l}") })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn model_call(model: &str, temperature: Option<f32>) -> String {
+    match temperature {
+        Some(t) => format!("init_chat_model({}, temperature={})", py_str(model), fmt_f(t)),
+        None => format!("init_chat_model({})", py_str(model)),
+    }
+}
+
+fn fmt_f(t: f32) -> String {
+    let s = format!("{t:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-" {
+        "0".into()
+    } else {
+        s.to_string()
+    }
+}
+
+/// A router function. Rule mode: `if cond: return "rule"` for each rule, the last unconditional.
+/// LLM mode: a model reads the route names and descriptions and picks one.
+pub fn router_def(name: &str, state: &str, n: &Node) -> String {
+    if n.cfg.llm_router && !n.rules.is_empty() {
+        return llm_router_def(name, state, n);
+    }
+    let mut s = format!("def {name}(state: {state}) -> str:\n    \"\"\"{}\"\"\"\n", doc_escape(&n.name));
+    let last = n.rules.len().saturating_sub(1);
+    for (i, r) in n.rules.iter().enumerate() {
+        match &r.expr {
+            Some(e) if i != last => s.push_str(&format!("    if {}:\n        return {}\n", py_expr(e), py_str(&r.name))),
+            _ => s.push_str(&format!("    return {}\n", py_str(&r.name))),
+        }
+    }
+    if n.rules.is_empty() {
+        s.push_str("    return \"\"\n");
+    }
+    s
+}
+
+fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
+    let c = &n.cfg;
+    let routes: Vec<String> = n
+        .rules
+        .iter()
+        .map(|r| format!("({}, {})", py_str(&r.name), py_str(r.expr.as_deref().unwrap_or("anything else"))))
+        .collect();
+    let cache = format!("_{name}_llm");
+    format!(
+        "@lru_cache(maxsize=None)\n\
+         def {cache}():\n    return {model}\n\n\n\
+         def {name}(state: {state}) -> str:\n    \"\"\"{doc}\"\"\"\n    \
+         routes = [{routes}]\n    \
+         prompt = _fmt({prompt}, state) + \"\\n\\nRoutes:\\n\" + \"\\n\".join(f\"- {{n}}: {{d}}\" for n, d in routes)\n    \
+         prompt += \"\\n\\nAnswer with exactly one of: \" + \", \".join(n for n, _ in routes)\n    \
+         reply = _text({cache}().invoke(prompt).content).strip().lower()\n    \
+         for label, _ in routes:\n        if reply == label.lower():\n            return label\n    \
+         for label, _ in routes:\n        if label.lower() in reply:\n            return label\n    \
+         return routes[-1][0]  # fall back to the last (default) route\n",
+        model = model_call(&c.router_model, Some(0.0)),
+        doc = doc_escape(&n.name),
+        routes = routes.join(", "),
+        prompt = py_str(&c.router_prompt),
+    )
+}
+
+/// The function for a non-router node.
+pub fn node_def(n: &Node, state: &str) -> String {
+    let c = &n.cfg;
+    let head = format!("def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
+    match n.kind {
+        Kind::Agent => {
+            let tools = if c.tools.is_empty() {
+                String::new()
+            } else {
+                format!("        tools=[{}],\n", c.tools.join(", "))
+            };
+            let runner = format!("_{}_agent", n.ident);
+            let mut s = format!(
+                "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}    )\n\n\n",
+                model_call(&c.model, c.temperature)
+            );
+            s.push_str(&head);
+            s.push_str(&format!("    prompt = _fmt({}, state)\n", py_str(&c.prompt)));
+            let mut msgs: Vec<String> = vec![];
+            if !c.system_prompt.trim().is_empty() {
+                msgs.push(format!("SystemMessage(_fmt({}, state))", py_str(&c.system_prompt)));
+            }
+            if c.use_history {
+                msgs.push("*state.get(\"messages\", [])".into());
+            }
+            msgs.push("HumanMessage(prompt)".into());
+            s.push_str(&format!("    result = {runner}().invoke({{\"messages\": [{}]}})\n", msgs.join(", ")));
+            s.push_str("    reply = _text(result[\"messages\"][-1].content)\n");
+            let key = py_str(&c.output_key);
+            if c.use_history {
+                s.push_str(&format!("    return {{{key}: reply, \"messages\": [HumanMessage(prompt), AIMessage(reply)]}}\n"));
+            } else {
+                s.push_str(&format!("    return {{{key}: reply}}\n"));
+            }
+            s
+        }
+        Kind::Tool => format!("{head}{}\n", body(&c.code, "return {}")),
+        Kind::UpdateState => {
+            let items: Vec<String> = c
+                .updates
+                .iter()
+                .filter(|(k, _)| !k.trim().is_empty())
+                .map(|(k, e)| format!("{}: {}", py_str(k.trim()), if e.trim().is_empty() { "None".into() } else { py_expr(e) }))
+                .collect();
+            format!("{head}    return {{{}}}\n", items.join(", "))
+        }
+        Kind::Human => format!(
+            "{head}    answer = interrupt(_fmt({}, state))\n    return {{{}: answer}}\n",
+            py_str(&c.question),
+            py_str(&c.answer_key)
+        ),
+        // Merge (and anything else without behaviour of its own) just passes through.
+        _ => format!("{head}    return {{}}\n"),
+    }
+}
+
+pub fn tool_def(t: &ToolDef) -> String {
+    format!(
+        "@tool\ndef {}({}) -> {}:\n    \"\"\"{}\"\"\"\n{}\n",
+        t.name,
+        t.params.trim(),
+        if t.returns.trim().is_empty() { "str" } else { t.returns.trim() },
+        doc_escape(&t.description),
+        body(&t.code, "return \"\"")
+    )
+}
+
+const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"\"Fill {state.key} placeholders from the graph state.\"\"\"\n    return re.sub(r\"\\{state\\.(\\w+)\\}\", lambda m: str(state.get(m.group(1), \"\")), template)\n";
+
+const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
+
+/// Tools the given agents use, in registry order.
+pub fn tools_for<'a>(g: &'a Graph, nodes: &[&Node]) -> Vec<&'a ToolDef> {
+    g.tools
+        .iter()
+        .filter(|t| nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.contains(&t.name)))
+        .collect()
+}
+
+const IMPORTS: [(&str, &str); 15] = [
+    ("re.sub(", "import re"),
+    ("operator.", "import operator"),
+    ("lru_cache", "from functools import lru_cache"),
+    ("Annotated[", "from typing import Annotated"),
+    ("create_agent(", "from langchain.agents import create_agent"),
+    ("init_chat_model(", "from langchain.chat_models import init_chat_model"),
+    ("AIMessage(", "from langchain_core.messages import AIMessage"),
+    ("AnyMessage", "from langchain_core.messages import AnyMessage"),
+    ("HumanMessage(", "from langchain_core.messages import HumanMessage"),
+    ("SystemMessage(", "from langchain_core.messages import SystemMessage"),
+    ("@tool", "from langchain_core.tools import tool"),
+    ("InMemorySaver(", "from langgraph.checkpoint.memory import InMemorySaver"),
+    ("add_messages", "from langgraph.graph.message import add_messages"),
+    ("interrupt(", "from langgraph.types import interrupt"),
+    ("RetryPolicy(", "from langgraph.types import RetryPolicy"),
+];
+
+/// Import lines that `code` needs and `existing` does not already have (sorted, `import x` first).
+pub fn imports_for(code: &str, existing: &str) -> BTreeSet<(bool, String)> {
+    let mut lines = BTreeSet::new();
+    for (needle, line) in IMPORTS {
+        if code.contains(needle) && !existing.contains(line) {
+            lines.insert((line.starts_with("from"), line.to_string()));
+        }
+    }
+    lines
+}
+
+/// Helper functions (`_fmt`, `_text`) that `code` calls and `existing` does not define.
+pub fn helpers_for(code: &str, existing: &str) -> String {
+    let mut out = String::new();
+    if code.contains("_fmt(") && !existing.contains("def _fmt(") {
+        out.push_str(FMT_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_text(") && !existing.contains("def _text(") {
+        out.push_str(TEXT_HELPER);
+        out.push_str("\n\n");
+    }
+    out
+}
+
+/// The imports and helpers `code` needs on top of `existing` (the module it is inserted into;
+/// "" for a new module), ready to be placed in front of `code`.
+pub fn support_for(code: &str, existing: &str) -> String {
+    let helpers = helpers_for(code, existing);
+    let all = format!("{code}{helpers}");
+    let lines = imports_for(&all, existing);
+    let mut out = String::new();
+    for (_, l) in &lines {
+        out.push_str(l);
+        out.push('\n');
+    }
+    if !lines.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.push_str(&helpers);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Graph, Kind};
+    use egui::pos2;
+
+    fn agent() -> (Graph, crate::model::NodeId) {
+        let mut g = Graph::default();
+        let id = g.add_node(Kind::Agent, pos2(0.0, 0.0));
+        (g, id)
+    }
+
+    #[test]
+    fn agent_function_uses_create_agent_with_tools_and_history() {
+        let (mut g, id) = agent();
+        {
+            let n = g.node_mut(id).unwrap();
+            n.name = "Researcher".into();
+            n.cfg.system_prompt = "You are terse.".into();
+            n.cfg.tools = vec!["lookup".into()];
+            n.cfg.use_history = true;
+            n.cfg.temperature = Some(0.2);
+        }
+        let py = node_def(g.node(id).unwrap(), "State");
+        assert!(py.contains("create_agent(\n        init_chat_model(\"anthropic:claude-sonnet-5-5\", temperature=0.2),\n        tools=[lookup],"), "{py}");
+        assert!(py.contains("SystemMessage(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
+        assert!(py.contains("\"messages\": [HumanMessage(prompt), AIMessage(reply)]"), "{py}");
+        assert!(py.contains("\"\"\"Researcher (AI agent)\"\"\""));
+    }
+
+    #[test]
+    fn temperature_is_omitted_unless_set() {
+        assert_eq!(model_call("m", None), "init_chat_model(\"m\")");
+        assert_eq!(model_call("m", Some(0.0)), "init_chat_model(\"m\", temperature=0)");
+        assert_eq!(model_call("m", Some(0.75)), "init_chat_model(\"m\", temperature=0.75)");
+    }
+
+    #[test]
+    fn tool_step_and_update_state_bodies() {
+        let mut g = Graph::default();
+        let t = g.add_node(Kind::Tool, pos2(0.0, 0.0));
+        g.node_mut(t).unwrap().cfg.code = "total = len(state[\"text\"])\n\nreturn {\"n\": total}".into();
+        let py = node_def(g.node(t).unwrap(), "State");
+        assert!(py.contains("    total = len(state[\"text\"])\n\n    return {\"n\": total}"), "{py}");
+        let u = g.add_node(Kind::UpdateState, pos2(0.0, 0.0));
+        let py = node_def(g.node(u).unwrap(), "State");
+        assert!(py.contains("return {\"counter\": state[\"counter\"] + 1}"), "{py}");
+        g.node_mut(t).unwrap().cfg.code = "  ".into();
+        assert!(node_def(g.node(t).unwrap(), "State").contains("    return {}"));
+    }
+
+    #[test]
+    fn human_node_interrupts() {
+        let mut g = Graph::default();
+        let h = g.add_node(Kind::Human, pos2(0.0, 0.0));
+        let py = node_def(g.node(h).unwrap(), "State");
+        assert!(py.contains("answer = interrupt(_fmt(\"Please review and reply.\", state))"), "{py}");
+        assert!(py.contains("return {\"human_input_1_answer\": answer}"), "{py}");
+    }
+
+    #[test]
+    fn llm_router_lists_routes_and_falls_back_to_default() {
+        let mut g = Graph::default();
+        let c = g.add_node(Kind::Conditional, pos2(0.0, 0.0));
+        let n = g.node_mut(c).unwrap();
+        n.cfg.llm_router = true;
+        n.rules[0].name = "billing".into();
+        n.rules[0].expr = Some("invoices and payments".into());
+        let py = router_def("route", "State", g.node(c).unwrap());
+        assert!(py.contains("(\"billing\", \"invoices and payments\")"), "{py}");
+        assert!(py.contains("(\"default\", \"anything else\")"), "{py}");
+        assert!(py.contains("return routes[-1][0]"), "{py}");
+    }
+
+    #[test]
+    fn support_only_adds_what_is_missing() {
+        let code = "def f(state):\n    p = _fmt(\"x\", state)\n    return HumanMessage(p)\n";
+        let s = support_for(code, "");
+        assert!(s.contains("import re\n") && s.contains("from langchain_core.messages import HumanMessage\n"), "{s}");
+        assert!(s.contains("def _fmt("));
+        let again = support_for(code, &s);
+        assert!(again.trim().is_empty(), "{again}");
+    }
+
+    #[test]
+    fn tool_def_is_a_langchain_tool() {
+        let t = ToolDef {
+            name: "add".into(),
+            description: "Add two numbers".into(),
+            params: "a: int, b: int".into(),
+            returns: "int".into(),
+            code: "return a + b".into(),
+        };
+        assert_eq!(tool_def(&t), "@tool\ndef add(a: int, b: int) -> int:\n    \"\"\"Add two numbers\"\"\"\n    return a + b\n");
+    }
+}

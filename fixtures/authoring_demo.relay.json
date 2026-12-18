@@ -1,0 +1,395 @@
+{
+  "format": "relay-workflow",
+  "version": 1,
+  "name": "Answer review",
+  "workspace": "Demo",
+  "settings": {
+    "checkpointer": false,
+    "recursion_limit": 25,
+    "description": "Authoring demo: LLM router, agent with a tool, rule router, human approval."
+  },
+  "state": [
+    {
+      "name": "input",
+      "type": "str"
+    },
+    {
+      "name": "counter",
+      "type": "int"
+    }
+  ],
+  "tools": [
+    {
+      "name": "word_count",
+      "description": "Count the words in a text.",
+      "params": "text: str",
+      "returns": "int",
+      "code": "return len(text.split())"
+    }
+  ],
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "start",
+      "name": "Start",
+      "ident": "__start__",
+      "x": 368,
+      "y": 60,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 2,
+      "kind": "conditional",
+      "name": "Triage",
+      "ident": "triage",
+      "x": 333,
+      "y": 160,
+      "rules": [
+        {
+          "name": "question",
+          "expr": "the user asks a question"
+        },
+        {
+          "name": "other",
+          "expr": null
+        }
+      ],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": true,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 3,
+      "kind": "agent",
+      "name": "Answerer",
+      "ident": "answerer",
+      "x": 120,
+      "y": 330,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "You answer briefly.",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [
+          "word_count"
+        ],
+        "output_key": "answer",
+        "use_history": true,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 2,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 4,
+      "kind": "update_state",
+      "name": "Note",
+      "ident": "note",
+      "x": 560,
+      "y": 330,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [
+          {
+            "key": "note",
+            "expr": "\"skipped\""
+          }
+        ],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 5,
+      "kind": "conditional",
+      "name": "Quality gate",
+      "ident": "quality_gate",
+      "x": 85,
+      "y": 470,
+      "rules": [
+        {
+          "name": "ok",
+          "expr": "len(state.answer) > 5"
+        },
+        {
+          "name": "retry",
+          "expr": null
+        }
+      ],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 6,
+      "kind": "human",
+      "name": "Approve",
+      "ident": "approve",
+      "x": 20,
+      "y": 620,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Approve this answer?\n{state.answer}",
+        "answer_key": "approval",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 7,
+      "kind": "tool",
+      "name": "Fallback",
+      "ident": "fallback",
+      "x": 300,
+      "y": 620,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "return {\"answer\": \"(no answer)\"}",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 8,
+      "kind": "update_state",
+      "name": "Stamp",
+      "ident": "stamp",
+      "x": 330,
+      "y": 780,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [
+          {
+            "key": "counter",
+            "expr": "state.counter + 1"
+          }
+        ],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    },
+    {
+      "id": 9,
+      "kind": "end",
+      "name": "End",
+      "ident": "__end__",
+      "x": 368,
+      "y": 900,
+      "rules": [],
+      "cfg": {
+        "model": "anthropic:claude-sonnet-5-5",
+        "system_prompt": "",
+        "prompt": "{state.input}",
+        "temperature": null,
+        "tools": [],
+        "output_key": "",
+        "use_history": false,
+        "code": "",
+        "updates": [],
+        "llm_router": false,
+        "router_model": "anthropic:claude-haiku-5-5",
+        "router_prompt": "Pick the best route for this input:\n{state.input}",
+        "question": "Please review and reply.",
+        "answer_key": "",
+        "retry": 0,
+        "pause_before": false,
+        "pause_after": false,
+        "notes": ""
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": 1,
+      "port": 0,
+      "to": 2,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 2,
+      "port": 0,
+      "to": 3,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 2,
+      "port": 1,
+      "to": 4,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 3,
+      "port": 0,
+      "to": 5,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 5,
+      "port": 0,
+      "to": 6,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 5,
+      "port": 1,
+      "to": 7,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 6,
+      "port": 0,
+      "to": 8,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 7,
+      "port": 0,
+      "to": 8,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 4,
+      "port": 0,
+      "to": 8,
+      "to_port": 0,
+      "kind": "static"
+    },
+    {
+      "from": 8,
+      "port": 0,
+      "to": 9,
+      "to_port": 0,
+      "kind": "static"
+    }
+  ]
+}

@@ -1,0 +1,283 @@
+# AGENTS.md
+
+Guidance for coding agents (and humans) working on **Relay**, a native Rust desktop app that is a
+visual editor for LangGraph (Python) workflows. It implements the Figma design *Relay · Agentic
+Workflow IDE* (file key `u1BasMlWhDbQQ427a1qaA5`, node `2:2`, frame 1440×920) and can import and
+export LangGraph code.
+
+Read this file first. `README.md` is the user-facing description; this file is the working manual.
+
+## 1. Quick facts
+
+| | |
+| --- | --- |
+| Language / edition | Rust 2021 (binary crate `relay`, no library target) |
+| UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
+| Other dependency | `rfd` 0.18 (native "open file" dialog). Nothing else: the Python parser is hand written |
+| Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
+| Test | `cargo test` (76 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
+| Lint | `cargo clippy --all-targets` must print **zero** warnings |
+| Headless | `relay --dump file.py`, `relay --export file.py` (see section 6) |
+| Ground-truth check | `python tools/check_langgraph.py` (needs `pip install langgraph`) |
+
+Definition of done for any change: `cargo test` passes, `cargo clippy --all-targets` is clean, and,
+if import/export code changed, `python tools/check_langgraph.py` exits 0 (it cannot load
+`fixtures/workflow_object.py`, which targets a custom framework: pass the other files explicitly), and if code
+generation changed, `python tools/check_authoring.py` exits 0.
+
+## 2. Repository layout
+
+```
+Cargo.toml / Cargo.lock
+README.md              user documentation
+AGENTS.md              this file
+src/
+  main.rs       entry point, window options, CLI modes (--dump, --export, <file.py>)
+  app.rs        App state, top-level frame layout, shortcuts, toast, import confirm modal,
+                import notes card, drag-and-drop, Import entry points
+  theme.rs      colour tokens (from Figma), text helpers: text(), measure(), cr(), rgb(), W weights
+  icons.rs      painter-drawn icons (stand-ins for the Figma SVGs), 16x16 grid scaled at draw time
+  model.rs      Graph / Node / Edge / Rule / Kind / EdgeKind, validation (issues()), port geometry
+  canvas.rs     canvas: dot grid, edges (elbow + loop routing, dashed), nodes, ports, minimap, zoom/pan,
+                fit_to_view, State-schema tab view
+  library.rs    left "Node library" panel + drag-from-library logic
+  inspector.rs  right "Node inspector" panel (name, routing rules, connections, scrolling rules view)
+  chrome.rs     top bar (Import / Export / Run), workspace tabs, status bar
+  pysrc.rs      dependency-free Python tokenizer + tolerant expression parser
+  importer.rs   LangGraph builder code -> Graph (+ Provenance for patching); importer tests
+  layout.rs     layered auto-layout for graphs without coordinates (imported code)
+  export.rs     Graph -> LangGraph Python: from scratch, or by patching imported source
+  nodegen.rs    Python for nodes built in Relay: agent / router / tool / human functions, `@tool` defs,
+                import lines + `_fmt` / `_text` helpers (added only when missing from the target module)
+  project.rs    `*.relay.json` save/load (source of truth for graphs built in Relay)
+  docs.rs       document tabs: `Doc` (everything per workflow), `App::docs` / `active`, switch/open/close
+  json.rs       dependency-free JSON; also parses the runner's event lines
+  runner.rs     spawns tools/relay_runner.py (embedded with include_str!), JSON-lines events, stdin replies
+  runview.rs    RunState, start/stop/answer/poll, the "Run" tab, per-node run status for canvas badges
+  settings_view.rs  "State & tools" tab (state fields, tools, settings, generated-code preview)
+  ui_kit.rs     plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
+fixtures/       sample LangGraph files; used by importer tests (include_str!) and tools/
+tools/
+  check_langgraph.py   compares importer/exporter against real LangGraph
+  check_authoring.py   exports fixtures/*.relay.json, compiles with real LangGraph, runs with the mock model
+  relay_runner.py      the run harness (JSON events on stdout; user prints go to stderr)
+docs/
+  LANGGRAPH_CAPABILITIES.md   what LangGraph offers vs. what Relay builds
+```
+
+Module dependencies (no cycles except the deliberate `model` -> `importer::Provenance` type import):
+`main` -> `app` -> {`canvas`, `library`, `inspector`, `chrome`} -> `model`, `theme`, `icons`;
+`importer` -> `pysrc`, `model`, `layout`; `export` -> `model`, `importer`.
+
+## 3. Core data model (`src/model.rs`)
+
+* `Graph { nodes: Vec<Node>, edges: Vec<Edge>, state_fields, provenance }`. Node ids are `u32`
+  allocated by the graph (`add_node`, `push_node`); never reuse or renumber them: `Provenance` maps
+  ids to source text.
+* `Kind`: `Start, Conditional, Merge, End, Agent, Tool, UpdateState`. `Kind::label()` is the
+  human label (e.g. `"AI agent"`); the exporter writes it into stub docstrings
+  (`"""Priority agent (AI agent)"""`) and the importer reads it back (`parse_marker`), so **changing a
+  label breaks round-tripping of previously exported files**.
+* **A `Conditional` node is a router function sitting between its source node and the destinations**,
+  not an edge attribute. Each `Rule` is one output port (`Edge.port` = rule index). A rule whose
+  `expr` is `None` is the default branch and is always last (`add_rule` inserts before it).
+  Rule expressions are written `state.key == "x"`; export rewrites `state.key` to `state["key"]`.
+* `Edge { from, port, to, to_port, kind }` with `EdgeKind`:
+  * `Static`: normal `add_edge` / conditional branch.
+  * `Join`: one of several sources in `add_edge([a, b], c)`; the target is typically a `Merge` node.
+  * `Dynamic`: decided at run time (`Command(goto=..)`, `Send`, `destinations=`). Drawn dashed,
+    **never exported** and not validated.
+* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected
+  outputs, ...). `Graph::connect` replaces an existing edge on the same output port only for
+  Conditional sources (other nodes may fan out).
+* `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
+
+### Document tabs (`src/docs.rs`)
+
+* The **active** document lives in `App`'s own fields (`graph`, `sel`, `pan`, `zoom`, `run`, `project_path`,
+  `unsaved`, ...) so every panel works on "the current workflow". Other documents are parked in `App::docs`
+  as `Doc`; `switch_to` swaps them (`capture` / `install`). The slot `docs[active]` is a placeholder: never
+  read it. When adding a per-workflow field, add it to `Doc`, `Doc::new`, `capture` and `install`; global UI
+  state (tool, snap, search, inspector_open, toast, modals) stays on `App`.
+* Always open graphs through `App::open_graph(graph, name, reuse_pristine)`, never by assigning
+  `self.graph`. `is_pristine()` (the startup sample or an untouched blank) is replaced instead of keeping a
+  useless tab. There is always at least one tab (`close_doc` on the last one leaves a blank workflow).
+* Background runs: `RunState::poll` is called for every document each frame (`App::poll_run`), so a run
+  continues and finishes while another tab is in front. Closing a tab drops its `Handle`, which kills the
+  Python process.
+* Layout: `DOCTABS_H` bar between the top bar and the Graph / State & tools / Run tabs.
+
+### Authoring model (graphs built in Relay)
+
+* `Node.cfg: NodeCfg` is one flat struct for every kind (agent model/prompts/tools/output key, tool code,
+  updates, LLM-router settings, human question/answer key, retry, breakpoints, notes). Defaults per kind:
+  `NodeCfg::for_kind`. `Graph.tools: Vec<ToolDef>`, `Graph.settings` (checkpointer, recursion limit,
+  description). `Kind::Human` is the `interrupt()` node; its label is part of the docstring marker, same
+  rule as above.
+* Idents of nodes made in Relay are editable and follow the display name (`slug_ident`) until the user
+  edits them; idents of imported nodes (`Graph::is_imported`) are read-only and their cfg is ignored by
+  export (their code stays in the source).
+* `Graph::all_state_fields()` = declared fields + every key nodes read/write; it feeds the generated
+  `State` class and the run input. `default_input_json()` builds the initial run state.
+* Placeholders in prompts are `{state.key}` and are filled at run time by the generated `_fmt` helper.
+  Rule expressions keep the `state.key` -> `state["key"]` rewrite.
+* Agents are generated as `create_agent(init_chat_model(..), tools=[..])` wrapped in a node function
+  (runner cached with `lru_cache`); the model call is created lazily so importing the module needs no key.
+  Temperature is `Option`: unset means "provider default" (some models reject it).
+* `nodegen::support_for(code, existing)` adds only the imports/helpers that are missing; export in patch
+  mode puts it in front of new definitions at `defs_at`.
+
+## 4. Import pipeline (`pysrc.rs` -> `importer.rs` -> `layout.rs`)
+
+The importer never executes Python. `import_python(src, path) -> Result<Imported, String>`:
+
+1. `pysrc::lex` / `logical_lines` produce tokens and logical lines (brackets and triple quotes span
+   physical lines). `parse_expr` builds `Expr` (`Str, Name, Attr, Call, Dict, List, Tuple, Subscript,
+   Bin, Other`); anything it does not understand becomes `Expr::Other(raw)`. It must **never panic**
+   and has a recursion cap (64): keep both properties (there are tests).
+2. Scope tracking (def/class stack), collection of function definitions (`DefInfo`: span incl.
+   decorators, docstring, return annotation, first non-self parameter) and module string constants
+   (`resolve_str`; `START`/`END` resolve to `__start__`/`__end__`).
+3. Builder detection: `X = StateGraph|MessageGraph|Graph(...)`, also `self.graph = ...`, builders in
+   functions and chained calls. If there are several builders, the one with most calls wins and a
+   warning is added.
+4. Pass 1 registers nodes (`add_node` variants, `add_sequence`); pass 2 builds edges (`add_edge`,
+   joins, `set_entry_point`, `set_finish_point`, `add_conditional_edges`,
+   `set_conditional_entry_point`); pass 3 adds `Dynamic` edges from `Command[Literal[..]]`, `goto=`,
+   `Send(`, `destinations=`.
+5. Routers: `decompose_router` turns `if/elif/else` + `return "key"` chains into editable rules
+   (conditions normalised by `normalize_cond` to `state.key ...`). Anything else (e.g.
+   `tools_condition`, routers with loops) becomes *opaque* rules named after the map keys. Routers are
+   deduplicated by (function name, destinations) so one router can have several incoming edges.
+6. Node kind: exported docstring marker first, otherwise `infer_kind` name heuristics (default `Tool`).
+   Display names via `humanize`.
+7. `Provenance` (stored in `Graph.provenance`) keeps what Export needs: the full source, the byte spans
+   of the wiring statements, the builder expression (`builder`), indentation, `defs_at` (where new
+   functions may be inserted), the verbatim `add_node(...)` argument text per node (`NodeSrc.args`),
+   per-router info (`RouterSrc`: callable, def span, original rules, `had_map`), `uses_start` /
+   `uses_end`, `module_level`, and a `blocker` string when in-place patching is unsafe.
+   If no `StateGraph` builder exists, `import_workflow_framework` reads a `Workflow(agents=[..], routes={..})`
+   object instead (agents -> `Agent` nodes via `node=`/`name=`, `route(fn, "a", "b")` -> router, `END` -> edge to
+   End, `start=` strings -> Start edges, extra ones dynamic). Such graphs have **no provenance**: Export writes
+   plain LangGraph. Failed opens set `App.open_error`, shown in a modal (not a toast).
+8. `layout::auto_layout` assigns coordinates (cycle-safe layered layout; End sinks to the bottom).
+
+Everything unsupported must produce a **warning** (shown in the Import notes card), not a silent
+drop. Warnings are `Imported.warnings: Vec<String>`; messages start with `line N:` where known.
+
+Known unsupported (reported): node names or edges built in loops/comprehensions/non-literals,
+`add_edge` with non-literal names, builders created dynamically, subgraph internals.
+
+## 5. Export (`src/export.rs`)
+
+`export::plan(graph, workflow_name, cwd) -> Plan { path, code, note }` decides everything:
+
+* **No provenance** (graph built in the UI): `langgraph_python` generates a full module
+  (`State(TypedDict)`, router defs, stub node functions, wiring, `app = graph.compile()`) in
+  `<cwd>/<slug>.py`. Router function is named exactly the node's `ident`.
+* **Imported graph**: `patch` edits the original source: all wiring statements are deleted except the
+  last, which is replaced by the regenerated wiring; stubs for new nodes and routers are inserted at
+  `defs_at` (before the builder code, so names exist). Only routers whose `rules` differ from
+  `RouterSrc.rules` are rewritten (opaque routers whose rules reference the original function are kept
+  and a `<ident>_relay` function is added). Existing nodes reuse the original `add_node` argument text.
+  Unchanged `add_conditional_edges` calls keep their original "no path_map" form (`had_map`).
+  The output file is always `<stem>.relay.py` next to the source; **the imported file is never
+  written**.
+* If `Provenance.blocker` is set (chained statement, calls in loops/ifs, wiring before the
+  constructor), `append` keeps the file as is and appends `relay_graph` / `relay_app` (only for
+  module-level plain-name builders); otherwise it falls back to `langgraph_python` and says so in
+  `Plan.note`.
+* `EdgeKind::Dynamic` edges are skipped; `Join` edges are grouped into `add_edge([..], to)`.
+* Invariant: an untouched imported graph exports **byte-identically** (tests
+  `untouched_graph_exports_identically`, `relays_own_export_round_trips`). Do not regress this.
+* Known loss: comments located between the original wiring statements, and original constants
+  (`CHECK`) are replaced by their string value in regenerated statements.
+
+## 6. Running, debugging and verifying
+
+```bash
+cargo run --release -- fixtures/command_routing.py     # open a file at startup
+cargo run -- --dump fixtures/react_agent.py            # print nodes/edges the importer found
+cargo run -- --export fixtures/react_agent.py          # print the code Export would write (path on stderr)
+cargo test
+cargo clippy --all-targets
+python -m venv .venv && .venv/bin/pip install langgraph
+.venv/bin/python tools/check_langgraph.py              # needs `cargo build` first
+```
+
+`--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
+(routers are flattened to `source -> destination`), `warn <message>`.
+
+Visual verification without a display (Linux): run under `Xvfb` with `LIBGL_ALWAYS_SOFTWARE=1`,
+take a screenshot with ImageMagick `import -window root out.png`, and simulate input with
+python-xlib's XTEST extension (`Xlib.ext.xtest.fake_input`; wheel = buttons 4/5). Screens are 1440x920.
+
+When you add an importer feature: add a fixture in `fixtures/`, an `include_str!` test in
+`importer.rs`, and confirm with `tools/check_langgraph.py` that real LangGraph agrees.
+
+Running: `runview::start_run` validates (`issues()`), writes the module (temp dir for graphs built here,
+next to the source for imported ones) and spawns the runner. The runner protocol (events `start`, `update`,
+`interrupt`, `breakpoint`, `done`, `error`; replies as one line on stdin) is documented at the top of
+`tools/relay_runner.py`. `--mock` replaces `init_chat_model` with an offline fake: an LLM router picks its
+first route. Never run workflow code inside the editor process.
+
+### Testing rules of thumb
+
+* Tests live next to the code (`#[cfg(test)] mod tests`). `importer.rs` tests double as end-to-end
+  tests (import -> edit -> export -> re-import).
+* Router/edit scenarios build a graph from a fixture, mutate through the `Graph` API, call
+  `export::patch`, and assert on the text **and** re-import it.
+* Never fix an importer bug by special-casing a fixture; generalise the parser behaviour.
+
+## 7. UI conventions and egui 0.38 gotchas
+
+* Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `LIBRARY_W=248`,
+  `INSPECTOR_W=306`, `GRID=16`. Regions are positioned from the Figma coordinates; keep pixel values
+  from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
+* Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
+  hit areas. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable global ids.
+* The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
+  `App::pending_fit = Some(max_zoom)` requests a one-shot fit-to-view on the next canvas frame
+  (used after import).
+* Edges: `elbow` for downward connections, `back_edge` + `rounded` for edges that point up (loops go
+  out of the bottom, around the right side, into the target's top). Dynamic edges use
+  `Shape::dashed_line`.
+* The inspector rules section is drawn in a clipped child `Ui` and scrolled by `App::insp_scroll`.
+  `MAX_RULES` (inspector.rs) is 8.
+* `App.unsaved` becomes true on edits (`mark_dirty`, node drags) and is cleared by import/export; it
+  triggers the "Replace the current graph?" modal on import. `last_edit` only drives the fake
+  autosave label.
+* API specifics of egui 0.38 that differ from older tutorials: `App::ui(&mut self, ui, frame)`;
+  `TextEdit::frame(egui::Frame::NONE)`; `ui.scope_id()` instead of `ui.id()`; `Id::unique` instead of
+  `Id::new` (but `LayerId::new` is still right); `Panel` replaced `SidePanel`; `.align()` replaced
+  `.vertical_align()`; `ctx.global_style()` / `set_global_style`; `DroppedFile::path()` is a method;
+  `Shape::dashed_line(&pts, stroke, dash, gap) -> Vec<Shape>`; `Shadow { offset: [i8;2], blur: u8, .. }`.
+  When unsure, read the source in `~/.cargo/registry/src/*/egui-0.38.1/`.
+
+## 8. Known gaps / backlog
+
+* Icons and fonts are stand-ins (painter-drawn icons, egui bundled fonts with weight approximated by
+  overdraw). The Figma SVGs and Inter / IBM Plex Mono could not be downloaded (network allowlist). To
+  fix: put assets into `assets/`, add `egui_extras` with the `svg` feature, replace `icons::paint`.
+* "Top to bottom" orientation is display only.
+* Importer: edges added in `for` loops, f-string node names, and dynamically built graphs are skipped
+  with a warning. Possible enhancement: expand `for x in (literal, ...)` loops.
+* Export comments between wiring statements are dropped; constants become strings.
+* The old "Run history" tab is now "Run": it shows the current/last run only (no persisted history).
+  Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
+  No undo/redo. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
+  structured output, middleware, durable checkpointers).
+* UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.
+* Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.
+
+## 9. Working agreements for agents
+
+* Keep the app dependency-light: do not add a Python-parsing or serialization crate without a strong reason.
+* Keep `unsafe` out. No `unwrap()` on user-derived data (file contents, source positions); the importer
+  and exporter must degrade with a warning or an `Err`, never panic.
+* Never write to an imported source file. Generated output goes to `<stem>.relay.py`.
+* Do not delete or rename fixtures; add new ones. `fixtures/support_ticket_triage.py` is the format
+  Relay's own exporter produced earlier and guards backwards compatibility.
+* Do not commit `target/`, `*.relay.py` or archives (see `.gitignore`).
+* Keep commit messages and README up to date when behaviour changes; update this file when you
+  change module responsibilities, invariants or commands.

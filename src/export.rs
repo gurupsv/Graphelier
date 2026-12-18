@@ -1,0 +1,636 @@
+//! Export the graph as a LangGraph (Python) module.
+//!
+//! * A graph built in the editor is generated from scratch.
+//! * A graph that was *imported* is exported by patching the original source: only the builder
+//!   wiring (`add_node` / `add_edge` / ...) is regenerated, everything else (imports, the state
+//!   schema, node function bodies, helpers) is kept byte for byte. The result is always written
+//!   next to the original as `<name>.relay.py`; the imported file itself is never touched.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use crate::importer::Provenance;
+use crate::model::{EdgeKind, Graph, Kind, Node, NodeId};
+use crate::nodegen::{self, node_def, py_str, router_def};
+#[cfg(test)]
+use crate::nodegen::py_expr;
+
+pub struct Plan {
+    pub path: PathBuf,
+    pub code: String,
+    /// What the user should know about how the file was produced.
+    pub note: String,
+}
+
+pub fn slug(name: &str) -> String {
+    let s: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let s = s.split('_').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("_");
+    if s.is_empty() {
+        "workflow".into()
+    } else {
+        s
+    }
+}
+
+/// Which of `START` / `END` may be written as names (otherwise the string keys are used).
+type Consts = (bool, bool);
+
+fn node_ref(g: &Graph, id: NodeId, consts: Consts) -> String {
+    match g.node(id).map(|n| n.kind) {
+        Some(Kind::Start) => if consts.0 { "START".into() } else { py_str("__start__") },
+        Some(Kind::End) => if consts.1 { "END".into() } else { py_str("__end__") },
+        _ => py_str(g.node(id).map_or("", |n| n.ident.as_str())),
+    }
+}
+
+/// `add_node` arguments for a node written by Relay: `"ident", ident[, retry_policy=..]`.
+fn add_node_args(n: &Node, func: &str) -> String {
+    let retry = if n.cfg.retry > 0 {
+        format!(", retry_policy=RetryPolicy(max_attempts={})", n.cfg.retry)
+    } else {
+        String::new()
+    };
+    format!("{}, {func}{retry}", py_str(&n.ident))
+}
+
+/// The builder statements for the current graph (without indentation).
+fn wiring_lines(
+    g: &Graph,
+    builder: &str,
+    consts: Consts,
+    router_name: &dyn Fn(&Node) -> String,
+    node_args: &dyn Fn(&Node) -> String,
+    with_map: &dyn Fn(&Node) -> bool,
+) -> Vec<String> {
+    let mut lines = vec![];
+    for n in &g.nodes {
+        if !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional) {
+            lines.push(format!("{builder}.add_node({})", node_args(n)));
+        }
+    }
+    let mut joined: HashSet<NodeId> = HashSet::new();
+    for e in &g.edges {
+        if e.kind == EdgeKind::Dynamic {
+            continue;
+        }
+        let (Some(from), Some(to)) = (g.node(e.from), g.node(e.to)) else { continue };
+        if from.kind == Kind::Conditional {
+            continue; // written with the conditional's incoming edge
+        }
+        if to.kind == Kind::Conditional {
+            let mapping: Vec<String> = to
+                .rules
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| {
+                    let edge = g.edges.iter().find(|x| x.from == to.id && x.port == i && x.kind != EdgeKind::Dynamic)?;
+                    Some(format!("{}: {}", py_str(&r.name), node_ref(g, edge.to, consts)))
+                })
+                .collect();
+            let map = if with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
+            lines.push(format!(
+                "{builder}.add_conditional_edges({}, {}{map})",
+                node_ref(g, from.id, consts),
+                router_name(to),
+            ));
+        } else if e.kind == EdgeKind::Join {
+            if !joined.insert(e.to) {
+                continue;
+            }
+            let srcs: Vec<String> = g
+                .edges
+                .iter()
+                .filter(|x| x.to == e.to && x.kind == EdgeKind::Join)
+                .map(|x| node_ref(g, x.from, consts))
+                .collect();
+            lines.push(format!("{builder}.add_edge([{}], {})", srcs.join(", "), node_ref(g, e.to, consts)));
+        } else {
+            lines.push(format!(
+                "{builder}.add_edge({}, {})",
+                node_ref(g, from.id, consts),
+                node_ref(g, to.id, consts)
+            ));
+        }
+    }
+    lines
+}
+
+/// Does the compiled graph need a checkpointer (human input, breakpoints, or asked for)?
+pub fn needs_checkpointer(g: &Graph) -> bool {
+    g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after)
+}
+
+fn name_list(g: &Graph, pred: impl Fn(&Node) -> bool) -> String {
+    let v: Vec<String> = g
+        .nodes
+        .iter()
+        .filter(|n| pred(n) && !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional))
+        .map(|n| py_str(&n.ident))
+        .collect();
+    format!("[{}]", v.join(", "))
+}
+
+/// Generate a complete module from scratch.
+pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
+    // State schema: declared fields first, then every key that a node reads or writes.
+    let fields = g.all_state_fields();
+    let mut state = String::from("class State(TypedDict, total=False):\n");
+    if fields.is_empty() {
+        state.push_str("    pass\n");
+    }
+    for (k, t) in &fields {
+        state.push_str(&format!("    {k}: {t}\n"));
+    }
+
+    let mut defs = String::new();
+    let code_nodes: Vec<&Node> = g.nodes.iter().filter(|n| !matches!(n.kind, Kind::Start | Kind::End)).collect();
+    for t in nodegen::tools_for(g, &code_nodes) {
+        defs.push_str(&format!("{}\n\n", nodegen::tool_def(t)));
+    }
+    for n in &code_nodes {
+        match n.kind {
+            Kind::Conditional => defs.push_str(&format!("{}\n\n", nodegen::router_def(&n.ident, "State", n))),
+            _ => defs.push_str(&format!("{}\n\n", node_def(n, "State"))),
+        }
+    }
+
+    let mut wiring = String::from("graph = StateGraph(State)\n");
+    for l in wiring_lines(g, "graph", (true, true), &|n| n.ident.clone(), &|n| add_node_args(n, &n.ident), &|_| true) {
+        wiring.push_str(&l);
+        wiring.push('\n');
+    }
+    let mut opts: Vec<String> = vec![];
+    if needs_checkpointer(g) {
+        opts.push("checkpointer=InMemorySaver()".into());
+    }
+    let before = name_list(g, |n| n.cfg.pause_before);
+    if before != "[]" {
+        opts.push(format!("interrupt_before={before}"));
+    }
+    let after = name_list(g, |n| n.cfg.pause_after);
+    if after != "[]" {
+        opts.push(format!("interrupt_after={after}"));
+    }
+    wiring.push_str(&format!("\napp = graph.compile({})\n", opts.join(", ")));
+
+    let initial = crate::json::to_string(&crate::json::parse(&g.default_input_json()).unwrap_or(crate::json::Value::Obj(vec![])));
+    let tail = format!(
+        "\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": \"relay\"}}}}\n    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n",
+        py_str(&initial),
+        g.settings.recursion_limit.max(1)
+    );
+
+    let body = format!("{state}\n\n{defs}{wiring}{tail}");
+    let helpers = nodegen::helpers_for(&body, "");
+    let all = format!("{body}{helpers}");
+    let mut imports = nodegen::imports_for(&all, "");
+    imports.insert((false, "from typing import TypedDict".into()));
+    imports.insert((true, "from langgraph.graph import END, START, StateGraph".into()));
+    // `from typing import Annotated` and `TypedDict` share one line.
+    let mut lines: Vec<String> = imports.into_iter().map(|(_, l)| l).collect();
+    if lines.iter().any(|l| l == "from typing import Annotated") {
+        lines.retain(|l| l != "from typing import Annotated");
+        for l in lines.iter_mut().filter(|l| *l == "from typing import TypedDict") {
+            *l = "from typing import Annotated, TypedDict".into();
+        }
+    }
+    // stdlib first, then third-party (isort style)
+    let group = |l: &str| {
+        if l.starts_with("import ") || l.starts_with("from functools") || l.starts_with("from typing") {
+            0
+        } else {
+            1
+        }
+    };
+    lines.sort_by_key(|l| (group(l), l.starts_with("from"), l.clone()));
+    let desc = if g.settings.description.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", g.settings.description.trim().replace("\"\"\"", "\'\'\'"))
+    };
+    format!(
+        "\"\"\"{} — generated by Relay.{desc}\"\"\"\n\n{}\n\n\n{helpers}{body}",
+        nodegen::doc_escape(workflow),
+        lines.join("\n"),
+    )
+}
+
+fn fresh_name(src: &str, taken: &HashSet<String>, base: &str) -> String {
+    let mut name = base.to_string();
+    let mut n = 2;
+    while src.contains(&format!("def {name}(")) || taken.contains(&name) {
+        name = format!("{base}_{n}");
+        n += 1;
+    }
+    name
+}
+
+/// Everything the exporter has to add to or take from an imported source.
+struct Prepared {
+    /// New or replaced function definitions (routers, stubs for new nodes).
+    new_defs: String,
+    /// Spans of router definitions that are replaced.
+    delete: Vec<Range<usize>>,
+    router_name: HashMap<NodeId, String>,
+    new_node_names: HashMap<NodeId, String>,
+}
+
+fn prepare(g: &Graph, p: &Provenance, allow_delete: bool) -> Prepared {
+    let state = p.state_name.as_str();
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut out = Prepared {
+        new_defs: String::new(),
+        delete: vec![],
+        router_name: HashMap::new(),
+        new_node_names: HashMap::new(),
+    };
+
+    // Original router defs that an untouched router still uses must stay.
+    let mut keep_def: HashSet<(usize, usize)> = HashSet::new();
+    for n in g.nodes.iter().filter(|n| n.kind == Kind::Conditional) {
+        if let Some(rs) = p.routers.get(&n.id) {
+            if n.rules == rs.rules {
+                if let Some(sp) = &rs.def_span {
+                    keep_def.insert((sp.start, sp.end));
+                }
+            }
+        }
+    }
+
+    for n in g.nodes.iter().filter(|n| n.kind == Kind::Conditional) {
+        match p.routers.get(&n.id) {
+            Some(rs) if n.rules == rs.rules => {
+                out.router_name.insert(n.id, rs.callable.clone());
+            }
+            Some(rs) => {
+                let fn_name = rs.callable.rsplit('.').next().unwrap_or(&rs.callable).to_string();
+                // Rules that still call the original function must not replace it.
+                let wraps = n
+                    .rules
+                    .iter()
+                    .any(|r| r.expr.as_deref().is_some_and(|e| e.contains(&format!("{fn_name}(state)"))));
+                let replaceable = rs
+                    .def_span
+                    .as_ref()
+                    .filter(|sp| allow_delete && !rs.callable.contains('.') && !wraps && !keep_def.contains(&(sp.start, sp.end)));
+                let name = if let Some(sp) = replaceable {
+                    out.delete.push(sp.clone());
+                    rs.callable.clone()
+                } else {
+                    fresh_name(&p.source, &taken, &format!("{}_relay", n.ident))
+                };
+                out.new_defs.push_str(&format!("{}\n\n", router_def(&name, state, n)));
+                taken.insert(name.clone());
+                out.router_name.insert(n.id, name);
+            }
+            None => {
+                let name = fresh_name(&p.source, &taken, &n.ident);
+                out.new_defs.push_str(&format!("{}\n\n", router_def(&name, state, n)));
+                taken.insert(name.clone());
+                out.router_name.insert(n.id, name);
+            }
+        }
+    }
+    let mut fresh: Vec<Node> = vec![];
+    for n in g.nodes.iter().filter(|n| !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional)) {
+        if !p.nodes.contains_key(&n.id) {
+            let mut stub = n.clone();
+            stub.ident = fresh_name(&p.source, &taken, &n.ident);
+            taken.insert(stub.ident.clone());
+            out.new_node_names.insert(n.id, stub.ident.clone());
+            fresh.push(stub);
+        }
+    }
+    // Tools that new agents call (unless the source already defines them) come before the nodes.
+    let refs: Vec<&Node> = fresh.iter().collect();
+    let mut tools = String::new();
+    for t in nodegen::tools_for(g, &refs) {
+        if !p.source.contains(&format!("def {}(", t.name)) {
+            tools.push_str(&format!("{}\n\n", nodegen::tool_def(t)));
+        }
+    }
+    out.new_defs = format!("{tools}{}", out.new_defs);
+    for stub in &fresh {
+        out.new_defs.push_str(&format!("{}\n\n", node_def(stub, state)));
+    }
+    out
+}
+
+fn node_args(p: &Provenance, prep: &Prepared, n: &Node) -> String {
+    match p.nodes.get(&n.id) {
+        Some(src) => src.args.clone(),
+        None => {
+            let f = prep.new_node_names.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone());
+            add_node_args(n, &f)
+        }
+    }
+}
+
+/// Patch the imported source with the current graph. Everything except the builder statements
+/// (and routers/stubs for new or edited nodes) is preserved exactly.
+pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
+    if let Some(b) = &p.blocker {
+        return Err(b.clone());
+    }
+    let prep = prepare(g, p, true);
+    let lines = wiring_lines(
+        g,
+        &p.builder,
+        (p.uses_start, p.uses_end),
+        &|n| prep.router_name.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone()),
+        &|n| node_args(p, &prep, n),
+        &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
+    );
+    let mut wiring_text = String::new();
+    for l in &lines {
+        wiring_text.push_str(&p.indent);
+        wiring_text.push_str(l);
+        wiring_text.push('\n');
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = vec![];
+    let last = p.wiring.len().saturating_sub(1);
+    for (i, sp) in p.wiring.iter().enumerate() {
+        edits.push((sp.start, sp.end, if i == last { wiring_text.clone() } else { String::new() }));
+    }
+    let mut seen = HashSet::new();
+    for d in &prep.delete {
+        if seen.insert((d.start, d.end)) {
+            edits.push((d.start, d.end, String::new()));
+        }
+    }
+    if !prep.new_defs.is_empty() || wiring_text.contains("RetryPolicy(") {
+        let support = nodegen::support_for(&format!("{}{wiring_text}", prep.new_defs), &p.source);
+        edits.push((p.defs_at, p.defs_at, format!("{support}{}", prep.new_defs)));
+    }
+    edits.sort_by_key(|e| (e.0, e.1));
+    for w in edits.windows(2) {
+        if w[0].1 > w[1].0 {
+            return Err("edited regions overlap".into());
+        }
+    }
+    let mut out = p.source.clone();
+    for (a, b, text) in edits.into_iter().rev() {
+        if b > out.len() || a > b {
+            return Err("source positions are out of range".into());
+        }
+        out.replace_range(a..b, &text);
+    }
+    Ok(out)
+}
+
+/// For sources whose builder code can't be edited in place: keep the file as it is and append the
+/// current graph as `relay_graph` / `relay_app`, reusing the functions already defined above.
+pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
+    if !p.module_level || p.builder.contains('.') {
+        return None;
+    }
+    let prep = prepare(g, p, false);
+    let mut out = p.source.clone();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("\n\n# " );
+    out.push_str(&"-".repeat(75));
+    out.push_str("\n# Graph regenerated by Relay. The builder code above is unchanged;\n# `relay_app` is the current version of the graph.\n# ");
+    out.push_str(&"-".repeat(75));
+    out.push_str("\nfrom langgraph.graph import StateGraph as _RelayStateGraph\n");
+    let appended_wiring: String = wiring_lines(
+        g,
+        "relay_graph",
+        (false, false),
+        &|n| prep.router_name.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone()),
+        &|n| node_args(p, &prep, n),
+        &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
+    )
+    .join("\n");
+    out.push_str(&nodegen::support_for(&format!("{}{appended_wiring}", prep.new_defs), &p.source));
+    out.push_str("\n\n");
+    out.push_str(&prep.new_defs);
+    out.push_str(&format!("relay_graph = _RelayStateGraph({})\n", p.state_name));
+    let lines = wiring_lines(
+        g,
+        "relay_graph",
+        (false, false),
+        &|n| prep.router_name.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone()),
+        &|n| node_args(p, &prep, n),
+        &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
+    );
+    for l in lines {
+        out.push_str(&l);
+        out.push('\n');
+    }
+    out.push_str("relay_app = relay_graph.compile()\n");
+    Some(out)
+}
+
+/// Decide where to write and what to write.
+pub fn plan(g: &Graph, workflow: &str, cwd: &Path) -> Plan {
+    let Some(p) = g.provenance.as_deref() else {
+        return Plan {
+            path: cwd.join(format!("{}.py", slug(workflow))),
+            code: langgraph_python(g, workflow),
+            note: String::new(),
+        };
+    };
+    let dir = p
+        .path
+        .as_ref()
+        .and_then(|x| x.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let stem = p
+        .path
+        .as_ref()
+        .and_then(|x| x.file_stem())
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim_end_matches(".relay").to_string())
+        .unwrap_or_else(|| slug(workflow));
+    let mut path = dir.join(format!("{stem}.relay.py"));
+    if p.path.as_ref() == Some(&path) {
+        path = dir.join(format!("{stem}.relay.new.py"));
+    }
+    match patch(g, p) {
+        Ok(code) => Plan {
+            path,
+            code,
+            note: "your original file is unchanged".into(),
+        },
+        Err(why) => match append(g, p) {
+            Some(code) => Plan {
+                path,
+                code,
+                note: format!("couldn't edit the builder in place ({why}), so the graph is appended as `relay_app`; your original file is unchanged"),
+            },
+            None => Plan {
+                path,
+                code: langgraph_python(g, workflow),
+                note: format!("regenerated from scratch ({why}), so your function bodies were not carried over"),
+            },
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_state_access() {
+        assert_eq!(py_expr("state.priority == \"high\""), "state[\"priority\"] == \"high\"");
+        // not a `state` identifier
+        assert_eq!(py_expr("mystate.x == 1"), "mystate.x == 1");
+        assert_eq!(py_expr("len(state.items) > 2"), "len(state[\"items\"]) > 2");
+    }
+
+    #[test]
+    fn exports_sample_graph() {
+        let g = Graph::sample();
+        let py = langgraph_python(&g, "Support ticket triage");
+        assert!(py.contains("add_conditional_edges(START, route_ticket, {"), "{py}");
+        assert!(py.contains("\"urgent\": \"priority_agent\""));
+        assert!(py.contains("graph.add_edge(\"collect_response\", END)"));
+        assert!(py.contains("def route_ticket(state: State) -> str:"));
+    }
+
+    #[test]
+    fn sample_graph_is_valid() {
+        assert!(Graph::sample().issues().is_empty());
+    }
+
+    #[test]
+    fn slug_works() {
+        assert_eq!(slug("Support ticket triage"), "support_ticket_triage");
+        assert_eq!(slug("!!!"), "workflow");
+    }
+
+    #[test]
+    fn last_rule_is_the_fallback() {
+        let g = Graph::sample();
+        let route = g.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        let def = router_def("route_ticket", "State", route);
+        assert!(def.contains("if state[\"priority\"] == \"high\":\n        return \"urgent\""));
+        assert!(def.trim_end().ends_with("return \"default\""));
+    }
+}
+
+#[cfg(test)]
+mod authoring_tests {
+    use super::*;
+    use crate::importer::import_python;
+    use crate::model::{Graph, Kind};
+    use egui::pos2;
+
+    fn demo() -> Graph {
+        crate::project::from_json(include_str!("../fixtures/authoring_demo.relay.json")).unwrap().graph
+    }
+
+    /// Build a small workflow the way a user would: drop blocks, name them, connect them.
+    #[test]
+    fn a_workflow_built_from_scratch_exports_valid_wiring() {
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let agent = g.add_node(Kind::Agent, pos2(0.0, 100.0));
+        let gate = g.add_node(Kind::Conditional, pos2(0.0, 200.0));
+        let human = g.add_node(Kind::Human, pos2(0.0, 300.0));
+        let end = g.add_node(Kind::End, pos2(0.0, 400.0));
+        g.node_mut(agent).unwrap().name = "Draft writer".into();
+        g.node_mut(agent).unwrap().ident = "draft_writer".into();
+        g.node_mut(gate).unwrap().rules[0].expr = Some("len(state.draft_writer_output) > 20".into());
+        assert!(g.issues().iter().any(|i| i.contains("unconnected")));
+        g.connect(start, 0, agent, 0);
+        g.connect(agent, 0, gate, 0);
+        g.connect(gate, 0, human, 0);
+        g.connect(gate, 1, end, 0);
+        g.connect(human, 0, end, 0);
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let py = langgraph_python(&g, "Draft review");
+        assert!(py.contains("graph.add_edge(START, \"draft_writer\")"), "{py}");
+        assert!(py.contains("graph.add_conditional_edges(\"draft_writer\", conditional_1, {\"branch_1\": \"human_input_1\", \"default\": END})"), "{py}");
+        assert!(py.contains("app = graph.compile(checkpointer=InMemorySaver())"), "{py}");
+        assert!(py.contains("draft_writer_output: str"), "{py}");
+    }
+
+    #[test]
+    fn invalid_authoring_is_reported() {
+        let mut g = demo();
+        let agent = g.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
+        g.node_mut(agent).unwrap().cfg.model.clear();
+        g.node_mut(agent).unwrap().cfg.tools = vec!["nope".into()];
+        g.node_mut(agent).unwrap().ident = "bad name".into();
+        let issues = g.issues().join("\n");
+        assert!(issues.contains("has no model"), "{issues}");
+        assert!(issues.contains("unknown tool"), "{issues}");
+        assert!(issues.contains("not a valid Python name"), "{issues}");
+    }
+
+    #[test]
+    fn exported_authoring_demo_imports_back_with_kinds_and_edges() {
+        let g = demo();
+        let py = langgraph_python(&g, "Answer review");
+        let imp = import_python(&py, None).unwrap();
+        let kinds = |g: &Graph, k: Kind| g.nodes.iter().filter(|n| n.kind == k).count();
+        for k in [Kind::Agent, Kind::Human, Kind::UpdateState, Kind::Tool, Kind::Conditional] {
+            assert_eq!(kinds(&imp.graph, k), kinds(&g, k), "{k:?}\n{py}");
+        }
+        // every destination of the original graph is still reachable after re-import
+        assert_eq!(imp.graph.edges.len(), g.edges.len(), "{:?}", imp.warnings);
+    }
+
+    #[test]
+    fn retry_and_breakpoints_are_exported() {
+        let mut g = demo();
+        let note = g.nodes.iter().find(|n| n.ident == "note").unwrap().id;
+        g.node_mut(note).unwrap().cfg.pause_before = true;
+        g.node_mut(note).unwrap().cfg.retry = 4;
+        let py = langgraph_python(&g, "x");
+        assert!(py.contains("graph.add_node(\"note\", note, retry_policy=RetryPolicy(max_attempts=4))"), "{py}");
+        assert!(py.contains("interrupt_before=[\"note\"]"), "{py}");
+    }
+
+    #[test]
+    fn join_edges_export_as_one_add_edge_list() {
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let a = g.add_node(Kind::Tool, pos2(0.0, 0.0));
+        let b = g.add_node(Kind::Tool, pos2(0.0, 0.0));
+        let m = g.add_node(Kind::Merge, pos2(0.0, 0.0));
+        let e = g.add_node(Kind::End, pos2(0.0, 0.0));
+        g.connect(s, 0, a, 0);
+        g.connect(s, 0, b, 0);
+        g.connect(a, 0, m, 0);
+        g.connect(b, 0, m, 1);
+        g.connect(m, 0, e, 0);
+        for ed in g.edges.iter_mut().filter(|x| x.to == m) {
+            ed.kind = EdgeKind::Join;
+        }
+        let py = langgraph_python(&g, "x");
+        assert!(py.contains("graph.add_edge([\"tool_1\", \"tool_2\"], \"merge_1\")"), "{py}");
+    }
+
+    #[test]
+    fn new_agent_added_to_an_imported_graph_brings_its_imports_and_tools() {
+        let src = include_str!("../fixtures/command_routing.py");
+        let imp = import_python(src, None).unwrap();
+        let mut g = imp.graph;
+        let id = g.add_node(Kind::Agent, pos2(0.0, 0.0));
+        g.node_mut(id).unwrap().cfg.tools = vec!["calc".into()];
+        g.tools.push(crate::model::ToolDef::preset("Calculator"));
+        g.tools[0].name = "calc".into();
+        let p = g.provenance.as_deref().unwrap();
+        let code = patch(&g, p).expect("command_routing.py can be patched in place");
+        {
+            assert!(code.contains("def calc("), "{code}");
+            assert!(code.contains("from langchain.agents import create_agent"), "{code}");
+            let ident = g.node(id).unwrap().ident.clone();
+            assert!(code.contains(&format!("def {ident}(")), "{code}");
+            assert!(code.find("def calc(").unwrap() < code.find("builder = StateGraph").unwrap(), "{code}");
+        }
+    }
+}

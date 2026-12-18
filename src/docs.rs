@@ -1,0 +1,329 @@
+//! Several workflows open at once (document tabs).
+//!
+//! The *active* document lives in `App`'s own fields (`graph`, `sel`, `pan`, `run`, ...), so every
+//! panel keeps working on "the current workflow". The other documents are parked in `App::docs` as
+//! `Doc`s; switching swaps the two. The slot of the active document in `docs` is an empty
+//! placeholder while it is active.
+
+use std::path::{Path, PathBuf};
+
+use egui::{pos2, Vec2};
+
+use crate::app::{App, Pending, Sel, Tab};
+use crate::model::{Graph, Kind};
+use crate::runview::RunState;
+
+/// Everything that belongs to one open workflow.
+pub struct Doc {
+    pub graph: Graph,
+    pub workflow_name: String,
+    pub workspace: String,
+    pub insp_tab: usize,
+    pub sel: Sel,
+    pub tab: Tab,
+    pub pan: Vec2,
+    pub zoom: f32,
+    pub pending_fit: Option<f32>,
+    pub unsaved: bool,
+    pub last_edit: Option<f64>,
+    pub project_path: Option<PathBuf>,
+    pub export_path: Option<PathBuf>,
+    pub run: RunState,
+    pub notes: Vec<String>,
+    pub insp_scroll: f32,
+}
+
+impl Doc {
+    /// A cheap placeholder (never shown).
+    pub fn empty() -> Doc {
+        Doc::new(Graph::default(), String::new(), RunState::new())
+    }
+
+    pub fn new(graph: Graph, name: String, run: RunState) -> Doc {
+        Doc {
+            graph,
+            workflow_name: name,
+            workspace: "Workspace".into(),
+            insp_tab: 0,
+            sel: Sel::None,
+            tab: Tab::Graph,
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+            pending_fit: Some(1.0),
+            unsaved: false,
+            last_edit: None,
+            project_path: None,
+            export_path: None,
+            run,
+            notes: vec![],
+            insp_scroll: 0.0,
+        }
+    }
+}
+
+/// Just Start and End and one `input` field.
+pub fn blank_graph() -> Graph {
+    let mut g = Graph::default();
+    g.add_node(Kind::Start, pos2(368.0, 100.0));
+    g.add_node(Kind::End, pos2(368.0, 420.0));
+    g.state_fields = vec![("input".into(), "str".into())];
+    g
+}
+
+impl App {
+    /// Move the live document out of `App` (leaving defaults behind).
+    fn capture(&mut self) -> Doc {
+        Doc {
+            graph: std::mem::take(&mut self.graph),
+            workflow_name: std::mem::take(&mut self.workflow_name),
+            workspace: std::mem::take(&mut self.workspace),
+            insp_tab: self.insp_tab,
+            sel: self.sel,
+            tab: self.tab,
+            pan: self.pan,
+            zoom: self.zoom,
+            pending_fit: self.pending_fit.take(),
+            unsaved: self.unsaved,
+            last_edit: self.last_edit.take(),
+            project_path: self.project_path.take(),
+            export_path: self.export_path.take(),
+            run: std::mem::replace(&mut self.run, RunState::new()),
+            notes: std::mem::take(&mut self.notes),
+            insp_scroll: self.insp_scroll,
+        }
+    }
+
+    /// Make `d` the live document.
+    fn install(&mut self, d: Doc) {
+        self.graph = d.graph;
+        self.workflow_name = d.workflow_name;
+        self.workspace = d.workspace;
+        self.insp_tab = d.insp_tab;
+        self.sel = d.sel;
+        self.tab = d.tab;
+        self.pan = d.pan;
+        self.zoom = d.zoom;
+        self.pending_fit = d.pending_fit;
+        self.unsaved = d.unsaved;
+        self.last_edit = d.last_edit;
+        self.project_path = d.project_path;
+        self.export_path = d.export_path;
+        self.run = d.run;
+        self.notes = d.notes;
+        self.insp_scroll = d.insp_scroll;
+        // Gestures never survive a tab switch.
+        self.node_drag = None;
+        self.connecting = None;
+        self.lib_drag = None;
+    }
+
+    pub fn doc_count(&self) -> usize {
+        self.docs.len()
+    }
+
+    /// Title and "has unsaved changes" of tab `i`.
+    pub fn doc_title(&self, i: usize) -> (String, bool) {
+        if i == self.active {
+            (self.workflow_name.clone(), self.unsaved)
+        } else {
+            self.docs.get(i).map_or((String::new(), false), |d| (d.workflow_name.clone(), d.unsaved))
+        }
+    }
+
+    /// Whether a run is in progress in tab `i`.
+    pub fn doc_running(&self, i: usize) -> bool {
+        if i == self.active {
+            self.run.active()
+        } else {
+            self.docs.get(i).is_some_and(|d| d.run.active())
+        }
+    }
+
+    /// An untouched document (the startup sample or a blank workflow): opening something replaces it.
+    pub fn is_pristine(&self) -> bool {
+        !self.unsaved && self.project_path.is_none() && self.graph.provenance.is_none() && !self.run.active() && self.run.lines.is_empty()
+    }
+
+    pub fn switch_to(&mut self, i: usize) {
+        if i == self.active || i >= self.docs.len() {
+            return;
+        }
+        let cur = self.capture();
+        self.docs[self.active] = cur;
+        let next = std::mem::replace(&mut self.docs[i], Doc::empty());
+        self.install(next);
+        self.active = i;
+    }
+
+    pub fn next_doc(&mut self, step: isize) {
+        let n = self.docs.len() as isize;
+        let to = (self.active as isize + step).rem_euclid(n) as usize;
+        self.switch_to(to);
+    }
+
+    /// Put `graph` into a tab of its own (or over the current tab when that one is untouched).
+    /// The new document becomes the live one.
+    pub fn open_graph(&mut self, graph: Graph, name: String, reuse_pristine: bool) {
+        let mut run = RunState::new();
+        run.python = self.run.python.clone();
+        run.mock = self.run.mock;
+        let mut doc = Doc::new(graph, name, run);
+        doc.workspace = self.workspace.clone();
+        if reuse_pristine && self.is_pristine() {
+            self.install(doc);
+        } else {
+            let cur = self.capture();
+            self.docs[self.active] = cur;
+            self.docs.push(Doc::empty());
+            self.active = self.docs.len() - 1;
+            self.install(doc);
+        }
+    }
+
+    /// Index of the open tab whose file is `path` (project or imported source).
+    pub fn find_doc_by_path(&self, path: &Path) -> Option<usize> {
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let want = canon(path);
+        let same = |a: &Option<PathBuf>, g: &Graph| {
+            a.as_deref().is_some_and(|p| canon(p) == want) || g.provenance.as_ref().and_then(|p| p.path.as_deref()).is_some_and(|p| canon(p) == want)
+        };
+        (0..self.docs.len()).find(|&i| {
+            if i == self.active {
+                same(&self.project_path, &self.graph)
+            } else {
+                same(&self.docs[i].project_path, &self.docs[i].graph)
+            }
+        })
+    }
+
+    /// Close tab `i`, asking first when it has unsaved changes.
+    pub fn request_close(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if self.doc_title(i).1 {
+            self.pending = Some(Pending::Close(i));
+        } else {
+            self.close_doc(i);
+        }
+    }
+
+    /// Close tab `i` without asking. Closing the last tab leaves a fresh blank workflow.
+    pub fn close_doc(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if self.docs.len() == 1 {
+            let run = RunState::new();
+            self.install(Doc::new(blank_graph(), "Untitled workflow".into(), run));
+            self.docs[0] = Doc::empty();
+            return;
+        }
+        if i == self.active {
+            self.docs.remove(i);
+            let j = i.saturating_sub(1);
+            let next = std::mem::replace(&mut self.docs[j], Doc::empty());
+            self.install(next);
+            self.active = j;
+        } else {
+            self.docs.remove(i);
+            if i < self.active {
+                self.active -= 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Kind;
+
+    fn named(app: &mut App, name: &str) {
+        app.open_graph(blank_graph(), name.into(), false);
+    }
+
+    fn titles(app: &App) -> Vec<String> {
+        (0..app.doc_count()).map(|i| app.doc_title(i).0).collect()
+    }
+
+    #[test]
+    fn each_tab_keeps_its_own_graph_selection_and_view() {
+        let mut app = App::new();
+        named(&mut app, "B");
+        app.graph.add_node(Kind::Agent, pos2(0.0, 0.0)); // B now has 3 nodes
+        app.sel = Sel::Node(1);
+        app.zoom = 1.7;
+        app.mark_dirty(0.0);
+        named(&mut app, "C");
+        assert_eq!(titles(&app), ["Support ticket triage", "B", "C"]);
+        assert_eq!(app.active, 2);
+        assert_eq!(app.graph.nodes.len(), 2);
+
+        app.switch_to(1);
+        assert_eq!(app.workflow_name, "B");
+        assert_eq!((app.graph.nodes.len(), app.sel, app.zoom, app.unsaved), (3, Sel::Node(1), 1.7, true));
+        app.switch_to(0);
+        assert_eq!(app.graph.nodes.len(), 6); // the sample graph, untouched
+        assert!(!app.unsaved);
+        assert_eq!(app.doc_title(1), ("B".to_string(), true));
+    }
+
+    #[test]
+    fn opening_into_an_untouched_tab_replaces_it_but_not_an_edited_one() {
+        let mut app = App::new();
+        assert!(app.is_pristine());
+        app.open_graph(blank_graph(), "First".into(), true);
+        assert_eq!((app.doc_count(), app.workflow_name.as_str()), (1, "First"));
+        app.mark_dirty(0.0);
+        app.open_graph(blank_graph(), "Second".into(), true);
+        assert_eq!(titles(&app), ["First", "Second"]);
+    }
+
+    #[test]
+    fn closing_tabs_picks_a_sensible_neighbour_and_never_leaves_none() {
+        let mut app = App::new();
+        named(&mut app, "B");
+        named(&mut app, "C");
+        app.close_doc(2); // active tab closes -> previous tab
+        assert_eq!((app.workflow_name.as_str(), app.active), ("B", 1));
+        app.close_doc(0); // a tab left of the active one closes
+        assert_eq!((titles(&app), app.active), (vec!["B".to_string()], 0));
+        app.close_doc(0); // last tab -> fresh blank workflow
+        assert_eq!((app.doc_count(), app.workflow_name.as_str(), app.graph.nodes.len()), (1, "Untitled workflow", 2));
+    }
+
+    #[test]
+    fn closing_an_unsaved_tab_asks_first_and_clean_tabs_close_at_once() {
+        let mut app = App::new();
+        named(&mut app, "B");
+        app.request_close(1);
+        assert_eq!(app.doc_count(), 1, "clean tab closes immediately");
+        named(&mut app, "C");
+        app.mark_dirty(0.0);
+        app.request_close(1);
+        assert!(matches!(app.pending, Some(Pending::Close(1))));
+        assert_eq!(app.doc_count(), 2);
+    }
+
+    #[test]
+    fn the_same_file_is_not_opened_twice() {
+        let mut app = App::new();
+        named(&mut app, "B");
+        app.project_path = Some(PathBuf::from("/tmp/b.relay.json"));
+        named(&mut app, "C");
+        assert_eq!(app.find_doc_by_path(Path::new("/tmp/b.relay.json")), Some(1));
+        assert_eq!(app.find_doc_by_path(Path::new("/tmp/other.json")), None);
+    }
+
+    #[test]
+    fn cycling_wraps_around() {
+        let mut app = App::new();
+        named(&mut app, "B");
+        named(&mut app, "C");
+        app.next_doc(1);
+        assert_eq!(app.workflow_name, "Support ticket triage");
+        app.next_doc(-1);
+        assert_eq!(app.workflow_name, "C");
+    }
+}

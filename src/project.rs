@@ -1,0 +1,314 @@
+//! Saving and loading a workflow as a `*.relay.json` project file.
+//!
+//! The file holds everything Relay edits: nodes (with their configuration), edges, the state
+//! schema, tools and settings. Python code is generated from it on Export / Run; the project file
+//! is the source of truth for graphs built in Relay.
+
+use egui::pos2;
+
+use crate::json::{self, num, obj, string, Value};
+use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, ToolDef};
+
+pub const FORMAT: &str = "relay-workflow";
+pub const VERSION: u32 = 1;
+
+pub struct Loaded {
+    pub graph: Graph,
+    pub name: String,
+    pub workspace: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+fn edge_kind_key(k: EdgeKind) -> &'static str {
+    match k {
+        EdgeKind::Static => "static",
+        EdgeKind::Join => "join",
+        EdgeKind::Dynamic => "dynamic",
+    }
+}
+
+fn cfg_json(c: &NodeCfg) -> Value {
+    obj(vec![
+        ("model", string(&c.model)),
+        ("system_prompt", string(&c.system_prompt)),
+        ("prompt", string(&c.prompt)),
+        ("temperature", c.temperature.map_or(Value::Null, |t| num(t as f64))),
+        ("tools", Value::Arr(c.tools.iter().map(|t| string(t)).collect())),
+        ("output_key", string(&c.output_key)),
+        ("use_history", Value::Bool(c.use_history)),
+        ("code", string(&c.code)),
+        (
+            "updates",
+            Value::Arr(c.updates.iter().map(|(k, e)| obj(vec![("key", string(k)), ("expr", string(e))])).collect()),
+        ),
+        ("llm_router", Value::Bool(c.llm_router)),
+        ("router_model", string(&c.router_model)),
+        ("router_prompt", string(&c.router_prompt)),
+        ("question", string(&c.question)),
+        ("answer_key", string(&c.answer_key)),
+        ("retry", num(c.retry)),
+        ("pause_before", Value::Bool(c.pause_before)),
+        ("pause_after", Value::Bool(c.pause_after)),
+        ("notes", string(&c.notes)),
+    ])
+}
+
+fn cfg_from(v: &Value) -> NodeCfg {
+    let d = NodeCfg::default();
+    let s = |k: &str, dflt: &str| v.get(k).and_then(Value::str).map_or_else(|| dflt.to_string(), str::to_string);
+    NodeCfg {
+        model: s("model", &d.model),
+        system_prompt: s("system_prompt", ""),
+        prompt: s("prompt", &d.prompt),
+        temperature: v.get("temperature").and_then(Value::num).map(|t| t as f32),
+        tools: v.get("tools").map_or(&[][..], Value::arr).iter().filter_map(|t| t.str().map(str::to_string)).collect(),
+        output_key: s("output_key", ""),
+        use_history: v.b("use_history"),
+        code: s("code", ""),
+        updates: v.get("updates").map_or(&[][..], Value::arr).iter().map(|u| (u.s("key"), u.s("expr"))).collect(),
+        llm_router: v.b("llm_router"),
+        router_model: s("router_model", &d.router_model),
+        router_prompt: s("router_prompt", &d.router_prompt),
+        question: s("question", &d.question),
+        answer_key: s("answer_key", ""),
+        retry: v.f("retry", 0.0).clamp(0.0, 50.0) as u32,
+        pause_before: v.b("pause_before"),
+        pause_after: v.b("pause_after"),
+        notes: s("notes", ""),
+    }
+}
+
+pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
+    let nodes = g
+        .nodes
+        .iter()
+        .map(|n| {
+            obj(vec![
+                ("id", num(n.id)),
+                ("kind", string(n.kind.key())),
+                ("name", string(&n.name)),
+                ("ident", string(&n.ident)),
+                ("x", num(n.pos.x as f64)),
+                ("y", num(n.pos.y as f64)),
+                (
+                    "rules",
+                    Value::Arr(
+                        n.rules
+                            .iter()
+                            .map(|r| obj(vec![("name", string(&r.name)), ("expr", r.expr.as_deref().map_or(Value::Null, string))]))
+                            .collect(),
+                    ),
+                ),
+                ("cfg", cfg_json(&n.cfg)),
+            ])
+        })
+        .collect();
+    let edges = g
+        .edges
+        .iter()
+        .map(|e| {
+            obj(vec![
+                ("from", num(e.from)),
+                ("port", num(e.port as f64)),
+                ("to", num(e.to)),
+                ("to_port", num(e.to_port as f64)),
+                ("kind", string(edge_kind_key(e.kind))),
+            ])
+        })
+        .collect();
+    let v = obj(vec![
+        ("format", string(FORMAT)),
+        ("version", num(VERSION)),
+        ("name", string(name)),
+        ("workspace", string(workspace)),
+        (
+            "settings",
+            obj(vec![
+                ("checkpointer", Value::Bool(g.settings.checkpointer)),
+                ("recursion_limit", num(g.settings.recursion_limit)),
+                ("description", string(&g.settings.description)),
+            ]),
+        ),
+        ("state", Value::Arr(g.state_fields.iter().map(|(k, t)| obj(vec![("name", string(k)), ("type", string(t))])).collect())),
+        (
+            "tools",
+            Value::Arr(
+                g.tools
+                    .iter()
+                    .map(|t| {
+                        obj(vec![
+                            ("name", string(&t.name)),
+                            ("description", string(&t.description)),
+                            ("params", string(&t.params)),
+                            ("returns", string(&t.returns)),
+                            ("code", string(&t.code)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("nodes", Value::Arr(nodes)),
+        ("edges", Value::Arr(edges)),
+    ]);
+    json::to_string_pretty(&v)
+}
+
+pub fn from_json(text: &str) -> Result<Loaded, String> {
+    let v = json::parse(text).map_err(|e| format!("not valid JSON ({e})"))?;
+    if v.s("format") != FORMAT {
+        return Err(format!("not a Relay workflow file (expected \"format\": \"{FORMAT}\")"));
+    }
+    let version = v.f("version", 0.0) as u32;
+    if version == 0 || version > VERSION {
+        return Err(format!("unsupported project version {version} (this build reads version {VERSION})"));
+    }
+    let mut g = Graph::default();
+    let mut warnings = vec![];
+    if let Some(s) = v.get("settings") {
+        let d = Settings::default();
+        g.settings = Settings {
+            checkpointer: s.b("checkpointer"),
+            recursion_limit: s.f("recursion_limit", d.recursion_limit as f64).clamp(1.0, 10_000.0) as u32,
+            description: s.s("description"),
+        };
+    }
+    g.state_fields = v.get("state").map_or(&[][..], Value::arr).iter().map(|f| (f.s("name"), f.s("type"))).filter(|(k, _)| !k.is_empty()).collect();
+    g.tools = v
+        .get("tools")
+        .map_or(&[][..], Value::arr)
+        .iter()
+        .map(|t| ToolDef {
+            name: t.s("name"),
+            description: t.s("description"),
+            params: t.s("params"),
+            returns: t.s("returns"),
+            code: t.s("code"),
+        })
+        .collect();
+    for n in v.get("nodes").map_or(&[][..], Value::arr) {
+        let kind_key = n.s("kind");
+        let Some(kind) = Kind::from_key(&kind_key) else {
+            return Err(format!("unknown node kind “{kind_key}”"));
+        };
+        let id = n.f("id", 0.0) as u32;
+        if id == 0 || g.node(id).is_some() {
+            return Err(format!("node “{}” has a missing or duplicate id", n.s("name")));
+        }
+        let rules = n
+            .get("rules")
+            .map_or(&[][..], Value::arr)
+            .iter()
+            .map(|r| Rule { name: r.s("name"), expr: r.get("expr").and_then(Value::str).map(str::to_string) })
+            .collect();
+        g.restore_node(Node {
+            id,
+            kind,
+            name: n.s("name"),
+            ident: n.s("ident"),
+            pos: pos2(n.f("x", 0.0) as f32, n.f("y", 0.0) as f32),
+            rules,
+            cfg: n.get("cfg").map(cfg_from).unwrap_or_default(),
+        });
+    }
+    for e in v.get("edges").map_or(&[][..], Value::arr) {
+        let kind = match e.s("kind").as_str() {
+            "join" => EdgeKind::Join,
+            "dynamic" => EdgeKind::Dynamic,
+            _ => EdgeKind::Static,
+        };
+        let edge = Edge {
+            from: e.f("from", 0.0) as u32,
+            port: e.f("port", 0.0) as usize,
+            to: e.f("to", 0.0) as u32,
+            to_port: e.f("to_port", 0.0) as usize,
+            kind,
+        };
+        if g.out_port(edge.from, edge.port).is_some() && g.in_port(edge.to, edge.to_port).is_some() {
+            g.edges.push(edge);
+        } else {
+            warnings.push(format!("skipped an edge that points at a missing node or port ({} -> {})", edge.from, edge.to));
+        }
+    }
+    let workspace = Some(v.s("workspace")).filter(|w| !w.is_empty());
+    let name = Some(v.s("name")).filter(|w| !w.is_empty()).unwrap_or_else(|| "Untitled workflow".into());
+    Ok(Loaded { graph: g, name, workspace, warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Graph, Kind};
+
+    fn rich_graph() -> Graph {
+        let mut g = Graph::sample();
+        let agent = g.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
+        {
+            let c = &mut g.node_mut(agent).unwrap().cfg;
+            c.system_prompt = "Be \"brief\".\nUse bullet points.".into();
+            c.tools = vec!["lookup".into()];
+            c.temperature = Some(0.3);
+            c.use_history = true;
+            c.retry = 3;
+            c.pause_before = true;
+        }
+        g.tools.push(ToolDef {
+            name: "lookup".into(),
+            description: "Find a thing".into(),
+            params: "q: str".into(),
+            returns: "str".into(),
+            code: "return q.upper()".into(),
+        });
+        g.state_fields.push(("topic".into(), "str".into()));
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into() };
+        g
+    }
+
+    #[test]
+    fn project_round_trips_everything() {
+        let g = rich_graph();
+        let text = to_json(&g, "My flow", "Team A");
+        let back = from_json(&text).unwrap();
+        assert_eq!(back.name, "My flow");
+        assert_eq!(back.workspace.as_deref(), Some("Team A"));
+        assert!(back.warnings.is_empty());
+        let b = back.graph;
+        assert_eq!(b.nodes.len(), g.nodes.len());
+        assert_eq!(b.edges, g.edges);
+        assert_eq!(b.tools, g.tools);
+        assert_eq!(b.state_fields, g.state_fields);
+        assert_eq!(b.settings, g.settings);
+        for (x, y) in g.nodes.iter().zip(&b.nodes) {
+            assert_eq!((x.id, x.kind, &x.name, &x.ident, x.pos), (y.id, y.kind, &y.name, &y.ident, y.pos));
+            assert_eq!(x.rules, y.rules);
+            assert_eq!(x.cfg, y.cfg);
+        }
+        // the generated code is identical, so a saved project exports the same module
+        assert_eq!(crate::export::langgraph_python(&g, "My flow"), crate::export::langgraph_python(&b, "My flow"));
+    }
+
+    #[test]
+    fn ids_stay_unique_after_loading() {
+        let g = rich_graph();
+        let mut b = from_json(&to_json(&g, "x", "y")).unwrap().graph;
+        let max = b.nodes.iter().map(|n| n.id).max().unwrap();
+        let new = b.add_node(Kind::Tool, pos2(0.0, 0.0));
+        assert!(new > max);
+    }
+
+    #[test]
+    fn rejects_foreign_or_broken_files() {
+        assert!(from_json("{").is_err());
+        assert!(from_json("{\"format\": \"other\", \"version\": 1}").err().unwrap().contains("not a Relay workflow"));
+        assert!(from_json("{\"format\": \"relay-workflow\", \"version\": 99}").err().unwrap().contains("unsupported"));
+        let bad_kind = "{\"format\":\"relay-workflow\",\"version\":1,\"nodes\":[{\"id\":1,\"kind\":\"banana\"}]}";
+        assert!(from_json(bad_kind).err().unwrap().contains("banana"));
+    }
+
+    #[test]
+    fn dangling_edges_are_skipped_with_a_warning() {
+        let text = "{\"format\":\"relay-workflow\",\"version\":1,\"nodes\":[{\"id\":1,\"kind\":\"start\",\"name\":\"Start\",\"ident\":\"__start__\"}],\"edges\":[{\"from\":1,\"port\":0,\"to\":9,\"to_port\":0}]}";
+        let l = from_json(text).unwrap();
+        assert!(l.graph.edges.is_empty());
+        assert_eq!(l.warnings.len(), 1);
+    }
+}

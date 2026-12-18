@@ -1,0 +1,91 @@
+# LangGraph / LangChain capabilities and what Relay builds from them
+
+This is the analysis behind Relay's workflow authoring. It lists what LangGraph and LangChain
+offer for building agent workflows, how each capability can be expressed in a visual editor, and
+the status in this repository.
+
+Source of truth: the APIs of the versions installed when this was written (`langgraph` 1.2.24,
+`langchain` 1.5.2, `langchain-core` 1.8.4), read from the packages themselves
+(`StateGraph.add_node` / `compile` signatures, `langgraph.types`, `langgraph.prebuilt`,
+`langchain.agents.create_agent`), not from memory. Names move between releases; re-check before
+relying on a detail.
+
+Status key: **Done** = authorable in the UI, exported, and exercised by tests against real LangGraph ·
+**Partial** = works for imported code or in a limited form · **Not yet** = analysed, not built.
+
+## 1. The building blocks
+
+| LangGraph / LangChain concept | What it is | Visual form | Status |
+| --- | --- | --- | --- |
+| `StateGraph(State)` + `TypedDict` state | Shared data every node reads and updates | **State & tools** tab: editable fields with types | **Done** |
+| Reducers (`Annotated[list, operator.add]`, `add_messages`) | How concurrent/ repeated updates to a key merge | Type presets "chat messages" and "list (each node appends)"; any type text is accepted | **Done** |
+| Node = function `state -> dict` | A step that returns state updates | Tool (Python step), Update state, AI agent, Human input, Merge blocks | **Done** |
+| `START`, `END`, `add_edge` | Fixed flow | Start/End blocks, drag port to port | **Done** |
+| Fan-out (several edges from one node) | Parallel branches in the same superstep | Several edges from one output port | **Done** |
+| `add_edge([a, b], c)` | Wait for all listed sources | Edge inspector: "After ALL joined sources finish" | **Done** |
+| `add_conditional_edges(src, router, path_map)` | Route by a function's return value | Decision block, one output port per branch | **Done** |
+| Router that asks a model | LLM classifies the input and picks a route | Decision block mode "By asking a model" | **Done** |
+| `init_chat_model("provider:model")` | One entry point for Anthropic, OpenAI, Groq, … | Model field with suggestions; any `provider:model` string | **Done** |
+| `create_agent(model, tools=…)` | Tool-calling agent loop (the successor of `create_react_agent`) | AI agent block: model, system prompt, user message, temperature, tools, history | **Done** |
+| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes | **Done** |
+| Prompt templating | Insert state into prompts | `{state.key}` placeholders (resolved by a small generated helper) | **Done** |
+| `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
+| `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
+| Checkpointer (`InMemorySaver`) + `thread_id` | Saves progress; required for the two rows above | Workflow setting (forced on when needed) | **Done** (in memory) |
+| `RetryPolicy(max_attempts=…)` | Retry a node on error | "Retry attempts" in the inspector | **Done** (attempts only) |
+| `recursion_limit` | Stops runaway loops | Workflow setting; passed to every run | **Done** |
+| Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
+| Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |
+| Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |
+| `Command(goto=…, update=…)` | A node decides the next node and updates state at once | Dashed (dynamic) edges when imported | **Partial** (read, never written) |
+| `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | Would be a "Map" block with an item key and a worker node | **Not yet** |
+| Subgraphs (a compiled graph as a node) | Reuse and nest workflows | A "Subgraph" block pointing to another project file | **Not yet** |
+| `response_format` / structured output | Typed model replies | Schema editor on the agent block | **Not yet** |
+| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, human approval of tool calls, model fallback | Checklist on the agent block | **Not yet** |
+| `BaseStore` (long-term memory) | Cross-thread memory | Store setting + read/write blocks | **Not yet** |
+| Durable checkpointers (SQLite / Postgres) | Resume after a restart | Setting with a path/URL | **Not yet** |
+| `cache_policy`, `TimeoutPolicy`, `error_handler`, `defer=True` | Per-node caching, time limits, fallbacks, deferred execution | Extra rows in "Reliability" | **Not yet** |
+| `input_schema` / output schema / `context_schema` | Narrow what a node sees; runtime context | State tab sections | **Not yet** |
+| `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | Agent "expanded" view | **Not yet** (agents embed the loop via `create_agent`) |
+| MCP servers as tools | Tools from external servers | Tool source "MCP server" | **Not yet** |
+| Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Templates built from the blocks above | **Not yet** (the blocks already express a supervisor: LLM router → agents → back) |
+| Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Run history with checkpoints | **Not yet** |
+| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Settings + export targets | **Not yet** |
+
+## 2. Design decisions
+
+* **Generated code is plain LangGraph.** Nothing in the exported file imports Relay. Agents are
+  `create_agent(init_chat_model(...))` inside a node function, so every LangChain provider works and
+  the code is what a person would write.
+* **The project file is the source of truth for graphs built in Relay** (`*.relay.json`). Python is
+  generated from it. For graphs *imported* from Python, the Python stays the source of truth and Relay
+  only patches the wiring (unchanged behaviour).
+* **A decision block is a router function between two nodes**, as before. It now has two modes: rules
+  (Python conditions over `state.key`) or a model that must answer with a branch name.
+* **State keys are inferred** from everything a node reads or writes (output keys, `{state.x}`
+  placeholders, rule conditions) and added to the generated `State` class, so a new user does not have
+  to declare them first.
+* **Running uses the user's own Python** (`tools/relay_runner.py`, embedded in the binary): the app
+  never executes workflow code itself, a crash can't take the editor down, and the run uses the user's
+  installed `langgraph` version. An offline mock model makes it possible to test the flow without keys.
+* **Validation before running.** The status bar and Run refuse graphs with unconnected outputs,
+  unreachable nodes, invalid or duplicate Python names, agents without a model/output key, unknown
+  tools, and duplicate branch names.
+
+## 3. Suggested next steps (in order of value)
+
+1. `Send` map-reduce block and `Command` authoring (completes the control-flow vocabulary).
+2. Structured output + agent middleware (guardrails, summarisation, tool-call approval).
+3. Subgraph block and project templates (supervisor, RAG, reflection loop).
+4. Durable checkpointers and run history with time travel.
+5. Undo/redo, auto-layout button for authored graphs, left-to-right orientation.
+
+## 4. Known limits of the current implementation
+
+* Verified with a **mock** model. Real provider calls rely on LangChain's `init_chat_model` and
+  the user's API keys; they have not been run in this repository's tests.
+* The mock router always picks the first route, so tests exercise one branch per run; branch
+  logic for rule routers is covered by generated-code tests and by the real run of the demo project.
+* Imported graphs: settings (checkpointer, recursion limit) are not applied, because Relay keeps the
+  original `compile()` call; new nodes added to an imported graph are generated with their imports.
+* No undo/redo; saving an imported graph as `.relay.json` stores the structure only.

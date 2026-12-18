@@ -1,0 +1,1708 @@
+//! Import LangGraph builder code (Python) into the editor's [`Graph`].
+//!
+//! The importer never runs the code. It reads the source with the small parser in
+//! [`crate::pysrc`] and recognises the `StateGraph` builder API:
+//!
+//! * `add_node`, `add_sequence`
+//! * `add_edge` (single edges and `[a, b] -> c` joins), `set_entry_point`, `set_finish_point`
+//! * `add_conditional_edges` / `set_conditional_entry_point`, with a dict, a list or no
+//!   path map (destinations are then read from `Literal[...]` return annotations or from
+//!   the router's `return` statements)
+//! * run-time routing hints: `Command[Literal[...]]` annotations, `Command(goto=...)`,
+//!   `Send(...)` and `add_node(..., destinations=...)`, imported as dashed *dynamic* edges
+//!
+//! Builders may live at module level, inside a function, or on `self`, and may be written as
+//! chained calls. String constants (`AGENT = "agent"`) are resolved.
+//!
+//! Alongside the graph it records a [`Provenance`]: where the wiring statements live in the
+//! source, so Export can patch the original file instead of regenerating (and losing) it.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use crate::model::{Edge, EdgeKind, Graph, Kind, NodeId, Rule};
+use crate::pysrc::{self, find_top_op, matching_close, parse_expr, raw_text, Expr, Line, Tok, Token};
+
+#[derive(Clone, Debug)]
+pub struct NodeSrc {
+    /// The original text between the parentheses of `add_node(...)`, kept verbatim.
+    pub args: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct RouterSrc {
+    /// How the router was referenced in the source (`route`, `self.route`, `tools_condition`).
+    pub callable: String,
+    /// Byte span of the router's `def` (with decorators), if it is defined in the file.
+    pub def_span: Option<Range<usize>>,
+    /// The rules as imported, to detect later edits.
+    pub rules: Vec<Rule>,
+    /// Whether the call had an explicit `path_map` (kept off when it didn't and nothing changed).
+    pub had_map: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Provenance {
+    pub path: Option<PathBuf>,
+    pub source: String,
+    /// Receiver expression of the builder calls (`builder`, `self.graph`).
+    pub builder: String,
+    /// State schema class name.
+    pub state_name: String,
+    /// Logical-line spans of the builder wiring statements.
+    pub wiring: Vec<Range<usize>>,
+    /// Indentation of the wiring statements.
+    pub indent: String,
+    /// Where new function definitions can be inserted (start of a top-level statement).
+    pub defs_at: usize,
+    /// Why the source cannot be patched in place, if so.
+    pub blocker: Option<String>,
+    pub nodes: HashMap<NodeId, NodeSrc>,
+    pub routers: HashMap<NodeId, RouterSrc>,
+    /// Whether the file refers to `START` / `END` (otherwise the strings are written).
+    pub uses_start: bool,
+    pub uses_end: bool,
+    /// Whether the graph is created at module level (so code can be appended after it).
+    pub module_level: bool,
+}
+
+pub struct Imported {
+    pub graph: Graph,
+    pub name: String,
+    pub workspace: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+const WIRING: [&str; 7] = [
+    "add_node",
+    "add_edge",
+    "add_conditional_edges",
+    "set_entry_point",
+    "set_finish_point",
+    "set_conditional_entry_point",
+    "add_sequence",
+];
+const CTORS: [&str; 3] = ["StateGraph", "MessageGraph", "Graph"];
+const START_KEY: &str = "__start__";
+const END_KEY: &str = "__end__";
+
+// ---------------------------------------------------------------------------------------------
+// Source analysis
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct DefInfo {
+    /// Span including decorators and the whole body.
+    span: Range<usize>,
+    /// Line indexes of the body.
+    body: Range<usize>,
+    docstring: Option<String>,
+    ret: Option<Expr>,
+    /// Name of the first non-self parameter.
+    param: String,
+}
+
+struct Cx<'a> {
+    src: &'a str,
+    lines: Vec<Line>,
+    def_scope: Vec<Option<usize>>,
+    class_scope: Vec<Option<usize>>,
+    consts: HashMap<String, String>,
+    defs: HashMap<String, Vec<DefInfo>>,
+}
+
+#[derive(Clone)]
+struct Link {
+    method: String,
+    args: Vec<Expr>,
+    kwargs: Vec<(String, Expr)>,
+    args_span: Range<usize>,
+}
+
+enum Stmt {
+    Assign { target: String, value: Expr },
+    Value(Expr),
+}
+
+fn line_no(src: &str, pos: usize) -> usize {
+    src[..pos.min(src.len())].bytes().filter(|b| *b == b'\n').count() + 1
+}
+
+fn is_def_header(l: &Line) -> Option<usize> {
+    match (l.toks.first().map(|t| &t.tok), l.toks.get(1).map(|t| &t.tok)) {
+        (Some(Tok::Name(a)), _) if a == "def" => Some(0),
+        (Some(Tok::Name(a)), Some(Tok::Name(b))) if a == "async" && b == "def" => Some(1),
+        _ => None,
+    }
+}
+
+impl<'a> Cx<'a> {
+    fn new(src: &'a str) -> Self {
+        let toks = pysrc::lex(src);
+        let lines = pysrc::logical_lines(src, &toks);
+        let mut cx = Cx {
+            src,
+            lines,
+            def_scope: vec![],
+            class_scope: vec![],
+            consts: HashMap::new(),
+            defs: HashMap::new(),
+        };
+        cx.compute_scopes();
+        cx.collect_defs();
+        cx.collect_consts();
+        cx
+    }
+
+    fn compute_scopes(&mut self) {
+        let mut stack: Vec<(usize, bool, usize)> = vec![];
+        for (i, l) in self.lines.iter().enumerate() {
+            while let Some(&(ind, _, _)) = stack.last() {
+                if l.indent <= ind {
+                    stack.pop();
+                } else {
+                    break;
+                }
+            }
+            self.def_scope.push(stack.iter().rev().find(|s| s.1).map(|s| s.2));
+            self.class_scope.push(stack.iter().rev().find(|s| !s.1).map(|s| s.2));
+            if is_def_header(l).is_some() {
+                stack.push((l.indent, true, i));
+            } else if l.first_name() == Some("class") {
+                stack.push((l.indent, false, i));
+            }
+        }
+    }
+
+    fn collect_defs(&mut self) {
+        let mut found: Vec<(String, DefInfo)> = vec![];
+        for (i, l) in self.lines.iter().enumerate() {
+            let Some(k) = is_def_header(l) else { continue };
+            let Some(Tok::Name(name)) = l.toks.get(k + 1).map(|t| &t.tok) else { continue };
+            let open = k + 2;
+            if !matches!(l.toks.get(open).map(|t| &t.tok), Some(Tok::Op("("))) {
+                continue;
+            }
+            let close = matching_close(&l.toks, open).unwrap_or(l.toks.len().saturating_sub(1));
+
+            // first non-self parameter
+            let mut param = String::new();
+            let mut depth = 0i32;
+            let mut prev_sep = true;
+            for t in &l.toks[(open + 1).min(close)..close] {
+                match &t.tok {
+                    Tok::Op("(" | "[" | "{") => depth += 1,
+                    Tok::Op(")" | "]" | "}") => depth -= 1,
+                    Tok::Op(",") if depth == 0 => {
+                        prev_sep = true;
+                        continue;
+                    }
+                    Tok::Name(n) if depth == 0 && prev_sep && n != "self" && n != "cls" => {
+                        param = n.clone();
+                        break;
+                    }
+                    _ => {}
+                }
+                prev_sep = false;
+            }
+
+            // return annotation
+            let mut ret = None;
+            if matches!(l.toks.get(close + 1).map(|t| &t.tok), Some(Tok::Op("->"))) {
+                let rest = &l.toks[(close + 2).min(l.toks.len())..];
+                let end = find_top_op(rest, ":").unwrap_or(rest.len());
+                ret = parse_expr(self.src, &rest[..end]);
+            }
+
+            // body
+            let mut end = i + 1;
+            while end < self.lines.len() && self.lines[end].indent > l.indent {
+                end += 1;
+            }
+            let docstring = self.lines.get(i + 1).filter(|_| end > i + 1).and_then(|b| {
+                if b.toks.len() == 1 {
+                    if let Tok::Str(s) = &b.toks[0].tok {
+                        return Some(s.clone());
+                    }
+                }
+                None
+            });
+            let mut start_byte = l.span.start;
+            let mut d = i;
+            while d > 0 && self.lines[d - 1].indent == l.indent && matches!(self.lines[d - 1].toks.first().map(|t| &t.tok), Some(Tok::Op("@"))) {
+                d -= 1;
+                start_byte = self.lines[d].span.start;
+            }
+            let end_byte = self.lines[end - 1].span.end;
+            found.push((
+                name.clone(),
+                DefInfo {
+                    span: start_byte..end_byte,
+                    body: (i + 1)..end,
+                    docstring,
+                    ret,
+                    param,
+                },
+            ));
+        }
+        for (n, d) in found {
+            self.defs.entry(n).or_default().push(d);
+        }
+    }
+
+    fn collect_consts(&mut self) {
+        for i in 0..self.lines.len() {
+            if let Some(Stmt::Assign { target, value: Expr::Str(s) }) = parse_stmt(self.src, &self.lines[i]) {
+                if !target.contains('.') && !target.contains('[') {
+                    self.consts.entry(target).or_insert(s);
+                }
+            }
+        }
+    }
+
+    fn find_def(&self, e: &Expr) -> Option<&DefInfo> {
+        let name = match e {
+            Expr::Name(_) | Expr::Attr(..) => e.last_name()?,
+            _ => return None,
+        };
+        self.defs.get(name).and_then(|v| v.first())
+    }
+
+    fn resolve_str(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Str(s) => Some(s.clone()),
+            Expr::Name(n) => {
+                if let Some(v) = self.consts.get(n) {
+                    Some(v.clone())
+                } else {
+                    match n.as_str() {
+                        "START" => Some(START_KEY.into()),
+                        "END" => Some(END_KEY.into()),
+                        "True" | "False" => Some(n.clone()),
+                        _ => None,
+                    }
+                }
+            }
+            Expr::Attr(_, a) if a == "START" => Some(START_KEY.into()),
+            Expr::Attr(_, a) if a == "END" => Some(END_KEY.into()),
+            Expr::Num(n) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
+    fn scope_of(&self, receiver: &str, line: usize) -> Option<usize> {
+        if receiver.contains('.') {
+            self.class_scope[line]
+        } else {
+            self.def_scope[line]
+        }
+    }
+}
+
+fn parse_stmt(src: &str, l: &Line) -> Option<Stmt> {
+    let t = &l.toks;
+    let first = t.first()?;
+    match &first.tok {
+        Tok::Name(n)
+            if matches!(
+                n.as_str(),
+                "def" | "class" | "import" | "from" | "if" | "elif" | "else" | "for" | "while" | "with" | "try" | "except" | "finally" | "pass" | "raise" | "assert" | "del" | "global" | "nonlocal" | "async" | "break" | "continue" | "match" | "case" | "yield" | "lambda"
+            ) =>
+        {
+            return None
+        }
+        Tok::Op("@") => return None,
+        Tok::Name(n) if n == "return" => return parse_expr(src, &t[1..]).map(Stmt::Value),
+        _ => {}
+    }
+    if let Some(eq) = find_top_op(t, "=") {
+        let mut lhs = &t[..eq];
+        if let Some(c) = find_top_op(lhs, ":") {
+            lhs = &lhs[..c];
+        }
+        if lhs.is_empty() || find_top_op(lhs, ",").is_some() {
+            return None;
+        }
+        let target = raw_text(src, lhs);
+        let mut last = eq;
+        while let Some(k) = find_top_op(&t[last + 1..], "=") {
+            last = last + 1 + k;
+        }
+        let value = parse_expr(src, &t[last + 1..])?;
+        return Some(Stmt::Assign { target, value });
+    }
+    if t.iter().any(|x| matches!(x.tok, Tok::Op("+=" | "-=" | "*=" | "/=" | "|=" | "&=" | "%=" | "//=" | "**=" | ">>=" | "<<=" | "^=" | "@="))) {
+        return None;
+    }
+    parse_expr(src, t).map(Stmt::Value)
+}
+
+/// Peel `root.m1(...).m2(...)` into `(root, [m1, m2])`.
+fn flatten_chain(e: &Expr) -> (Expr, Vec<Link>) {
+    let mut links = vec![];
+    let mut cur = e;
+    while let Expr::Call { func, args, kwargs, args_span } = cur {
+        match &**func {
+            Expr::Attr(inner, method) => {
+                links.push(Link {
+                    method: method.clone(),
+                    args: args.clone(),
+                    kwargs: kwargs.clone(),
+                    args_span: args_span.clone(),
+                });
+                cur = &**inner;
+            }
+            _ => break,
+        }
+    }
+    links.reverse();
+    (cur.clone(), links)
+}
+
+fn ctor_state_arg(root: &Expr) -> Option<Option<String>> {
+    if let Expr::Call { func, args, kwargs, .. } = root {
+        if func.last_name().is_some_and(|n| CTORS.contains(&n)) {
+            let a = args
+                .first()
+                .or_else(|| kwargs.iter().find(|(k, _)| k == "state_schema").map(|(_, v)| v))
+                .and_then(|e| e.last_name().map(str::to_string));
+            return Some(a);
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------------
+// Naming and heuristics
+// ---------------------------------------------------------------------------------------------
+
+pub fn humanize(key: &str) -> String {
+    // Split on separators and on lower->Upper camel-case boundaries.
+    let mut words: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in key.chars() {
+        if matches!(c, '_' | '-' | '.' | ' ') {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !cur.is_empty() {
+            words.push(std::mem::take(&mut cur));
+        }
+        cur.push(c);
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    if words.is_empty() {
+        return key.to_string();
+    }
+    let words: Vec<String> = words
+        .into_iter()
+        .map(|w| {
+            // keep acronyms (`LLM`) as they are
+            if w.chars().count() > 1 && w.chars().all(|c| c.is_uppercase() || c.is_ascii_digit()) {
+                w
+            } else {
+                w.to_lowercase()
+            }
+        })
+        .collect();
+    let mut out = words.join(" ");
+    if let Some(f) = out.chars().next() {
+        if f.is_lowercase() {
+            let upper: String = f.to_uppercase().collect();
+            out.replace_range(..f.len_utf8(), &upper);
+        }
+    }
+    out
+}
+
+const ALL_KINDS: [Kind; 8] = [
+    Kind::Start,
+    Kind::Conditional,
+    Kind::Merge,
+    Kind::End,
+    Kind::Agent,
+    Kind::Tool,
+    Kind::UpdateState,
+    Kind::Human,
+];
+
+/// `Priority agent (AI agent)` -> ("Priority agent", Kind::Agent). This is the docstring the
+/// exporter writes, so a Relay-exported file round-trips with its names and node types.
+fn parse_marker(doc: &str) -> Option<(String, Kind)> {
+    let doc = doc.trim();
+    let open = doc.rfind(" (")?;
+    if !doc.ends_with(')') {
+        return None;
+    }
+    let label = &doc[open + 2..doc.len() - 1];
+    let kind = ALL_KINDS.iter().copied().find(|k| k.label() == label)?;
+    if matches!(kind, Kind::Start | Kind::End | Kind::Conditional) {
+        return None;
+    }
+    Some((doc[..open].trim().to_string(), kind))
+}
+
+fn infer_kind(key: &str, hint: &str, body: &str) -> Kind {
+    let k = key.to_lowercase();
+    let h = hint.to_lowercase();
+    let b = body.to_lowercase();
+    let has = |s: &str, words: &[&str]| words.iter().any(|w| s.contains(w));
+    if has(&h, &["toolnode", "tool_node"]) {
+        return Kind::Tool;
+    }
+    if has(&h, &["create_react_agent", "create_agent", "agent"]) {
+        return Kind::Agent;
+    }
+    if has(&k, &["agent", "assistant", "llm", "model", "chatbot", "planner", "supervisor", "researcher", "writer", "reviewer"])
+        || has(&b, &["llm.invoke", "model.invoke", "chat_model", "chatopenai", "chatanthropic", ".bind_tools(", "llm.", "ainvoke("])
+    {
+        return Kind::Agent;
+    }
+    if has(&k, &["tool"]) {
+        return Kind::Tool;
+    }
+    if has(&k, &["merge", "join", "collect", "aggregate", "combine", "gather"]) {
+        return Kind::Merge;
+    }
+    if has(&k, &["update_state", "set_state", "reduce"]) {
+        return Kind::UpdateState;
+    }
+    Kind::Tool
+}
+
+/// Rewrite `state["k"]`, `state.get("k")` and a differently named parameter into `state.k`.
+fn normalize_cond(src: &str, toks: &[Token], param: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    let mut cursor = toks.first().map_or(0, |t| t.span.start);
+    let is_ident = |s: &str| !s.is_empty() && s.chars().all(|c| c == '_' || c.is_alphanumeric());
+    while i < toks.len() {
+        let t = &toks[i];
+        out.push_str(src.get(cursor..t.span.start).unwrap_or(""));
+        let tk = |j: usize| toks.get(j).map(|t| &t.tok);
+        if matches!(&t.tok, Tok::Name(n) if !param.is_empty() && n == param) {
+            if let (Some(Tok::Op("[")), Some(Tok::Str(k)), Some(Tok::Op("]"))) = (tk(i + 1), tk(i + 2), tk(i + 3)) {
+                if is_ident(k) {
+                    out.push_str(&format!("state.{k}"));
+                    cursor = toks[i + 3].span.end;
+                    i += 4;
+                    continue;
+                }
+            }
+            if let (Some(Tok::Op(".")), Some(Tok::Name(g)), Some(Tok::Op("(")), Some(Tok::Str(k)), Some(Tok::Op(")"))) =
+                (tk(i + 1), tk(i + 2), tk(i + 3), tk(i + 4), tk(i + 5))
+            {
+                if g == "get" && is_ident(k) {
+                    out.push_str(&format!("state.{k}"));
+                    cursor = toks[i + 5].span.end;
+                    i += 6;
+                    continue;
+                }
+            }
+            out.push_str("state");
+        } else {
+            out.push_str(src.get(t.span.clone()).unwrap_or(""));
+        }
+        cursor = t.span.end;
+        i += 1;
+    }
+    out.trim().to_string()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Router analysis
+// ---------------------------------------------------------------------------------------------
+
+impl Cx<'_> {
+    /// `return "x"` -> "x" (also constants and END).
+    fn return_key(&self, toks: &[Token]) -> Option<String> {
+        if !matches!(toks.first().map(|t| &t.tok), Some(Tok::Name(n)) if n == "return") {
+            return None;
+        }
+        let e = parse_expr(self.src, &toks[1..])?;
+        self.resolve_str(&e)
+    }
+
+    /// Read a router written as `if cond: return "a"` / `elif` / `else` / `return "b"`.
+    fn decompose_router(&self, d: &DefInfo) -> Option<Vec<(String, Option<String>)>> {
+        let mut i = d.body.start;
+        if d.docstring.is_some() {
+            i += 1;
+        }
+        let end = d.body.end;
+        if i >= end {
+            return None;
+        }
+        let base = self.lines[i].indent;
+        let mut out: Vec<(String, Option<String>)> = vec![];
+        let mut closed = false;
+        while i < end {
+            let l = &self.lines[i];
+            if l.indent != base || closed {
+                return None;
+            }
+            match l.first_name() {
+                Some("if" | "elif") => {
+                    let colon = find_top_op(&l.toks, ":")?;
+                    let cond = normalize_cond(self.src, &l.toks[1..colon], &d.param);
+                    let inline = &l.toks[colon + 1..];
+                    if !inline.is_empty() {
+                        out.push((self.return_key(inline)?, Some(cond)));
+                        i += 1;
+                    } else {
+                        let b = self.lines.get(i + 1).filter(|b| i + 1 < end && b.indent > base)?;
+                        out.push((self.return_key(&b.toks)?, Some(cond)));
+                        if self.lines.get(i + 2).is_some_and(|n| i + 2 < end && n.indent > base) {
+                            return None;
+                        }
+                        i += 2;
+                    }
+                }
+                Some("else") => {
+                    let colon = find_top_op(&l.toks, ":")?;
+                    let inline = &l.toks[colon + 1..];
+                    if !inline.is_empty() {
+                        out.push((self.return_key(inline)?, None));
+                        i += 1;
+                    } else {
+                        let b = self.lines.get(i + 1).filter(|b| i + 1 < end && b.indent > base)?;
+                        out.push((self.return_key(&b.toks)?, None));
+                        i += 2;
+                    }
+                    closed = true;
+                }
+                Some("return") => {
+                    out.push((self.return_key(&l.toks)?, None));
+                    i += 1;
+                    closed = true;
+                }
+                _ => return None,
+            }
+        }
+        if out.is_empty() {
+            None
+        } else {
+            Some(out)
+        }
+    }
+
+    /// Every literal a function can return (used when there is no path map).
+    fn return_keys(&self, d: &DefInfo) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for i in d.body.clone() {
+            let l = &self.lines[i];
+            // also handle `if x: return "a"` one-liners
+            let start = l.toks.iter().position(|t| matches!(&t.tok, Tok::Name(n) if n == "return"));
+            let Some(s) = start else { continue };
+            if let Some(e) = parse_expr(self.src, &l.toks[s + 1..]) {
+                let mut keys = vec![];
+                self.collect_keys(&e, &mut keys);
+                for k in keys {
+                    if !out.contains(&k) {
+                        out.push(k);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_keys(&self, e: &Expr, out: &mut Vec<String>) {
+        match e {
+            Expr::Str(_) | Expr::Name(_) | Expr::Attr(..) => {
+                if let Some(s) = self.resolve_str(e) {
+                    out.push(s)
+                }
+            }
+            Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|i| self.collect_keys(i, out)),
+            Expr::Bin(parts) => {
+                // `a if cond else b`: only the first and last operands are results
+                if let Some(f) = parts.first() {
+                    self.collect_keys(f, out);
+                }
+                if parts.len() > 1 {
+                    self.collect_keys(parts.last().unwrap(), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Run-time routing targets declared by a node function.
+    fn dynamic_targets(&self, d: &DefInfo) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        if let Some(r) = &d.ret {
+            r.literal_strings(&mut out);
+        }
+        for i in d.body.clone() {
+            let toks = &self.lines[i].toks;
+            for (k, t) in toks.iter().enumerate() {
+                let arg_start = match &t.tok {
+                    Tok::Name(n) if n == "goto" && matches!(toks.get(k + 1).map(|t| &t.tok), Some(Tok::Op("="))) => k + 2,
+                    Tok::Name(n) if n == "Send" && matches!(toks.get(k + 1).map(|t| &t.tok), Some(Tok::Op("("))) => k + 2,
+                    _ => continue,
+                };
+                let mut depth = 0i32;
+                let mut end = arg_start;
+                while end < toks.len() {
+                    match &toks[end].tok {
+                        Tok::Op("(" | "[" | "{") => depth += 1,
+                        Tok::Op(")" | "]" | "}") => {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                        Tok::Op(",") if depth == 0 => break,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if let Some(e) = parse_expr(self.src, &toks[arg_start..end]) {
+                    self.collect_keys(&e, &mut out);
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        out.retain(|k| seen.insert(k.clone()));
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Graph construction
+// ---------------------------------------------------------------------------------------------
+
+struct Group {
+    key: String,
+    ctor_line: usize,
+    state_arg: Option<String>,
+    ctor_chain: Vec<Link>,
+    wiring: Vec<(usize, Vec<Link>)>,
+    compile_lines: Vec<usize>,
+    mixed: bool,
+    unknown: Vec<(usize, String)>,
+}
+
+struct B<'a, 'b> {
+    cx: &'b Cx<'a>,
+    g: Graph,
+    by_key: HashMap<String, NodeId>,
+    idents: HashSet<String>,
+    incoming: HashMap<NodeId, usize>,
+    warnings: Vec<String>,
+    nodes_src: HashMap<NodeId, NodeSrc>,
+    routers_src: HashMap<NodeId, RouterSrc>,
+    routers_seen: HashMap<(String, String), NodeId>,
+    router_count: usize,
+    dynamic: Vec<(NodeId, Vec<String>)>,
+}
+
+impl<'a, 'b> B<'a, 'b> {
+    fn unique_ident(&mut self, base: &str) -> String {
+        let mut id = base.to_string();
+        let mut n = 2;
+        while self.idents.contains(&id) {
+            id = format!("{base}_{n}");
+            n += 1;
+        }
+        self.idents.insert(id.clone());
+        id
+    }
+
+    fn warn(&mut self, line: usize, msg: impl Into<String>) {
+        self.warnings.push(format!("line {line}: {}", msg.into()));
+    }
+
+    fn endpoint(&mut self, key: &str) -> NodeId {
+        if let Some(id) = self.by_key.get(key) {
+            return *id;
+        }
+        let id = match key {
+            START_KEY => {
+                self.idents.insert(START_KEY.into());
+                self.g.push_node(Kind::Start, "Start".into(), START_KEY.into(), vec![])
+            }
+            END_KEY => {
+                self.idents.insert(END_KEY.into());
+                self.g.push_node(Kind::End, "End".into(), END_KEY.into(), vec![])
+            }
+            _ => {
+                self.warnings
+                    .push(format!("node \"{key}\" is used in an edge but never added with add_node"));
+                let ident = self.unique_ident(key);
+                self.g.push_node(Kind::Tool, humanize(key), ident, vec![])
+            }
+        };
+        self.by_key.insert(key.to_string(), id);
+        id
+    }
+
+    fn add_edge(&mut self, from: NodeId, port: usize, to: NodeId, kind: EdgeKind) {
+        if self.g.edges.iter().any(|e| e.from == from && e.port == port && e.to == to) {
+            return;
+        }
+        let to_port = if self.g.node(to).is_some_and(|n| n.kind == Kind::Merge) {
+            *self.incoming.get(&to).unwrap_or(&0) % Kind::Merge.inputs()
+        } else {
+            0
+        };
+        *self.incoming.entry(to).or_insert(0) += 1;
+        self.g.edges.push(Edge { from, port, to, to_port, kind });
+    }
+
+    fn hint(e: &Expr) -> String {
+        match e {
+            Expr::Call { func, .. } => format!("{}(...)", func.dotted().unwrap_or_default()),
+            Expr::Other(r) => r.clone(),
+            other => other.dotted().unwrap_or_default(),
+        }
+    }
+
+    fn register(&mut self, key: &str, callable: Option<&Expr>, args_text: String, extra_dest: Vec<String>, line: usize) {
+        if key == START_KEY || key == END_KEY {
+            return;
+        }
+        if self.by_key.contains_key(key) {
+            self.warn(line, format!("node \"{key}\" is added more than once; keeping the first"));
+            return;
+        }
+        let def = callable.and_then(|c| self.cx.find_def(c)).cloned();
+        let hint = callable.map(Self::hint).unwrap_or_default();
+        let body = def
+            .as_ref()
+            .map(|d| self.cx.src[d.span.clone()].to_string())
+            .unwrap_or_default();
+        let marker = def.as_ref().and_then(|d| d.docstring.as_deref()).and_then(parse_marker);
+        let (name, kind) = match marker {
+            Some((n, k)) => (n, k),
+            None => (humanize(key), infer_kind(key, &hint, &body)),
+        };
+        let ident = self.unique_ident(key);
+        let id = self.g.push_node(kind, name, ident, vec![]);
+        self.by_key.insert(key.to_string(), id);
+        self.nodes_src.insert(id, NodeSrc { args: args_text });
+        let mut dest = extra_dest;
+        if let Some(d) = &def {
+            dest.extend(self.cx.dynamic_targets(d));
+        }
+        if !dest.is_empty() {
+            self.dynamic.push((id, dest));
+        }
+    }
+
+    fn register_add_node(&mut self, l: &Link, src: &str, line: usize) {
+        let kw = |n: &str| l.kwargs.iter().find(|(k, _)| k == n).map(|(_, v)| v);
+        let (name_e, callable): (Option<&Expr>, Option<&Expr>) = match l.args.len() {
+            0 => (kw("node"), kw("action").or(kw("runnable"))),
+            1 => {
+                if let Some(a) = kw("action").or(kw("runnable")) {
+                    (Some(&l.args[0]), Some(a))
+                } else if self.cx.resolve_str(&l.args[0]).is_some() {
+                    (Some(&l.args[0]), None)
+                } else {
+                    (None, Some(&l.args[0]))
+                }
+            }
+            _ => (Some(&l.args[0]), Some(&l.args[1])),
+        };
+        let key = match (name_e, callable) {
+            (Some(n), _) => self.cx.resolve_str(n),
+            (None, Some(c)) => c.last_name().map(str::to_string),
+            _ => None,
+        };
+        let Some(key) = key else {
+            self.warn(line, "add_node with a name that isn't a string literal was skipped");
+            return;
+        };
+        let mut dest = vec![];
+        if let Some(d) = kw("destinations") {
+            match d {
+                Expr::Dict(pairs) => pairs.iter().for_each(|(k, _)| self.cx.collect_keys(k, &mut dest)),
+                other => self.cx.collect_keys(other, &mut dest),
+            }
+        }
+        let args_text = src.get(l.args_span.clone()).unwrap_or("").to_string();
+        self.register(&key, callable, args_text, dest, line);
+    }
+
+    fn register_sequence(&mut self, l: &Link, line: usize) -> Vec<String> {
+        let mut keys = vec![];
+        let Some(Expr::List(items) | Expr::Tuple(items)) = l.args.first() else {
+            self.warn(line, "add_sequence with a non-literal list was skipped");
+            return keys;
+        };
+        for it in items {
+            let (key, callable) = match it {
+                Expr::Tuple(p) if p.len() == 2 => (self.cx.resolve_str(&p[0]), Some(&p[1])),
+                other => (other.last_name().map(str::to_string), Some(other)),
+            };
+            let Some(key) = key else {
+                self.warn(line, "add_sequence item skipped (can't tell its name)");
+                continue;
+            };
+            let call_text = callable.and_then(|c| c.dotted()).unwrap_or_else(|| key.clone());
+            self.register(&key, callable, format!("\"{key}\", {call_text}"), vec![], line);
+            keys.push(key);
+        }
+        keys
+    }
+
+    fn keys_of(&self, e: &Expr) -> Vec<String> {
+        match e {
+            Expr::List(items) | Expr::Tuple(items) => items.iter().filter_map(|i| self.cx.resolve_str(i)).collect(),
+            other => self.cx.resolve_str(other).into_iter().collect(),
+        }
+    }
+
+    fn conditional(&mut self, source: NodeId, path: &Expr, map: Option<&Expr>, line: usize) {
+        let fn_name = match path {
+            Expr::Name(_) | Expr::Attr(..) => path.last_name().unwrap_or("router").to_string(),
+            Expr::Call { func, .. } => func.last_name().unwrap_or("router").to_string(),
+            _ => {
+                self.router_count += 1;
+                format!("router_{}", self.router_count)
+            }
+        };
+        let def = self.cx.find_def(path).cloned();
+
+        // 1. destinations: (rule key, destination node key)
+        let mut entries: Vec<(String, String)> = vec![];
+        match map {
+            Some(Expr::Dict(pairs)) => {
+                for (k, v) in pairs {
+                    match (self.cx.resolve_str(k), self.cx.resolve_str(v)) {
+                        (Some(k), Some(v)) => entries.push((k, v)),
+                        _ => self.warn(line, "a path_map entry that isn't a literal was skipped"),
+                    }
+                }
+            }
+            Some(Expr::List(_) | Expr::Tuple(_)) => {
+                for k in self.keys_of(map.unwrap()) {
+                    entries.push((k.clone(), k));
+                }
+            }
+            Some(_) => self.warn(line, "path_map isn't a literal dict or list; destinations unknown"),
+            None => {
+                if fn_name == "tools_condition" {
+                    entries.push(("tools".into(), "tools".into()));
+                    entries.push((END_KEY.into(), END_KEY.into()));
+                } else if let Some(d) = &def {
+                    let mut keys = vec![];
+                    if let Some(r) = &d.ret {
+                        r.literal_strings(&mut keys);
+                    }
+                    if keys.is_empty() {
+                        keys = self.cx.return_keys(d);
+                    }
+                    for k in keys {
+                        entries.push((k.clone(), k));
+                    }
+                } else {
+                    self.warn(line, format!("couldn't find router `{fn_name}` in this file; its destinations are unknown"));
+                }
+            }
+        }
+
+        // 2. rules (with conditions when the router is a simple if/return chain)
+        let decomposed = def.as_ref().and_then(|d| self.cx.decompose_router(d));
+        let opaque = |key: &str| Rule {
+            name: key.to_string(),
+            expr: Some(format!("{fn_name}(state) == \"{key}\"")),
+        };
+        let mut rules: Vec<(Rule, String)> = vec![];
+        match (&decomposed, entries.is_empty()) {
+            (Some(d), false) => {
+                for (key, cond) in d {
+                    if let Some((_, dest)) = entries.iter().find(|(k, _)| k == key) {
+                        rules.push((Rule { name: key.clone(), expr: cond.clone() }, dest.clone()));
+                    }
+                }
+                for (k, dest) in &entries {
+                    if !rules.iter().any(|(r, _)| &r.name == k) {
+                        rules.push((opaque(k), dest.clone()));
+                    }
+                }
+            }
+            (Some(d), true) => {
+                for (key, cond) in d {
+                    rules.push((Rule { name: key.clone(), expr: cond.clone() }, key.clone()));
+                }
+            }
+            (None, _) => {
+                for (k, dest) in &entries {
+                    rules.push((opaque(k), dest.clone()));
+                }
+            }
+        }
+        // 3. node (reused when the same router with the same destinations appears twice)
+        let sig = rules.iter().map(|(r, d)| format!("{}>{}", r.name, d)).collect::<Vec<_>>().join("|");
+        if let Some(&existing) = self.routers_seen.get(&(fn_name.clone(), sig.clone())) {
+            self.add_edge(source, 0, existing, EdgeKind::Static);
+            return;
+        }
+        let ident = self.unique_ident(&fn_name);
+        let name = match def.as_ref().and_then(|d| d.docstring.as_deref()) {
+            Some(doc) if doc.lines().count() == 1 && doc.split_whitespace().count() <= 4 && !doc.trim_end().ends_with(['.', ':']) => doc.trim().to_string(),
+            _ => humanize(&fn_name),
+        };
+        let rule_list: Vec<Rule> = rules.iter().map(|(r, _)| r.clone()).collect();
+        let id = self.g.push_node(Kind::Conditional, name, ident, rule_list.clone());
+        self.routers_seen.insert((fn_name.clone(), sig), id);
+        self.routers_src.insert(
+            id,
+            RouterSrc {
+                callable: path.dotted().unwrap_or_else(|| fn_name.clone()),
+                def_span: def.as_ref().map(|d| d.span.clone()),
+                rules: rule_list,
+                had_map: map.is_some(),
+            },
+        );
+        self.add_edge(source, 0, id, EdgeKind::Static);
+        for (i, (_, dest)) in rules.iter().enumerate() {
+            let to = self.endpoint(dest);
+            self.add_edge(id, i, to, EdgeKind::Static);
+        }
+    }
+}
+
+fn module_docstring(cx: &Cx) -> Option<String> {
+    let l = cx.lines.first()?;
+    if l.toks.len() == 1 {
+        if let Tok::Str(s) = &l.toks[0].tok {
+            let first = s.trim().lines().next()?.trim().to_string();
+            let cleaned = first
+                .trim_end_matches('.')
+                .trim_end_matches(" — generated by Relay")
+                .trim_end_matches(" - generated by Relay")
+                .trim()
+                .to_string();
+            if !cleaned.is_empty() && cleaned.len() <= 60 {
+                return Some(cleaned);
+            }
+        }
+    }
+    None
+}
+
+fn state_fields(cx: &Cx, class_name: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for (i, l) in cx.lines.iter().enumerate() {
+        if l.first_name() != Some("class") || !matches!(l.toks.get(1).map(|t| &t.tok), Some(Tok::Name(n)) if n == class_name) {
+            continue;
+        }
+        let mut j = i + 1;
+        while j < cx.lines.len() && cx.lines[j].indent > l.indent {
+            let b = &cx.lines[j];
+            if let (Some(Tok::Name(name)), Some(Tok::Op(":"))) = (b.toks.first().map(|t| &t.tok), b.toks.get(1).map(|t| &t.tok)) {
+                let rest = &b.toks[2..];
+                let end = find_top_op(rest, "=").unwrap_or(rest.len());
+                out.push((name.clone(), raw_text(cx.src, &rest[..end])));
+            }
+            j += 1;
+        }
+        break;
+    }
+    out
+}
+
+/// The graph node name of an `Agent(...)` statement: its top-level `node=".."`, else `name=".."`.
+fn agent_name_kwarg(toks: &[Token]) -> Option<String> {
+    let (mut depth, mut name, mut node) = (0i32, None, None);
+    for (i, t) in toks.iter().enumerate() {
+        match &t.tok {
+            Tok::Op("(" | "[" | "{") => depth += 1,
+            Tok::Op(")" | "]" | "}") => depth -= 1,
+            Tok::Name(n) if depth == 1 && (n == "name" || n == "node") => {
+                if let (Some(Token { tok: Tok::Op("="), .. }), Some(Token { tok: Tok::Str(s), .. })) = (toks.get(i + 1), toks.get(i + 2)) {
+                    if n == "name" { name = Some(s.clone()) } else { node = Some(s.clone()) }
+                }
+            }
+            _ => {}
+        }
+    }
+    node.or(name)
+}
+
+/// Fallback for files that describe their flow with a `Workflow(agents=[..], routes={..})` object (a thin
+/// layer over LangGraph) instead of calling `StateGraph` themselves. `None` when there is no such object.
+///
+/// Each `Agent(name=..)` listed in `agents` becomes a node, `"node": route(fn, "a", "b")` becomes a router
+/// with one branch per target, `"node": END` an edge to End. The result has no provenance: Export writes a
+/// plain LangGraph module, it cannot patch this file.
+fn import_workflow_framework(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<Imported, String>> {
+    let mut workflow: Option<(usize, Expr)> = None;
+    let mut agent_names: HashMap<String, Option<String>> = HashMap::new();
+    for (i, line) in cx.lines.iter().enumerate() {
+        if line.indent != 0 {
+            continue;
+        }
+        // `Agent(...)` calls often contain lambdas the expression parser skips, so read `name=".."` from the tokens.
+        if let [Token { tok: Tok::Name(var), .. }, Token { tok: Tok::Op("="), .. }, Token { tok: Tok::Name(ctor), .. }, Token { tok: Tok::Op("("), .. }, ..] =
+            line.toks.as_slice()
+        {
+            if ctor == "Agent" {
+                agent_names.insert(var.clone(), agent_name_kwarg(&line.toks));
+                continue;
+            }
+        }
+        let Some(Stmt::Assign { value, .. }) = parse_stmt(src, &cx.lines[i]) else { continue };
+        if workflow.is_none() && matches!(&value, Expr::Call { func, .. } if func.last_name() == Some("Workflow")) {
+            workflow = Some((i, value));
+        }
+    }
+    let (wf_line, Expr::Call { kwargs, .. }) = workflow? else { return None };
+    let kw = |n: &str| kwargs.iter().find(|(k, _)| k == n).map(|(_, v)| v);
+    let (Some(Expr::List(agents) | Expr::Tuple(agents)), Some(Expr::Dict(routes))) = (kw("agents"), kw("routes")) else {
+        return Some(Err("Found `Workflow(...)` but could not read its `agents=[...]` list and `routes={...}` dict.".into()));
+    };
+
+    let mut b = B {
+        cx,
+        g: Graph::default(),
+        by_key: HashMap::new(),
+        idents: HashSet::new(),
+        incoming: HashMap::new(),
+        warnings: vec![],
+        nodes_src: HashMap::new(),
+        routers_src: HashMap::new(),
+        routers_seen: HashMap::new(),
+        router_count: 0,
+        dynamic: vec![],
+    };
+    let ln = line_no(src, cx.lines[wf_line].span.start);
+    b.warnings.push(format!(
+        "line {ln}: this file builds its flow with `Workflow(...)`, not `StateGraph`. It was read as a graph; Export writes plain LangGraph code, not this format."
+    ));
+
+    // nodes
+    let mut order: Vec<String> = vec![];
+    for a in agents {
+        let Some(var) = a.dotted() else {
+            b.warn(ln, "an entry in `agents` that isn't a plain name was skipped");
+            continue;
+        };
+        let name = match agent_names.get(&var) {
+            Some(n) => n.clone(),
+            None => {
+                b.warn(ln, format!("`{var}` is in `agents` but no `{var} = Agent(...)` was found; using its variable name"));
+                None
+            }
+        }
+        .unwrap_or_else(|| var.clone());
+        if b.by_key.contains_key(&name) {
+            continue;
+        }
+        let ident = b.unique_ident(&name);
+        let id = b.g.push_node(Kind::Agent, humanize(&name), ident, vec![]);
+        b.by_key.insert(name.clone(), id);
+        order.push(name);
+    }
+    if order.is_empty() {
+        return Some(Err("`Workflow(...)` lists no agents.".into()));
+    }
+
+    // entry: the agent names the `start` expression mentions, first one is the real edge, the rest dynamic
+    let start = b.endpoint(START_KEY);
+    let raw = match kw("start") {
+        Some(Expr::Other(r)) => r.clone(),
+        Some(Expr::Call { args_span, .. }) => src[args_span.clone()].to_string(),
+        Some(e) => cx.resolve_str(e).map(|s| format!("\"{s}\"")).unwrap_or_default(),
+        None => String::new(),
+    };
+    let mut mentioned: Vec<(usize, &String)> = order
+        .iter()
+        .filter_map(|n| [format!("\"{n}\""), format!("'{n}'")].iter().filter_map(|q| raw.find(q.as_str())).min().map(|p| (p, n)))
+        .collect();
+    mentioned.sort();
+    if mentioned.is_empty() {
+        mentioned.push((0, &order[0]));
+        b.warn(ln, format!("couldn't tell which agent runs first; assumed `{}`", order[0]));
+    }
+    for (i, (_, n)) in mentioned.iter().enumerate() {
+        let to = b.endpoint(n);
+        b.add_edge(start, 0, to, if i == 0 { EdgeKind::Static } else { EdgeKind::Dynamic });
+    }
+
+    // routes
+    for (k, v) in routes {
+        let Some(from_key) = cx.resolve_str(k) else {
+            b.warn(ln, "a route whose key isn't a literal was skipped");
+            continue;
+        };
+        if !b.by_key.contains_key(&from_key) {
+            b.warn(ln, format!("route from \"{from_key}\", which is not in `agents`"));
+        }
+        let from = b.endpoint(&from_key);
+        match v {
+            Expr::Call { func, args, .. } if func.last_name() == Some("route") && !args.is_empty() => {
+                let targets = Expr::List(args[1..].to_vec());
+                b.conditional(from, &args[0], Some(&targets), ln);
+            }
+            other => match cx.resolve_str(other) {
+                Some(t) => {
+                    let to = b.endpoint(&t);
+                    b.add_edge(from, 0, to, EdgeKind::Static);
+                }
+                None => b.warn(ln, format!("the route from \"{from_key}\" isn't `route(...)`, `END` or a node name; skipped")),
+            },
+        }
+    }
+    // `finish=` names the agent that ends the run
+    if let Some(f) = kw("finish").and_then(|e| cx.resolve_str(e)) {
+        if let Some(&id) = b.by_key.get(&f) {
+            if !b.g.edges.iter().any(|e| e.from == id) {
+                let end = b.endpoint(END_KEY);
+                b.add_edge(id, 0, end, EdgeKind::Static);
+            }
+        }
+    }
+
+    let state_name = match kw("state") {
+        Some(e) => e.dotted().unwrap_or_else(|| "State".into()),
+        None => "State".into(),
+    };
+    b.g.state_fields = state_fields(cx, &state_name);
+    let mut graph = b.g;
+    crate::layout::auto_layout(&mut graph);
+
+    let stem = path.and_then(|p| p.file_stem()).and_then(|s| s.to_str()).map(humanize).unwrap_or_else(|| "Imported workflow".into());
+    let name = module_docstring(cx).map(|d| d.lines().next().unwrap_or_default().trim().trim_end_matches(':').to_string()).filter(|d| !d.is_empty()).unwrap_or(stem);
+    let workspace = path.and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|s| s.to_str()).map(str::to_string);
+    Some(Ok(Imported { graph, name, workspace, warnings: b.warnings }))
+}
+
+pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String> {
+    let cx = Cx::new(src);
+    if cx.lines.is_empty() {
+        return Err("The file is empty.".into());
+    }
+
+    // ---- find graph builders ----
+    let mut groups: Vec<Group> = vec![];
+    let mut index: HashMap<(Option<usize>, String), usize> = HashMap::new();
+    for i in 0..cx.lines.len() {
+        let Some(Stmt::Assign { target, value }) = parse_stmt(src, &cx.lines[i]) else { continue };
+        let (root, links) = flatten_chain(&value);
+        if let Some(state_arg) = ctor_state_arg(&root) {
+            let key = (cx.scope_of(&target, i), target.clone());
+            index.insert(key, groups.len());
+            groups.push(Group {
+                key: target,
+                ctor_line: i,
+                state_arg,
+                ctor_chain: links.into_iter().filter(|l| l.method != "compile").collect(),
+                wiring: vec![],
+                compile_lines: vec![],
+                mixed: false,
+                unknown: vec![],
+            });
+        }
+    }
+    if groups.is_empty() {
+        return import_workflow_framework(&cx, src, path).unwrap_or_else(|| {
+            Err("No LangGraph graph builder found. Looked for `StateGraph(...)` and for `Workflow(agents=[...], routes={...})`.".into())
+        });
+    }
+    for i in 0..cx.lines.len() {
+        let Some(stmt) = parse_stmt(src, &cx.lines[i]) else { continue };
+        let value = match stmt {
+            Stmt::Assign { value, .. } | Stmt::Value(value) => value,
+        };
+        let (root, links) = flatten_chain(&value);
+        if links.is_empty() || ctor_state_arg(&root).is_some() {
+            continue;
+        }
+        let Some(recv) = root.dotted() else { continue };
+        let gi = index
+            .get(&(cx.scope_of(&recv, i), recv.clone()))
+            .or_else(|| index.get(&(None, recv.clone())))
+            .copied();
+        let Some(gi) = gi else { continue };
+        let g = &mut groups[gi];
+        let has_compile = links.iter().any(|l| l.method == "compile");
+        let has_wiring = links.iter().any(|l| WIRING.contains(&l.method.as_str()));
+        if has_compile && has_wiring {
+            g.mixed = true;
+        }
+        if has_compile && !has_wiring {
+            g.compile_lines.push(i);
+        }
+        for l in &links {
+            if !WIRING.contains(&l.method.as_str()) && l.method != "compile" {
+                g.unknown.push((i, l.method.clone()));
+            }
+        }
+        if has_wiring {
+            let wl: Vec<Link> = links.iter().filter(|l| WIRING.contains(&l.method.as_str())).cloned().collect();
+            g.wiring.push((i, wl));
+        }
+    }
+
+    // choose the busiest builder
+    let n_calls = |g: &Group| g.ctor_chain.len() + g.wiring.iter().map(|w| w.1.len()).sum::<usize>();
+    let mut best = 0;
+    for (i, g) in groups.iter().enumerate() {
+        if n_calls(g) > n_calls(&groups[best]) {
+            best = i;
+        }
+    }
+    let group = &groups[best];
+    if n_calls(group) == 0 {
+        return Err(format!(
+            "Found `{} = StateGraph(...)` but no add_node / add_edge calls on it.",
+            group.key
+        ));
+    }
+
+    let mut b = B {
+        cx: &cx,
+        g: Graph::default(),
+        by_key: HashMap::new(),
+        idents: HashSet::new(),
+        incoming: HashMap::new(),
+        warnings: vec![],
+        nodes_src: HashMap::new(),
+        routers_src: HashMap::new(),
+        routers_seen: HashMap::new(),
+        router_count: 0,
+        dynamic: vec![],
+    };
+    if groups.len() > 1 {
+        b.warnings.push(format!(
+            "Found {} graph builders; imported `{}` ({} builder calls). The others were ignored.",
+            groups.len(),
+            group.key,
+            n_calls(group)
+        ));
+    }
+    for (line, m) in &group.unknown {
+        b.warn(line + 1, format!("`{m}` isn't supported and was ignored"));
+    }
+
+    // ordered (line, link) list: constructor chain first
+    let mut ordered: Vec<(usize, Link)> = vec![];
+    for l in &group.ctor_chain {
+        ordered.push((group.ctor_line, l.clone()));
+    }
+    for (li, links) in &group.wiring {
+        for l in links {
+            ordered.push((*li, l.clone()));
+        }
+    }
+    let line_of = |li: usize| line_no(src, cx.lines[li].span.start);
+
+    // ---- pass 1: nodes ----
+    let mut sequences: Vec<(usize, Vec<String>)> = vec![];
+    for (li, l) in &ordered {
+        match l.method.as_str() {
+            "add_node" => b.register_add_node(l, src, line_of(*li)),
+            "add_sequence" => {
+                let keys = b.register_sequence(l, line_of(*li));
+                sequences.push((*li, keys));
+            }
+            _ => {}
+        }
+    }
+
+    // ---- pass 2: edges ----
+    let mut seq_iter = sequences.into_iter();
+    for (li, l) in &ordered {
+        let ln = line_of(*li);
+        match l.method.as_str() {
+            "add_sequence" => {
+                if let Some((_, keys)) = seq_iter.next() {
+                    for w in keys.windows(2) {
+                        let (a, c) = (b.endpoint(&w[0]), b.endpoint(&w[1]));
+                        b.add_edge(a, 0, c, EdgeKind::Static);
+                    }
+                }
+            }
+            "add_edge" => {
+                let (Some(a), Some(c)) = (l.args.first().or_else(|| l.kwargs.iter().find(|(k, _)| k == "start_key").map(|(_, v)| v)), l.args.get(1).or_else(|| l.kwargs.iter().find(|(k, _)| k == "end_key").map(|(_, v)| v))) else {
+                    b.warn(ln, "add_edge without two arguments was skipped");
+                    continue;
+                };
+                let starts = b.keys_of(a);
+                let ends = b.keys_of(c);
+                if starts.is_empty() || ends.is_empty() {
+                    b.warn(ln, "add_edge with a non-literal node name was skipped");
+                    continue;
+                }
+                let kind = if matches!(a, Expr::List(_) | Expr::Tuple(_)) && starts.len() > 1 {
+                    EdgeKind::Join
+                } else {
+                    EdgeKind::Static
+                };
+                for e in &ends {
+                    for s in &starts {
+                        let (from, to) = (b.endpoint(s), b.endpoint(e));
+                        b.add_edge(from, 0, to, kind);
+                    }
+                }
+            }
+            "set_entry_point" => match l.args.first().and_then(|a| b.cx.resolve_str(a)) {
+                Some(k) => {
+                    let (s, e) = (b.endpoint(START_KEY), b.endpoint(&k));
+                    b.add_edge(s, 0, e, EdgeKind::Static);
+                }
+                None => b.warn(ln, "set_entry_point with a non-literal name was skipped"),
+            },
+            "set_finish_point" => match l.args.first().and_then(|a| b.cx.resolve_str(a)) {
+                Some(k) => {
+                    let (s, e) = (b.endpoint(&k), b.endpoint(END_KEY));
+                    b.add_edge(s, 0, e, EdgeKind::Static);
+                }
+                None => b.warn(ln, "set_finish_point with a non-literal name was skipped"),
+            },
+            "add_conditional_edges" => {
+                let kw = |n: &str| l.kwargs.iter().find(|(k, _)| k == n).map(|(_, v)| v);
+                let source = l.args.first().or(kw("source"));
+                let path = l.args.get(1).or(kw("path"));
+                let map = l.args.get(2).or(kw("path_map"));
+                match (source.and_then(|s| b.cx.resolve_str(s)), path) {
+                    (Some(sk), Some(path)) => {
+                        let sid = b.endpoint(&sk);
+                        b.conditional(sid, path, map, ln);
+                    }
+                    _ => b.warn(ln, "add_conditional_edges with a non-literal source was skipped"),
+                }
+            }
+            "set_conditional_entry_point" => {
+                let kw = |n: &str| l.kwargs.iter().find(|(k, _)| k == n).map(|(_, v)| v);
+                let path = l.args.first().or(kw("path"));
+                let map = l.args.get(1).or(kw("path_map"));
+                if let Some(path) = path {
+                    let sid = b.endpoint(START_KEY);
+                    b.conditional(sid, path, map, ln);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---- pass 3: dynamic (run-time) edges ----
+    let dynamic = std::mem::take(&mut b.dynamic);
+    for (from, targets) in dynamic {
+        for t in targets {
+            let known = b.by_key.get(&t).copied().or_else(|| (t == END_KEY).then(|| b.endpoint(END_KEY)));
+            let Some(to) = known else { continue };
+            if to == from || b.g.edges.iter().any(|e| e.from == from && e.to == to) {
+                continue;
+            }
+            b.add_edge(from, 0, to, EdgeKind::Dynamic);
+        }
+    }
+
+    // ---- state schema, names ----
+    let state_name = group.state_arg.clone().unwrap_or_else(|| "State".into());
+    b.g.state_fields = state_fields(&cx, &state_name);
+
+    // ---- provenance ----
+    let ctor_indent = cx.lines[group.ctor_line].indent;
+    let mut blocker: Option<String> = None;
+    if !group.ctor_chain.is_empty() {
+        blocker = Some("the graph is built in one chained statement".into());
+    } else if group.mixed {
+        blocker = Some("builder calls and compile() share a statement".into());
+    } else if group.wiring.is_empty() {
+        blocker = Some("there are no builder statements to replace".into());
+    } else if group.wiring.iter().any(|(li, _)| cx.lines[*li].indent != ctor_indent) {
+        blocker = Some("builder calls are nested inside a loop or condition".into());
+    } else if group.wiring.iter().any(|(li, _)| *li < group.ctor_line) {
+        blocker = Some("builder calls appear before the graph is created".into());
+    }
+    let wiring: Vec<Range<usize>> = group.wiring.iter().map(|(li, _)| cx.lines[*li].span.clone()).collect();
+    let indent = group
+        .wiring
+        .last()
+        .map(|(li, _)| {
+            let l = &cx.lines[*li];
+            src[l.span.start..l.toks[0].span.start].to_string()
+        })
+        .unwrap_or_default();
+    let mut k = group.ctor_line;
+    while k > 0 && cx.lines[k].indent > 0 {
+        k -= 1;
+    }
+    while k > 0
+        && cx.lines[k - 1].indent == 0
+        && matches!(cx.lines[k - 1].toks.first().map(|t| &t.tok), Some(Tok::Op("@")))
+    {
+        k -= 1;
+    }
+    let defs_at = cx.lines[k].span.start;
+    let mentions = |name: &str| {
+        cx.lines
+            .iter()
+            .flat_map(|l| l.toks.iter())
+            .any(|t| matches!(&t.tok, Tok::Name(n) if n == name))
+    };
+    let (uses_start, uses_end) = (mentions("START"), mentions("END"));
+
+    let prov = Provenance {
+        path: path.map(Path::to_path_buf),
+        source: src.to_string(),
+        builder: group.key.clone(),
+        state_name,
+        wiring,
+        indent,
+        defs_at,
+        blocker,
+        nodes: b.nodes_src.clone(),
+        routers: b.routers_src.clone(),
+        uses_start,
+        uses_end,
+        module_level: ctor_indent == 0,
+    };
+
+    let mut graph = b.g;
+    graph.provenance = Some(Box::new(prov));
+    crate::layout::auto_layout(&mut graph);
+
+    let stem = path
+        .and_then(|p| p.file_stem())
+        .and_then(|s| s.to_str())
+        .map(humanize)
+        .unwrap_or_else(|| "Imported workflow".into());
+    let name = module_docstring(&cx).unwrap_or(stem);
+    let workspace = path
+        .and_then(|p| p.parent())
+        .and_then(|p| p.file_name())
+        .and_then(|s| s.to_str())
+        .map(str::to_string);
+
+    Ok(Imported {
+        graph,
+        name,
+        workspace,
+        warnings: b.warnings,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export;
+
+    const REACT: &str = include_str!("../fixtures/react_agent.py");
+    const CHAINED: &str = include_str!("../fixtures/chained.py");
+    const COMMAND: &str = include_str!("../fixtures/command_routing.py");
+    const FUNCTION: &str = include_str!("../fixtures/function_builder.py");
+    const FANOUT: &str = include_str!("../fixtures/fanout_join.py");
+    const LITERAL: &str = include_str!("../fixtures/literal_router.py");
+    const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
+    /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
+    const TRIAGE: &str = include_str!("../fixtures/support_ticket_triage.py");
+
+    fn imp(src: &str) -> Imported {
+        import_python(src, None).expect("imports")
+    }
+
+    fn flat_edges(g: &Graph) -> Vec<(String, String, EdgeKind)> {
+        let name = |id| {
+            let n = g.node(id).unwrap();
+            match n.kind {
+                Kind::Start => "START".to_string(),
+                Kind::End => "END".to_string(),
+                _ => n.ident.clone(),
+            }
+        };
+        let mut v = vec![];
+        for e in &g.edges {
+            if g.node(e.from).unwrap().kind == Kind::Conditional {
+                continue;
+            }
+            if g.node(e.to).unwrap().kind == Kind::Conditional {
+                for o in g.edges.iter().filter(|o| o.from == e.to) {
+                    v.push((name(e.from), name(o.to), EdgeKind::Static));
+                }
+            } else {
+                v.push((name(e.from), name(e.to), e.kind));
+            }
+        }
+        v.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        v
+    }
+
+    fn has(g: &Graph, a: &str, b: &str) -> bool {
+        flat_edges(g).iter().any(|(x, y, _)| x == a && y == b)
+    }
+
+    const FRAMEWORK: &str = include_str!("../fixtures/workflow_object.py");
+
+    #[test]
+    fn workflow_object_is_read_as_a_graph() {
+        let imp = import_python(FRAMEWORK, None).unwrap();
+        let g = &imp.graph;
+        let ident = |id| g.node(id).unwrap().ident.clone();
+        let has = |a: &str, b: &str| g.edges.iter().any(|e| ident(e.from) == a && ident(e.to) == b);
+        assert!(g.nodes.iter().any(|n| n.ident == "finalize" && n.kind == Kind::Agent), "node= overrides name=");
+        assert!(g.nodes.iter().any(|n| n.ident == "test_automator" && n.kind == Kind::Agent), "agents with lambdas are found");
+        assert!(has("__start__", "preflight"));
+        assert!(g.edges.iter().any(|e| ident(e.from) == "__start__" && ident(e.to) == "developer" && e.kind == EdgeKind::Dynamic));
+        assert!(has("after_tests", "code_reviewer") && has("after_tests", "developer"));
+        assert!(has("finalize", "__end__"));
+        assert!(g.provenance.is_none());
+        assert!(imp.warnings.iter().any(|w| w.contains("Workflow(")));
+        assert_eq!(imp.warnings.len(), 1, "{:?}", imp.warnings);
+    }
+
+    #[test]
+    fn no_builder_gives_a_helpful_error() {
+        let err = import_python("x = 1\nprint(x)\n", None).err().unwrap();
+        assert!(err.contains("StateGraph") && err.contains("Workflow"), "{err}");
+    }
+
+    #[test]
+    fn humanize_names() {
+        assert_eq!(humanize("priority_agent"), "Priority agent");
+        assert_eq!(humanize("callLLM"), "Call LLM");
+        assert_eq!(humanize("__start__"), "Start");
+        assert_eq!(humanize("a"), "A");
+    }
+
+    #[test]
+    fn react_agent_with_tools_condition() {
+        let i = imp(REACT);
+        let g = &i.graph;
+        assert!(has(g, "START", "chatbot") && has(g, "tools", "chatbot"));
+        assert!(has(g, "chatbot", "tools") && has(g, "chatbot", "END"));
+        assert_eq!(g.nodes.iter().filter(|n| n.kind == Kind::Conditional).count(), 1);
+        assert_eq!(g.state_fields.len(), 1);
+    }
+
+    #[test]
+    fn chained_builder_calls() {
+        let g = imp(CHAINED).graph;
+        for (a, b) in [("START", "load"), ("load", "summarize"), ("summarize", "publish"), ("publish", "cleanup"), ("cleanup", "END")] {
+            assert!(has(&g, a, b), "{a}->{b}");
+        }
+    }
+
+    #[test]
+    fn command_goto_becomes_dynamic_edges() {
+        let g = imp(COMMAND).graph;
+        let dynamic: Vec<_> = flat_edges(&g).into_iter().filter(|e| e.2 == EdgeKind::Dynamic).collect();
+        assert_eq!(dynamic.len(), 3, "{dynamic:?}");
+        assert!(has(&g, "worker", "planner"), "loops are kept");
+    }
+
+    #[test]
+    fn constants_and_function_scoped_builder() {
+        let g = imp(FUNCTION).graph;
+        assert!(has(&g, "check_stock", "ship_order") && has(&g, "check_stock", "backorder"));
+        let router = g.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert_eq!(router.rules.len(), 2);
+        assert_eq!(router.rules[0].name, "yes");
+        assert_eq!(router.rules[0].expr.as_deref(), Some("state.in_stock"));
+        assert!(router.rules[1].expr.is_none(), "last branch is the default");
+    }
+
+    #[test]
+    fn list_start_is_a_join() {
+        let g = imp(FANOUT).graph;
+        let joins = flat_edges(&g).into_iter().filter(|e| e.2 == EdgeKind::Join).count();
+        assert_eq!(joins, 2);
+        assert_eq!(g.nodes.iter().find(|n| n.ident == "combine").unwrap().kind, Kind::Merge);
+    }
+
+    #[test]
+    fn literal_annotation_gives_the_branches() {
+        let i = imp(LITERAL);
+        let router = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert_eq!(router.rules.len(), 3);
+        assert!(router.rules[0].expr.as_deref().is_some_and(|e| e.contains("state.kind")));
+        assert!(i.warnings.iter().any(|w| w.contains("non-literal")), "{:?}", i.warnings);
+    }
+
+    #[test]
+    fn add_sequence_links_in_order() {
+        let g = imp(SEQUENCE).graph;
+        assert!(has(&g, "a", "b") && has(&g, "b", "c") && has(&g, "START", "a") && has(&g, "c", "END"));
+    }
+
+    #[test]
+    fn relays_own_export_round_trips() {
+        let i = imp(TRIAGE);
+        let kinds: Vec<_> = i.graph.nodes.iter().map(|n| (n.ident.as_str(), n.kind)).collect();
+        assert!(kinds.contains(&("priority_agent", Kind::Agent)) && kinds.contains(&("collect_response", Kind::Merge)));
+        let router = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert_eq!(router.rules[0].expr.as_deref(), Some("state.priority == \"high\""));
+    }
+
+    #[test]
+    fn untouched_graph_exports_identically() {
+        for src in [REACT, FANOUT, TRIAGE] {
+            let i = imp(src);
+            let p = i.graph.provenance.as_deref().unwrap();
+            assert_eq!(export::patch(&i.graph, p).unwrap(), src);
+        }
+    }
+
+    #[test]
+    fn exported_files_import_back_to_the_same_graph() {
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE] {
+            let a = imp(src);
+            let plan = export::plan(&a.graph, &a.name, Path::new("."));
+            let b = imp(&plan.code);
+            // appended graphs are named differently but have the same shape
+            assert_eq!(flat_edges(&a.graph), flat_edges(&b.graph), "{}", plan.code);
+        }
+    }
+
+    #[test]
+    fn editing_a_rule_rewrites_only_that_router() {
+        let mut i = imp(FUNCTION);
+        let id = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap().id;
+        i.graph.node_mut(id).unwrap().rules[0].expr = Some("state.in_stock and state.express".into());
+        let p = i.graph.provenance.as_deref().unwrap();
+        let out = export::patch(&i.graph, p).unwrap();
+        assert!(out.contains("if state[\"in_stock\"] and state[\"express\"]:"), "{out}");
+        assert_eq!(out.matches("def stock_router(").count(), 1, "the old router is replaced");
+        assert!(out.contains("def check_stock(state: OrderState) -> dict:"), "other functions are untouched");
+        // the result must still be importable and equivalent
+        assert_eq!(flat_edges(&imp(&out).graph), flat_edges(&i.graph));
+    }
+
+    #[test]
+    fn opaque_router_is_kept_and_a_new_one_added_when_edited() {
+        let mut i = imp(REACT);
+        let id = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap().id;
+        i.graph.node_mut(id).unwrap().rules[0].expr = Some("state.n > 3".into());
+        let p = i.graph.provenance.as_deref().unwrap();
+        let out = export::patch(&i.graph, p).unwrap();
+        assert!(out.contains("def tools_condition_relay(") || out.contains("_relay("), "{out}");
+    }
+
+    #[test]
+    fn new_nodes_get_stubs_and_wiring() {
+        let mut i = imp(CHAINED);
+        let n = i.graph.add_node(Kind::Agent, egui::pos2(0.0, 0.0));
+        let ident = i.graph.node(n).unwrap().ident.clone();
+        let publish = i.graph.nodes.iter().find(|x| x.ident == "publish").unwrap().id;
+        assert!(i.graph.connect(publish, 0, n, 0));
+        let p = i.graph.provenance.as_deref().unwrap();
+        let out = export::patch(&i.graph, p).unwrap();
+        assert!(out.contains(&format!("def {ident}(state: S) -> dict:")), "{out}");
+        assert!(out.contains(&format!("workflow.add_node(\"{ident}\", {ident})")), "{out}");
+        assert!(out.contains(&format!("workflow.add_edge(\"publish\", \"{ident}\")")), "{out}");
+        // stubs come before the builder so the names exist when add_node runs
+        assert!(out.find(&format!("def {ident}(")).unwrap() < out.find("workflow = StateGraph").unwrap());
+    }
+
+    #[test]
+    fn unsupported_input_degrades_instead_of_failing() {
+        assert!(import_python("", None).is_err());
+        assert!(import_python("print('hello')\n", None).is_err());
+        assert!(import_python("def f(:\n  ((((\n", None).is_err());
+    }
+}

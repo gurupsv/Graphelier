@@ -1,0 +1,522 @@
+//! Right panel: node inspector (configure / run data / notes) and edge inspector.
+//!
+//! The header and tabs are painted to match the Figma design; the forms below them are regular
+//! egui widgets in a scroll area, one form per node kind.
+
+use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
+
+use crate::app::{border_line, button, App, Sel};
+use crate::icons::{self, Icon};
+use crate::library::draw_tile;
+use crate::model::{slug_ident, EdgeKind, Kind, NodeId, MODEL_SUGGESTIONS};
+use crate::theme::*;
+use crate::ui_kit as kit;
+
+enum Act {
+    AddRule(NodeId),
+    RemoveRule(NodeId, usize),
+    DeleteEdge(usize),
+    DeleteNode(NodeId),
+    SetEdgeKind(usize, EdgeKind),
+}
+
+const MAX_RULES: usize = 8;
+
+impl App {
+    pub fn inspector_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter_at(r);
+        let now = ui.input(|i| i.time);
+        p.rect_filled(r, 0.0, WHITE);
+        border_line(&p, r.left_top(), r.left_bottom());
+
+        let x0 = r.left() + 1.0 + 18.0;
+        let top = r.top();
+
+        text_tracked(&p, pos2(x0, top + 18.0 + 8.0), "NODE INSPECTOR", 10.0, W::Bold, false, 1.0, MUTED);
+        let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, top + 26.0), vec2(24.0, 24.0));
+        let cresp = button(ui, collapse, "collapse_inspector");
+        if cresp.hovered() {
+            p.rect_filled(collapse, cr(5.0), SURFACE);
+        }
+        icons::paint(&p, Icon::SidebarRight, collapse.center(), 16.0, MUTED);
+        if cresp.on_hover_text("Hide inspector").clicked() {
+            self.inspector_open = false;
+        }
+
+        let mut act: Option<Act> = None;
+        let mut changed = false;
+
+        match self.sel {
+            Sel::Node(id) if self.graph.node(id).is_some() => {
+                changed |= self.node_inspector(ui, &p, r, x0, id, &mut act);
+            }
+            Sel::Edge(i) if i < self.graph.edges.len() => {
+                self.edge_inspector(ui, &p, r, x0, i, &mut act);
+            }
+            _ => {
+                let c = pos2(r.center().x, top + 150.0);
+                text(&p, c, Align2::CENTER_CENTER, "Nothing selected", 13.0, W::Bold, false, INK);
+                text(&p, c + vec2(0.0, 22.0), Align2::CENTER_CENTER, "Select a node or an edge to edit it.", 11.5, W::Regular, false, MUTED);
+                text(&p, c + vec2(0.0, 44.0), Align2::CENTER_CENTER, "Drag blocks in from the library.", 11.5, W::Regular, false, MUTED);
+            }
+        }
+
+        if changed {
+            self.mark_dirty(now);
+        }
+        match act {
+            Some(Act::AddRule(id)) => {
+                self.graph.add_rule(id);
+                self.mark_dirty(now);
+            }
+            Some(Act::RemoveRule(id, i)) => {
+                self.graph.remove_rule(id, i);
+                self.mark_dirty(now);
+            }
+            Some(Act::DeleteEdge(i)) => {
+                if i < self.graph.edges.len() {
+                    self.graph.edges.remove(i);
+                }
+                self.sel = Sel::None;
+                self.mark_dirty(now);
+            }
+            Some(Act::DeleteNode(id)) => {
+                self.graph.remove_node(id);
+                self.sel = Sel::None;
+                self.mark_dirty(now);
+            }
+            Some(Act::SetEdgeKind(i, k)) => {
+                if let Some(e) = self.graph.edges.get_mut(i) {
+                    e.kind = k;
+                }
+                self.mark_dirty(now);
+            }
+            None => {}
+        }
+    }
+
+    fn edge_inspector(&mut self, ui: &mut Ui, p: &egui::Painter, r: Rect, x0: f32, i: usize, act: &mut Option<Act>) {
+        let top = r.top();
+        let e = self.graph.edges[i];
+        let from = self.graph.node(e.from).map(|n| n.ident.clone()).unwrap_or_default();
+        let to = self.graph.node(e.to).map(|n| n.ident.clone()).unwrap_or_default();
+        let plain = self.graph.node(e.from).is_some_and(|n| n.kind != Kind::Conditional) && self.graph.node(e.to).is_some_and(|n| n.kind != Kind::Conditional);
+        text(p, pos2(x0, top + 70.0), Align2::LEFT_CENTER, "Edge", 17.0, W::Bold, false, INK);
+        text(p, pos2(x0, top + 94.0), Align2::LEFT_CENTER, &format!("{from}  →  {to}"), 11.5, W::Medium, true, MUTED);
+        border_line(p, pos2(r.left() + 1.0, top + 120.0), pos2(r.right(), top + 120.0));
+        let body = Rect::from_min_max(pos2(x0, top + 132.0), pos2(r.right() - 18.0, r.bottom()));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(body));
+        let ui = &mut child;
+        match e.kind {
+            EdgeKind::Dynamic => kit::hint(ui, "A dynamic edge: the code decides at run time (Command / Send). Drawn dashed; Relay doesn't rewrite it."),
+            _ if plain => {
+                kit::label(ui, "When the target runs");
+                let mut join = e.kind == EdgeKind::Join;
+                if ui.radio_value(&mut join, false, "As soon as this source finishes").changed() {
+                    *act = Some(Act::SetEdgeKind(i, EdgeKind::Static));
+                }
+                if ui.radio_value(&mut join, true, "After ALL joined sources finish").changed() {
+                    *act = Some(Act::SetEdgeKind(i, EdgeKind::Join));
+                }
+                kit::hint(ui, "Use “after all” to wait for parallel branches: it exports as add_edge([a, b], target).");
+            }
+            _ => kit::hint(ui, "A branch of a conditional: the router decides when this edge is taken."),
+        }
+        ui.add_space(10.0);
+        if kit::button(ui, "Delete edge", false, true) {
+            *act = Some(Act::DeleteEdge(i));
+        }
+    }
+
+    fn node_inspector(&mut self, ui: &mut Ui, p: &egui::Painter, r: Rect, x0: f32, id: NodeId, act: &mut Option<Act>) -> bool {
+        let top = r.top();
+        let idx = self.graph.nodes.iter().position(|n| n.id == id).unwrap_or(0);
+        let kind = self.graph.nodes[idx].kind;
+
+        // Header
+        draw_tile(p, kind, Rect::from_min_size(pos2(x0, top + 48.5), vec2(37.0, 37.0)), 8.0, 21.0);
+        let name = self.graph.nodes[idx].name.clone();
+        let clip = p.with_clip_rect(Rect::from_min_max(pos2(x0 + 45.0, top + 40.0), pos2(r.right() - 10.0, top + 90.0)));
+        text(&clip, pos2(x0 + 47.0, top + 47.0 + 11.0), Align2::LEFT_CENTER, &name, 17.0, W::Bold, false, INK);
+        let subtitle = if kind == Kind::Conditional { "Conditional edge" } else { kind.label() };
+        text(p, pos2(x0 + 47.0, top + 70.0 + 8.25), Align2::LEFT_CENTER, subtitle, 11.5, W::Regular, false, MUTED);
+
+        // Tabs
+        let tabs = ["Configure", "Run data", "Notes"];
+        let mut tx = x0;
+        for (i, label) in tabs.iter().enumerate() {
+            let active = self.insp_tab == i;
+            let col = if active { PRIMARY } else { MUTED };
+            let tr = text(p, pos2(tx, top + 105.0 + 8.5), Align2::LEFT_CENTER, label, 12.0, if active { W::Semi } else { W::Medium }, false, col);
+            let hit = Rect::from_min_max(pos2(tr.left() - 4.0, top + 100.0), pos2(tr.right() + 4.0, top + 131.0));
+            if button(ui, hit, label).clicked() {
+                self.insp_tab = i;
+            }
+            if active {
+                p.rect_filled(Rect::from_min_size(pos2(tr.left(), top + 130.0), vec2(tr.width(), 2.0)), 0.0, PRIMARY);
+            }
+            tx = tr.right() + 18.0;
+        }
+        border_line(p, pos2(r.left() + 1.0, top + 132.0), pos2(r.right(), top + 132.0));
+
+        let body = Rect::from_min_max(pos2(r.left() + 1.0 + 18.0, top + 142.0), pos2(r.right() - 12.0, r.bottom()));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(body));
+        child.set_clip_rect(body.expand2(vec2(10.0, 0.0)).intersect(ui.clip_rect()));
+        let mut changed = false;
+        ScrollArea::vertical().id_salt(("insp", id, self.insp_tab)).auto_shrink([false, false]).show(&mut child, |ui| {
+            ui.set_width(body.width() - 10.0);
+            match self.insp_tab {
+                0 => changed |= self.configure_tab(ui, id, act),
+                1 => self.run_data_tab(ui, id),
+                _ => {
+                    let notes = &mut self.graph.nodes[idx].cfg.notes;
+                    changed |= kit::area(ui, "Notes", notes, 8, false);
+                    kit::hint(ui, "Notes are saved in the project file; they are not written to the Python export.");
+                }
+            }
+        });
+        changed
+    }
+
+    fn run_data_tab(&self, ui: &mut Ui, id: NodeId) {
+        let Some(n) = self.graph.node(id) else { return };
+        match self.run.node_out.get(&n.ident) {
+            Some(out) => {
+                kit::label(ui, "Last update returned by this node");
+                let mut shown = out.clone();
+                ui.add(egui::TextEdit::multiline(&mut shown).font(egui::FontId::monospace(11.0)).desired_width(f32::INFINITY).desired_rows(10));
+            }
+            None => {
+                let msg = if n.kind == Kind::Conditional {
+                    "Routers don't return state; see the log for the branch taken."
+                } else {
+                    "No runs recorded for this node yet. Press Run workflow."
+                };
+                kit::hint(ui, msg);
+            }
+        }
+    }
+
+    fn configure_tab(&mut self, ui: &mut Ui, id: NodeId, act: &mut Option<Act>) -> bool {
+        let mut changed = false;
+        let idx = self.graph.nodes.iter().position(|n| n.id == id).unwrap_or(0);
+        let kind = self.graph.nodes[idx].kind;
+        let imported = self.graph.is_imported(id);
+        let fixed = matches!(kind, Kind::Start | Kind::End);
+
+        // ---- names ---------------------------------------------------------------------------
+        let old_name = self.graph.nodes[idx].name.clone();
+        let mut name = old_name.clone();
+        if kit::field(ui, "Display name", &mut name, false) {
+            let auto = !fixed && !imported && self.graph.nodes[idx].ident == slug_ident(&old_name);
+            self.graph.nodes[idx].name = name.clone();
+            if auto {
+                let ident = self.graph.unique_ident(&slug_ident(&name), Some(id));
+                self.graph.nodes[idx].ident = ident;
+            }
+            changed = true;
+        }
+        ui.add_space(4.0);
+        if imported || fixed {
+            kit::label(ui, "Node ID");
+            let mut ident = self.graph.nodes[idx].ident.clone();
+            ui.add_enabled(false, egui::TextEdit::singleline(&mut ident).font(egui::FontId::monospace(11.5)).desired_width(f32::INFINITY));
+            if imported {
+                kit::hint(ui, "This node's code lives in your Python file; Relay edits the wiring only.");
+            }
+        } else {
+            let mut ident = self.graph.nodes[idx].ident.clone();
+            if kit::field(ui, "Node ID (function name)", &mut ident, true) {
+                self.graph.nodes[idx].ident = ident.trim().to_string();
+                changed = true;
+            }
+            if !crate::model::is_py_ident(&self.graph.nodes[idx].ident) {
+                ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(DANGER));
+            }
+        }
+        kit::separator(ui);
+
+        // ---- kind-specific form --------------------------------------------------------------
+        if !imported {
+            changed |= match kind {
+                Kind::Agent => self.agent_form(ui, idx),
+                Kind::Tool => self.tool_form(ui, idx),
+                Kind::UpdateState => self.update_form(ui, idx),
+                Kind::Human => self.human_form(ui, idx),
+                Kind::Conditional => false,
+                Kind::Merge => {
+                    kit::hint(ui, "Joins alternative paths. Add more edges into it; use “after all” on an edge to wait for parallel branches.");
+                    false
+                }
+                Kind::Start => {
+                    kit::hint(ui, "Where the run begins. Connect it to the first node or router.");
+                    false
+                }
+                Kind::End => {
+                    kit::hint(ui, "The run ends here and returns the final state.");
+                    false
+                }
+            };
+        }
+        if kind == Kind::Conditional {
+            changed |= self.conditional_form(ui, id, idx, imported, act);
+        }
+
+        // ---- reliability ---------------------------------------------------------------------
+        if !imported && !matches!(kind, Kind::Start | Kind::End | Kind::Conditional) {
+            kit::separator(ui);
+            kit::section(ui, "Reliability & debugging");
+            let c = &mut self.graph.nodes[idx].cfg;
+            ui.horizontal(|ui| {
+                kit::label(ui, "Retry attempts");
+                let mut n = c.retry;
+                if ui.add(egui::DragValue::new(&mut n).range(0..=10).speed(0.1)).changed() {
+                    c.retry = n;
+                    changed = true;
+                }
+                kit::hint(ui, "0 = off");
+            });
+            changed |= kit::check(ui, &mut c.pause_before, "Pause before this node (breakpoint)");
+            changed |= kit::check(ui, &mut c.pause_after, "Pause after this node (breakpoint)");
+        }
+
+        // ---- connections ---------------------------------------------------------------------
+        kit::separator(ui);
+        kit::section(ui, "Connections");
+        self.connections(ui, id);
+        if !fixed || kind == Kind::End {
+            ui.add_space(10.0);
+            if kit::button(ui, "Delete node", false, true) {
+                *act = Some(Act::DeleteNode(id));
+            }
+        }
+        ui.add_space(24.0);
+        changed
+    }
+
+    fn model_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, model: &mut String) -> bool {
+        let mut changed = kit::field(ui, "Model", model, true);
+        egui::ComboBox::from_id_salt(id).selected_text("Pick a suggestion…").show_ui(ui, |ui| {
+            for m in MODEL_SUGGESTIONS {
+                if ui.selectable_label(model == m, m).clicked() {
+                    *model = m.to_string();
+                    changed = true;
+                }
+            }
+        });
+        kit::hint(ui, "provider:model, as accepted by LangChain's init_chat_model (e.g. anthropic:…, openai:…).");
+        changed
+    }
+
+    fn agent_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let mut changed = false;
+        let tool_names: Vec<String> = self.graph.tools.iter().map(|t| t.name.clone()).collect();
+        let nid = self.graph.nodes[idx].id;
+        let c = &mut self.graph.nodes[idx].cfg;
+        changed |= Self::model_picker(ui, ("model", nid), &mut c.model);
+        ui.add_space(4.0);
+        let mut set = c.temperature.is_some();
+        if kit::check(ui, &mut set, "Set temperature") {
+            c.temperature = if set { Some(0.0) } else { None };
+            changed = true;
+        }
+        if let Some(t) = c.temperature.as_mut() {
+            changed |= ui.add(egui::Slider::new(t, 0.0..=1.0)).changed();
+        }
+        ui.add_space(4.0);
+        changed |= kit::area(ui, "System prompt", &mut c.system_prompt, 4, false);
+        kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
+        ui.add_space(4.0);
+        changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
+        ui.add_space(4.0);
+        changed |= kit::field(ui, "Write answer to state key", &mut c.output_key, true);
+        changed |= kit::check(ui, &mut c.use_history, "Keep conversation history (state.messages)");
+        ui.add_space(4.0);
+        kit::label(ui, "Tools the agent may call");
+        if tool_names.is_empty() {
+            kit::hint(ui, "No tools yet. Add some on the State & tools tab.");
+        }
+        for t in &tool_names {
+            let mut on = c.tools.contains(t);
+            if kit::check(ui, &mut on, t) {
+                if on {
+                    c.tools.push(t.clone());
+                } else {
+                    c.tools.retain(|x| x != t);
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn tool_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let ident = self.graph.nodes[idx].ident.clone();
+        kit::label(ui, "Python step");
+        ui.label(RichText::new(format!("def {ident}(state: State) -> dict:")).monospace().size(11.0).color(MUTED));
+        let changed = kit::area(ui, "", &mut self.graph.nodes[idx].cfg.code, 10, true);
+        kit::hint(ui, "The function body. `state` is the graph state (a dict); return the keys to update, e.g. return {\"summary\": text}.");
+        changed
+    }
+
+    fn update_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let mut changed = false;
+        let c = &mut self.graph.nodes[idx].cfg;
+        kit::label(ui, "Set state keys");
+        kit::hint(ui, "Each value is a Python expression. Read state with state.key.");
+        let mut remove: Option<usize> = None;
+        for (i, (k, e)) in c.updates.iter_mut().enumerate() {
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("key").size(10.5).color(MUTED));
+                    changed |= kit::line(ui, k, true);
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("value").size(10.5).color(MUTED));
+                    changed |= kit::line(ui, e, true);
+                });
+                if kit::small_button(ui, "Remove", "Remove this field") {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            c.updates.remove(i);
+            changed = true;
+        }
+        if kit::button(ui, "+ Add field", false, false) {
+            c.updates.push((format!("key_{}", c.updates.len() + 1), "\"\"".into()));
+            changed = true;
+        }
+        changed
+    }
+
+    fn human_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let mut changed = false;
+        let c = &mut self.graph.nodes[idx].cfg;
+        changed |= kit::area(ui, "Question shown to the person", &mut c.question, 4, false);
+        kit::hint(ui, "{state.key} inserts values (for example the draft to approve).");
+        ui.add_space(4.0);
+        changed |= kit::field(ui, "Write the reply to state key", &mut c.answer_key, true);
+        kit::hint(ui, "Uses LangGraph's interrupt(): the run pauses here, saves its state in the checkpointer, and resumes with the reply.");
+        changed
+    }
+
+    fn conditional_form(&mut self, ui: &mut Ui, id: NodeId, idx: usize, imported: bool, act: &mut Option<Act>) -> bool {
+        let mut changed = false;
+        // Where each branch goes (read before the rules are borrowed mutably).
+        let n_rules = self.graph.nodes[idx].rules.len();
+        let dests: Vec<Option<String>> = (0..n_rules)
+            .map(|i| {
+                self.graph
+                    .edges
+                    .iter()
+                    .find(|e| e.from == id && e.port == i)
+                    .and_then(|e| self.graph.node(e.to))
+                    .map(|n| n.ident.clone())
+            })
+            .collect();
+        let reads = self.graph.state_reads(&self.graph.nodes[idx]);
+        let node = &mut self.graph.nodes[idx];
+
+        if !imported {
+            kit::label(ui, "How is the branch chosen?");
+            let mut llm = node.cfg.llm_router;
+            if ui.radio_value(&mut llm, false, "By rules on the state (first match wins)").changed() {
+                node.cfg.llm_router = false;
+                changed = true;
+            }
+            if ui.radio_value(&mut llm, true, "By asking a model").changed() {
+                node.cfg.llm_router = true;
+                changed = true;
+            }
+            ui.add_space(4.0);
+            if node.cfg.llm_router {
+                changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model);
+                changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
+                kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is the fallback.");
+            }
+            kit::separator(ui);
+        }
+
+        let llm = node.cfg.llm_router && !imported;
+        ui.horizontal(|ui| {
+            kit::label(ui, "Branches");
+            kit::chip(ui, &format!("{} branch{}", n_rules, if n_rules == 1 { "" } else { "es" }), PRIMARY, PRIMARY_SOFT);
+        });
+        kit::hint(ui, if llm { "Describe when each branch should be chosen." } else { "Rules run top to bottom. The first match wins." });
+
+        let mut remove: Option<usize> = None;
+        for (i, rule) in node.rules.iter_mut().enumerate() {
+            let is_default = rule.expr.is_none();
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("name").size(10.5).color(MUTED));
+                    changed |= kit::line(ui, &mut rule.name, true);
+                });
+                match rule.expr.as_mut() {
+                    Some(expr) => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(if llm { "when" } else { "if" }).size(10.5).color(MUTED));
+                            changed |= kit::line(ui, expr, !llm);
+                        });
+                    }
+                    None => {
+                        ui.label(RichText::new(if llm { "Fallback if the model's answer matches nothing" } else { "If no rule matches" }).size(11.0).color(INK));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    match &dests[i] {
+                        Some(d) => {
+                            ui.label(RichText::new("→").color(MUTED));
+                            kit::chip(ui, d, MUTED, WHITE);
+                        }
+                        None => {
+                            ui.label(RichText::new("→ not connected").size(11.0).color(DANGER));
+                        }
+                    }
+                    if !is_default && kit::small_button(ui, "Remove", "Remove this branch") {
+                        remove = Some(i);
+                    }
+                });
+            });
+        }
+        if let Some(i) = remove {
+            *act = Some(Act::RemoveRule(id, i));
+        }
+        let can_add = n_rules < MAX_RULES;
+        ui.add_enabled_ui(can_add, |ui| {
+            if kit::button(ui, if can_add { "+ Add branch" } else { "Branch limit reached" }, false, false) {
+                *act = Some(Act::AddRule(id));
+            }
+        });
+        if !llm {
+            kit::hint(ui, "Write conditions in Python using state.key, e.g. state.priority == \"high\" or len(state.items) > 3.");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Reads").size(11.5).color(MUTED));
+                if reads.is_empty() {
+                    ui.label(RichText::new("—").color(FAINT));
+                }
+                for k in reads {
+                    kit::chip(ui, &format!("state.{k}"), PRIMARY, PRIMARY_SOFT);
+                }
+            });
+        }
+        changed
+    }
+
+    fn connections(&self, ui: &mut Ui, id: NodeId) {
+        let incoming: Vec<String> = self.graph.edges.iter().filter(|e| e.to == id).filter_map(|e| self.graph.node(e.from).map(|n| n.ident.clone())).collect();
+        let outgoing: Vec<String> = self.graph.edges.iter().filter(|e| e.from == id).filter_map(|e| self.graph.node(e.to).map(|n| n.ident.clone())).collect();
+        for (label, items) in [("Incoming", incoming), ("Outgoing", outgoing)] {
+            ui.label(RichText::new(label.to_uppercase()).size(10.0).strong().color(MUTED));
+            if items.is_empty() {
+                ui.label(RichText::new("none").size(11.5).color(FAINT));
+            }
+            for it in items {
+                ui.label(RichText::new(format!("→ {it}")).monospace().size(11.0).color(MUTED));
+            }
+        }
+    }
+}

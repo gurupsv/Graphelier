@@ -1,0 +1,21 @@
+# Rust build output
+/target/
+
+# Files Relay writes next to imported sources (never commit generated exports)
+*.relay.py
+*.relay.new.py
+
+# Python caches (fixtures/ and tools/ are run with a Python interpreter)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Distribution archives
+*.zip
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
