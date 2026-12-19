@@ -27,7 +27,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Router that asks a model | LLM classifies the input and picks a route | Decision block mode "By asking a model" | **Done** |
 | `init_chat_model("provider:model")` | One entry point for Anthropic, OpenAI, Groq, … | Model field with suggestions; any `provider:model` string | **Done** |
 | `create_agent(model, tools=…)` | Tool-calling agent loop (the successor of `create_react_agent`) | AI agent block: model, system prompt, user message, temperature, tools, history | **Done** |
-| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes | **Done** |
+| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes; built-in `bash` (shell commands) and `codegraph` (code search) tools, both working in the project directory | **Done** |
 | Prompt templating | Insert state into prompts | `{state.key}` placeholders (resolved by a small generated helper) | **Done** |
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
@@ -36,6 +36,8 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `recursion_limit` | Stops runaway loops | Workflow setting; passed to every run | **Done** |
 | Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
 | Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |
+| Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
+| Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (runs from Relay only) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | Dashed (dynamic) edges when imported | **Partial** (read, never written) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | Would be a "Map" block with an item key and a worker node | **Not yet** |

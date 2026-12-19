@@ -326,6 +326,7 @@ impl App {
         let tool_names: Vec<String> = self.graph.available_tools();
         let nid = self.graph.nodes[idx].id;
         let default_model = self.graph.settings.default_model.clone();
+        let candidates = self.graph.context_candidates(nid);
         let c = &mut self.graph.nodes[idx].cfg;
         changed |= Self::model_picker(ui, ("model", nid), &mut c.model, &default_model);
         ui.add_space(4.0);
@@ -343,8 +344,61 @@ impl App {
         ui.add_space(4.0);
         changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
         ui.add_space(4.0);
+        kit::label(ui, "Context from earlier steps");
+        let mut shown = 0;
+        for (key, writers) in &candidates {
+            // a key the message already inserts as {state.key} would be said twice
+            let inline = crate::model::state_refs(&format!("{}\n{}", c.prompt, c.system_prompt)).contains(key);
+            let mut on = c.context_keys.contains(key) && !inline;
+            let from = if key == c.output_key.trim() {
+                "this step's own answer from the last round".to_string()
+            } else if writers.is_empty() {
+                "run input".to_string()
+            } else {
+                format!("from {}", writers.join(", "))
+            };
+            let label = if inline { format!("{key}  ({from}; already in the message)") } else { format!("{key}  ({from})") };
+            ui.add_enabled_ui(!inline, |ui| {
+                if kit::check(ui, &mut on, &label) {
+                    if on {
+                        c.context_keys.push(key.clone());
+                    } else {
+                        c.context_keys.retain(|x| x != key);
+                    }
+                    changed = true;
+                }
+            });
+            shown += 1;
+        }
+        if shown == 0 {
+            kit::hint(ui, "No other step writes to the state yet.");
+        } else {
+            kit::hint(ui, "Ticked values are added under the message as \"## <key>\" sections; empty ones are left out. Use {state.key} instead for exact placement.");
+        }
+        ui.add_space(4.0);
         changed |= kit::field(ui, "Write answer to state key", &mut c.output_key, true);
         changed |= kit::check(ui, &mut c.use_history, "Keep conversation history (state.messages)");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            kit::label(ui, "Keep last tool results");
+            let mut n = c.keep_tool_results;
+            if ui.add(egui::DragValue::new(&mut n).range(0..=50).speed(0.2)).changed() {
+                c.keep_tool_results = n;
+                changed = true;
+            }
+            kit::hint(ui, "0 = keep all");
+        });
+        if c.keep_tool_results > 0 {
+            ui.horizontal(|ui| {
+                kit::label(ui, "once context passes");
+                let mut t = c.clear_after;
+                if ui.add(egui::DragValue::new(&mut t).range(1_000..=1_000_000).speed(100.0).suffix(" tokens")).changed() {
+                    c.clear_after = t;
+                    changed = true;
+                }
+            });
+        }
+        kit::hint(ui, "Older tool results are replaced by a short note before each model call, so a long tool-using run stops re-sending every file it read.");
         ui.add_space(4.0);
         kit::label(ui, "Tools the agent may call");
         for t in &tool_names {

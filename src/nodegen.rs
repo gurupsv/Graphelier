@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::model::{Graph, Kind, Node, ToolDef};
+use crate::model::{state_refs, Graph, Kind, Node, ToolDef};
 
 pub fn py_str(s: &str) -> String {
     let mut out = String::from("\"");
@@ -149,12 +149,33 @@ pub fn node_def(n: &Node, state: &str) -> String {
                 format!("        tools=[{}],\n", c.tools.join(", "))
             };
             let runner = format!("_{}_agent", n.ident);
+            let middleware = if c.keep_tool_results == 0 {
+                String::new()
+            } else {
+                format!(
+                    "        middleware=[\n            ContextEditingMiddleware(\n                edits=[ClearToolUsesEdit(trigger={}, keep={}, placeholder={})]\n            )\n        ],\n",
+                    c.clear_after,
+                    c.keep_tool_results,
+                    py_str(CLEARED_PLACEHOLDER)
+                )
+            };
             let mut s = format!(
-                "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}    )\n\n\n",
+                "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}{middleware}    )\n\n\n",
                 model_call(&c.model, c.temperature)
             );
             s.push_str(&head);
             s.push_str(&format!("    prompt = _fmt({}, state)\n", py_str(&c.prompt)));
+            let mentioned: Vec<String> = [&c.prompt, &c.system_prompt].iter().flat_map(|t| state_refs(t)).collect();
+            let sections: Vec<String> = c
+                .context_keys
+                .iter()
+                .map(|k| k.trim())
+                .filter(|k| !k.is_empty() && !mentioned.iter().any(|m| m == k))
+                .map(|k| format!("({}, {})", py_str(&context_label(k, k == c.output_key.trim())), py_str(k)))
+                .collect();
+            if !sections.is_empty() {
+                s.push_str(&format!("    prompt += _sections(state, [{}])\n", sections.join(", ")));
+            }
             let mut msgs: Vec<String> = vec![];
             if !c.system_prompt.trim().is_empty() {
                 msgs.push(format!("SystemMessage(_fmt({}, state))", py_str(&c.system_prompt)));
@@ -206,6 +227,8 @@ pub fn tool_def(t: &ToolDef) -> String {
 
 const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"\"Fill {state.key} placeholders from the graph state.\"\"\"\n    return re.sub(r\"\\{state\\.(\\w+)\\}\", lambda m: str(state.get(m.group(1), \"\")), template)\n";
 
+const SECTIONS_HELPER: &str = "def _sections(state: dict, items) -> str:\n    \"\"\"Labelled blocks for the outputs of earlier steps; empty values are left out.\"\"\"\n    out = \"\"\n    for label, key in items:\n        value = state.get(key)\n        if value not in (None, \"\", [], {}):\n            out += f\"\\n\\n## {label}\\n{value}\"\n    return out\n";
+
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
 /// Tools the given agents use, in registry order.
@@ -222,13 +245,30 @@ pub fn tools_for(g: &Graph, nodes: &[&Node]) -> Vec<ToolDef> {
     out
 }
 
-const IMPORTS: [(&str, &str); 16] = [
+/// Heading of a context section: the key in words ("preflight_report" -> "Preflight report"); the agent's
+/// own answer key is what it said the last time round.
+pub fn context_label(key: &str, own: bool) -> String {
+    let words = key.replace('_', " ");
+    let mut cs = words.chars();
+    let title: String = cs.next().map(|f| f.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default();
+    if own {
+        format!("Your previous {}", words.to_lowercase())
+    } else {
+        title
+    }
+}
+
+/// What replaces a tool result that was cleared from the conversation.
+const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
+
+const IMPORTS: [(&str, &str); 17] = [
     ("os.environ", "import os"),
     ("re.sub(", "import re"),
     ("operator.", "import operator"),
     ("lru_cache", "from functools import lru_cache"),
     ("Annotated[", "from typing import Annotated"),
     ("create_agent(", "from langchain.agents import create_agent"),
+    ("ContextEditingMiddleware(", "from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"),
     ("init_chat_model(", "from langchain.chat_models import init_chat_model"),
     ("AIMessage(", "from langchain_core.messages import AIMessage"),
     ("AnyMessage", "from langchain_core.messages import AnyMessage"),
@@ -257,6 +297,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     let mut out = String::new();
     if code.contains("_fmt(") && !existing.contains("def _fmt(") {
         out.push_str(FMT_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_sections(") && !existing.contains("def _sections(") {
+        out.push_str(SECTIONS_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_text(") && !existing.contains("def _text(") {
@@ -313,6 +357,45 @@ mod tests {
         assert!(py.contains("SystemMessage(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
         assert!(py.contains("\"messages\": [HumanMessage(prompt), AIMessage(reply)]"), "{py}");
         assert!(py.contains("\"\"\"Researcher (AI agent)\"\"\""));
+    }
+
+    #[test]
+    fn agents_clear_old_tool_results_only_when_asked() {
+        let (mut g, id) = agent();
+        g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
+        let off = node_def(g.node(id).unwrap(), "State");
+        assert!(!off.contains("middleware"), "{off}");
+        {
+            let c = &mut g.node_mut(id).unwrap().cfg;
+            c.keep_tool_results = 6;
+            c.clear_after = 15000;
+        }
+        let on = node_def(g.node(id).unwrap(), "State");
+        assert!(on.contains("tools=[lookup],\n        middleware=["), "{on}");
+        assert!(on.contains("ClearToolUsesEdit(trigger=15000, keep=6, placeholder=\"[earlier tool output cleared"), "{on}");
+        let imports = imports_for(&on, "");
+        assert!(imports.iter().any(|(_, l)| l == "from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"));
+        assert!(!imports_for(&off, "").iter().any(|(_, l)| l.contains("middleware")));
+    }
+
+    #[test]
+    fn agents_take_earlier_outputs_as_labelled_sections() {
+        let (mut g, id) = agent();
+        {
+            let c = &mut g.node_mut(id).unwrap().cfg;
+            c.prompt = "Request:\n{state.request}\n\nNotes:\n{state.notes}".into();
+            c.output_key = "dev_summary".into();
+            c.context_keys = vec!["preflight_report".into(), "dev_summary".into(), "notes".into()];
+        }
+        let py = node_def(g.node(id).unwrap(), "State");
+        assert!(
+            py.contains("prompt += _sections(state, [(\"Preflight report\", \"preflight_report\"), (\"Your previous dev summary\", \"dev_summary\")])"),
+            "a key the message already inserts is not added twice: {py}"
+        );
+        assert!(helpers_for(&py, "").contains("def _sections("));
+        assert!(!helpers_for(&py, "def _sections(").contains("_sections"));
+        g.node_mut(id).unwrap().cfg.context_keys.clear();
+        assert!(!node_def(g.node(id).unwrap(), "State").contains("_sections"));
     }
 
     #[test]

@@ -16,16 +16,24 @@ Detail events (from a LangChain callback handler, only for work done directly in
     {"event": "node_error", "node": "ident", "message": "..."}
     {"event": "llm_start", "node": "ident", "model": "...", "prompt": "last message"}
     {"event": "llm_end", "node": "ident", "model": "...", "ms": 900, "text": "...",
-     "input_tokens": 10, "output_tokens": 5, "tool_calls": ["name"]}   (tokens/tool_calls when known)
+     "input_tokens": 10, "output_tokens": 5, "cached_tokens": 8, "reasoning_tokens": 2,
+     "tool_calls": ["name"]}   (tokens/tool_calls when known; `input_tokens` is the whole prompt, of which
+                               `cached_tokens` were read from the provider's prompt cache; `output_tokens` is the
+                               whole reply, of which `reasoning_tokens` were thinking. Both only when reported)
     {"event": "llm_error" | "tool_error", "node": "ident", "message": "..."}
-    {"event": "tool_start", "node": "ident", "tool": "name", "input": "..."}
-    {"event": "tool_end", "node": "ident", "tool": "name", "ms": 12, "output": "..."}
+    {"event": "tool_start", "node": "ident", "tool": "name", "input": "...", "id": "run id"}
+    {"event": "tool_end", "node": "ident", "tool": "name", "ms": 12, "output": "...", "id": "run id"}
+    (`id` pairs a tool_end / tool_error with its tool_start when a model calls the same tool several times in
+     parallel; the UI falls back to first-in-first-out when it is missing)
 `node` is the top-level graph node the work happened in (also for agents that run an inner graph).
 Text is clipped to 600 characters. The UI treats all of these as optional.
 
 Everything the user's code prints goes to stderr, so stdout carries events only.
 With --mock (or RELAY_MOCK_LLM=1) `init_chat_model` returns an offline fake model, so a workflow
 can be exercised without API keys.
+With RELAY_OPENAI_RESPONSES=1 `init_chat_model` adds `use_responses_api=True` for OpenAI and Azure OpenAI models
+(unless the code sets it itself), so they use the Responses API instead of Chat Completions. Models the code
+builds some other way (for example `ChatOpenAI(...)` directly) are not touched.
 
 Observability: when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are both set (and `langfuse` is
 installed) every run is traced to Langfuse through its LangChain callback handler. LANGFUSE_HOST
@@ -180,6 +188,13 @@ def make_tracer():
                     info["input_tokens"] = usage.get("input_tokens")
                 if usage.get("output_tokens") is not None:
                     info["output_tokens"] = usage.get("output_tokens")
+                # Optional details (LangChain's standard usage metadata); providers report what they have.
+                cached = (usage.get("input_token_details") or {}).get("cache_read")
+                if isinstance(cached, int) and cached > 0:
+                    info["cached_tokens"] = cached
+                reasoning = (usage.get("output_token_details") or {}).get("reasoning")
+                if isinstance(reasoning, int) and reasoning > 0:
+                    info["reasoning_tokens"] = reasoning
                 calls = [c.get("name") for c in (getattr(msg, "tool_calls", None) or []) if isinstance(c, dict)]
                 if calls:
                     info["tool_calls"] = calls
@@ -199,7 +214,7 @@ def make_tracer():
             try:
                 name = kwargs.get("name") or (serialized or {}).get("name") or "tool"
                 owner = self._begin(run_id, parent_run_id, "tool", name)
-                emit(event="tool_start", node=owner, tool=name, input=_clip(kwargs.get("inputs") or input_str))
+                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -207,18 +222,47 @@ def make_tracer():
             try:
                 owner, name, ms = self._end(run_id)
                 out = getattr(output, "content", output)
-                emit(event="tool_end", node=owner, tool=name, ms=ms, output=_clip(_content_text(out) if isinstance(out, list) else out))
+                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(_content_text(out) if isinstance(out, list) else out))
             except Exception:  # noqa: BLE001
                 pass
 
         def on_tool_error(self, error, *, run_id, **kwargs):
             try:
                 owner, name, ms = self._end(run_id)
-                emit(event="tool_error", node=owner, tool=name, ms=ms, message=f"{type(error).__name__}: {error}")
+                emit(event="tool_error", node=owner, tool=name, id=str(run_id), ms=ms, message=f"{type(error).__name__}: {error}")
             except Exception:  # noqa: BLE001
                 pass
 
     return Tracer()
+
+
+_OPENAI_PROVIDERS = ("openai", "azure_openai")
+
+
+def responses_wrapper(real):
+    """`init_chat_model` that asks OpenAI models for the Responses API; everything else passes through."""
+
+    def is_openai(model, kwargs):
+        provider = kwargs.get("model_provider")
+        if provider:
+            return provider in _OPENAI_PROVIDERS
+        name = str(model or "")
+        if ":" in name:
+            return name.split(":", 1)[0] in _OPENAI_PROVIDERS
+        return name.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4"))  # the names init_chat_model infers as OpenAI
+
+    def wrapped(model=None, *args, **kwargs):
+        if is_openai(model, kwargs):
+            kwargs.setdefault("use_responses_api", True)
+        return real(model, *args, **kwargs)
+
+    return wrapped
+
+
+def install_responses_api():
+    import langchain.chat_models as chat_models
+
+    chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
 
 
 def install_mock_llm():
@@ -333,6 +377,8 @@ def main():
     try:
         if args.mock or os.environ.get("RELAY_MOCK_LLM"):
             install_mock_llm()
+        elif os.environ.get("RELAY_OPENAI_RESPONSES") == "1":
+            install_responses_api()
         mod = load_module(args.module)
         name, app = find_graph(mod)
         emit(event="start", graph=name)

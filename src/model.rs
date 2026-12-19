@@ -131,6 +131,9 @@ pub const MODEL_SUGGESTIONS: [&str; 4] = [
     "openai:gpt-4o",
 ];
 
+/// Default for `NodeCfg::clear_after`, in (approximate) tokens.
+pub const DEFAULT_CLEAR_AFTER: u32 = 20_000;
+
 /// Everything a user can configure on a node. One flat struct (instead of an enum per kind) keeps
 /// the fields when the kind-specific form is not shown and makes the project file simple.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +153,14 @@ pub struct NodeCfg {
     pub output_key: String,
     /// Read `state["messages"]` as conversation history and append this turn to it.
     pub use_history: bool,
+    /// Once the conversation passes `clear_after` tokens, tool results older than the latest `keep_tool_results`
+    /// are replaced by a short placeholder before each model call (LangChain's `ClearToolUsesEdit`). 0 = off.
+    pub keep_tool_results: u32,
+    /// State keys whose values are appended to the user message as labelled sections (empty ones are left out),
+    /// e.g. the preflight's report for the developer. Keys the message already mentions as `{state.key}` are skipped.
+    pub context_keys: Vec<String>,
+    /// Token count (approximate) from which old tool results are cleared.
+    pub clear_after: u32,
     // --- Tool (Python step) -----------------------------------------------------------------
     /// Function body. `state` is the graph state; return a dict of state updates.
     pub code: String,
@@ -185,6 +196,9 @@ impl Default for NodeCfg {
             tools: vec![],
             output_key: String::new(),
             use_history: false,
+            keep_tool_results: 0,
+            context_keys: vec![],
+            clear_after: DEFAULT_CLEAR_AFTER,
             code: String::new(),
             updates: vec![],
             llm_router: false,
@@ -762,6 +776,9 @@ impl Graph {
                             add(&k, "str");
                         }
                     }
+                    for k in &c.context_keys {
+                        add(k, "str");
+                    }
                     if c.use_history {
                         add("messages", MESSAGES_TYPE);
                     }
@@ -859,6 +876,53 @@ impl Graph {
     }
 
     /// Distinct `state.<key>` references used by a node's rules.
+    /// Names of the nodes that write state key `key` (an agent's answer key, a human answer, an update).
+    pub fn state_writers(&self, key: &str) -> Vec<String> {
+        self.nodes
+            .iter()
+            .filter(|n| !self.is_imported(n.id))
+            .filter(|n| match n.kind {
+                Kind::Agent => n.cfg.output_key.trim() == key,
+                Kind::Human => n.cfg.answer_key.trim() == key,
+                Kind::UpdateState => n.cfg.updates.iter().any(|(k, _)| k.trim() == key),
+                _ => false,
+            })
+            .map(|n| n.name.clone())
+            .collect()
+    }
+
+    /// State keys an agent can take as context, each with the names of the nodes that write it: keys written
+    /// by a node first (in graph order), then the rest (inputs). Chat history is not offered; the agent's own
+    /// answer key is (what it said the last time round).
+    pub fn context_candidates(&self, id: NodeId) -> Vec<(String, Vec<String>)> {
+        let mut with: Vec<(String, Vec<String>)> = vec![];
+        let mut without: Vec<(String, Vec<String>)> = vec![];
+        let own = self.node(id).map(|n| n.cfg.output_key.trim().to_string()).unwrap_or_default();
+        let mut keys: Vec<String> = vec![];
+        for n in &self.nodes {
+            if n.kind == Kind::Agent && !n.cfg.output_key.trim().is_empty() && !keys.contains(&n.cfg.output_key.trim().to_string()) {
+                keys.push(n.cfg.output_key.trim().to_string());
+            }
+        }
+        for (k, t) in self.all_state_fields() {
+            if t != MESSAGES_TYPE && !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        for k in keys {
+            let writers = self.state_writers(&k);
+            // a key only this node writes has nothing from an earlier step in it on the first pass, but is still
+            // the answer of the previous round when the node runs in a loop
+            if k == own || !writers.is_empty() {
+                with.push((k, writers));
+            } else {
+                without.push((k, writers));
+            }
+        }
+        with.extend(without);
+        with
+    }
+
     pub fn state_reads(&self, n: &Node) -> Vec<String> {
         let mut keys: Vec<String> = vec![];
         for r in &n.rules {
@@ -1135,6 +1199,35 @@ mod tests {
         assert_eq!(g.available_tools(), vec!["codegraph".to_string(), "bash".to_string()]);
         assert!(g.agents_use_project_dir() && !g.uses_builtin("bash") && g.uses_builtin("codegraph"));
         assert!(!g.issues().iter().any(|i| i.contains("Two tools")), "{:?}", g.issues());
+    }
+
+    #[test]
+    fn context_candidates_list_what_other_steps_write_first() {
+        let mut g = Graph::default();
+        let a = g.add_node(Kind::Agent, pos2(0.0, 0.0));
+        let b = g.add_node(Kind::Agent, pos2(0.0, 100.0));
+        {
+            let n = g.node_mut(a).unwrap();
+            n.name = "Preflight".into();
+            n.cfg.output_key = "preflight_report".into();
+            n.cfg.prompt = "Request: {state.request}".into();
+        }
+        {
+            let n = g.node_mut(b).unwrap();
+            n.cfg.output_key = "dev_summary".into();
+            n.cfg.context_keys = vec!["preflight_report".into()];
+        }
+        let keys: Vec<(String, Vec<String>)> = g.context_candidates(b);
+        assert_eq!(keys[0], ("preflight_report".to_string(), vec!["Preflight".to_string()]));
+        assert_eq!(keys[1].0, "dev_summary", "its own answer from the last round is offered");
+        let inputs: Vec<&str> = keys.iter().skip(2).map(|(k, w)| {
+            assert!(w.is_empty());
+            k.as_str()
+        }).collect();
+        assert!(inputs.contains(&"request"), "run inputs come last: {keys:?}");
+        assert!(!keys.iter().any(|(k, _)| k == "messages"));
+        let fields: Vec<String> = g.all_state_fields().into_iter().map(|(k, _)| k).collect();
+        assert!(fields.contains(&"preflight_report".to_string()));
     }
 
     #[test]

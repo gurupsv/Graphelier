@@ -198,36 +198,55 @@ pub fn load_from(path: &Path) -> Vec<EnvVar> {
         .unwrap_or_default()
 }
 
-/// Whether runs use the offline mock model, as the user last chose it (`None`: never chosen).
-pub fn load_run_mock_from(path: &Path) -> Option<bool> {
-    std::fs::read_to_string(path).ok().and_then(|t| json::parse(&t).ok()).and_then(|v| v.get("run_mock").and_then(json::Value::bool))
+/// Choices the user made that Relay remembers between sessions (in the same private settings file as
+/// the global variables). `None`: never chosen, use the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Prefs {
+    /// Run with the offline mock model.
+    pub run_mock: Option<bool>,
+    /// Stop a run when a node makes this many similar tool calls among its latest calls; 0 = never.
+    pub loop_stop: Option<u32>,
+    /// Ask OpenAI models for the Responses API (`use_responses_api=True`) in live runs.
+    pub responses_api: Option<bool>,
+}
+
+pub fn load_prefs_from(path: &Path) -> Prefs {
+    let v = std::fs::read_to_string(path).ok().and_then(|t| json::parse(&t).ok());
+    let Some(v) = v else { return Prefs::default() };
+    Prefs { run_mock: v.get("run_mock").and_then(Value::bool), loop_stop: v.get("loop_stop").and_then(Value::num).map(|n| n.clamp(0.0, 1000.0) as u32), responses_api: v.get("responses_api").and_then(Value::bool) }
 }
 
 /// Write the global variables (including secrets) to `path`, readable by the current user only. The
-/// remembered Mock / Live choice in the same file is kept.
+/// remembered choices in the same file are kept.
 pub fn save_to(path: &Path, vars: &[EnvVar]) -> Result<(), String> {
-    write_settings(path, vars, load_run_mock_from(path))
+    write_settings(path, vars, load_prefs_from(path))
 }
 
-/// Remember the Mock / Live choice, leaving the variables as they are. A settings file that cannot be
-/// read as JSON is not overwritten (it may hold keys the user still wants).
-pub fn save_run_mock_to(path: &Path, mock: bool) -> Result<(), String> {
+/// Remember the choices, leaving the variables as they are. A settings file that cannot be read as JSON
+/// is not overwritten (it may hold keys the user still wants).
+pub fn save_prefs_to(path: &Path, prefs: Prefs) -> Result<(), String> {
     if path.exists() {
         let ok = std::fs::read_to_string(path).ok().is_some_and(|t| json::parse(&t).is_ok());
         if !ok {
             return Err(format!("{} is not valid JSON; left unchanged", path.display()));
         }
     }
-    write_settings(path, &load_from(path), Some(mock))
+    write_settings(path, &load_from(path), prefs)
 }
 
-fn write_settings(path: &Path, vars: &[EnvVar], run_mock: Option<bool>) -> Result<(), String> {
+fn write_settings(path: &Path, vars: &[EnvVar], prefs: Prefs) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     }
     let mut items = vec![("env", to_json(vars, true))];
-    if let Some(m) = run_mock {
-        items.push(("run_mock", json::Value::Bool(m)));
+    if let Some(m) = prefs.run_mock {
+        items.push(("run_mock", Value::Bool(m)));
+    }
+    if let Some(n) = prefs.loop_stop {
+        items.push(("loop_stop", crate::json::num(n)));
+    }
+    if let Some(b) = prefs.responses_api {
+        items.push(("responses_api", Value::Bool(b)));
     }
     let text = json::to_string_pretty(&obj(items));
     let tmp = path.with_extension("json.tmp");
@@ -252,14 +271,14 @@ pub fn load_global() -> Vec<EnvVar> {
     settings_path().map(|p| load_from(&p)).unwrap_or_default()
 }
 
-/// The Mock / Live choice from the last session, if any.
-pub fn load_run_mock() -> Option<bool> {
-    settings_path().and_then(|p| load_run_mock_from(&p))
+/// The remembered choices from the last session.
+pub fn load_prefs() -> Prefs {
+    settings_path().map(|p| load_prefs_from(&p)).unwrap_or_default()
 }
 
-pub fn save_run_mock(mock: bool) -> Result<(), String> {
+pub fn save_prefs(prefs: Prefs) -> Result<(), String> {
     let p = settings_path().ok_or("no settings folder on this system")?;
-    save_run_mock_to(&p, mock)
+    save_prefs_to(&p, prefs)
 }
 
 pub fn save_global(vars: &[EnvVar]) -> Result<(), String> {
@@ -330,20 +349,21 @@ mod tests {
     }
 
     #[test]
-    fn the_mock_or_live_choice_survives_restarts_and_variable_edits() {
-        let dir = std::env::temp_dir().join(format!("relay-mock-test-{}", std::process::id()));
+    fn remembered_choices_survive_restarts_and_variable_edits() {
+        let dir = std::env::temp_dir().join(format!("relay-prefs-test-{}", std::process::id()));
         let path = dir.join("settings.json");
-        assert_eq!(load_run_mock_from(&path), None, "never chosen");
-        save_run_mock_to(&path, false).unwrap();
-        assert_eq!(load_run_mock_from(&path), Some(false));
+        assert_eq!(load_prefs_from(&path), Prefs::default(), "never chosen");
+        let prefs = Prefs { run_mock: Some(false), loop_stop: Some(5), responses_api: Some(true) };
+        save_prefs_to(&path, prefs).unwrap();
+        assert_eq!(load_prefs_from(&path), prefs);
         let vars = vec![EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
-        save_to(&path, &vars).unwrap(); // editing the variables keeps the choice
-        assert_eq!(load_run_mock_from(&path), Some(false));
-        save_run_mock_to(&path, true).unwrap(); // and choosing keeps the variables
+        save_to(&path, &vars).unwrap(); // editing the variables keeps the choices
+        assert_eq!(load_prefs_from(&path), prefs);
+        save_prefs_to(&path, Prefs { run_mock: Some(true), ..prefs }).unwrap(); // and choosing keeps the variables
         assert_eq!(load_from(&path), vars);
-        assert_eq!(load_run_mock_from(&path), Some(true));
+        assert_eq!(load_prefs_from(&path), Prefs { run_mock: Some(true), ..prefs });
         std::fs::write(&path, "{ not json").unwrap();
-        assert!(save_run_mock_to(&path, false).is_err(), "a damaged file is left alone");
+        assert!(save_prefs_to(&path, prefs).is_err(), "a damaged file is left alone");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -29,9 +29,8 @@ impl App {
         p.rect_stroke(chip, cr(5.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
         text(&p, chip.center(), Align2::CENTER_CENTER, "v0.8", 10.0, W::Medium, true, MUTED);
 
-        // Actions (right aligned): New · Open · Save · Export · Run
-        let run = Rect::from_min_size(pos2(r.right() - 22.0 - 125.0, cy - 17.0), vec2(125.0, 34.0));
-        let exp = Rect::from_min_size(pos2(run.left() - 8.0 - 87.0, cy - 17.0), vec2(87.0, 34.0));
+        // Actions (right aligned): New · Open · Save · Export. Run / Stop live in the tab row: they belong to every tab.
+        let exp = Rect::from_min_size(pos2(r.right() - 22.0 - 87.0, cy - 17.0), vec2(87.0, 34.0));
         let save = Rect::from_min_size(pos2(exp.left() - 8.0 - 80.0, cy - 17.0), vec2(80.0, 34.0));
         let imp = Rect::from_min_size(pos2(save.left() - 8.0 - 80.0, cy - 17.0), vec2(80.0, 34.0));
         let new = Rect::from_min_size(pos2(imp.left() - 8.0 - 76.0, cy - 17.0), vec2(76.0, 34.0));
@@ -80,24 +79,11 @@ impl App {
         if ghost(ui, exp, "export", Icon::Export, "Export", exp_tip) {
             self.export_code(now);
         }
-
-        let run_resp = button(ui, run, "run");
-        let active = self.run.active();
-        let fill = if active { SUCCESS } else if run_resp.hovered() { rgb(0x4d2fb5) } else { PRIMARY };
-        p.rect_filled(run, cr(7.0), fill);
-        icons::paint(&p, if active { Icon::Stop } else { Icon::Play }, pos2(run.left() + 12.0 + 7.5, cy), 15.0, WHITE);
-        text(&p, pos2(run.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, if active { "Running…" } else { "Run workflow" }, 12.0, W::Semi, false, WHITE);
-        if run_resp.on_hover_text("Generate the Python and run it (Ctrl/Cmd+Enter)").clicked() {
-            if active {
-                self.tab = Tab::RunHistory;
-            } else {
-                self.start_run(now);
-            }
-        }
     }
 
     pub fn tabs_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
+        let now = ui.input(|i| i.time);
         p.rect_filled(r, 0.0, WHITE);
         border_line(&p, r.left_bottom(), r.right_bottom());
         let cy = r.center().y;
@@ -126,19 +112,24 @@ impl App {
             x += w + 9.0;
         }
 
-        // Framework badge (right)
-        let chip = Rect::from_min_size(pos2(r.right() - 22.0 - 147.0, cy - 13.5), vec2(99.0, 27.0));
-        p.rect_filled(chip, cr(6.0), SURFACE);
-        p.rect_stroke(chip, cr(6.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        icons::paint(&p, Icon::FrameworkGraph, pos2(chip.left() + 9.0 + 7.0, cy), 14.0, PRIMARY);
-        text(&p, pos2(chip.left() + 9.0 + 14.0 + 6.0, cy), Align2::LEFT_CENTER, "LangGraph", 11.0, W::Semi, false, INK);
-        text(&p, pos2(r.right() - 22.0, cy), Align2::RIGHT_CENTER, "Python", 11.0, W::Medium, true, MUTED);
-        ui.interact(chip, ui.scope_id().with("framework"), egui::Sense::hover())
-            .on_hover_text("Export target: LangGraph (Python)");
+        // Run controls, right aligned, on every tab: [status] [Mock | Live] [Run workflow | Stop]
+        let mut left = self.run_controls(ui, r, now);
+        // Framework badge: only when there is room beside the tabs
+        let tabs_end = x;
+        let chip = Rect::from_min_size(pos2(left - 16.0 - 143.0, cy - 13.5), vec2(99.0, 27.0));
+        if chip.left() > tabs_end + 40.0 {
+            p.rect_filled(chip, cr(6.0), SURFACE);
+            p.rect_stroke(chip, cr(6.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
+            icons::paint(&p, Icon::FrameworkGraph, pos2(chip.left() + 9.0 + 7.0, cy), 14.0, PRIMARY);
+            text(&p, pos2(chip.left() + 9.0 + 14.0 + 6.0, cy), Align2::LEFT_CENTER, "LangGraph", 11.0, W::Semi, false, INK);
+            text(&p, pos2(chip.right() + 8.0, cy), Align2::LEFT_CENTER, "Python", 11.0, W::Medium, true, MUTED);
+            ui.interact(chip, ui.scope_id().with("framework"), egui::Sense::hover()).on_hover_text("Export target: LangGraph (Python)");
+            left = chip.left();
+        }
 
         // Re-open the inspector when it has been collapsed.
         if !self.inspector_open && self.tab == Tab::Graph {
-            let b = Rect::from_center_size(pos2(chip.left() - 24.0, cy), vec2(28.0, 28.0));
+            let b = Rect::from_center_size(pos2(left - 24.0, cy), vec2(28.0, 28.0));
             let resp = button(ui, b, "open_inspector");
             if resp.hovered() {
                 p.rect_filled(b, cr(6.0), SURFACE);
@@ -148,6 +139,62 @@ impl App {
                 self.inspector_open = true;
             }
         }
+    }
+
+    /// Run status, the Mock | Live switch and Run / Stop, at the right end of the tab row. Returns the x of its left edge.
+    fn run_controls(&mut self, ui: &mut Ui, r: Rect, now: f64) -> f32 {
+        let p = ui.painter_at(r);
+        let cy = r.center().y;
+        let active = self.run.active();
+        let mut right = r.right() - 22.0;
+
+        // Run / Stop
+        let (w, label, tip) = if active { (92.0, "Stop", "Stop the run now") } else { (132.0, "Run workflow", "Generate the Python and run it (Ctrl/Cmd+Enter)") };
+        let btn = Rect::from_min_size(pos2(right - w, cy - 16.0), vec2(w, 32.0));
+        let resp = button(ui, btn, "run");
+        let fill = if active { if resp.hovered() { rgb(0xb42318) } else { DANGER } } else if resp.hovered() { rgb(0x4d2fb5) } else { PRIMARY };
+        p.rect_filled(btn, cr(7.0), fill);
+        icons::paint(&p, if active { Icon::Stop } else { Icon::Play }, pos2(btn.left() + 12.0 + 7.5, cy), 15.0, WHITE);
+        text(&p, pos2(btn.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, WHITE);
+        if resp.on_hover_text(tip).clicked() {
+            if active {
+                self.stop_run(now);
+            } else {
+                self.start_run(now);
+            }
+        }
+        right = btn.left() - 12.0;
+
+        // Mock | Live
+        let sw = Rect::from_min_max(pos2(right - 118.0, cy - 13.0), pos2(right, cy + 13.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if crate::runlog::mode_switch(&mut child, &mut self.run.mock) {
+            self.remember_prefs(now);
+        }
+        right = sw.left() - 14.0;
+
+        // Status: click to see the run
+        if let Some((label, color)) = crate::runlog::short_status(&self.run, now) {
+            let w = measure(&p, &label, 12.0, false) + 14.0 + 12.0 + 8.0;
+            let pill = Rect::from_min_size(pos2(right - w, cy - 14.0), vec2(w, 28.0));
+            let resp = button(ui, pill, "run_status");
+            if resp.hovered() {
+                p.rect_filled(pill, cr(7.0), SURFACE);
+            }
+            let st = match self.run.status {
+                crate::runview::RunStatus::Running => crate::runview::GroupState::Running,
+                crate::runview::RunStatus::Waiting => crate::runview::GroupState::Waiting,
+                crate::runview::RunStatus::Failed => crate::runview::GroupState::Failed,
+                _ => crate::runview::GroupState::Done,
+            };
+            crate::runlog::marker(&p, pos2(pill.left() + 14.0, cy), st, now);
+            text(&p, pos2(pill.left() + 14.0 + 12.0, cy), Align2::LEFT_CENTER, &label, 12.0, W::Semi, false, color);
+            if resp.on_hover_text("Show the run").clicked() {
+                self.tab = Tab::RunHistory;
+            }
+            right = pill.left() - 8.0;
+        }
+        right
     }
 
     pub fn status_ui(&mut self, ui: &mut Ui, r: Rect) {

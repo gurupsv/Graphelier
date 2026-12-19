@@ -13,14 +13,13 @@ use std::collections::{HashMap, HashSet};
 use egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextWrapMode, Ui, UiBuilder};
 
 use crate::app::App;
-use crate::env::{self, Tracing};
+use crate::env;
 use crate::json;
 use crate::runturn::{self, Row, Turn};
 use crate::runview::*;
 use crate::theme::*;
 use crate::ui_kit as kit;
 
-const BAR_H: f32 = 34.0;
 const HEADER_H: f32 = 32.0;
 const TAG_W: f32 = 50.0;
 const TIME_W: f32 = 58.0;
@@ -35,6 +34,18 @@ pub fn tokens(n: u64) -> String {
         0..=999 => n.to_string(),
         1_000..=999_999 => format!("{:.1}k", n as f64 / 1000.0),
         _ => format!("{:.1}M", n as f64 / 1_000_000.0),
+    }
+}
+
+/// The short form for the tab row, visible on every tab: `Running · 8m 25s`. `None` before the first run.
+pub fn short_status(run: &RunState, now: f64) -> Option<(String, Color32)> {
+    let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
+    match run.status {
+        RunStatus::Idle => None,
+        RunStatus::Running => Some((format!("Running · {}", secs(elapsed)), PRIMARY)),
+        RunStatus::Waiting => Some(("Needs your reply".to_string(), AMBER_TEXT)),
+        RunStatus::Finished => Some((format!("Finished · {}", secs(elapsed)), SUCCESS)),
+        RunStatus::Failed => Some((format!("Failed · {}", secs(elapsed)), DANGER)),
     }
 }
 
@@ -64,6 +75,122 @@ pub fn totals_line(run: &RunState) -> String {
     parts.join(" · ")
 }
 
+/// One figure of the strip under the control bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kpi {
+    pub label: &'static str,
+    pub value: String,
+    pub sub: String,
+    /// Small chart on the right of the tile (prompt sizes), when there is enough to draw.
+    pub spark: Vec<u64>,
+}
+
+fn secs_short(ms: f64) -> String {
+    let s = ms / 1000.0;
+    if s < 10.0 {
+        format!("{s:.1} s")
+    } else {
+        secs(s)
+    }
+}
+
+/// The figures of a run: calls, the token breakup the provider reported, where the time went and how big the
+/// prompt has grown. Empty until something ran. No money: prices change too often to keep right here.
+pub fn kpis(run: &RunState) -> Vec<Kpi> {
+    let (llm, tools, _, _) = run.totals();
+    if llm + tools == 0 {
+        return vec![];
+    }
+    let t = run.tok;
+    let tool_n = run.history.iter().filter(|p| !p.llm).count().max(1) as f64;
+    let in_sub = if t.input == 0 {
+        "not reported".to_string()
+    } else if t.cached > 0 {
+        format!("{} cached · {} new", tokens(t.cached), tokens(t.fresh()))
+    } else {
+        format!("{} new · no cache hits reported", tokens(t.fresh()))
+    };
+    let out_sub = if t.reasoning > 0 { format!("{} reasoning · {} answer", tokens(t.reasoning), tokens(t.output - t.reasoning)) } else if t.output == 0 { "not reported".to_string() } else { String::new() };
+    let (time_value, time_sub) = match run.time_split() {
+        Some((m, k)) => (format!("{:.0}% model", m * 100.0), format!("{:.0}% tools · {} in tools", k * 100.0, secs(run.tool_ms as f64 / 1000.0))),
+        None => ("–".to_string(), String::new()),
+    };
+    let sizes = run.context_sizes();
+    let (ctx_value, ctx_sub) = match (sizes.last(), run.context_trend()) {
+        (Some(last), Some(d)) if d > 0 => (tokens(*last), format!("+{} per call", tokens(d as u64))),
+        (Some(last), Some(d)) if d < 0 => (tokens(*last), format!("−{} per call", tokens(d.unsigned_abs()))),
+        (Some(last), _) => (tokens(*last), "per model call".to_string()),
+        (None, _) => ("–".to_string(), "not reported".to_string()),
+    };
+    vec![
+        Kpi { label: "Model calls", value: llm.to_string(), sub: run.avg_model_secs().map(|a| format!("avg {}", secs_short(a * 1000.0))).unwrap_or_default(), spark: vec![] },
+        Kpi { label: "Tool calls", value: tools.to_string(), sub: format!("avg {}", secs_short(run.tool_ms as f64 / tool_n)), spark: vec![] },
+        Kpi { label: "Input tokens", value: tokens(t.input), sub: in_sub, spark: vec![] },
+        Kpi { label: "Output tokens", value: tokens(t.output), sub: out_sub, spark: vec![] },
+        Kpi { label: "Time", value: time_value, sub: time_sub, spark: vec![] },
+        Kpi { label: "Context size", value: ctx_value, sub: ctx_sub, spark: if sizes.len() >= 3 { sizes } else { vec![] } },
+    ]
+}
+
+/// Something worth the user's attention while a run is going.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub text: String,
+    /// A loop hint can be dismissed; a stall clears itself.
+    pub loop_hint: bool,
+}
+
+pub fn alert(run: &RunState, now: f64) -> Option<Alert> {
+    if !run.active() {
+        return None;
+    }
+    if let Some(a) = &run.loop_alert {
+        let tail = if run.loop_stop > 0 { format!(" The run stops by itself at {}.", run.loop_stop) } else { " Options has an auto-stop for this.".to_string() };
+        return Some(Alert { text: format!("Possible loop: {} made {} similar “{}” calls lately.{tail}", a.node, a.count, a.tool), loop_hint: true });
+    }
+    if run.status == RunStatus::Running {
+        let mut nodes: Vec<&String> = run.activity.keys().collect();
+        nodes.sort();
+        for n in nodes {
+            if let Some(avg) = run.stalled_model_call(n, now) {
+                let waited = now - run.activity[n].what_since;
+                return Some(Alert { text: format!("{n} has waited {} for a model reply (a call takes {} on average). The provider may be slow or rate limiting.", secs(waited), secs_short(avg * 1000.0)), loop_hint: false });
+            }
+        }
+    }
+    None
+}
+
+const KPI_H: f32 = 58.0;
+
+fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) {
+    let gap = 8.0;
+    let w = (r.width() - gap * (items.len() as f32 - 1.0)) / items.len() as f32;
+    for (i, k) in items.iter().enumerate() {
+        let tile = Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top()), vec2(w, r.height()));
+        p.rect_filled(tile, cr(8.0), WHITE);
+        p.rect_stroke(tile, cr(8.0), Stroke::new(1.0, NODE_BORDER), egui::StrokeKind::Inside);
+        let spark_w = if k.spark.is_empty() { 0.0 } else { (w * 0.3).min(70.0) };
+        let text_w = tile.width() - 20.0 - spark_w;
+        text(p, pos2(tile.left() + 10.0, tile.top() + 11.0), Align2::LEFT_CENTER, k.label, 10.5, W::Medium, false, MUTED);
+        text(p, pos2(tile.left() + 10.0, tile.top() + 29.0), Align2::LEFT_CENTER, &fit(p, &k.value, 17.0, false, text_w), 17.0, W::Bold, false, INK);
+        if !k.sub.is_empty() {
+            text(p, pos2(tile.left() + 10.0, tile.top() + 46.0), Align2::LEFT_CENTER, &fit(p, &k.sub, 10.5, false, tile.width() - 20.0), 10.5, W::Regular, false, MUTED);
+        }
+        if spark_w > 0.0 {
+            let (lo, hi) = (*k.spark.iter().min().unwrap_or(&0) as f32, *k.spark.iter().max().unwrap_or(&1) as f32);
+            let area = Rect::from_min_max(pos2(tile.right() - 10.0 - spark_w, tile.top() + 14.0), pos2(tile.right() - 10.0, tile.top() + 32.0));
+            let last = k.spark.len().saturating_sub(40);
+            let pts: Vec<egui::Pos2> = k.spark[last..].iter().enumerate().map(|(j, v)| {
+                let x = area.left() + area.width() * j as f32 / (k.spark.len() - last - 1).max(1) as f32;
+                let y = area.bottom() - area.height() * (*v as f32 - lo) / (hi - lo).max(1.0);
+                pos2(x, y)
+            }).collect();
+            p.add(Shape::line(pts, Stroke::new(1.5, PRIMARY)));
+        }
+    }
+}
+
 /// The second line of the header: what the run is doing right now, or how it ended.
 fn now_line(run: &RunState, now: f64) -> String {
     match run.status {
@@ -79,6 +206,62 @@ fn now_line(run: &RunState, now: f64) -> String {
             None => totals_line(run),
         },
     }
+}
+
+/// A node of the workflow rail: its name as the log shows it, and how its run is going.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RailNode {
+    pub ident: String,
+    pub name: String,
+    pub state: Option<NodeRun>,
+    pub runs: u32,
+}
+
+impl RunState {
+    /// The nodes of the workflow in graph order (start, end and routers left out), then any node that ran but
+    /// is not in the graph. Empty until the run reported a node.
+    pub fn rail(&self, graph: &crate::model::Graph) -> Vec<RailNode> {
+        if self.node_run.is_empty() && self.groups.iter().all(|g| g.intro) {
+            return vec![];
+        }
+        let mut out: Vec<RailNode> = graph
+            .nodes
+            .iter()
+            .filter(|n| !matches!(n.kind, crate::model::Kind::Start | crate::model::Kind::End | crate::model::Kind::Conditional))
+            .map(|n| RailNode { ident: n.ident.clone(), name: n.name.clone(), state: self.node_run.get(&n.ident).copied(), runs: self.node_count.get(&n.ident).copied().unwrap_or(0) })
+            .collect();
+        for g in self.groups.iter().filter(|g| !g.intro) {
+            if !g.node.starts_with("__") && !out.iter().any(|n| n.ident == g.node) {
+                out.push(RailNode { ident: g.node.clone(), name: g.node.clone(), state: self.node_run.get(&g.node).copied(), runs: self.node_count.get(&g.node).copied().unwrap_or(0) });
+            }
+        }
+        out
+    }
+}
+
+fn rail_color(s: Option<NodeRun>) -> Color32 {
+    match s {
+        Some(NodeRun::Running) => PRIMARY,
+        Some(NodeRun::Waiting) => AMBER_TEXT,
+        Some(NodeRun::Done) => SUCCESS,
+        Some(NodeRun::Failed) => DANGER,
+        None => LABEL_BORDER,
+    }
+}
+
+/// A chip with a status dot. Returns true when clicked.
+fn rail_chip(ui: &mut Ui, n: &RailNode, on: bool) -> bool {
+    use egui::text::{LayoutJob, TextFormat};
+    let mut job = LayoutJob::default();
+    let fmt = |color: Color32| TextFormat { font_id: egui::FontId::proportional(11.5), color, ..Default::default() };
+    job.append("● ", 0.0, fmt(rail_color(n.state)));
+    job.append(&n.name, 0.0, fmt(if on { PRIMARY } else { INK }));
+    if n.runs > 1 {
+        job.append(&format!(" ×{}", n.runs), 0.0, fmt(MUTED));
+    }
+    let (fill, edge) = if on { (PRIMARY_SOFT, LABEL_BORDER) } else { (WHITE, BORDER) };
+    let b = egui::Button::new(job).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
+    ui.add(b).on_hover_text(format!("{} · click to show only this node's log", n.ident)).clicked()
 }
 
 fn plural(n: u32, what: &str) -> String {
@@ -210,7 +393,7 @@ fn chevron(p: &egui::Painter, c: egui::Pos2, open: bool, color: Color32) {
 }
 
 /// The status marker of a group: a spinner while running, else a dot (a ring when paused).
-fn marker(p: &egui::Painter, c: egui::Pos2, st: GroupState, now: f64) {
+pub fn marker(p: &egui::Painter, c: egui::Pos2, st: GroupState, now: f64) {
     let col = state_color(st);
     match st {
         GroupState::Running => {
@@ -242,6 +425,51 @@ fn pill(p: &egui::Painter, left_top: egui::Pos2, label: &str, fg: Color32, bg: C
 
 /// A block of text: code-like text in a box that scrolls sideways (or wraps), prose wrapped. Long
 /// text is cut to `BLOCK_LINES` lines with a "Show more" link.
+/// The Result tab: what each node returned, node by node in the order they first returned (the latest return
+/// open, earlier ones of a looping node folded), then the whole final state folded at the end.
+fn result_content(ui: &mut Ui, run: &RunState) {
+    let mut order: Vec<&str> = vec![];
+    for r in &run.results {
+        if !order.contains(&r.node.as_str()) {
+            order.push(&r.node);
+        }
+    }
+    let base = ui.scope_id();
+    for node in order {
+        let all: Vec<&NodeResult> = run.results.iter().filter(|r| r.node == node).collect();
+        let Some(last) = all.last() else { continue };
+        let id = base.with(("result", node));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(node).size(12.5).strong().color(INK));
+            let runs = if all.len() > 1 { format!("run {} of {} · ", last.iteration, all.len()) } else { String::new() };
+            ui.label(RichText::new(format!("{runs}returned at {}", secs(last.at))).size(11.0).color(MUTED));
+            if kit::small_button(ui, "Copy", "Copy this result as JSON") {
+                ui.ctx().copy_text(last.json.clone());
+            }
+        });
+        block(ui, id.with("latest"), "", &last.text, true, true, INK);
+        if all.len() > 1 {
+            egui::CollapsingHeader::new(RichText::new(format!("Earlier runs ({})", all.len() - 1)).size(11.5).color(MUTED)).id_salt(id.with("earlier")).show(ui, |ui| {
+                for r in all[..all.len() - 1].iter().rev() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("run {} · returned at {}", r.iteration, secs(r.at))).size(11.0).color(MUTED));
+                        if kit::small_button(ui, "Copy", "Copy this result as JSON") {
+                            ui.ctx().copy_text(r.json.clone());
+                        }
+                    });
+                    block(ui, id.with(("earlier", r.iteration)), "", &r.text, true, true, INK);
+                }
+            });
+        }
+        ui.add_space(10.0);
+    }
+    if let Some(fs) = &run.final_state {
+        egui::CollapsingHeader::new(RichText::new("Final state (everything together)").size(12.0).strong().color(INK)).id_salt("result_final").default_open(run.results.is_empty()).show(ui, |ui| {
+            block(ui, base.with("result_final_block"), "", fs, true, true, INK);
+        });
+    }
+}
+
 fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap: bool, color: Color32) {
     if content.trim().is_empty() {
         return;
@@ -619,6 +847,9 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
         match l.group.filter(|g| headers.contains(g)) {
             Some(gi) if l.kind == LineKind::Node => {
                 let g = &run.groups[gi];
+                if run.node_filter.as_ref().is_some_and(|f| g.intro || g.node != *f) {
+                    continue;
+                }
                 let header_match = !g.intro && g.node.to_lowercase().contains(&q);
                 let kids: Vec<usize> = children
                     .get(&gi)
@@ -670,7 +901,7 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
             Some(_) => {} // drawn under its header
             None => {
                 let line = l;
-                if kind_shown(run.filter, line.kind) && matches_query(line, &q) {
+                if run.node_filter.is_none() && kind_shown(run.filter, line.kind) && matches_query(line, &q) {
                     shown += 1;
                     child_row(ui, i, line, run.wrap, 12.0);
                 }
@@ -685,7 +916,7 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
 }
 
 /// The Mock | Live switch. Returns true when the choice changed. Live is amber so it is never missed.
-fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
+pub fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
     let seg = |ui: &mut Ui, label: &str, on: bool, fg: Color32, fill: Color32, tip: &str| -> bool {
         let (fg, fill, edge) = if on { (fg, fill, LABEL_BORDER) } else { (MUTED, WHITE, BORDER) };
         let b = egui::Button::new(RichText::new(label).size(11.5).strong().color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
@@ -705,15 +936,15 @@ fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
     changed
 }
 
-fn short_tracing(t: &Tracing) -> Option<(String, Color32)> {
-    match t {
-        Tracing::On { .. } => Some(("Langfuse on".into(), SUCCESS)),
-        Tracing::Incomplete(m) => Some((format!("Langfuse: {m} missing"), DANGER)),
-        Tracing::Off | Tracing::Disabled => None,
-    }
-}
-
 impl App {
+    /// Remember the Mock / Live choice and the auto-stop limit across restarts (the settings file also holds the
+    /// global variables).
+    pub fn remember_prefs(&mut self, now: f64) {
+        if let Err(e) = env::save_prefs(env::Prefs { run_mock: Some(self.run.mock), loop_stop: Some(self.run.loop_stop), responses_api: Some(self.run.responses_api) }) {
+            self.show_toast(format!("Couldn't remember your run options: {e}"), now);
+        }
+    }
+
     pub fn run_view(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
@@ -738,42 +969,36 @@ impl App {
             self.run.input = self.graph.default_input_json();
         }
 
-        // ---- control bar ----------------------------------------------------------------------
-        let bar = Rect::from_min_max(pos2(x, r.top() + 76.0), pos2(r.right() - 24.0, r.top() + 76.0 + BAR_H));
-        let mut child = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)));
-        child.set_clip_rect(bar.intersect(ui.clip_rect()));
-        let mut run_clicked = false;
-        let mut stop_clicked = false;
-        if self.run.active() {
-            stop_clicked = kit::button(&mut child, "Stop", false, true);
-        } else {
-            run_clicked = kit::button(&mut child, "Run workflow", true, false);
-        }
-        let tracing = env::tracing_for(&self.global_env, &self.graph.env);
-        let mut mode_changed = false;
-        child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            mode_changed = mode_switch(ui, &mut self.run.mock);
-            if let Some((t, c)) = short_tracing(&tracing) {
-                ui.add_space(8.0);
-                ui.label(RichText::new(t).size(11.5).color(c));
-            }
-        });
-        if mode_changed {
-            // Remembered across restarts (the settings file also holds the global variables).
-            if let Err(e) = env::save_run_mock(self.run.mock) {
-                self.show_toast(format!("Couldn't remember the Mock / Live choice: {e}"), now);
-            }
-        }
-        if run_clicked {
-            self.start_run(now);
-        }
-        if stop_clicked {
-            self.stop_run(now);
-        }
-
         // ---- panes ----------------------------------------------------------------------------
-        let top = r.top() + 76.0 + BAR_H + 12.0;
+        let mut top = r.top() + 76.0;
         let bottom = r.bottom() - 16.0;
+        let tiles = kpis(&self.run);
+        if !tiles.is_empty() {
+            kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
+            top += KPI_H + 10.0;
+        }
+        if let Some(a) = alert(&self.run, now) {
+            let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
+            p.rect_filled(band, cr(8.0), TILE_AMBER);
+            p.rect_stroke(band, cr(8.0), Stroke::new(1.0, LABEL_BORDER), egui::StrokeKind::Inside);
+            let mut btn_w = 12.0;
+            let mut stop = false;
+            let mut dismiss = false;
+            let mut child = ui.new_child(UiBuilder::new().max_rect(band.shrink2(vec2(12.0, 4.0))).layout(Layout::right_to_left(Align::Center)));
+            if a.loop_hint {
+                stop = kit::small_button(&mut child, "Stop run", "End the run now");
+                dismiss = kit::small_button(&mut child, "Dismiss", "Hide this hint until a different call repeats");
+                btn_w += 150.0;
+            }
+            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &a.text, 12.0, false, band.width() - 24.0 - btn_w), 12.0, W::Medium, false, AMBER_TEXT);
+            if stop {
+                self.stop_run(now);
+            }
+            if dismiss {
+                self.run.dismiss_loop_alert();
+            }
+            top += 34.0 + 10.0;
+        }
         let total_w = r.right() - 24.0 - x;
         let min_left = 280.0_f32.min(total_w * 0.4);
         self.run.split = self.run.split.clamp(min_left, (total_w * 0.6).max(min_left));
@@ -845,6 +1070,32 @@ impl App {
                     ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(DANGER));
                 }
             }
+            ui.add_space(8.0);
+            kit::label(ui, "OpenAI API");
+            let before_api = self.run.responses_api;
+            if kit::toggle_chip(ui, "Use Responses API", self.run.responses_api) {
+                self.run.responses_api = !self.run.responses_api;
+            }
+            kit::hint(ui, if self.run.mock { "Live runs only. The mock model ignores it." } else { "OpenAI and Azure OpenAI models made with init_chat_model get use_responses_api=True. Models the code builds another way (ChatOpenAI(...) directly) are unchanged." });
+            if self.run.responses_api != before_api {
+                let now = ui.input(|i| i.time);
+                self.remember_prefs(now);
+            }
+            ui.add_space(8.0);
+            kit::label(ui, "Auto-stop on repeats");
+            let before = self.run.loop_stop;
+            ui.horizontal_wrapped(|ui| {
+                for (label, n) in [("Off", 0), ("5", 5), ("8", 8), ("12", 12), ("20", 20)] {
+                    if kit::toggle_chip(ui, label, self.run.loop_stop == n) {
+                        self.run.loop_stop = n;
+                    }
+                }
+            });
+            kit::hint(ui, "Ends the run when one node makes this many similar tool calls among its latest calls (same tool, same input apart from numbers). A hint shows at 4 either way. Applies to the next run; to the current one at once.");
+            if self.run.loop_stop != before {
+                let now = ui.input(|i| i.time);
+                self.remember_prefs(now);
+            }
             ui.add_space(6.0);
             kit::field(ui, "Python", &mut self.run.python, true);
             kit::hint(ui, "Needs langgraph, langchain and the provider package installed (pip install langgraph langchain langchain-anthropic).");
@@ -883,8 +1134,8 @@ impl App {
                         self.run.fold_all(true);
                     }
                 } else if let Some(fs) = &self.run.final_state {
-                    if kit::small_button(ui, "Copy", "Copy the final state") {
-                        ui.ctx().copy_text(fs.clone());
+                    if kit::small_button(ui, "Copy", "Copy the final state as JSON") {
+                        ui.ctx().copy_text(self.run.final_json.clone().unwrap_or_else(|| fs.clone()));
                     }
                 }
             });
@@ -908,18 +1159,19 @@ impl App {
                     self.run.follow = !self.run.follow;
                 }
             });
-            let (llm, tools, tin, tout) = self.run.totals();
-            let nodes = self.run.node_run.keys().filter(|k| !k.starts_with("__")).count();
-            let mut parts = vec![plural(nodes as u32, "node")];
-            if llm + tools > 0 {
-                parts.push(plural(llm, "model call"));
-                parts.push(plural(tools, "tool call"));
-            }
-            if tin + tout > 0 {
-                parts.push(format!("{} in / {} out tokens", tokens(tin), tokens(tout)));
-            }
-            if nodes > 0 {
-                child.label(RichText::new(parts.join(" · ")).size(11.0).color(MUTED));
+            let rail = self.run.rail(&self.graph);
+            if !rail.is_empty() {
+                child.horizontal_wrapped(|ui| {
+                    if kit::toggle_chip(ui, "All nodes", self.run.node_filter.is_none()) {
+                        self.run.node_filter = None;
+                    }
+                    for n in &rail {
+                        let on = self.run.node_filter.as_deref() == Some(n.ident.as_str());
+                        if rail_chip(ui, n, on) {
+                            self.run.node_filter = if on { None } else { Some(n.ident.clone()) };
+                        }
+                    }
+                });
             }
         }
         let y = child.min_rect().bottom() + 6.0;
@@ -931,13 +1183,16 @@ impl App {
             RunView::Result => {
                 let mut child = ui.new_child(UiBuilder::new().max_rect(area.shrink(12.0)));
                 child.set_clip_rect(area.intersect(ui.clip_rect()));
-                match self.run.final_state.clone() {
-                    Some(fs) => {
-                        ScrollArea::both().id_salt("run_result").auto_shrink([false, false]).show(&mut child, |ui| {
-                            ui.add(egui::Label::new(RichText::new(fs).monospace().size(11.0).color(INK)).wrap_mode(TextWrapMode::Extend));
+                let have_result = !self.run.results.is_empty() || self.run.final_state.is_some();
+                match have_result {
+                    true => {
+                        let width = area.width() - 36.0;
+                        ScrollArea::vertical().id_salt("run_result").auto_shrink([false, false]).show(&mut child, |ui| {
+                            ui.set_width(width);
+                            result_content(ui, &self.run);
                         });
                     }
-                    None => {
+                    false => {
                         child.add_space(30.0);
                         child.vertical_centered(|ui| {
                             ui.label(RichText::new("No result yet").size(15.0).strong().color(INK));
@@ -1272,6 +1527,35 @@ mod tests {
     /// Renders the tab in every state that changes the layout; nothing may panic (egui asserts on
     /// layout mistakes such as a negative width).
     #[test]
+    fn result_tab_lists_each_node_with_earlier_runs_folded() {
+        use crate::app::App;
+        use egui::{pos2, vec2, Rect};
+        let mut app = App::new();
+        app.global_env.clear();
+        app.run = RunState::new();
+        app.run.view = RunView::Result;
+        app.run.status = RunStatus::Finished;
+        for (node, iteration, text) in [("developer", 1, "{\n  \"dev_summary\":\n    first\n}"), ("tester", 1, "{\n  \"test_report\": \"ok\"\n}"), ("developer", 2, "{\n  \"dev_summary\":\n    second\n}")] {
+            app.run.results.push(NodeResult { node: node.into(), iteration, at: 1.0, text: text.into(), json: "{}".into() });
+        }
+        app.run.final_state = Some("{\n  \"x\": 1\n}".into());
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let mut texts = String::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                let r = ui.max_rect();
+                app.run_view(ui, Rect::from_min_max(pos2(r.left() + 248.0, r.top() + 118.0), pos2(r.right() - 20.0, r.bottom() - 20.0)));
+            });
+            texts = out.shapes.iter().map(|s| format!("{:?}", s.shape)).collect::<String>();
+            out.textures_delta.clear();
+        }
+        for want in ["developer", "tester", "run 2 of 2", "Earlier runs (1)", "second"] {
+            assert!(texts.contains(want), "{want} is drawn on the Result tab");
+        }
+    }
+
+    #[test]
     fn run_tab_renders_every_filter_wrap_fold_and_pane_width() {
         use crate::app::App;
         use egui::{pos2, vec2, Rect};
@@ -1321,5 +1605,95 @@ mod tests {
         }
         app.run = RunState::new();
         render(&mut app, 1440.0, 920.0); // no run yet
+    }
+
+    #[test]
+    fn the_figures_strip_shows_calls_tokens_time_and_context() {
+        assert!(kpis(&RunState::new()).is_empty(), "nothing before the first call");
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        feed(&mut r, 1.0, r#"{"event":"llm_end","node":"a","model":"m","ms":2000,"text":"","input_tokens":10000,"output_tokens":400,"cached_tokens":8000,"reasoning_tokens":100}"#);
+        feed(&mut r, 2.0, r#"{"event":"llm_end","node":"a","model":"m","ms":2000,"text":"","input_tokens":12000,"output_tokens":300}"#);
+        feed(&mut r, 3.0, r#"{"event":"llm_end","node":"a","model":"m","ms":2000,"text":"","input_tokens":14000,"output_tokens":300}"#);
+        feed(&mut r, 4.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":2000,"output":"ok"}"#);
+        let k = kpis(&r);
+        let by = |l: &str| k.iter().find(|k| k.label == l).unwrap().clone();
+        assert_eq!((by("Model calls").value.as_str(), by("Model calls").sub.as_str()), ("3", "avg 2.0 s"));
+        assert_eq!(by("Tool calls").value, "1");
+        assert_eq!((by("Input tokens").value.as_str(), by("Input tokens").sub.as_str()), ("36.0k", "8.0k cached · 28.0k new"));
+        assert_eq!((by("Output tokens").value.as_str(), by("Output tokens").sub.as_str()), ("1.0k", "100 reasoning · 900 answer"));
+        assert_eq!(by("Time").value, "75% model");
+        assert_eq!((by("Context size").value.as_str(), by("Context size").sub.as_str()), ("14.0k", "+2.0k per call"));
+        assert_eq!(by("Context size").spark, [10000, 12000, 14000]);
+        // a provider that reports no usage says so instead of showing zeros as facts
+        let mut quiet = RunState::new();
+        feed(&mut quiet, 1.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":10,"output":"ok"}"#);
+        let q = kpis(&quiet);
+        assert_eq!(q.iter().find(|k| k.label == "Input tokens").unwrap().sub, "not reported");
+    }
+
+    #[test]
+    fn alerts_name_the_loop_or_the_stall_and_only_while_the_run_is_active() {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        assert_eq!(alert(&r, 1.0), None);
+        for i in 0..4 {
+            feed(&mut r, i as f64, r#"{"event":"tool_end","node":"coder","tool":"bash","ms":1,"output":"ok"}"#);
+        }
+        let a = alert(&r, 5.0).unwrap();
+        assert!(a.loop_hint && a.text.contains("coder made 4 similar “bash” calls") && a.text.contains("auto-stop"), "{}", a.text);
+        r.loop_stop = 8;
+        assert!(alert(&r, 5.0).unwrap().text.contains("stops by itself at 8"));
+        r.dismiss_loop_alert();
+        assert_eq!(alert(&r, 5.0), None);
+        feed(&mut r, 6.0, r#"{"event":"node_start","node":"coder"}"#);
+        feed(&mut r, 6.0, r#"{"event":"llm_end","node":"coder","model":"m","ms":3000,"text":"","input_tokens":1,"output_tokens":1}"#);
+        feed(&mut r, 7.0, r#"{"event":"llm_start","node":"coder","model":"m","prompt":"p"}"#);
+        let s = alert(&r, 90.0).unwrap();
+        assert!(!s.loop_hint && s.text.contains("coder has waited") && s.text.contains("3.0 s on average"), "{}", s.text);
+        r.status = RunStatus::Finished;
+        assert_eq!(alert(&r, 90.0), None);
+    }
+
+    #[test]
+    fn the_rail_lists_graph_nodes_and_filters_the_log_to_one() {
+        let run = two_node_run();
+        let mut app = crate::app::App::new();
+        app.global_env.clear();
+        let rail = run.rail(&app.graph);
+        assert!(rail.iter().any(|n| n.ident == "writer" && n.state == Some(NodeRun::Done)), "ran nodes outside the graph are added: {rail:?}");
+        assert!(rail.iter().any(|n| n.ident == "checker" && n.state == Some(NodeRun::Running)));
+        assert!(!rail.iter().any(|n| n.ident == "__start__" || n.name == "Start"));
+        let mut filtered = two_node_run();
+        filtered.node_filter = Some("checker".into());
+        let all: Vec<String> = render_texts(two_node_run()).into_iter().map(|t| t.0).collect();
+        let only: Vec<String> = render_texts(filtered).into_iter().map(|t| t.0).collect();
+        assert!(all.iter().any(|t| t == "writer") && all.iter().any(|t| t == "checker"));
+        assert!(only.iter().any(|t| t == "checker"), "{only:?}");
+        assert!(!only.iter().any(|t| t.contains("a.txt")), "the other node's lines are gone: {only:?}");
+        assert!(RunState::new().rail(&app.graph).is_empty(), "no rail before a run reports anything");
+    }
+
+    #[test]
+    fn the_run_tab_shows_the_figures_strip_and_the_loop_band() {
+        let mut run = two_node_run();
+        for i in 0..4 {
+            feed(&mut run, 8.0 + i as f64, r#"{"event":"tool_end","node":"checker","tool":"bash","ms":10,"output":"ok"}"#);
+        }
+        let texts: Vec<String> = render_texts(run).into_iter().map(|t| t.0).collect();
+        for want in ["Model calls", "Tool calls", "Input tokens", "Output tokens", "Context size"] {
+            assert!(texts.iter().any(|t| t == want), "{want} missing: {texts:?}");
+        }
+        assert!(texts.iter().any(|t| t.starts_with("Possible loop: checker")), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Stop run") && texts.iter().any(|t| t == "Dismiss"));
+        assert!(texts.iter().any(|t| t == "Auto-stop on repeats"));
+    }
+
+    #[test]
+    fn the_responses_api_option_is_on_the_run_tab() {
+        let texts: Vec<String> = render_texts(RunState::new()).into_iter().map(|t| t.0).collect();
+        assert!(texts.iter().any(|t| t == "Use Responses API") && texts.iter().any(|t| t == "OpenAI API"), "{texts:?}");
     }
 }

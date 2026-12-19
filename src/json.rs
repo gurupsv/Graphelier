@@ -156,6 +156,68 @@ pub fn to_string_pretty(v: &Value) -> String {
     s
 }
 
+/// JSON laid out for a person: objects keep their braces and quoted keys, but a long or multi-line string is
+/// written under its key as plain indented text (real line breaks, no `\n` escapes), so an agent's report
+/// reads as a report. Not valid JSON; use `to_string_pretty` to copy or parse.
+pub fn to_string_readable(v: &Value) -> String {
+    let mut s = String::new();
+    readable(v, &mut s, 0);
+    s.push('\n');
+    s
+}
+
+fn is_prose(s: &str) -> bool {
+    s.contains('\n') || s.chars().count() > 90
+}
+
+fn readable(v: &Value, out: &mut String, indent: usize) {
+    let pad = |out: &mut String, n: usize| out.push_str(&"  ".repeat(n));
+    match v {
+        Value::Obj(kv) if !kv.is_empty() => {
+            out.push('{');
+            let mut after_prose = false;
+            for (i, (k, x)) in kv.iter().enumerate() {
+                if i > 0 && !after_prose {
+                    out.push(',');
+                }
+                out.push('\n');
+                if after_prose {
+                    out.push('\n');
+                }
+                pad(out, indent + 1);
+                escape(k, out);
+                out.push(':');
+                after_prose = false;
+                match x {
+                    Value::Str(s) if is_prose(s) => {
+                        for line in s.trim_end().lines() {
+                            out.push('\n');
+                            if !line.trim().is_empty() {
+                                pad(out, indent + 2);
+                                out.push_str(line);
+                            }
+                        }
+                        after_prose = true;
+                    }
+                    Value::Obj(inner) if !inner.is_empty() => {
+                        out.push(' ');
+                        readable(x, out, indent + 1);
+                    }
+                    _ => {
+                        out.push(' ');
+                        write_value(x, out, indent + 1, true);
+                    }
+                }
+            }
+            out.push('\n');
+            pad(out, indent);
+            out.push('}');
+        }
+        Value::Str(s) if is_prose(s) => out.push_str(s.trim_end()),
+        _ => write_value(v, out, indent, true),
+    }
+}
+
 pub fn to_string(v: &Value) -> String {
     let mut s = String::new();
     write_value(v, &mut s, 0, false);
@@ -358,5 +420,18 @@ mod tests {
         assert!(v.b("b"));
         assert_eq!(v.s("missing"), "");
         assert!(v.get("missing").is_none());
+    }
+
+    #[test]
+    fn readable_output_shows_reports_as_text_and_the_rest_as_json() {
+        let v = parse(r#"{"dev_summary":"All pass.\n\n## Root cause\nA \"quote\"","n":3,"ok":true,"short":"x","inner":{"report":"l1\nl2"},"list":[1,2]}"#).unwrap();
+        let r = to_string_readable(&v);
+        assert!(r.contains("\"dev_summary\":\n    All pass.\n\n    ## Root cause\n    A \"quote\"\n"), "{r}");
+        assert!(r.contains("\"n\": 3") && r.contains("\"ok\": true") && r.contains("\"short\": \"x\""), "{r}");
+        assert!(r.contains("\"inner\": {\n    \"report\":\n      l1\n      l2\n  }"), "{r}");
+        assert!(r.contains("\"list\": [\n    1,\n    2\n  ]"), "{r}");
+        assert!(!r.contains("\\n"), "no escaped line breaks: {r}");
+        assert_eq!(to_string_readable(&parse(r#"{}"#).unwrap()).trim(), "{}");
+        assert_eq!(to_string_readable(&parse(r#""a\nb""#).unwrap()).trim(), "a\nb");
     }
 }

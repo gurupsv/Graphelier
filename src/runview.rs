@@ -10,6 +10,7 @@ use crate::export;
 use crate::json::{self, Value};
 use crate::model::PROJECT_DIR_VAR;
 use crate::runner::{self, Handle, Msg};
+use crate::scrub::Scrubber;
 use crate::theme::*;
 use crate::ui_kit as kit;
 
@@ -41,6 +42,82 @@ pub struct Activity {
     pub node_since: f64,
     pub what: String,
     pub what_since: f64,
+}
+
+/// Token totals of a run, with the breakup the provider reported.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Tokens {
+    /// The whole prompts sent.
+    pub input: u64,
+    /// Of `input`, read from the prompt cache.
+    pub cached: u64,
+    /// The whole replies.
+    pub output: u64,
+    /// Of `output`, thinking.
+    pub reasoning: u64,
+}
+
+impl Tokens {
+    /// Input that was not served from the cache.
+    pub fn fresh(&self) -> u64 {
+        self.input.saturating_sub(self.cached)
+    }
+}
+
+/// One finished model or tool call, for the charts of the Run tab.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CallPoint {
+    pub llm: bool,
+    pub ms: u64,
+    /// Model calls: the size of the prompt.
+    pub tokens_in: u64,
+}
+
+/// A tool call that keeps repeating in one node.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoopAlert {
+    pub node: String,
+    pub tool: String,
+    pub count: u32,
+    sig: u64,
+}
+
+/// Similar calls within this many of a node's latest tool calls count as repeats.
+const LOOP_WINDOW: usize = 8;
+/// The hint appears at this many repeats.
+pub const LOOP_ALERT_AT: u32 = 4;
+
+/// What makes two tool calls "similar": the same tool and the same input up to spacing and numbers.
+/// Where a tool call's input waits for its end: under the runner's run id when it sends one, otherwise
+/// under node and tool name (then calls to one tool pair up first-in-first-out).
+fn tool_key(node: &str, tool: &str, id: &str) -> String {
+    if id.is_empty() { format!("{node}\u{0}tool\u{0}{tool}") } else { format!("tool\u{0}{id}") }
+}
+
+fn call_sig(tool: &str, input: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut norm = String::new();
+    let mut in_digits = false;
+    for w in input.split_whitespace() {
+        if !norm.is_empty() {
+            norm.push(' ');
+        }
+        for c in w.chars() {
+            if c.is_ascii_digit() {
+                if !in_digits {
+                    norm.push('#');
+                }
+                in_digits = true;
+            } else {
+                in_digits = false;
+                norm.push(c);
+            }
+        }
+        in_digits = false;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (tool, norm).hash(&mut h);
+    h.finish()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -94,6 +171,11 @@ pub struct CallInfo {
     pub tokens_out: u64,
     /// The model's or the tool's name.
     pub name: String,
+    /// Of `tokens_in`, how many came from the provider's prompt cache; of `tokens_out`, how many were thinking.
+    pub cached: u64,
+    pub reasoning: u64,
+    /// Tools: how many similar calls this node made among its last few (1 = a first time).
+    pub repeat: u32,
 }
 
 impl RunLine {
@@ -110,6 +192,19 @@ pub enum GroupState {
     Failed,
     /// The run was stopped while it was running.
     Stopped,
+}
+
+/// What a node returned on one execution, for the Result tab (which lists results node by node).
+pub struct NodeResult {
+    pub node: String,
+    /// 1 for the first time the node returned, 2 for the next, ...
+    pub iteration: u32,
+    /// Seconds since the run started.
+    pub at: f64,
+    /// Laid out for reading (`json::to_string_readable`).
+    pub text: String,
+    /// The same as JSON, for Copy.
+    pub json: String,
 }
 
 /// One execution of a node in the log (a loop gives several), or the "Run started" block. Its lines
@@ -183,7 +278,12 @@ pub struct RunState {
     pub node_count: HashMap<String, u32>,
     /// Short `key: value` summary of each node's last update, for the canvas badge tooltip.
     pub node_preview: HashMap<String, Vec<(String, String)>>,
+    /// The final state laid out for reading (reports as text, see `json::to_string_readable`).
     pub final_state: Option<String>,
+    /// Every return of every node, in the order they happened.
+    pub results: Vec<NodeResult>,
+    /// The final state as JSON, for the Copy button.
+    pub final_json: Option<String>,
     pub started: Option<f64>,
     pub finished: Option<f64>,
     /// Per node: duration, model and tool calls, tokens.
@@ -216,7 +316,27 @@ pub struct RunState {
     /// Scroll the log to its end on the next frame ("Jump to latest").
     pub jump_latest: bool,
     /// Prompt / tool input of the call in flight, per node, until its end event arrives.
-    pending: HashMap<String, String>,
+    pending: HashMap<String, std::collections::VecDeque<String>>,
+    /// Replaces secrets in everything the runner reports, before it is shown or kept.
+    pub scrub: Scrubber,
+    /// Every finished model and tool call, in order.
+    pub history: Vec<CallPoint>,
+    pub tok: Tokens,
+    /// Milliseconds spent in model calls and in tool calls.
+    pub model_ms: u64,
+    pub tool_ms: u64,
+    /// Auto-stop: this many similar tool calls in a node's latest calls end the run (0 = never; a setting).
+    pub loop_stop: u32,
+    /// Live runs: OpenAI models use the Responses API (the runner adds `use_responses_api=True` to `init_chat_model`).
+    pub responses_api: bool,
+    pub loop_alert: Option<LoopAlert>,
+    /// The repeat the user dismissed.
+    loop_dismissed: Option<u64>,
+    recent_calls: HashMap<String, std::collections::VecDeque<u64>>,
+    /// Set by `apply_event` when a run must end (auto-stop); `poll` stops the process.
+    stop_why: Option<String>,
+    /// The log shows this node only (`None`: all of them).
+    pub node_filter: Option<String>,
 }
 
 impl RunState {
@@ -237,6 +357,8 @@ impl RunState {
             node_count: HashMap::new(),
             node_preview: HashMap::new(),
             final_state: None,
+            results: vec![],
+            final_json: None,
             started: None,
             finished: None,
             node_stats: HashMap::new(),
@@ -256,6 +378,18 @@ impl RunState {
             input_open: true,
             jump_latest: false,
             pending: HashMap::new(),
+            scrub: Scrubber::default(),
+            history: vec![],
+            tok: Tokens::default(),
+            model_ms: 0,
+            tool_ms: 0,
+            loop_stop: 0,
+            responses_api: false,
+            loop_alert: None,
+            loop_dismissed: None,
+            recent_calls: HashMap::new(),
+            stop_why: None,
+            node_filter: None,
         }
     }
 
@@ -275,7 +409,18 @@ impl RunState {
         self.pending.clear();
         self.turn_open.clear();
         self.turns_all.clear();
+        self.history.clear();
+        self.tok = Tokens::default();
+        self.model_ms = 0;
+        self.tool_ms = 0;
+        self.loop_alert = None;
+        self.loop_dismissed = None;
+        self.recent_calls.clear();
+        self.stop_why = None;
+        self.node_filter = None;
         self.final_state = None;
+        self.results.clear();
+        self.final_json = None;
         self.reply.clear();
         self.prompt.clear();
     }
@@ -537,7 +682,10 @@ impl RunState {
         let r = &mut *self;
         for m in msgs {
             match m {
-                Msg::Log(l) => r.push(LineKind::Log, "", l),
+                Msg::Log(l) => {
+                    let l = r.scrub.clean(&l);
+                    r.push(LineKind::Log, "", l)
+                }
                 Msg::Exit(code) => {
                     if r.active() {
                         r.status = RunStatus::Failed;
@@ -546,8 +694,11 @@ impl RunState {
                         r.push(LineKind::Error, "Exited", format!("The Python process ended unexpectedly (exit code {})", code.map_or("?".into(), |c| c.to_string())));
                     }
                 }
-                Msg::Event(e) => r.apply_event(&e, now),
+                Msg::Event(e) => r.ingest(&e, now),
             }
+        }
+        if let Some(why) = self.stop_why.take() {
+            self.stop(now, &why);
         }
         if finished_process {
             self.handle = None;
@@ -594,11 +745,18 @@ impl RunState {
                 let model = e.s("model");
                 let what = if model.is_empty() { "calling the model".to_string() } else { format!("calling {model}") };
                 r.set_what(&node, what, now);
-                r.pending.insert(format!("{node}\u{0}llm"), e.s("prompt"));
+                r.pending.entry(format!("{node}\u{0}llm")).or_default().push_back(e.s("prompt"));
             }
             "llm_end" => {
                 let model = e.s("model");
                 let (tin, tout) = (e.f("input_tokens", 0.0) as u64, e.f("output_tokens", 0.0) as u64);
+                let (cached, reasoning) = (e.f("cached_tokens", 0.0) as u64, e.f("reasoning_tokens", 0.0) as u64);
+                r.tok.input += tin;
+                r.tok.cached += cached.min(tin);
+                r.tok.output += tout;
+                r.tok.reasoning += reasoning.min(tout);
+                r.model_ms += ms.unwrap_or(0);
+                r.record(CallPoint { llm: true, ms: ms.unwrap_or(0), tokens_in: tin });
                 let st = r.node_stats.entry(node.clone()).or_default();
                 st.llm_calls += 1;
                 st.tokens_in += tin;
@@ -609,7 +767,7 @@ impl RunState {
                     g.tokens_out += tout;
                 }
                 r.set_what(&node, "running".into(), now);
-                let prompt = r.pending.remove(&format!("{node}\u{0}llm")).unwrap_or_default();
+                let prompt = r.take_pending(&format!("{node}\u{0}llm"));
                 let mut title = format!("model{}", if model.is_empty() { String::new() } else { format!(" {model}") });
                 title.push_str(&took);
                 if tin + tout > 0 {
@@ -623,13 +781,14 @@ impl RunState {
                     }
                     body.push_str(&format!("→ calls {}", calls.join(", ")));
                 }
-                let call = CallInfo { ms, tokens_in: tin, tokens_out: tout, name: model };
+                let call = CallInfo { ms, tokens_in: tin, tokens_out: tout, name: model, cached, reasoning, repeat: 0 };
                 r.push_call(&node, LineKind::Llm, title, body, prompt, at, call);
             }
             "tool_start" => {
                 let tool = e.s("tool");
                 r.set_what(&node, format!("tool {tool}"), now);
-                r.pending.insert(format!("{node}\u{0}tool\u{0}{tool}"), e.s("input"));
+                let key = tool_key(&node, &tool, &e.s("id"));
+                r.pending.entry(key).or_default().push_back(e.s("input"));
             }
             "tool_end" => {
                 let tool = e.s("tool");
@@ -638,22 +797,33 @@ impl RunState {
                     g.tools += 1;
                 }
                 r.set_what(&node, "running".into(), now);
-                let input = r.pending.remove(&format!("{node}\u{0}tool\u{0}{tool}")).unwrap_or_default();
-                let call = CallInfo { ms, tokens_in: 0, tokens_out: 0, name: tool.clone() };
+                let input = r.take_pending(&tool_key(&node, &tool, &e.s("id")));
+                r.tool_ms += ms.unwrap_or(0);
+                r.record(CallPoint { llm: false, ms: ms.unwrap_or(0), tokens_in: 0 });
+                let repeat = r.note_call(&node, &tool, &input);
+                let call = CallInfo { ms, name: tool.clone(), repeat, ..CallInfo::default() };
                 r.push_call(&node, LineKind::Tool, format!("{tool}{took}"), e.s("output"), input, at, call);
             }
             ev @ ("llm_error" | "tool_error") => {
                 r.set_what(&node, "running".into(), now);
-                let what = if ev == "llm_error" { "model call".to_string() } else { format!("tool {}", e.s("tool")) };
+                let what = if ev == "llm_error" {
+                    r.take_pending(&format!("{node}\u{0}llm"));
+                    "model call".to_string()
+                } else {
+                    r.take_pending(&tool_key(&node, &e.s("tool"), &e.s("id")));
+                    format!("tool {}", e.s("tool"))
+                };
                 r.push_in_node(&node, LineKind::Error, format!("{what} failed{took}"), e.s("message"), String::new(), at);
             }
             "update" => {
                 let upd = e.get("update").cloned().unwrap_or(Value::Null);
                 r.activity.remove(&node);
                 r.node_run.insert(node.clone(), NodeRun::Done);
-                let pretty = json::to_string_pretty(&upd);
+                let pretty = json::to_string_readable(&upd);
                 r.node_out.insert(node.clone(), pretty.clone());
                 *r.node_count.entry(node.clone()).or_insert(0) += 1;
+                let iteration = r.node_count[&node];
+                r.results.push(NodeResult { node: node.clone(), iteration, at, text: pretty.clone(), json: json::to_string_pretty(&upd) });
                 r.node_preview.insert(node.clone(), preview(&upd));
                 r.end_group(&node, GroupState::Done, at);
                 let took = r.node_stats.get(&node).and_then(|s| s.last_ms).map(|m| format!(" · {}", millis(m))).unwrap_or_default();
@@ -683,7 +853,8 @@ impl RunState {
             }
             "done" => {
                 let st = e.get("state").cloned().unwrap_or(Value::Null);
-                r.final_state = Some(json::to_string_pretty(&st));
+                r.final_state = Some(json::to_string_readable(&st));
+                r.final_json = Some(json::to_string_pretty(&st));
                 r.status = RunStatus::Finished;
                 r.finished = Some(now);
                 r.settle(true);
@@ -702,6 +873,106 @@ impl RunState {
                 r.push_at(LineKind::Error, "Error", body, "", at);
             }
             _ => {}
+        }
+    }
+
+    /// The oldest waiting start under `key`. A key is shared when a model calls one tool several times in
+    /// parallel and the runner sends no id, so the queue keeps each start for its own end.
+    fn take_pending(&mut self, key: &str) -> String {
+        let Some(q) = self.pending.get_mut(key) else { return String::new() };
+        let v = q.pop_front().unwrap_or_default();
+        if q.is_empty() {
+            self.pending.remove(key);
+        }
+        v
+    }
+
+    fn record(&mut self, p: CallPoint) {
+        if self.history.len() >= 5000 {
+            self.history.drain(..1000);
+        }
+        self.history.push(p);
+    }
+
+    /// Remember a tool call of `node` and count how many similar ones it made lately. At `LOOP_ALERT_AT` the
+    /// hint is raised, and at the user's limit (`loop_stop`) the run is ended.
+    fn note_call(&mut self, node: &str, tool: &str, input: &str) -> u32 {
+        let sig = call_sig(tool, input);
+        let recent = self.recent_calls.entry(node.to_string()).or_default();
+        recent.push_back(sig);
+        if recent.len() > 64 {
+            recent.pop_front();
+        }
+        let window = LOOP_WINDOW.max(self.loop_stop as usize + 2);
+        let count = recent.iter().rev().take(window).filter(|&&s| s == sig).count() as u32;
+        if count >= LOOP_ALERT_AT && self.loop_dismissed != Some(sig) {
+            self.loop_alert = Some(LoopAlert { node: node.to_string(), tool: tool.to_string(), count, sig });
+        }
+        if self.loop_stop > 0 && count >= self.loop_stop && self.stop_why.is_none() {
+            self.stop_why = Some(format!("Stopped automatically: {node} made {count} similar {tool} calls. Change or turn off \"Auto-stop\" under Options."));
+        }
+        count
+    }
+
+    /// Prompt sizes of the model calls so far, oldest first.
+    pub fn context_sizes(&self) -> Vec<u64> {
+        self.history.iter().filter(|p| p.llm && p.tokens_in > 0).map(|p| p.tokens_in).collect()
+    }
+
+    /// Tokens added to the prompt per model call, from the latest calls (negative when it shrank).
+    pub fn context_trend(&self) -> Option<i64> {
+        let sizes = self.context_sizes();
+        let n = sizes.len();
+        if n < 3 {
+            return None;
+        }
+        let from = n.saturating_sub(10);
+        Some((sizes[n - 1] as i64 - sizes[from] as i64) / (n - 1 - from) as i64)
+    }
+
+    /// Share of the time spent in model calls and in tools, as fractions of 1, once anything ran.
+    pub fn time_split(&self) -> Option<(f64, f64)> {
+        let total = (self.model_ms + self.tool_ms) as f64;
+        (total > 0.0).then(|| (self.model_ms as f64 / total, self.tool_ms as f64 / total))
+    }
+
+    /// Average model call in seconds, if there was one.
+    pub fn avg_model_secs(&self) -> Option<f64> {
+        let n = self.history.iter().filter(|p| p.llm).count();
+        (n > 0).then(|| self.model_ms as f64 / n as f64 / 1000.0)
+    }
+
+    /// A model call that has run much longer than the others: the average, once it is clearly late.
+    pub fn stalled_model_call(&self, node: &str, now: f64) -> Option<f64> {
+        let a = self.activity.get(node)?;
+        if !a.what.starts_with("calling") {
+            return None;
+        }
+        let avg = self.avg_model_secs()?;
+        (now - a.what_since > (avg * 3.0).max(30.0)).then_some(avg)
+    }
+
+    /// Hide the loop hint for this repeat (it comes back if a different call starts repeating).
+    pub fn dismiss_loop_alert(&mut self) {
+        self.loop_dismissed = self.loop_alert.take().map(|a| a.sig);
+    }
+
+    /// One event line from the runner: secrets are removed first, then it is applied.
+    pub fn ingest(&mut self, e: &Value, now: f64) {
+        let clean = self.scrub.event(e);
+        self.apply_event(&clean, now);
+    }
+
+    /// End the run now (the user pressed Stop, or auto-stop did): kill the process and say why.
+    pub fn stop(&mut self, now: f64, why: &str) {
+        if let Some(h) = self.handle.as_mut() {
+            h.stop();
+        }
+        if self.active() {
+            self.status = RunStatus::Failed;
+            self.finished = Some(now);
+            self.settle(false);
+            self.push(LineKind::Error, "Stopped", why);
         }
     }
 
@@ -772,6 +1043,7 @@ impl App {
         }
         let r = &mut self.run;
         r.reset();
+        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.global_env, &self.graph.env));
         r.input_open = false; // the log gets the room; the input stays one click away
         let mut env = crate::env::merge(&self.global_env, &self.graph.env);
         // The built-in `bash` and `codegraph` tools work here. A value set in Environment wins.
@@ -787,7 +1059,12 @@ impl App {
                 }
             }
         }
-        match Handle::spawn(&r.python, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &env) {
+        // The Responses API flag is a runner setting, not one of the user's variables: it stays out of the log's list.
+        let mut spawn_env = env.clone();
+        if r.responses_api && !r.mock {
+            spawn_env.push((crate::runner::RESPONSES_API_VAR.to_string(), "1".to_string()));
+        }
+        match Handle::spawn(&r.python, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env) {
             Ok(h) => {
                 r.handle = Some(h);
                 r.status = RunStatus::Running;
@@ -796,8 +1073,20 @@ impl App {
                 let how = if r.mock { "offline mock model" } else { "real models (API keys from your environment)" };
                 r.set_intro_summary(if r.mock { "offline mock model".to_string() } else { "real models".to_string() });
                 r.push_intro("Starting", format!("{} · {how}", path.display()));
-                if let Some(dir) = &tool_dir {
-                    r.push_intro("Project directory", format!("bash and codegraph start in {}", dir.display()));
+                // Where the built-in tools work: Relay's choice, or the Environment value (unless it is a secret).
+                let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or_else(|| {
+                    let var = self.graph.env.iter().chain(&self.global_env).rfind(|v| v.name.trim() == PROJECT_DIR_VAR && !v.value.is_empty());
+                    var.filter(|v| !v.secret && self.graph.agents_use_project_dir()).map(|v| format!("{} (from Environment)", v.value))
+                });
+                if r.responses_api && !r.mock {
+                    r.push_intro("OpenAI Responses API", "on: OpenAI models made with init_chat_model use use_responses_api=True (models the code builds another way are unchanged)");
+                }
+                if let Some(dir) = work_dir {
+                    r.push_intro("Project directory", format!("bash and codegraph start in {dir}"));
+                }
+                let enabled: Vec<String> = self.graph.nodes.iter().filter(|n| n.kind == crate::model::Kind::Agent && !n.cfg.tools.is_empty()).map(|n| format!("{}: {}", n.ident, n.cfg.tools.join(", "))).collect();
+                if !enabled.is_empty() {
+                    r.push_intro("Agent tools", enabled.join(" · "));
                 }
                 if !env.is_empty() {
                     let names: Vec<&str> = env.iter().filter(|(k, _)| tool_dir.is_none() || k != PROJECT_DIR_VAR).map(|(k, _)| k.as_str()).collect();
@@ -826,15 +1115,7 @@ impl App {
     }
 
     pub fn stop_run(&mut self, now: f64) {
-        if let Some(h) = self.run.handle.as_mut() {
-            h.stop();
-        }
-        if self.run.active() {
-            self.run.status = RunStatus::Failed;
-            self.run.finished = Some(now);
-            self.run.settle(false);
-            self.run.push(LineKind::Error, "Stopped", "The run was stopped.");
-        }
+        self.run.stop(now, "The run was stopped.");
     }
 
     pub fn answer_run(&mut self, now: f64) {
@@ -897,6 +1178,115 @@ mod tests {
 
     fn feed(r: &mut RunState, now: f64, line: &str) {
         r.apply_event(&json::parse(line).unwrap(), now);
+    }
+
+    fn ingest(r: &mut RunState, now: f64, line: &str) {
+        r.ingest(&json::parse(line).unwrap(), now);
+    }
+
+    #[test]
+    fn token_totals_keep_the_cached_and_reasoning_parts_apart() {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        feed(&mut r, 1.0, r#"{"event":"llm_end","node":"a","model":"m","ms":2000,"text":"x","input_tokens":1000,"output_tokens":200,"cached_tokens":800,"reasoning_tokens":50}"#);
+        feed(&mut r, 2.0, r#"{"event":"llm_end","node":"a","model":"m","ms":1000,"text":"y","input_tokens":1500,"output_tokens":100}"#);
+        feed(&mut r, 3.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":500,"output":"ok"}"#);
+        assert_eq!(r.tok, Tokens { input: 2500, cached: 800, output: 300, reasoning: 50 });
+        assert_eq!(r.tok.fresh(), 1700);
+        assert_eq!((r.model_ms, r.tool_ms), (3000, 500));
+        assert_eq!(r.context_sizes(), [1000, 1500]);
+        let (m, t) = r.time_split().unwrap();
+        assert!((m - 3000.0 / 3500.0).abs() < 1e-9 && (t - 500.0 / 3500.0).abs() < 1e-9);
+        assert!((r.avg_model_secs().unwrap() - 1.5).abs() < 1e-9);
+        // cached can never exceed the prompt (a provider quirk must not make "new" negative)
+        feed(&mut r, 4.0, r#"{"event":"llm_end","node":"a","model":"m","ms":1,"text":"z","input_tokens":10,"output_tokens":5,"cached_tokens":99,"reasoning_tokens":99}"#);
+        assert_eq!((r.tok.cached, r.tok.reasoning), (810, 55));
+        r.reset();
+        assert_eq!(r.tok, Tokens::default());
+        assert!(r.history.is_empty() && r.model_ms == 0);
+    }
+
+    #[test]
+    fn the_context_trend_follows_the_latest_prompts() {
+        let mut r = RunState::new();
+        assert_eq!(r.context_trend(), None);
+        for (i, n) in [1000, 3000, 5000, 7000].into_iter().enumerate() {
+            feed(&mut r, i as f64, &format!(r#"{{"event":"llm_end","node":"a","model":"m","ms":1,"text":"","input_tokens":{n},"output_tokens":1}}"#));
+        }
+        assert_eq!(r.context_trend(), Some(2000));
+    }
+
+    #[test]
+    fn secrets_never_reach_the_log_the_node_output_or_the_final_state() {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        r.scrub = Scrubber::new(vec!["hunter2-hunter2".into()]);
+        ingest(&mut r, 1.0, r#"{"event":"node_start","node":"a"}"#);
+        ingest(&mut r, 2.0, r#"{"event":"llm_start","node":"a","model":"m","prompt":"my password is hunter2-hunter2"}"#);
+        ingest(&mut r, 3.0, r#"{"event":"tool_start","node":"a","tool":"bash","input":"curl -H 'Authorization: Bearer abcdefghijklmnop1234' x"}"#);
+        ingest(&mut r, 4.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":5,"output":"OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234 hunter2-hunter2"}"#);
+        ingest(&mut r, 5.0, r#"{"event":"update","node":"a","update":{"api_key":"zzz","note":"hunter2-hunter2"}}"#);
+        ingest(&mut r, 6.0, r#"{"event":"done","state":{"token":"zzz","out":"hunter2-hunter2"}}"#);
+        let everything = format!("{}\n{:?}\n{:?}\n{}", r.log_text(), r.node_out, r.node_preview, r.final_state.clone().unwrap_or_default());
+        for leak in ["hunter2-hunter2", "abcdefghijklmnop1234", "zzz"] {
+            assert!(!everything.contains(leak), "{leak} leaked:\n{everything}");
+        }
+        assert!(everything.contains("••••••"));
+    }
+
+    #[test]
+    fn similar_tool_calls_raise_a_hint_and_end_the_run_at_the_limit() {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        r.loop_stop = 6;
+        let call = |r: &mut RunState, t: f64, input: &str| {
+            feed(r, t, &format!(r#"{{"event":"tool_start","node":"coder","tool":"bash","input":"{input}"}}"#));
+            feed(r, t + 0.1, r#"{"event":"tool_end","node":"coder","tool":"bash","ms":5,"output":"ok"}"#);
+        };
+        for i in 0..3 {
+            call(&mut r, i as f64, &format!("pytest -k t{i}"));
+        }
+        assert!(r.loop_alert.is_none(), "three similar calls are normal");
+        call(&mut r, 4.0, "pytest -k t9");
+        let a = r.loop_alert.clone().expect("the fourth similar call raises the hint");
+        assert_eq!((a.node.as_str(), a.tool.as_str(), a.count), ("coder", "bash", 4));
+        assert!(r.stop_why.is_none());
+        r.dismiss_loop_alert();
+        assert!(r.loop_alert.is_none());
+        call(&mut r, 5.0, "pytest -k t10"); // the dismissed repeat stays quiet
+        assert!(r.loop_alert.is_none());
+        call(&mut r, 6.0, "pytest   -k   t11");
+        assert!(r.stop_why.as_deref().unwrap_or("").contains("coder made 6 similar bash calls"), "{:?}", r.stop_why);
+        // different calls in between do not hide a loop, but another node starts from zero
+        let mut other = RunState::new();
+        other.loop_stop = 0;
+        for i in 0..10 {
+            feed(&mut other, i as f64, &format!(r#"{{"event":"tool_end","node":"n{}","tool":"bash","ms":1,"output":"ok"}}"#, i % 5));
+        }
+        assert!(other.loop_alert.is_none() && other.stop_why.is_none(), "no limit set, and a few calls per node");
+        // a different command is not a repeat
+        let mut diff = RunState::new();
+        for (i, c) in ["ls", "cat a.txt", "git status", "pytest", "make", "echo hi"].iter().enumerate() {
+            feed(&mut diff, i as f64, &format!(r#"{{"event":"tool_start","node":"n","tool":"bash","input":"{c}"}}"#));
+            feed(&mut diff, i as f64, r#"{"event":"tool_end","node":"n","tool":"bash","ms":1,"output":"ok"}"#);
+        }
+        assert!(diff.loop_alert.is_none());
+    }
+
+    #[test]
+    fn a_model_call_that_takes_far_longer_than_the_others_is_a_stall() {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        feed(&mut r, 1.0, r#"{"event":"node_start","node":"a"}"#);
+        feed(&mut r, 1.0, r#"{"event":"llm_end","node":"a","model":"m","ms":4000,"text":"","input_tokens":1,"output_tokens":1}"#);
+        feed(&mut r, 6.0, r#"{"event":"llm_start","node":"a","model":"m","prompt":"p"}"#);
+        assert_eq!(r.stalled_model_call("a", 20.0), None, "14 s is nothing for a 4 s average: the floor is 30 s");
+        assert_eq!(r.stalled_model_call("a", 40.0), Some(4.0));
+        assert_eq!(r.stalled_model_call("nobody", 40.0), None);
     }
 
     #[test]
@@ -987,6 +1377,62 @@ mod tests {
         assert_eq!(project_dir(None, None), cwd);
         assert_eq!(project_dir(Some(Path::new("a.relay.json")), None), cwd, "a bare file name means the working folder");
         assert_eq!(project_dir(None, Some(Path::new("sub/x.py"))), cwd.join("sub"));
+    }
+
+    #[test]
+    fn parallel_calls_to_one_tool_keep_their_own_input() {
+        let tool_lines = |r: &RunState| -> Vec<(String, String, String)> {
+            r.lines.iter().filter(|l| l.kind == LineKind::Tool).map(|l| (l.title.clone(), l.detail.clone(), l.body.clone())).collect()
+        };
+        // With run ids: the second call finishes first, as a quick `ls` does next to a slow `grep`.
+        let mut r = RunState::new();
+        r.started = Some(1.0);
+        feed(&mut r, 1.0, r#"{"event":"node_start","node":"dev"}"#);
+        feed(&mut r, 2.0, r#"{"event":"tool_start","node":"dev","tool":"bash","id":"a","input":"grep foo"}"#);
+        feed(&mut r, 2.0, r#"{"event":"tool_start","node":"dev","tool":"bash","id":"b","input":"ls"}"#);
+        feed(&mut r, 2.1, r#"{"event":"tool_end","node":"dev","tool":"bash","id":"b","ms":5,"output":"a.txt"}"#);
+        feed(&mut r, 2.5, r#"{"event":"tool_end","node":"dev","tool":"bash","id":"a","ms":400,"output":"foo.rs:1"}"#);
+        let got = tool_lines(&r);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].1.as_str(), got[0].2.as_str()), ("ls", "a.txt"));
+        assert_eq!((got[1].1.as_str(), got[1].2.as_str()), ("grep foo", "foo.rs:1"));
+        assert!(r.pending.is_empty(), "nothing is left waiting");
+
+        // An older runner sends no ids: calls to one tool pair up in order instead of overwriting each other.
+        let mut r = RunState::new();
+        r.started = Some(1.0);
+        feed(&mut r, 1.0, r#"{"event":"node_start","node":"dev"}"#);
+        feed(&mut r, 2.0, r#"{"event":"tool_start","node":"dev","tool":"bash","input":"first"}"#);
+        feed(&mut r, 2.0, r#"{"event":"tool_start","node":"dev","tool":"bash","input":"second"}"#);
+        feed(&mut r, 2.1, r#"{"event":"tool_end","node":"dev","tool":"bash","ms":5,"output":"one"}"#);
+        feed(&mut r, 2.2, r#"{"event":"tool_end","node":"dev","tool":"bash","ms":5,"output":"two"}"#);
+        let got = tool_lines(&r);
+        assert_eq!((got[0].1.as_str(), got[1].1.as_str()), ("first", "second"));
+
+        // A failed call gives its input back, so the next call of the tool does not inherit it.
+        feed(&mut r, 3.0, r#"{"event":"tool_start","node":"dev","tool":"bash","id":"x","input":"boom"}"#);
+        feed(&mut r, 3.1, r#"{"event":"tool_error","node":"dev","tool":"bash","id":"x","ms":5,"message":"failed"}"#);
+        feed(&mut r, 4.0, r#"{"event":"tool_start","node":"dev","tool":"bash","id":"y","input":"fine"}"#);
+        feed(&mut r, 4.1, r#"{"event":"tool_end","node":"dev","tool":"bash","id":"y","ms":5,"output":"ok"}"#);
+        assert_eq!(tool_lines(&r).last().map(|t| t.1.clone()).as_deref(), Some("fine"));
+        assert!(r.pending.is_empty());
+    }
+
+    #[test]
+    fn every_return_of_every_node_is_kept_for_the_result_tab() {
+        let mut r = RunState::new();
+        r.started = Some(1.0);
+        feed(&mut r, 1.0, r#"{"event":"node_start","node":"dev"}"#);
+        feed(&mut r, 2.0, r#"{"event":"update","node":"dev","update":{"dev_summary":"first\nreport"}}"#);
+        feed(&mut r, 3.0, r#"{"event":"node_start","node":"test"}"#);
+        feed(&mut r, 4.0, r#"{"event":"update","node":"test","update":{"test_report":"ok"}}"#);
+        feed(&mut r, 5.0, r#"{"event":"node_start","node":"dev"}"#);
+        feed(&mut r, 6.0, r#"{"event":"update","node":"dev","update":{"dev_summary":"second"}}"#);
+        let got: Vec<(&str, u32)> = r.results.iter().map(|x| (x.node.as_str(), x.iteration)).collect();
+        assert_eq!(got, [("dev", 1), ("test", 1), ("dev", 2)]);
+        assert!(r.results[0].text.contains("first\n    report") && r.results[0].json.contains("first\\nreport"));
+        r.reset();
+        assert!(r.results.is_empty());
     }
 
     #[test]

@@ -104,9 +104,10 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         let mut run = RunState::new();
-        if let Some(mock) = crate::env::load_run_mock() {
-            run.mock = mock; // the last Mock / Live choice survives restarts
-        }
+        let prefs = crate::env::load_prefs(); // the last Mock / Live choice and the auto-stop limit survive restarts
+        run.mock = prefs.run_mock.unwrap_or(run.mock);
+        run.loop_stop = prefs.loop_stop.unwrap_or(0);
+        run.responses_api = prefs.responses_api.unwrap_or(false);
         Self {
             docs: vec![Doc::empty()],
             active: 0,
@@ -684,6 +685,29 @@ mod smoke_tests {
         texts
     }
 
+    /// Run, Stop, the Mock | Live switch and the run status sit at the right end of the tab row, so they are there on every tab.
+    #[test]
+    fn run_controls_and_status_are_on_every_tab() {
+        let mut app = demo();
+        app.global_env.clear();
+        let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
+            let t = window_texts(&mut app, tab);
+            assert!(has(&t, "Run workflow") && has(&t, "Mock") && has(&t, "Live"), "controls on {tab:?}: {t:?}");
+            assert!(!has(&t, "Stop") && !t.iter().any(|x| x.starts_with("Running")), "{tab:?}");
+        }
+        app.run.status = crate::runview::RunStatus::Running;
+        app.run.started = Some(0.0);
+        for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
+            let t = window_texts(&mut app, tab);
+            assert!(has(&t, "Stop") && !has(&t, "Run workflow"), "Stop while running on {tab:?}: {t:?}");
+            assert!(t.iter().any(|x| x.starts_with("Running · ")), "status on {tab:?}: {t:?}");
+        }
+        app.run.status = crate::runview::RunStatus::Failed;
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(has(&t, "Run workflow") && t.iter().any(|x| x.starts_with("Failed · ")), "{t:?}");
+    }
+
     /// The node library, the inspector and the canvas settings belong to the Graph tab; Run and State & tools use the width.
     #[test]
     fn the_library_inspector_and_canvas_status_show_on_the_graph_tab_only() {
@@ -878,21 +902,37 @@ mod smoke_tests {
 
     #[test]
     fn a_run_with_the_bash_tool_starts_commands_in_the_saved_projects_folder() {
+        let Some(log) = run_with_builtin_tool(None) else { return };
+        assert!(log.iter().any(|l| l == "bash and codegraph start in /work/flows"), "{log:?}");
+        assert!(log.iter().all(|l| !l.contains("RELAY_PROJECT_DIR")), "the variable is explained by the Project directory line, not listed twice: {log:?}");
+        assert!(log.iter().any(|l| l.ends_with(": bash, codegraph")), "the run says which tools each agent has: {log:?}");
+    }
+
+    #[test]
+    fn the_run_log_shows_a_project_directory_set_in_environment() {
+        let Some(log) = run_with_builtin_tool(Some("/elsewhere/repo")) else { return };
+        assert!(log.iter().any(|l| l == "bash and codegraph start in /elsewhere/repo (from Environment)"), "{log:?}");
+    }
+
+    fn run_with_builtin_tool(project_dir: Option<&str>) -> Option<Vec<String>> {
         use std::time::{Duration, Instant};
         let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
         if !python_ok {
-            return;
+            return None;
         }
         let mut app = App::new();
         app.global_env.clear();
         app.open_graph(crate::docs::blank_graph(), "Bash".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
-        app.graph.node_mut(a).unwrap().cfg.tools = vec!["bash".into()];
+        app.graph.node_mut(a).unwrap().cfg.tools = vec!["bash".into(), "codegraph".into()];
         app.graph.node_mut(a).unwrap().cfg.model = "mock:offline".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.project_path = Some(PathBuf::from("/work/flows/bash.relay.json"));
+        if let Some(d) = project_dir {
+            app.graph.env.push(crate::env::EnvVar::new("RELAY_PROJECT_DIR", d, false));
+        }
         app.run.python = "python3".into();
         app.run.mock = true;
         assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
@@ -902,8 +942,7 @@ mod smoke_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         let log: Vec<String> = app.run.lines.iter().map(|l| l.body.clone()).collect();
-        assert!(log.iter().any(|l| l == "bash and codegraph start in /work/flows"), "{log:?}");
-        assert!(log.iter().all(|l| !l.contains("RELAY_PROJECT_DIR")), "the variable is explained by the Bash line, not listed twice: {log:?}");
         assert_eq!(app.run.status, crate::runview::RunStatus::Finished, "{log:?}");
+        Some(log)
     }
 }

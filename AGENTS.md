@@ -15,7 +15,7 @@ Read this file first. `README.md` is the user-facing description; this file is t
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native "open file" dialog). Nothing else: the Python parser is hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
-| Test | `cargo test` (123 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
+| Test | `cargo test` (143 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `relay --dump file.py`, `relay --export file.py` (see section 6) |
 | Ground-truth check | `python tools/check_langgraph.py` (needs `pip install langgraph`) |
@@ -42,7 +42,8 @@ src/
                 fit_to_view, State-schema tab view
   library.rs    left "Node library" panel + drag-from-library logic
   inspector.rs  right "Node inspector" panel (name, routing rules, connections, scrolling rules view)
-  chrome.rs     top bar (Import / Export / Run), workspace tabs, status bar
+  chrome.rs     top bar (New / Open / Save / Export), document tabs, the tab row with the run controls at its right end
+                (run status pill, Mock | Live switch, Run / Stop: on every tab), status bar
   pysrc.rs      dependency-free Python tokenizer + tolerant expression parser
   importer.rs   LangGraph builder code -> Graph (+ Provenance for patching); importer tests
   layout.rs     layered auto-layout for graphs without coordinates (imported code)
@@ -54,9 +55,13 @@ src/
   docs.rs       document tabs: `Doc` (everything per workflow), `App::docs` / `active`, switch/open/close
   json.rs       dependency-free JSON; also parses the runner's event lines
   runner.rs     spawns tools/relay_runner.py (embedded with include_str!), JSON-lines events, stdin replies
-  runlog.rs     the "Run" tab UI: status headline, control bar (Mock | Live switch), input pane, draggable split, grouped log
+  runlog.rs     the "Run" tab UI: status headline, input pane (the Mock | Live switch and Run / Stop live in `chrome::run_controls`), draggable split, grouped log
                 (node headers, one-line turn rows, code blocks, filters, search), Result view. Painted headers/tags/times;
                 egui layout only for text blocks. `status_line` / `totals_line` are also used by the status bar
+  scrub.rs      `Scrubber`: removes secrets (exact values of secret variables, key shapes, `password=` assignments, JSON fields with secret-like
+                names, PEM private keys) from every runner event and stderr line before the UI stores it
+  runlog Result tab: `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier runs folded) with the whole final state folded at the end
+  json.rs (note)  `to_string_readable` lays results out for people (reports as indented text, not `\n` escapes); `RunState::node_out` / `final_state` and the log's result line use it, `final_json` (Copy) stays real JSON
   runturn.rs    pure log logic, no egui: turns (a model call plus the tool calls after it), folding of earlier turns
                 (`plan`), one-line tool input, `[exit code N]` outcome
   runview.rs    RunState, start/stop/answer/poll, event handling (`apply_event`), log groups, per-node run status for canvas badges (`node_run`, plus `node_count` / `node_preview` for the badge tooltip)
@@ -119,6 +124,14 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
   (`settings.json` in `env::config_dir()`, override with `RELAY_CONFIG_DIR`). `env::merge(global, local)` is what
   `Handle::spawn` puts into the Python process environment. **Secret values must never reach project files,
   exported Python, logs or toasts**: `env::to_json(.., false)` drops them, the run log prints names only.
+* **Design rule: configuration comes from the environment, never from hardcoded defaults.** A variable that needs
+  a value (provider keys and base URLs, `LLM_MODEL`, tracing and tuning knobs such as `LANGFUSE_FLUSH_INTERVAL`
+  / `LANGFUSE_FLUSH_AT`, `LANGFUSE_HOST`, ...) is set by the user in the workflow's Environment table (State &
+  tools), or in the global one, and is the only place it is "hardcoded". `tools/relay_runner.py`, `runview.rs`
+  and generated code only read it (`os.environ`) and must not `setdefault` / inject a value for it. If a
+  tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
+  or the run log's status line) instead of baking it in. The only variables Relay itself sets are its own
+  `RELAY_*` plumbing (`RELAY_PROJECT_DIR`, `RELAY_OPENAI_RESPONSES`, ...), which are not user configuration.
 * Model fields (`cfg.model`, `cfg.router_model`) are `provider:model`, `$VAR`, `$VAR|fallback`, or empty = use
   `Settings.default_model` (default `$LLM_MODEL|anthropic:claude-sonnet-5-5`). Always go through
   `Graph::model_of` / `Graph::resolved(node)` before generating code; nodegen turns `$VAR` into
@@ -134,7 +147,9 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
   module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human replies.
   `codegraph(query, max_files=0)` runs `codegraph --no-color explore --path <root> -- <query>` and answers with an error
   (never an index build: indexing is the user's decision) when the command or `<root>/.codegraph` is missing. `start_run`
-  sets `RELAY_PROJECT_DIR` when an agent uses any built-in. Tests: `export.rs` (generated code), `runner.rs` (real Python;
+  sets `RELAY_PROJECT_DIR` when an agent uses any built-in. The run log then starts with a "Project directory" line (also when the
+  Environment table supplies the value) and an "Agent tools" line listing each agent's enabled tools: check these first when
+  "the model never called tool X". Tests: `export.rs` (generated code), `runner.rs` (real Python;
   the codegraph one is skipped without the `codegraph` command).
 * `Node.cfg: NodeCfg` is one flat struct for every kind (agent model/prompts/tools/output key, tool code,
   updates, LLM-router settings, human question/answer key, retry, breakpoints, notes). Defaults per kind:
@@ -148,6 +163,12 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
   `State` class and the run input. `default_input_json()` builds the initial run state.
 * Placeholders in prompts are `{state.key}` and are filled at run time by the generated `_fmt` helper.
   Rule expressions keep the `state.key` -> `state["key"]` rewrite.
+* `NodeCfg.context_keys` (agents): state keys whose values are appended to the user message as `## <Key in words>` sections by the generated `_sections` helper (empty values left out; a key the
+  prompt already inserts as `{state.key}` is skipped; the agent's own answer key is labelled "Your previous ..."). This is how a later agent gets an earlier one's output (preflight -> developer / tester / reviewer).
+  The inspector lists `Graph::context_candidates` (keys written by other nodes first, then run inputs) as checkboxes. Tests: `nodegen::tests::agents_take_earlier_outputs_as_labelled_sections`, `runner::tests::context_keys_reach_the_model_and_empty_ones_do_not`.
+* `NodeCfg.keep_tool_results` / `clear_after` (agents only, 0 = off): the generated `create_agent` gets `middleware=[ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=clear_after, keep=keep_tool_results, ..)])]`,
+  so once the conversation passes `clear_after` (approximate) tokens, all but the latest N tool results are replaced by a placeholder before each model call. Every model call re-sends the whole conversation,
+  so in a tool-heavy run this is the biggest input-token saving (a long run measured 43M input tokens against 0.3M output). The prompts of such agents must tell the model to keep what it needs in its own notes. Test: `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
 * Agents are generated as `create_agent(init_chat_model(..), tools=[..])` wrapped in a node function
   (runner cached with `lru_cache`); the model call is created lazily so importing the module needs no key.
   Temperature is `Option`: unset means "provider default" (some models reject it).
@@ -265,8 +286,22 @@ Inside a node execution the log shows **turns** (`runturn::build`): one row per 
 failed call is open by default and never folds away; when a node ran more than `FOLD_ABOVE` turns all but the last
 `KEEP_TURNS` fold into one "N earlier turns" row (`RunState::turns_all`, `turn_open` hold the user's choices; `fold_all`
 resets them). `RunLine::call` (`CallInfo`) keeps duration, tokens and model / tool name as numbers: use it, never parse titles.
+Everything from the runner goes through `RunState::ingest` (`scrub.rs`) before `apply_event`: **never log a secret**. `start_run` builds the
+`Scrubber` from `scrub::secret_values(global, local)`; a new event field that can carry text needs no change (all strings and secret-named
+fields are cleaned), a new *source* of text (a file, a new stream) must be passed through `RunState::scrub` too. It narrows leaks to what Relay
+shows and stores; Langfuse traces come straight from the Python process.
+Run tab figures: `RunState::tok` (`Tokens`: input, of which cached, output, of which reasoning; `llm_end` carries `cached_tokens` /
+`reasoning_tokens` when the provider reports them), `history` (`CallPoint`), `model_ms` / `tool_ms`; `runlog::kpis` turns them into the tile strip
+(no prices: they change too often to keep right). `RunState::note_call` counts similar tool calls per node (same tool and input apart from
+digits and spacing, within the latest 8 calls): a hint at `LOOP_ALERT_AT` (4), and at `loop_stop` (the Auto-stop option, saved in
+`env::Prefs` with the Mock / Live choice) `stop_why` makes `poll` end the run. `runlog::alert` also reports a model call waiting far
+longer than the average (`stalled_model_call`). `RunState::rail` lists the workflow's nodes with their state; `node_filter` limits the
+log to one of them. **Responses API option** (Run tab -> Options, `RunState::responses_api`, remembered in `env::Prefs`): `start_run` adds `RELAY_OPENAI_RESPONSES=1`
+to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list); `relay_runner.py`
+`install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless the code sets it.
+Live runs only; models built another way (`ChatOpenAI(...)` directly) are not touched, and generated code stays free of it.
 Tokens are always shown through `runlog::tokens` (`65.3k`, `1.7M`). The Node library and the inspector are drawn on the Graph tab only; on the
-Run tab the status bar shows `status_line`, on State & tools it shows neither Grid / Snap nor run status. All detail events are optional: an older runner or
+Run tab the status bar shows `status_line` (the tab row always shows `short_status`), on State & tools it shows neither Grid / Snap nor run status. `tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending` queues each start under it (first-in-first-out per node and tool when an older runner sends none), so parallel calls to one tool keep their own input. All detail events are optional: an older runner or
 a missing field changes nothing. Add new event kinds there, with a test feeding JSON lines to `apply_event`.
 
 Tracing: `relay_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
@@ -334,5 +369,7 @@ Generated/exported code is deliberately free of Langfuse code.
 * Do not delete or rename fixtures; add new ones. `fixtures/support_ticket_triage.py` is the format
   Relay's own exporter produced earlier and guards backwards compatibility.
 * Do not commit `target/`, `*.relay.py` or archives (see `.gitignore`).
+* Settings that a user may want to tune are environment variables set in the workflow's Environment table, not
+  hardcoded defaults in the runner or generated code (design rule in section 3, Environment).
 * Keep commit messages and README up to date when behaviour changes; update this file when you
   change module responsibilities, invariants or commands.

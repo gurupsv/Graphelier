@@ -20,6 +20,7 @@ mod runner;
 mod runlog;
 mod runturn;
 mod runview;
+mod scrub;
 mod settings_view;
 mod theme;
 mod ui_kit;

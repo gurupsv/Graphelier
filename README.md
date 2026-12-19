@@ -29,6 +29,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * **Conditional** – branches named and ordered by you, decided either by Python rules over
      `state.key` or by a model that reads each branch's description.
    * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask.
+   * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
+   * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default).
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages), the tools agents may
    call (`@tool` functions; presets included, plus a built-in `bash` tool that runs shell commands in the project directory), the checkpointer and recursion limit, and a live preview
@@ -38,13 +40,19 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    the code from the project's CodeGraph index (`codegraph init` once in
    the project directory; Relay never builds the index).
 6. **Save** (`Ctrl/Cmd+S`) writes a `*.relay.json` project; **Export** writes a runnable LangGraph module.
-7. **Run workflow** (`Ctrl/Cmd+Enter`) generates the module and runs it with your Python
+7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, the **Mock | Live** switch and the run status sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
    (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use). The **Run**
    tab shows each node's result live, asks you when a Human input block pauses, and badges the nodes
    on the canvas. The **Mock | Live** switch (Mock is the default) decides whether the run uses an offline fake
    model without an API key, or real models using the API keys from the Environment section (see below) or
    your shell. Relay remembers your choice when you restart. The log shows one line per model call and its tool
    calls, opens the details on a click, and folds the earlier turns of a long loop into one row.
+   A strip of figures shows the model and tool calls, input tokens (with the cached part when the provider reports
+   it), output tokens (with the reasoning part), where the time went and how fast the prompt grows. Under the
+   header a row of node chips filters the log to one node. When one node keeps making similar tool calls, or a
+   model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Options) can end the run
+   after 5, 8, 12 or 20 repeats. *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
+   common key formats, `password=…` and private keys are replaced by `••••••` before they reach the log.
 
 ### Example: `workflows/dev_pipeline.relay.json`
 
@@ -68,6 +76,10 @@ from. "Add variable…" offers presets (OpenAI key + base URL, Anthropic, Groq, 
 variable **secret** to mask it: secret values are never written to the project file or to exported Python
 (the generated code only reads `os.environ`; the module docstring lists the variable *names*). "Copy
 .env.example" gives you the names for your own `.env`.
+
+**Design rule:** Relay never hardcodes settings for you. Anything that needs a value (keys, base URLs, model,
+tracing options such as `LANGFUSE_FLUSH_INTERVAL=1` for faster Langfuse uploads) is a variable you set in the
+Environment table; the runner and the generated code only read it.
 
 **One provider for every agent:** the workflow's **Default model** (State & tools → Workflow) is used by every
 agent and LLM router whose own model field is empty. It defaults to `$LLM_MODEL|anthropic:claude-sonnet-5-5`,

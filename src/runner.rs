@@ -31,6 +31,9 @@ pub struct Handle {
 }
 
 /// Where the runner script is written (it is tiny; rewriting it keeps it in step with the app).
+/// Environment variable the runner reads to ask OpenAI models for the Responses API.
+pub const RESPONSES_API_VAR: &str = "RELAY_OPENAI_RESPONSES";
+
 fn script_path() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("relay-runner");
     std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
@@ -348,6 +351,89 @@ print(json.dumps({
         assert_eq!(v.s("py"), "42\n\n[exit code 0]");
     }
 
+    /// With "keep last tool results" on, a real LangChain agent sends the model placeholders for older tool results.
+    #[test]
+    fn old_tool_results_are_cleared_before_the_model_call() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("from langchain.agents.middleware import ContextEditingMiddleware").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
+        let cfg = &mut g.node_mut(id).unwrap().cfg;
+        cfg.keep_tool_results = 2;
+        cfg.clear_after = 1;
+        let dir = std::env::temp_dir().join("relay-test-clear");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("clearing.py"), crate::export::langgraph_python(&g, "Clearing")).unwrap();
+        let script = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import clearing as m
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+seen = []
+class Fake(GenericFakeChatModel):
+    def bind_tools(self, tools, **kw):
+        return self
+    def _generate(self, messages, *a, **k):
+        seen.append([str(x.content) for x in messages if x.type == "tool"])
+        return super()._generate(messages, *a, **k)
+
+calls = [AIMessage(content="", tool_calls=[{"name": "bash", "args": {"command": f"echo out{i}"}, "id": f"c{i}"}]) for i in range(5)]
+calls.append(AIMessage(content="done"))
+m.init_chat_model = lambda *a, **k: Fake(messages=iter(calls))
+out = m.shell_helper({"input": "go"})
+print(json.dumps({"answer": out["answer"], "last": seen[-1], "calls": len(seen)}))
+"##;
+        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        assert_eq!(v.s("answer"), "done");
+        let last: Vec<String> = v.get("last").map_or(&[][..], Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect();
+        assert_eq!(last.len(), 5, "{last:?}");
+        assert!(last[..3].iter().all(|t| t.contains("cleared to save context")), "{last:?}");
+        assert!(last[3].contains("out3") && last[4].contains("out4"), "the latest two stay: {last:?}");
+    }
+
+    /// A downstream agent receives the upstream output as a labelled section; empty values are left out.
+    #[test]
+    fn context_keys_reach_the_model_and_empty_ones_do_not() {
+        let Some(py) = python() else { return };
+        let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
+        let cfg = &mut g.node_mut(id).unwrap().cfg;
+        cfg.context_keys = vec!["preflight_report".into(), "review_report".into()];
+        let dir = std::env::temp_dir().join("relay-test-context");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ctx.py"), crate::export::langgraph_python(&g, "Context")).unwrap();
+        let script = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import ctx as m
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+seen = []
+class Fake(GenericFakeChatModel):
+    def bind_tools(self, tools, **kw):
+        return self
+    def _generate(self, messages, *a, **k):
+        seen.append([str(x.content) for x in messages if x.type == "human"])
+        return super()._generate(messages, *a, **k)
+
+m.init_chat_model = lambda *a, **k: Fake(messages=iter([AIMessage(content="ok")]))
+m.shell_helper({"input": "go", "preflight_report": "FILES: a.rs", "review_report": ""})
+print(json.dumps({"human": seen[0][-1]}))
+"##;
+        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let human = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap().s("human");
+        assert!(human.contains("## Preflight report\nFILES: a.rs"), "{human}");
+        assert!(!human.contains("Review report"), "empty values are not sent: {human}");
+    }
+
     /// The generated `codegraph` tool asks a real CodeGraph index (skipped without the `codegraph` command).
     #[test]
     fn the_codegraph_tool_queries_the_index_in_the_project_directory() {
@@ -401,5 +487,38 @@ print(json.dumps({
     fn a_missing_python_is_a_readable_error() {
         let e = Handle::spawn("/definitely/not/python", Path::new("x.py"), "{}", 25, true, &[]).err().unwrap();
         assert!(e.contains("couldn't start"), "{e}");
+    }
+
+    /// The Responses API wrapper only touches OpenAI models and never overrides what the code set. Needs no langchain.
+    #[test]
+    fn the_responses_api_wrapper_marks_openai_models_only() {
+        let script = script_path().unwrap();
+        let code = r#"
+import importlib.util, sys, json
+spec = importlib.util.spec_from_file_location("rr", sys.argv[1]); rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)
+seen = []
+def real(model=None, *a, **k):
+    seen.append((model, k)); return object()
+w = rr.responses_wrapper(real)
+w("openai:gpt-4o"); w("gpt-4o-mini"); w("o3"); w("azure_openai:my-deploy"); w("x", model_provider="openai")
+w("anthropic:claude-sonnet-5-5"); w("claude-sonnet-5-5"); w("google_genai:gemini"); w("x", model_provider="anthropic")
+w("openai:gpt-4o", use_responses_api=False, temperature=0)
+print(json.dumps([[m, k.get("use_responses_api")] for m, k in seen]), file=rr._out)  # the runner keeps stdout for events
+print(json.dumps(seen[-1][1]), file=rr._out)
+"#;
+        let out = Command::new("python3").arg("-I").arg("-c").arg(code).arg(&script).output();
+        let Ok(out) = out else { return };
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let mut lines = text.lines();
+        let v = json::parse(lines.next().unwrap()).unwrap();
+        let flags: Vec<(String, Option<bool>)> = v.arr().iter().map(|p| {
+            let p = p.arr();
+            (p[0].str().unwrap().to_string(), p[1].bool())
+        }).collect();
+        let on: Vec<&str> = flags.iter().filter(|f| f.1 == Some(true)).map(|f| f.0.as_str()).collect();
+        assert_eq!(on, ["openai:gpt-4o", "gpt-4o-mini", "o3", "azure_openai:my-deploy", "x"], "{flags:?}");
+        assert_eq!(flags[9].1, Some(false), "an explicit choice in the code wins");
+        assert!(lines.next().unwrap().contains("\"temperature\": 0"));
     }
 }

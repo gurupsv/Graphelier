@@ -37,6 +37,9 @@ fn cfg_json(c: &NodeCfg) -> Value {
         ("tools", Value::Arr(c.tools.iter().map(|t| string(t)).collect())),
         ("output_key", string(&c.output_key)),
         ("use_history", Value::Bool(c.use_history)),
+        ("context_keys", Value::Arr(c.context_keys.iter().map(|k| string(k)).collect())),
+        ("keep_tool_results", num(c.keep_tool_results)),
+        ("clear_after", num(c.clear_after)),
         ("code", string(&c.code)),
         (
             "updates",
@@ -65,6 +68,9 @@ fn cfg_from(v: &Value) -> NodeCfg {
         tools: v.get("tools").map_or(&[][..], Value::arr).iter().filter_map(|t| t.str().map(str::to_string)).collect(),
         output_key: s("output_key", ""),
         use_history: v.b("use_history"),
+        context_keys: v.get("context_keys").map_or(&[][..], Value::arr).iter().filter_map(|k| k.str().map(str::to_string)).collect(),
+        keep_tool_results: v.f("keep_tool_results", 0.0).clamp(0.0, 200.0) as u32,
+        clear_after: v.f("clear_after", d.clear_after as f64).clamp(1_000.0, 1_000_000.0) as u32,
         code: s("code", ""),
         updates: v.get("updates").map_or(&[][..], Value::arr).iter().map(|u| (u.s("key"), u.s("expr"))).collect(),
         llm_router: v.b("llm_router"),
@@ -254,6 +260,9 @@ mod tests {
             c.tools = vec!["lookup".into()];
             c.temperature = Some(0.3);
             c.use_history = true;
+            c.context_keys = vec!["priority".into(), "summary".into()];
+            c.keep_tool_results = 6;
+            c.clear_after = 30_000;
             c.retry = 3;
             c.pause_before = true;
         }
