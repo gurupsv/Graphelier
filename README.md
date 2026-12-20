@@ -33,12 +33,31 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default).
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages), the tools agents may
-   call (`@tool` functions; presets included, plus a built-in `bash` tool that runs shell commands in the project directory), the checkpointer and recursion limit, and a live preview
+   call (`@tool` functions; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
    of the generated Python. The `bash` tool starts commands in the project directory (the folder of the saved
    `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). It is not a sandbox: it can
    reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
    the code from the project's CodeGraph index (`codegraph init` once in
    the project directory; Relay never builds the index).
+   **+ Add tool…** also offers ready-made *Project files* tools for coding agents: **List directory** (`list_dir`), **Read file**
+   (`read_file`, numbered rows, 300-line windows), **Search files (grep)** (`grep`, regex with globs and context),
+   **Git diff** (`git_diff`, uncommitted changes including new files) and **Edit file** (`edit_file`: replace text, replace lines you
+   have read, or insert lines; stale line numbers are refused, CRLF files and permissions are kept, writes are atomic) and **Write file**
+   (`write_file`: create a file or replace it completely; replacing a long file with a fragment is refused unless `allow_shrink` is set).
+   They work inside the project directory (same rule as `bash`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
+   and failures come back to the model as `error: …` text. They are adapted from a coding-agent framework and are ordinary tools of
+   the workflow, so you can edit their code here. `edit_file` and `write_file` change files: give them only to agents that should.
+   **Run shell** (`run_shell`) runs a command in the project directory with a policy on top of what the built-in `bash` does: git is read-only,
+   network / GitHub / privileged tools (curl, gh, ssh, sudo) are refused, destructive commands outside the project, `cd` out of it, secrets files and
+   commands that change files (`sed -i`, redirects, `cp`) are refused, API keys and tokens are not in the command's environment, and a long
+   output keeps its start and end (progress lines dropped). Tune it in the Environment table: `RELAY_SHELL_TIMEOUT` (default 180 s),
+   `RELAY_SHELL_MAX_TIMEOUT` (900 s), `RELAY_SHELL_KEEP_ENV` (variables the command may see), `RELAY_SHELL_DENY_EXTRA` (regexes to refuse),
+   `RELAY_SHELL_POLICY=off`. The policy is a guard rail for a model that makes mistakes, not a sandbox.
+   A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
+   `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
+   impact, which tests to run). They need the `codegraph` command and an index (`codegraph init` once in the project directory); Relay
+   never builds it, but an existing index is brought up to date (`codegraph sync`, well under a second) before each query, so the
+   answers include edits made by the file tools. The built-in `codegraph` tool is the same as **Code explore** without that sync.
 6. **Save** (`Ctrl/Cmd+S`) writes a `*.relay.json` project; **Export** writes a runnable LangGraph module.
 7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, the **Mock | Live** switch and the run status sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
    (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use). The **Run**
@@ -53,13 +72,34 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Options) can end the run
    after 5, 8, 12 or 20 repeats. *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
    common key formats, `password=…` and private keys are replaced by `••••••` before they reach the log.
+   **History, timeline and compare.** Every run is saved (after the scrubber) in a hidden `.relay/runs` folder next to
+   the project (the last 30; the folder ignores itself in git). *History* on the left lists them with outcome, time,
+   calls and tokens: *Open* shows a saved run as if it had just run (log, result, node colours on the canvas), *Compare*
+   measures the run on screen against it (totals, per node, final state; less time and fewer tokens count as better).
+   Tick runs (or *Select all*) and press *Delete n*, then *Yes, delete*, to remove them from the disk for good; the run
+   still being recorded can't be ticked.
+   *Timeline* draws one lane per node with a bar per execution and a mark per model call, tool call and error; click a
+   bar to open it in the log. A band names a failed or waiting node and offers *Show in log*, *Copy error*, *Run again*.
+   *Export trace* saves the structure of the run (no prompts or tool output) as one JSON file to share.
+   **Pause, step and retry.** *Pause* (next to Stop, on every tab) holds a running workflow before its next step; a node that
+   is running finishes first. While it is held, the log shows the state so far and *Step* runs one step and holds again,
+   *Continue* lets it go on. Options → *Pause after each step* holds the next run before its first step. After a run has
+   ended (finished or failed, not stopped), hover a node in the log and press *Retry from here*, or *Retry from <node>* in
+   the red band: the workflow is read again (so your edits count, and so is the Environment table) and runs on from the
+   state saved just before that node; the steps before it are not repeated. A retry is a run of its own in the history.
+   It needs the Python process of the run, which stays alive until you start another run, open a saved run or close the
+   tab, so a saved run from an earlier session can't be retried, and the retry must use the same Mock / Live mode.
+   Relay gives a graph without a checkpointer an in-memory one for this (`RELAY_CHECKPOINTS=0` in the Environment turns
+   Pause and Retry off); all steps' states are kept in memory while the process lives.
 
 ### Example: `workflows/dev_pipeline.relay.json`
 
 A ready-made preflight → developer → tester → reviewer → finalizer workflow (open it with **Open**). Preflight
 sends invalid requests straight to the finalizer; the tester and the reviewer can send work back to the developer.
-Agent system prompts are placeholders (`dev_prompt_text`, ...) to fill in from the inspector; the user messages
-already pass the right state keys between agents.
+Each agent's prompt names the tools it has and which to use for what: `code_explore` to find code, `read_file`, `grep` and
+`git_diff` to read, `edit_file` / `write_file` to change files, and `run_shell` only for builds, tests and `git status`. Keep
+the prompt in step when you change an agent's tools: models otherwise fall back on shell commands. The user messages already
+pass the right state keys between agents.
 
 ### Environment variables and the default model
 
@@ -88,11 +128,17 @@ meaning "read the model from the `LLM_MODEL` variable, else use Claude Sonnet". 
 field accepts `provider:model`, `$NAME` or `$NAME|fallback`. Before a real run Relay lists keys that look
 missing for the providers in use.
 
+**Model timeout and retries:** set `LLM_TIMEOUT` (seconds per request) and `LLM_MAX_RETRIES` in the Environment table (Add variable →
+*Model timeout and retries*) and every model call, agents and LLM routers alike, is created with `timeout=` and `max_retries=`. Unset keeps
+the provider's own defaults. The generated Python reads them with a small `_llm_options()` helper, so exported code behaves the same
+outside Relay. This is the model-call level; a node's *Retry attempts* in the inspector re-runs the whole node.
+
 **Watching a run:** while a workflow runs, the node being worked on pulses on the canvas with a spinner, and a
 pill under it says what it is doing ("calling claude-sonnet-5-5 · 3.2s", "tool bash · 0.4s"). Finished nodes get a
 green dot (hover for time, model and tool calls, tokens, output), a failed node a red one. The Run tab
 groups its log by node: one row per node run (status, name, time, model and tool calls, tokens) that folds
-its model calls (reply, tokens; "prompt" shows what was sent), tool calls (input and output) and result. Running
+first the system and user prompts the node's model was given (once per run of the node, secrets removed; also in saved
+runs), then its model calls (reply, tokens; "prompt" shows what was sent), tool calls (input and output) and result. Running
 and failed nodes are open, finished ones folded (click a row, or "Expand all" / "Collapse all"). Code-like text scrolls sideways in its own block
 (or wraps with "Wrap"); long output is cut with "Show more lines"; "copy" appears when you hover an entry.
 Filter chips (All, Nodes, Model, Tools, Errors), a search box, "Follow" (stay at the newest line, with "Jump to
@@ -196,6 +242,7 @@ src/
   ui_kit.rs     small form widgets
   chrome.rs     project bar, tabs, status bar
   nodegen.rs    Python for nodes built here (agents, routers, tools, imports, helpers)
+  tooltpl.rs    the ready-made project file tools of "+ Add tool…" (Python in tooltpl/*.py)
   export.rs     LangGraph (Python) export; patches imported source
   project.rs    *.relay.json save/load
   json.rs       dependency-free JSON reader/writer

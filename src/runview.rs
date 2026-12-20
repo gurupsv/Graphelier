@@ -7,6 +7,7 @@ use egui::{RichText, Ui};
 
 use crate::app::{App, Tab};
 use crate::export;
+use crate::history::{self, Recorder};
 use crate::json::{self, Value};
 use crate::model::PROJECT_DIR_VAR;
 use crate::runner::{self, Handle, Msg};
@@ -139,6 +140,8 @@ pub enum LineKind {
     Log,
     /// A node started (one quiet line).
     Node,
+    /// The system and user prompts a node's model was given (once per execution; `detail` = system, `body` = user).
+    Prompt,
     /// A model call (needs "Show model and tool calls").
     Llm,
     /// A tool call (same).
@@ -181,6 +184,24 @@ pub struct CallInfo {
 impl RunLine {
     pub fn new(kind: LineKind, title: impl Into<String>, body: impl Into<String>, detail: impl Into<String>, at: f64, node: impl Into<String>, group: Option<usize>) -> Self {
         Self { kind, title: title.into(), body: body.into(), detail: detail.into(), at, node: node.into(), group, call: CallInfo::default() }
+    }
+}
+
+fn kind_name(k: LineKind) -> &'static str {
+    match k {
+        LineKind::Waiting => "waiting",
+        LineKind::Error => "error",
+        LineKind::Log => "log",
+        _ => "info",
+    }
+}
+
+fn kind_from(s: &str) -> LineKind {
+    match s {
+        "waiting" => LineKind::Waiting,
+        "error" => LineKind::Error,
+        "log" => LineKind::Log,
+        _ => LineKind::Info,
     }
 }
 
@@ -227,6 +248,8 @@ pub struct LogGroup {
     pub open: Option<bool>,
     /// One line shown in the header: for the intro block, the run mode.
     pub summary: String,
+    /// The runner's saved state from just before this execution started: what a retry from here continues from.
+    pub checkpoint: Option<String>,
 }
 
 impl LogGroup {
@@ -254,7 +277,11 @@ pub enum LogFilter {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunView {
     Log,
+    /// Who ran when: a bar per node execution and per model / tool call.
+    Timeline,
     Result,
+    /// This run against one chosen from the history.
+    Compare,
 }
 
 pub struct RunState {
@@ -337,6 +364,35 @@ pub struct RunState {
     stop_why: Option<String>,
     /// The log shows this node only (`None`: all of them).
     pub node_filter: Option<String>,
+    // ---- history (see `history.rs`) ----
+    /// Where this run is being saved; `None` when saving failed or the run has ended.
+    rec: Option<Recorder>,
+    /// The run was ended by Stop or auto-stop (as opposed to failing).
+    pub stopped: bool,
+    /// A saved run is on screen instead of a live one (its folder name and what it is called); `reset` ends it.
+    pub viewing: Option<(String, String)>,
+    /// The saved runs of this workflow, newest first.
+    pub past: Vec<history::Past>,
+    /// The folder `past` was read from, and what it was worked out from (saved project, imported source).
+    pub past_key: Option<(Option<PathBuf>, bool)>,
+    pub past_stale: bool,
+    /// The run Compare measures this one against.
+    pub baseline: Option<crate::runreport::Summary>,
+    // ---- pause and retry (see `relay_runner.py`) ----
+    /// Hold every run before each step (a run option, kept between runs).
+    pub step_mode: bool,
+    /// The runner can pause and retry (it says so in its `start` event).
+    pub controls: bool,
+    /// The run is held before its next step (status is `Waiting`).
+    pub paused: bool,
+    /// Pause was pressed and the run has not stopped yet.
+    pub pause_asked: bool,
+    /// Per node: the newest checkpoint announced before it.
+    last_cp: HashMap<String, String>,
+    /// The process of this run was started in mock mode (a retry runs in the same process).
+    pub proc_mock: bool,
+    /// Refreshed every frame: the run ended and its process is still there, so a node can be retried.
+    pub retry_ok: bool,
 }
 
 impl RunState {
@@ -390,6 +446,20 @@ impl RunState {
             recent_calls: HashMap::new(),
             stop_why: None,
             node_filter: None,
+            rec: None,
+            stopped: false,
+            viewing: None,
+            past: vec![],
+            past_key: None,
+            past_stale: true,
+            baseline: None,
+            step_mode: false,
+            controls: false,
+            paused: false,
+            pause_asked: false,
+            last_cp: HashMap::new(),
+            proc_mock: true,
+            retry_ok: false,
         }
     }
 
@@ -418,6 +488,13 @@ impl RunState {
         self.recent_calls.clear();
         self.stop_why = None;
         self.node_filter = None;
+        self.rec = None;
+        self.stopped = false;
+        self.viewing = None;
+        self.controls = false;
+        self.paused = false;
+        self.pause_asked = false;
+        self.last_cp.clear();
         self.final_state = None;
         self.results.clear();
         self.final_json = None;
@@ -428,6 +505,8 @@ impl RunState {
     /// Nodes still marked running when the run ends or is stopped are no longer running.
     pub(crate) fn settle(&mut self, finished: bool) {
         self.activity.clear();
+        self.paused = false;
+        self.pause_asked = false;
         let end = self.finished.zip(self.started).map(|(f, s)| f - s);
         for g in &mut self.groups {
             if matches!(g.state, GroupState::Running | GroupState::Waiting) {
@@ -502,10 +581,17 @@ impl RunState {
             return g;
         }
         let gi = self.groups.len();
-        self.groups.push(LogGroup { node: "Run started".into(), intro: true, iteration: 1, start: 0.0, end: Some(0.0), state: GroupState::Done, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new() });
+        self.groups.push(LogGroup { node: "Run started".into(), intro: true, iteration: 1, start: 0.0, end: Some(0.0), state: GroupState::Done, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new(), checkpoint: None });
         self.intro = Some(gi);
         self.add(RunLine::new(LineKind::Node, "Run started", "", "", 0.0, "", Some(gi)));
         gi
+    }
+
+    /// A line inside "Run started" that Relay adds before the run begins (it is saved with the run).
+    pub fn intro(&mut self, title: impl Into<String>, body: impl Into<String>) {
+        let (title, body) = (title.into(), body.into());
+        self.log_rec(history::rec_intro(&title, &body));
+        self.push_intro(title, body);
     }
 
     /// A line inside "Run started".
@@ -515,6 +601,7 @@ impl RunState {
     }
 
     pub fn set_intro_summary(&mut self, summary: String) {
+        self.log_rec(history::rec_summary(&summary));
         let gi = self.intro_group();
         self.groups[gi].summary = summary;
     }
@@ -522,7 +609,7 @@ impl RunState {
     fn begin_group(&mut self, node: &str, at: f64) {
         let iteration = self.groups.iter().filter(|g| !g.intro && g.node == node).count() as u32 + 1;
         let gi = self.groups.len();
-        self.groups.push(LogGroup { node: node.into(), intro: false, iteration, start: at, end: None, state: GroupState::Running, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new() });
+        self.groups.push(LogGroup { node: node.into(), intro: false, iteration, start: at, end: None, state: GroupState::Running, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new(), checkpoint: self.last_cp.get(node).cloned() });
         self.active_group.insert(node.to_string(), gi);
         self.add(RunLine::new(LineKind::Node, node, "", "", at, node, Some(gi)));
     }
@@ -682,18 +769,8 @@ impl RunState {
         let r = &mut *self;
         for m in msgs {
             match m {
-                Msg::Log(l) => {
-                    let l = r.scrub.clean(&l);
-                    r.push(LineKind::Log, "", l)
-                }
-                Msg::Exit(code) => {
-                    if r.active() {
-                        r.status = RunStatus::Failed;
-                        r.finished = Some(now);
-                        r.settle(false);
-                        r.push(LineKind::Error, "Exited", format!("The Python process ended unexpectedly (exit code {})", code.map_or("?".into(), |c| c.to_string())));
-                    }
-                }
+                Msg::Log(l) => r.note(LineKind::Log, "", l, now),
+                Msg::Exit(code) => r.process_exited(now, code),
                 Msg::Event(e) => r.ingest(&e, now),
             }
         }
@@ -703,7 +780,9 @@ impl RunState {
         if finished_process {
             self.handle = None;
         }
-        self.handle.is_some()
+        self.seal();
+        self.retry_ok = self.can_retry();
+        self.active()
     }
 
     /// One event line from the runner (see the top of `tools/relay_runner.py`). Unknown events and
@@ -717,7 +796,36 @@ impl RunState {
         let ms = (e.f("ms", -1.0) >= 0.0).then(|| e.f("ms", 0.0) as u64);
         let took = ms.map(|m| format!(" · {}", millis(m))).unwrap_or_default();
         match e.s("event").as_str() {
-            "start" => r.push_intro("Running", format!("graph `{}`", e.s("graph"))),
+            "start" => {
+                r.controls = e.b("controls");
+                r.push_intro("Running", format!("graph `{}`", e.s("graph")));
+            }
+            "checkpoint" => {
+                let id = e.s("id");
+                if !id.is_empty() {
+                    for n in e.get("next").map_or(&[][..], Value::arr).iter().filter_map(Value::str) {
+                        r.last_cp.insert(n.to_string(), id.clone());
+                    }
+                }
+            }
+            "paused" => {
+                let next: Vec<String> = e.get("next").map_or(&[][..], Value::arr).iter().filter_map(|v| v.str().map(str::to_string)).collect();
+                for n in &next {
+                    r.node_run.insert(n.clone(), NodeRun::Waiting);
+                    r.activity.remove(n);
+                }
+                r.paused = true;
+                r.pause_asked = false;
+                r.status = RunStatus::Waiting;
+                r.prompt = format!("Paused before: {}. Continue runs on, Step runs one step and pauses again.", next.join(", "));
+                let state = e.get("state").map(json::to_string_readable).unwrap_or_default();
+                let body = format!("{}\n\nState so far:\n{}", r.prompt, shorten(state.trim_end(), 3000));
+                r.push_at(LineKind::Waiting, "Paused", body, "", at);
+            }
+            "restart" => {
+                let state = e.get("state").map(json::to_string_readable).unwrap_or_default();
+                r.push_intro("State at the start", shorten(state.trim_end(), 3000));
+            }
             "node_start" if !node.is_empty() => {
                 r.node_run.insert(node.clone(), NodeRun::Running);
                 r.node_err.remove(&node);
@@ -746,6 +854,10 @@ impl RunState {
                 let what = if model.is_empty() { "calling the model".to_string() } else { format!("calling {model}") };
                 r.set_what(&node, what, now);
                 r.pending.entry(format!("{node}\u{0}llm")).or_default().push_back(e.s("prompt"));
+                let (system, user) = (e.s("system"), e.s("user"));
+                if !node.is_empty() && !(system.is_empty() && user.is_empty()) {
+                    r.push_in_node(&node, LineKind::Prompt, "prompts given to the model".to_string(), user, system, at);
+                }
             }
             "llm_end" => {
                 let model = e.s("model");
@@ -957,10 +1069,202 @@ impl RunState {
         self.loop_dismissed = self.loop_alert.take().map(|a| a.sig);
     }
 
-    /// One event line from the runner: secrets are removed first, then it is applied.
+    /// One event line from the runner: secrets are removed first, then it is saved and applied.
     pub fn ingest(&mut self, e: &Value, now: f64) {
         let clean = self.scrub.event(e);
+        let t = self.t_of(now);
+        self.log_rec(history::rec_event(t, &clean));
         self.apply_event(&clean, now);
+    }
+
+    /// Empty the Run tab again (a saved run on screen is closed). The settings stay.
+    pub fn clear_view(&mut self) {
+        self.reset();
+        self.status = RunStatus::Idle;
+        self.started = None;
+        self.finished = None;
+        self.view = RunView::Log;
+    }
+
+    /// Seconds since the run started.
+    fn t_of(&self, now: f64) -> f64 {
+        now - self.started.unwrap_or(now)
+    }
+
+    /// Save one record of the run (nothing when it is not being saved).
+    fn log_rec(&mut self, v: Value) {
+        let Some(rec) = self.rec.as_mut() else { return };
+        let was_full = rec.truncated;
+        rec.write(&v);
+        if rec.truncated && !was_full {
+            self.push(LineKind::Info, "Run history", "This run is larger than 64 MB: the saved copy stops here.");
+        }
+    }
+
+    /// A line of text that is only added to the log (program output, a note), cleaned of secrets and saved.
+    fn note(&mut self, kind: LineKind, title: &str, body: String, now: f64) {
+        let body = self.scrub.clean(&body);
+        let t = self.t_of(now);
+        self.log_rec(history::rec_note(t, kind_name(kind), title, &body));
+        self.push(kind, title, body);
+    }
+
+    /// The Python process ended. If the run was still going that is a failure.
+    fn process_exited(&mut self, now: f64, code: Option<i32>) {
+        let t = self.t_of(now);
+        self.log_rec(history::rec_exit(t, code));
+        if self.active() {
+            self.status = RunStatus::Failed;
+            self.finished = Some(now);
+            self.settle(false);
+            self.push(LineKind::Error, "Exited", format!("The Python process ended unexpectedly (exit code {})", code.map_or("?".into(), |c| c.to_string())));
+        }
+    }
+
+    /// The user answered (or released a breakpoint): the waiting node goes on.
+    fn resume(&mut self, now: f64) {
+        let at = self.t_of(now);
+        self.log_rec(history::rec_reply(at));
+        self.status = RunStatus::Running;
+        let was_paused = std::mem::take(&mut self.paused);
+        self.pause_asked = false;
+        for g in &mut self.groups {
+            if g.state == GroupState::Waiting {
+                g.state = GroupState::Done; // the node starts again (a new group) when the run resumes
+                g.end.get_or_insert(at);
+            }
+        }
+        if was_paused {
+            self.node_run.retain(|_, v| *v != NodeRun::Waiting); // held before they started: nothing ran yet
+        }
+        for v in self.node_run.values_mut() {
+            if *v == NodeRun::Waiting {
+                *v = NodeRun::Done;
+            }
+        }
+    }
+
+    /// Ask the runner to hold before its next step (a node that is running now finishes first).
+    /// The saved run the live process is still writing, if any (it must not be deleted).
+    pub fn recording_id(&self) -> Option<&str> {
+        self.rec.as_ref().map(|r| r.id.as_str())
+    }
+
+    pub fn pause_now(&mut self, now: f64) {
+        if self.status != RunStatus::Running || !self.controls || self.pause_asked {
+            return;
+        }
+        if let Some(h) = self.handle.as_mut() {
+            h.control(&json::obj(vec![("cmd", json::string("pause"))]));
+            self.pause_asked = true;
+            self.note(LineKind::Info, "Pause requested", "The run holds before its next step; a node that is running now finishes first.".to_string(), now);
+        }
+    }
+
+    /// Release a held run: `step` lets one step run and holds again, otherwise the run goes on freely.
+    pub fn go_on(&mut self, step: bool, now: f64) {
+        if !self.paused {
+            return;
+        }
+        if let Some(h) = self.handle.as_mut() {
+            h.control(&json::obj(vec![("cmd", json::string("resume")), ("step", Value::Bool(step))]));
+        }
+        self.note(LineKind::Info, if step { "You stepped" } else { "You continued" }, if step { "one step, then it pauses again".to_string() } else { "the run goes on".to_string() }, now);
+        self.resume(now);
+    }
+
+    /// A finished or failed run whose process is still there can be run again from one of its steps.
+    pub fn can_retry(&mut self) -> bool {
+        self.controls && self.viewing.is_none() && !self.stopped && matches!(self.status, RunStatus::Finished | RunStatus::Failed) && self.handle.as_mut().is_some_and(Handle::alive)
+    }
+
+    /// The run is over: write its summary next to the saved lines and refresh the history list.
+    fn seal(&mut self) {
+        if self.active() || self.status == RunStatus::Idle {
+            return;
+        }
+        let Some(rec) = self.rec.take() else { return };
+        let (llm_calls, tool_calls, tokens_in, tokens_out) = self.totals();
+        let outcome = match self.status {
+            RunStatus::Finished => history::Outcome::Finished,
+            _ if self.stopped => history::Outcome::Stopped,
+            _ => history::Outcome::Failed,
+        };
+        let seconds = self.finished.zip(self.started).map_or(0.0, |(f, s)| (f - s).max(0.0));
+        rec.write_meta(&history::Meta { id: rec.id.clone(), workflow: rec.workflow.clone(), mock: rec.mock, unix: rec.unix, outcome, seconds, llm_calls, tool_calls, tokens_in, tokens_out });
+        self.past_stale = true;
+    }
+
+    /// Rebuild a saved run from its file (see `history.rs`). A run that was cut off (Relay closed) ends as failed.
+    pub fn replay(text: &str) -> Result<RunState, String> {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        let mut last = 0.0_f64;
+        let mut head = false;
+        for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+            let v = json::parse(line).map_err(|e| format!("line {}: {e}", i + 1))?;
+            let t = v.f("t", last);
+            last = last.max(t);
+            match v.s("k").as_str() {
+                "head" => {
+                    head = true;
+                    r.mock = v.b("mock");
+                    r.input = v.s("input");
+                    r.input_auto = false;
+                }
+                "ev" => {
+                    if let Some(e) = v.get("e") {
+                        r.apply_event(e, t);
+                    }
+                }
+                "intro" => r.push_intro(v.s("title"), v.s("body")),
+                "summary" => r.set_intro_summary(v.s("text")),
+                "note" => r.push(kind_from(&v.s("kind")), v.s("title"), v.s("body")),
+                "reply" => r.resume(t),
+                "stop" => {
+                    r.stopped = true;
+                    r.stop(t, &v.s("why"));
+                }
+                "exit" => r.process_exited(t, v.get("code").and_then(Value::num).map(|c| c as i32)),
+                _ => {}
+            }
+        }
+        if !head {
+            return Err("this isn't a Relay run file".to_string());
+        }
+        if r.active() {
+            r.status = RunStatus::Failed;
+            r.finished = Some(last);
+            r.settle(false);
+            r.push(LineKind::Error, "Interrupted", "This run has no end: Relay was closed before it finished.");
+        }
+        r.finished.get_or_insert(last);
+        Ok(r)
+    }
+
+    /// Take over the settings and the history of `old` (what belongs to the app, not to a run), so that a
+    /// replayed run can take its place on screen.
+    pub fn keep_settings_of(&mut self, old: &mut RunState) {
+        self.input = std::mem::take(&mut old.input);
+        self.input_auto = old.input_auto;
+        self.python = std::mem::take(&mut old.python);
+        self.mock = old.mock;
+        self.filter = old.filter;
+        self.search = std::mem::take(&mut old.search);
+        self.wrap = old.wrap;
+        self.follow = old.follow;
+        self.view = old.view;
+        self.split = old.split;
+        self.input_open = old.input_open;
+        self.loop_stop = old.loop_stop;
+        self.responses_api = old.responses_api;
+        self.step_mode = old.step_mode;
+        self.scrub = std::mem::take(&mut old.scrub);
+        self.past = std::mem::take(&mut old.past);
+        self.past_key = old.past_key.take();
+        self.past_stale = old.past_stale;
+        self.baseline = old.baseline.take();
     }
 
     /// End the run now (the user pressed Stop, or auto-stop did): kill the process and say why.
@@ -969,10 +1273,14 @@ impl RunState {
             h.stop();
         }
         if self.active() {
+            let t = self.t_of(now);
+            self.log_rec(history::rec_stop(t, why));
             self.status = RunStatus::Failed;
             self.finished = Some(now);
+            self.stopped = true;
             self.settle(false);
             self.push(LineKind::Error, "Stopped", why);
+            self.seal();
         }
     }
 
@@ -982,6 +1290,15 @@ impl RunState {
             a.what = what;
             a.what_since = now;
         }
+    }
+}
+
+/// "bash starts", "bash and codegraph start", "bash, list_dir and edit_file start": the tools that work in the project directory.
+fn start_phrase(names: &[String]) -> String {
+    match names {
+        [] => "tools start".to_string(),
+        [one] => format!("{one} starts"),
+        [init @ .., last] => format!("{} and {last} start", init.join(", ")),
     }
 }
 
@@ -999,6 +1316,62 @@ pub fn project_dir(project_file: Option<&Path>, source_file: Option<&Path>) -> P
 }
 
 impl App {
+    /// Write the workflow's Python module and return where, with the export plan. Graphs built here run
+    /// from a temp folder; imported ones next to their source. Toasts and returns `None` when it can't.
+    fn write_module(&mut self, now: f64) -> Option<(PathBuf, export::Plan)> {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
+        let path: PathBuf = if self.graph.provenance.is_some() {
+            plan.path.clone()
+        } else {
+            let dir = std::env::temp_dir().join("relay-run");
+            let _ = std::fs::create_dir_all(&dir);
+            dir.join(format!("{}.py", export::slug(&self.workflow_name)))
+        };
+        if let Err(e) = std::fs::write(&path, &plan.code) {
+            self.show_toast(format!("Couldn't write {}: {e}", path.display()), now);
+            return None;
+        }
+        Some((path, plan))
+    }
+
+    /// The environment of a run and the folder Relay chose for the built-in tools (if it did).
+    fn run_env(&self, plan_path: &Path, mock: bool) -> (Vec<(String, String)>, Option<PathBuf>) {
+        let mut env = crate::env::merge(&self.global_env, &self.graph.env);
+        // The built-in `bash` and `codegraph` tools work here. A value set in Environment wins.
+        let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && self.graph.agents_use_project_dir()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
+        if let Some(dir) = &tool_dir {
+            env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));
+        }
+        if mock {
+            // The offline model ignores the name, but `os.environ["VAR"]` must not fail.
+            for v in self.graph.model_vars() {
+                if !env.iter().any(|(k, _)| *k == v) && std::env::var_os(&v).is_none() {
+                    env.push((v, "mock:offline".to_string()));
+                }
+            }
+        }
+        (env, tool_dir)
+    }
+
+    /// Start saving the run that is starting (see `history.rs`); the line for the log says where, or why not.
+    fn open_recorder(&mut self, plan_path: &Path) -> String {
+        let located = self.project_path.is_some() || self.graph.provenance.is_some();
+        let dir = project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path));
+        let saving = match history::runs_dir(Some(&dir), located) {
+            Some(runs) => Recorder::start(&runs, &self.workflow_name, self.run.mock, &self.run.scrub.clean(&self.run.input)),
+            None => Err("there is no folder for it".to_string()),
+        };
+        match saving {
+            Ok(rec) => {
+                let line = format!("saved in {}", rec.dir.display());
+                self.run.rec = Some(rec);
+                line
+            }
+            Err(e) => format!("not saved: {e}"),
+        }
+    }
+
     /// Export the graph to a module and start running it. Returns false (with a toast) if it can't.
     pub fn start_run(&mut self, now: f64) -> bool {
         if self.run.active() {
@@ -1027,79 +1400,62 @@ impl App {
                 return false;
             }
         }
-        // Graphs built here run from a temp folder; imported ones next to their source.
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
-        let path: PathBuf = if self.graph.provenance.is_some() {
-            plan.path.clone()
-        } else {
-            let dir = std::env::temp_dir().join("relay-run");
-            let _ = std::fs::create_dir_all(&dir);
-            dir.join(format!("{}.py", export::slug(&self.workflow_name)))
-        };
-        if let Err(e) = std::fs::write(&path, &plan.code) {
-            self.show_toast(format!("Couldn't write {}: {e}", path.display()), now);
-            return false;
-        }
+        let Some((path, plan)) = self.write_module(now) else { return false };
+        let mock_now = self.run.mock;
+        let (env, tool_dir) = self.run_env(&plan.path, mock_now);
         let r = &mut self.run;
         r.reset();
         r.scrub = Scrubber::new(crate::scrub::secret_values(&self.global_env, &self.graph.env));
         r.input_open = false; // the log gets the room; the input stays one click away
-        let mut env = crate::env::merge(&self.global_env, &self.graph.env);
-        // The built-in `bash` and `codegraph` tools work here. A value set in Environment wins.
-        let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && self.graph.agents_use_project_dir()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan.path.as_path())));
-        if let Some(dir) = &tool_dir {
-            env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));
-        }
-        if r.mock {
-            // The offline model ignores the name, but `os.environ["VAR"]` must not fail.
-            for v in self.graph.model_vars() {
-                if !env.iter().any(|(k, _)| *k == v) && std::env::var_os(&v).is_none() {
-                    env.push((v, "mock:offline".to_string()));
-                }
-            }
-        }
         // The Responses API flag is a runner setting, not one of the user's variables: it stays out of the log's list.
         let mut spawn_env = env.clone();
         if r.responses_api && !r.mock {
             spawn_env.push((crate::runner::RESPONSES_API_VAR.to_string(), "1".to_string()));
         }
-        match Handle::spawn(&r.python, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env) {
+        let mut extra = vec!["--serve"];
+        if r.step_mode {
+            extra.push("--step");
+        }
+        match Handle::spawn_with(&r.python, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env, &extra) {
             Ok(h) => {
                 r.handle = Some(h);
+                r.proc_mock = r.mock;
                 r.status = RunStatus::Running;
                 r.started = Some(now);
                 r.finished = None;
+                let history_line = self.open_recorder(&plan.path);
+                let r = &mut self.run;
                 let how = if r.mock { "offline mock model" } else { "real models (API keys from your environment)" };
                 r.set_intro_summary(if r.mock { "offline mock model".to_string() } else { "real models".to_string() });
-                r.push_intro("Starting", format!("{} · {how}", path.display()));
+                r.intro("Starting", format!("{} · {how}", path.display()));
                 // Where the built-in tools work: Relay's choice, or the Environment value (unless it is a secret).
                 let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or_else(|| {
                     let var = self.graph.env.iter().chain(&self.global_env).rfind(|v| v.name.trim() == PROJECT_DIR_VAR && !v.value.is_empty());
                     var.filter(|v| !v.secret && self.graph.agents_use_project_dir()).map(|v| format!("{} (from Environment)", v.value))
                 });
+                r.intro("Run history", history_line);
                 if r.responses_api && !r.mock {
-                    r.push_intro("OpenAI Responses API", "on: OpenAI models made with init_chat_model use use_responses_api=True (models the code builds another way are unchanged)");
+                    r.intro("OpenAI Responses API", "on: OpenAI models made with init_chat_model use use_responses_api=True (models the code builds another way are unchanged)");
                 }
                 if let Some(dir) = work_dir {
-                    r.push_intro("Project directory", format!("bash and codegraph start in {dir}"));
+                    r.intro("Project directory", format!("{} in {dir}", start_phrase(&self.graph.project_dir_tools())));
                 }
                 let enabled: Vec<String> = self.graph.nodes.iter().filter(|n| n.kind == crate::model::Kind::Agent && !n.cfg.tools.is_empty()).map(|n| format!("{}: {}", n.ident, n.cfg.tools.join(", "))).collect();
                 if !enabled.is_empty() {
-                    r.push_intro("Agent tools", enabled.join(" · "));
+                    r.intro("Agent tools", enabled.join(" · "));
                 }
                 if !env.is_empty() {
                     let names: Vec<&str> = env.iter().filter(|(k, _)| tool_dir.is_none() || k != PROJECT_DIR_VAR).map(|(k, _)| k.as_str()).collect();
-                    r.push_intro("Environment", format!("{} variable{} set for this run: {}", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", ")));
+                    r.intro("Environment", format!("{} variable{} set for this run: {}", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", ")));
                 }
                 if !r.mock {
                     let missing = self.graph.missing_env(&self.global_env);
                     if !missing.is_empty() {
-                        r.push(LineKind::Waiting, "Possibly missing", format!("{} — set them on the State & tools tab (Environment), or in the shell that launched Relay.", missing.join(", ")));
+                        r.note(LineKind::Waiting, "Possibly missing", format!("{} — set them on the State & tools tab (Environment), or in the shell that launched Relay.", missing.join(", ")), now);
                     }
                 }
                 if !plan.note.is_empty() && self.graph.provenance.is_some() {
-                    r.push_intro("Note", plan.note.clone());
+                    r.intro("Note", plan.note.clone());
                 }
                 self.tab = Tab::RunHistory;
                 true
@@ -1119,6 +1475,10 @@ impl App {
     }
 
     pub fn answer_run(&mut self, now: f64) {
+        if self.run.paused {
+            self.run.go_on(false, now);
+            return;
+        }
         let text = std::mem::take(&mut self.run.reply);
         if self.run.status != RunStatus::Waiting {
             return;
@@ -1127,20 +1487,57 @@ impl App {
             h.reply(&text);
         }
         let shown = if text.is_empty() { "(continue)".to_string() } else { text };
-        self.run.push(LineKind::Info, "You replied", shown);
-        self.run.status = RunStatus::Running;
-        let at = now - self.run.started.unwrap_or(now);
-        for g in &mut self.run.groups {
-            if g.state == GroupState::Waiting {
-                g.state = GroupState::Done; // the node starts again (a new group) when the run resumes
-                g.end.get_or_insert(at);
-            }
+        self.run.note(LineKind::Info, "You replied", shown, now);
+        self.run.resume(now);
+    }
+
+    /// Run again from the step just before execution `gi` of the log (a node's turn), in the Python process of the
+    /// run that ended: its saved state is the starting point, the workflow is read again (so edits count) and so is
+    /// the Environment. The retry is a new run (and a new saved one) that shows only what happens from there.
+    pub fn retry_from(&mut self, gi: usize, now: f64) -> bool {
+        if !self.run.can_retry() {
+            self.show_toast("This run can't be retried any more (its Python process has ended). Press Run workflow to start again.", now);
+            return false;
         }
-        for v in self.run.node_run.values_mut() {
-            if *v == NodeRun::Waiting {
-                *v = NodeRun::Done;
-            }
+        let Some((node, iteration, checkpoint)) = self.run.groups.get(gi).filter(|g| !g.intro).and_then(|g| g.checkpoint.clone().map(|c| (g.node.clone(), g.iteration, c))) else {
+            self.show_toast("Relay has no saved state from before that step.", now);
+            return false;
+        };
+        if self.run.mock != self.run.proc_mock {
+            let was = if self.run.proc_mock { "the offline mock model" } else { "real models" };
+            self.show_toast(format!("That run used {was}: switch back to retry it, or press Run workflow to start again."), now);
+            return false;
         }
+        if let Some(first) = self.graph.issues().first() {
+            self.show_toast(format!("Can't run: {first}"), now);
+            return false;
+        }
+        let Some((_, plan)) = self.write_module(now) else { return false };
+        let (env, _) = self.run_env(&plan.path, self.run.mock);
+        let mut old = std::mem::replace(&mut self.run, RunState::new());
+        let handle = old.handle.take();
+        let r = &mut self.run;
+        r.keep_settings_of(&mut old);
+        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.global_env, &self.graph.env));
+        r.proc_mock = old.proc_mock;
+        r.controls = true;
+        r.handle = handle;
+        r.status = RunStatus::Running;
+        r.started = Some(now);
+        r.input_open = false;
+        let history_line = self.open_recorder(&plan.path);
+        let r = &mut self.run;
+        let turn = if iteration > 1 { format!(" (its turn {iteration})") } else { String::new() };
+        r.set_intro_summary(format!("retry from {node}"));
+        r.intro("Retry", format!("from {node}{turn}: the run continues from the state saved just before it, with the workflow and the Environment as they are now"));
+        r.intro("Run history", history_line);
+        let pairs: Vec<(&str, Value)> = env.iter().map(|(k, v)| (k.as_str(), json::string(v))).collect();
+        let command = json::obj(vec![("cmd", json::string("retry")), ("checkpoint", json::string(&checkpoint)), ("step", Value::Bool(r.step_mode)), ("env", json::obj(pairs))]);
+        if let Some(h) = r.handle.as_mut() {
+            h.control(&command);
+        }
+        self.tab = Tab::RunHistory;
+        true
     }
 
     /// Drain the runners' messages (every frame), for this document and every background tab.
@@ -1182,6 +1579,113 @@ mod tests {
 
     fn ingest(r: &mut RunState, now: f64, line: &str) {
         r.ingest(&json::parse(line).unwrap(), now);
+    }
+
+    /// A run that saves itself in a fresh folder (what `start_run` sets up), started at t=100.
+    fn recording_run(name: &str, secrets: &[&str]) -> (RunState, PathBuf) {
+        let base = history::tests::temp(name);
+        let mut r = RunState::new();
+        r.scrub = Scrubber::new(secrets.iter().map(|s| s.to_string()).collect());
+        r.rec = Some(Recorder::start(&base.join(".relay").join("runs"), "Demo", true, "{\"input\": \"hi\"}").unwrap());
+        r.started = Some(100.0);
+        r.status = RunStatus::Running;
+        r.set_intro_summary("offline mock model".into());
+        r.intro("Starting", "/tmp/demo.py · offline mock model");
+        (r, base)
+    }
+
+    fn saved(r: &RunState) -> String {
+        history::read_run(&r.rec.as_ref().unwrap().dir).unwrap()
+    }
+
+    #[test]
+    fn a_finished_run_replays_to_the_same_log_and_its_file_holds_no_secret() {
+        let (mut r, base) = recording_run("replay", &["hunter2-hunter2"]);
+        ingest(&mut r, 101.0, r#"{"event":"start","graph":"app"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"node_start","node":"writer"}"#);
+        ingest(&mut r, 103.0, r#"{"event":"llm_end","node":"writer","model":"gpt-x","ms":900,"text":"my key is hunter2-hunter2","input_tokens":500,"output_tokens":50,"cached_tokens":200}"#);
+        ingest(&mut r, 104.0, r#"{"event":"tool_end","node":"writer","tool":"bash","ms":20,"output":"password=abc123"}"#);
+        r.note(LineKind::Log, "", "printed hunter2-hunter2".into(), 104.5);
+        ingest(&mut r, 105.0, r#"{"event":"node_end","node":"writer","ms":3000}"#);
+        ingest(&mut r, 105.0, r#"{"event":"update","node":"writer","update":{"poem":"roses"}}"#);
+        ingest(&mut r, 106.0, r#"{"event":"done","state":{"poem":"roses"}}"#);
+        r.seal();
+        let dir = r.rec.as_ref().map(|x| x.dir.clone());
+        assert!(dir.is_none(), "an ended run closes its file");
+        let past = history::list(&base.join(".relay").join("runs"));
+        assert_eq!(past.len(), 1);
+        let m = &past[0].meta;
+        assert_eq!((m.outcome, m.llm_calls, m.tool_calls, m.tokens_in, m.seconds), (history::Outcome::Finished, 1, 1, 500, 6.0));
+        let text = history::read_run(&past[0].dir).unwrap();
+        assert!(!text.contains("hunter2") && !text.contains("abc123"), "secrets never reach the file: {text}");
+
+        let back = RunState::replay(&text).unwrap();
+        assert_eq!((back.status, back.final_json.clone()), (RunStatus::Finished, r.final_json.clone()));
+        assert_eq!(back.lines.len(), r.lines.len());
+        assert_eq!(back.groups.len(), r.groups.len());
+        assert_eq!(back.groups.iter().map(|g| (g.node.clone(), g.state, g.start, g.end)).collect::<Vec<_>>(), r.groups.iter().map(|g| (g.node.clone(), g.state, g.start, g.end)).collect::<Vec<_>>());
+        assert_eq!((back.tok, back.model_ms, back.tool_ms), (r.tok, r.model_ms, r.tool_ms));
+        assert_eq!(back.node_stats, r.node_stats);
+        assert_eq!(back.results.len(), 1);
+        assert!(back.mock && back.input.contains("hi"));
+        assert_eq!(back.groups[0].summary, "offline mock model", "the run-started block is saved too");
+        assert_eq!(back.finished.zip(back.started).map(|(f, s)| f - s), Some(6.0));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_run_cut_off_by_closing_relay_replays_as_interrupted() {
+        let (mut r, base) = recording_run("cut", &[]);
+        ingest(&mut r, 101.0, r#"{"event":"node_start","node":"writer"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"llm_end","node":"writer","model":"m","ms":10,"text":"x","input_tokens":5,"output_tokens":1}"#);
+        let back = RunState::replay(&saved(&r)).unwrap();
+        assert_eq!(back.status, RunStatus::Failed);
+        assert!(back.lines.iter().any(|l| l.title == "Interrupted"));
+        assert!(back.groups.iter().all(|g| g.state != GroupState::Running && g.state != GroupState::Waiting));
+        assert!(RunState::replay("not json").is_err());
+        assert!(RunState::replay("{\"k\":\"ev\"}").is_err(), "a file without a head is not a run");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_reply_and_a_stop_replay_as_they_happened() {
+        let (mut r, base) = recording_run("actions", &[]);
+        ingest(&mut r, 101.0, r#"{"event":"node_start","node":"approve"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"interrupt","value":["Approve?"],"next":["approve"]}"#);
+        assert_eq!(r.status, RunStatus::Waiting);
+        r.note(LineKind::Info, "You replied", "yes".into(), 103.0);
+        r.resume(103.0);
+        ingest(&mut r, 104.0, r#"{"event":"node_start","node":"approve"}"#);
+        r.stop(105.0, "The run was stopped.");
+        assert!(r.stopped && r.rec.is_none(), "stopping seals the recording");
+        let past = history::list(&base.join(".relay").join("runs"));
+        assert_eq!(past[0].meta.outcome, history::Outcome::Stopped);
+        let back = RunState::replay(&history::read_run(&past[0].dir).unwrap()).unwrap();
+        assert_eq!((back.status, back.stopped), (RunStatus::Failed, true));
+        assert_eq!(back.groups.iter().filter(|g| g.node == "approve").map(|g| g.state).collect::<Vec<_>>(), [GroupState::Done, GroupState::Stopped]);
+        assert!(back.lines.iter().any(|l| l.title == "You replied" && l.body == "yes"));
+        assert!(back.lines.iter().any(|l| l.title == "Stopped"));
+        assert_eq!(back.outcome_name(), "stopped");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_saved_run_takes_the_place_of_the_one_on_screen_but_keeps_the_settings() {
+        let (mut r, base) = recording_run("settings", &[]);
+        ingest(&mut r, 101.0, r#"{"event":"done","state":{"a":1}}"#);
+        let saved_text = saved(&r);
+        let mut live = RunState::new();
+        live.loop_stop = 8;
+        live.mock = false;
+        live.python = "my-python".into();
+        live.input = "{\"mine\": true}".into();
+        let mut shown = RunState::replay(&saved_text).unwrap();
+        shown.keep_settings_of(&mut live);
+        assert_eq!((shown.loop_stop, shown.mock, shown.python.as_str(), shown.input.as_str()), (8, false, "my-python", "{\"mine\": true}"));
+        assert_eq!(shown.status, RunStatus::Finished);
+        shown.clear_view();
+        assert_eq!((shown.status, shown.lines.len(), shown.loop_stop), (RunStatus::Idle, 0, 8));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -1454,5 +1958,73 @@ mod tests {
             r.badge_tooltip(ui, "Broken", "broken", NodeRun::Failed, 5.0);
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_paused_run_waits_for_continue_or_step_and_remembers_the_step_before_each_node() {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        feed(&mut r, 0.0, r#"{"event":"start","graph":"app","controls":true}"#);
+        assert!(r.controls);
+        feed(&mut r, 0.1, r#"{"event":"checkpoint","id":"cp1","next":["a"],"step":0}"#);
+        feed(&mut r, 0.1, r#"{"event":"paused","next":["a"],"state":{"n":0}}"#);
+        assert!(r.paused && r.status == RunStatus::Waiting && r.active());
+        assert!(r.prompt.starts_with("Paused before: a"), "{}", r.prompt);
+        assert_eq!(r.node_run.get("a"), Some(&NodeRun::Waiting));
+        assert!(r.lines.iter().any(|l| l.title == "Paused" && l.body.contains("State so far") && l.body.contains("\"n\": 0")), "{:?}", r.lines.iter().map(|l| &l.body).collect::<Vec<_>>());
+        r.go_on(true, 1.0);
+        assert!(!r.paused && r.status == RunStatus::Running);
+        assert!(!r.node_run.contains_key("a"), "held before it started: it is not marked done");
+        assert!(r.lines.iter().any(|l| l.title == "You stepped"));
+        feed(&mut r, 1.1, r#"{"event":"node_start","node":"a"}"#);
+        assert_eq!(r.groups.last().unwrap().checkpoint.as_deref(), Some("cp1"), "the node's header knows where a retry would start");
+        // Continue works the same, and with no process nothing is sent (and nothing panics)
+        feed(&mut r, 1.2, r#"{"event":"paused","next":["b"],"state":{}}"#);
+        r.go_on(false, 2.0);
+        assert!(r.lines.iter().any(|l| l.title == "You continued"));
+        // Pause needs a runner that supports it
+        r.pause_now(3.0);
+        assert!(!r.pause_asked, "no process to ask");
+    }
+
+    #[test]
+    fn the_prompts_an_agent_was_given_are_logged_once_scrubbed_and_replayed() {
+        let (mut r, base) = recording_run("prompts", &["hunter2-hunter2"]);
+        ingest(&mut r, 100.0, r#"{"event":"start","graph":"app"}"#);
+        ingest(&mut r, 101.0, r#"{"event":"node_start","node":"writer"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"llm_start","node":"writer","model":"m","prompt":"p","system":"You are a poet. key hunter2-hunter2","user":"Write about roses"}"#);
+        ingest(&mut r, 103.0, r#"{"event":"llm_end","node":"writer","model":"m","ms":10,"text":"roses"}"#);
+        ingest(&mut r, 104.0, r#"{"event":"llm_start","node":"writer","model":"m","prompt":"p2"}"#);
+        let prompts: Vec<&RunLine> = r.lines.iter().filter(|l| l.kind == LineKind::Prompt).collect();
+        assert_eq!(prompts.len(), 1, "once per node execution");
+        assert!(prompts[0].group.is_some() && prompts[0].node == "writer", "it sits in the node's group");
+        assert_eq!((prompts[0].detail.as_str(), prompts[0].body.as_str()), ("You are a poet. key ••••••", "Write about roses"), "system in detail, user in body, secret removed");
+        assert!(!r.log_text().contains("hunter2"));
+        assert!(r.log_text().contains("System:\n"), "{}", r.log_text());
+        r.seal();
+        let past = history::list(&base.join(".relay").join("runs"));
+        let back = RunState::replay(&history::read_run(&past[0].dir).unwrap()).unwrap();
+        assert_eq!(back.lines.iter().filter(|l| l.kind == LineKind::Prompt).count(), 1, "a saved run shows the prompts too");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_pause_is_part_of_the_saved_run_and_replays() {
+        let (mut r, dir) = recording_run("paused", &[]);
+        ingest(&mut r, 100.0, r#"{"event":"start","graph":"app","controls":true}"#);
+        ingest(&mut r, 100.5, r#"{"event":"checkpoint","id":"cp9","next":["a"],"step":0}"#);
+        ingest(&mut r, 100.5, r#"{"event":"paused","next":["a"],"state":{}}"#);
+        r.go_on(false, 101.0);
+        ingest(&mut r, 101.5, r#"{"event":"node_start","node":"a"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"update","node":"a","update":{"x":1}}"#);
+        ingest(&mut r, 102.1, r#"{"event":"done","state":{"x":1}}"#);
+        let text = saved(&r);
+        r.seal();
+        let again = RunState::replay(&text).unwrap();
+        assert_eq!(again.status, RunStatus::Finished);
+        assert!(again.lines.iter().any(|l| l.title == "Paused") && again.lines.iter().any(|l| l.title == "You continued"));
+        assert!(!again.paused);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

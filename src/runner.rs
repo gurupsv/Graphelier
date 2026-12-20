@@ -28,7 +28,12 @@ pub struct Handle {
     rx: Receiver<Msg>,
     eofs: usize,
     exited: bool,
+    killed: bool,
 }
+
+/// Lines on the runner's stdin that start with this character are control commands (see `tools/relay_runner.py`);
+/// every other line is a reply. Replies never contain it.
+const CTL: char = '\u{1e}';
 
 /// Where the runner script is written (it is tiny; rewriting it keeps it in step with the app).
 /// Environment variable the runner reads to ask OpenAI models for the Responses API.
@@ -38,7 +43,14 @@ fn script_path() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("relay-runner");
     std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     let path = dir.join("relay_runner.py");
-    std::fs::write(&path, RUNNER_PY).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    // Other runs (other tabs, other Relay windows) may be starting from this file: leave it alone when it is
+    // current, and replace it in one step otherwise, so nobody reads half a script.
+    if std::fs::read_to_string(&path).is_ok_and(|t| t == RUNNER_PY) {
+        return Ok(path);
+    }
+    let tmp = dir.join(format!("relay_runner.{}.{}.tmp", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+    std::fs::write(&tmp, RUNNER_PY).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -55,7 +67,14 @@ pub fn default_python(cwd: &Path) -> String {
 
 impl Handle {
     /// `env` is added to (and overrides) the environment of the Python process.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn spawn(python: &str, module: &Path, input: &str, recursion_limit: u32, mock: bool, env: &[(String, String)]) -> Result<Handle, String> {
+        Handle::spawn_with(python, module, input, recursion_limit, mock, env, &[])
+    }
+
+    /// As `spawn`, with extra runner options: `--step` holds the run before every step, `--serve` keeps the
+    /// process alive after the run so that it can be retried from one of its steps.
+    pub fn spawn_with(python: &str, module: &Path, input: &str, recursion_limit: u32, mock: bool, env: &[(String, String)], extra: &[&str]) -> Result<Handle, String> {
         let script = script_path()?;
         let dir = module.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let mut cmd = Command::new(python);
@@ -74,6 +93,7 @@ impl Handle {
         if mock {
             cmd.arg("--mock");
         }
+        cmd.args(extra);
         let mut child = cmd.spawn().map_err(|e| format!("couldn't start `{python}`: {e}. Set the Python path in the Run tab."))?;
         let (tx, rx) = mpsc::channel();
         if let Some(out) = child.stdout.take() {
@@ -103,7 +123,7 @@ impl Handle {
             });
         }
         let stdin = child.stdin.take();
-        Ok(Handle { child, stdin, rx, eofs: 0, exited: false })
+        Ok(Handle { child, stdin, rx, eofs: 0, exited: false, killed: false })
     }
 
     /// Everything that arrived since the last call. Ends with `Msg::Exit` once the process is gone.
@@ -132,13 +152,27 @@ impl Handle {
     /// Send a reply (one line) to a waiting `interrupt` / breakpoint.
     pub fn reply(&mut self, text: &str) {
         if let Some(s) = self.stdin.as_mut() {
-            let line = text.replace(['\r', '\n'], " ");
+            let line = text.replace(['\r', '\n', CTL], " ");
             let _ = writeln!(s, "{line}");
             let _ = s.flush();
         }
     }
 
+    /// Send a control command (`pause`, `resume`, `retry`): one JSON object.
+    pub fn control(&mut self, command: &Value) {
+        if let Some(s) = self.stdin.as_mut() {
+            let _ = writeln!(s, "{CTL}{}", json::to_string(command));
+            let _ = s.flush();
+        }
+    }
+
+    /// The process is still there (it has not ended or been stopped).
+    pub fn alive(&mut self) -> bool {
+        !self.killed && !self.exited && matches!(self.child.try_wait(), Ok(None))
+    }
+
     pub fn stop(&mut self) {
+        self.killed = true;
         self.stdin = None;
         let _ = self.child.kill();
     }
@@ -212,6 +246,11 @@ mod tests {
         assert!(start < llm && llm < end && end < upd && start.is_some(), "{start:?} {llm:?} {end:?} {upd:?}");
         assert!(events[llm.unwrap()].s("text").starts_with("[mock"));
         assert!(pos("node_start", "approve").is_some(), "the human node starts before it asks");
+        // the prompts the agent was given are reported once, with its first model call
+        let starts: Vec<&Value> = events.iter().filter(|e| e.s("event") == "llm_start" && e.s("node") == "answerer").collect();
+        assert!(!starts.is_empty());
+        assert!(!starts[0].s("user").is_empty(), "the user prompt is reported: {:?}", starts[0]);
+        assert!(starts.iter().skip(1).all(|e| e.s("user").is_empty() && e.s("system").is_empty()), "later calls of one execution do not repeat them");
     }
 
     #[test]
@@ -349,6 +388,56 @@ print(json.dumps({
         let big = v.s("big");
         assert!(big.contains("[truncated: 30000 characters in total]") && big.len() < 10100, "{}", big.len());
         assert_eq!(v.s("py"), "42\n\n[exit code 0]");
+    }
+
+    /// LLM_TIMEOUT and LLM_MAX_RETRIES reach every model the generated code creates (agents and LLM routers); unset adds nothing.
+    #[test]
+    fn model_timeout_and_retries_come_from_the_environment() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("import langchain.chat_models, langgraph").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let dir = std::env::temp_dir().join("relay-test-llm-options");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("llm_options.py"), crate::export::langgraph_python(&g, "Llm options")).unwrap();
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import llm_options as m
+
+seen = []
+m.init_chat_model = lambda *a, **k: seen.append(k) or (_ for _ in ()).throw(RuntimeError("stop"))
+def made():
+    seen.clear()
+    try:
+        m._shell_helper_agent()
+    except RuntimeError:
+        pass
+    return seen[0]
+
+out = {"unset": made()}
+os.environ["LLM_TIMEOUT"] = " 45.5 "
+os.environ["LLM_MAX_RETRIES"] = "7"
+m._shell_helper_agent.cache_clear()
+out["set"] = made()
+os.environ["LLM_MAX_RETRIES"] = "many"
+m._shell_helper_agent.cache_clear()
+try:
+    made()
+    out["bad"] = "no error"
+except ValueError as e:
+    out["bad"] = str(e)
+print(json.dumps(out))
+"##;
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).env_remove("LLM_TIMEOUT").env_remove("LLM_MAX_RETRIES").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let (unset, set) = (v.get("unset").unwrap(), v.get("set").unwrap());
+        assert!(unset.get("timeout").is_none() && unset.get("max_retries").is_none(), "unset adds nothing: {unset:?}");
+        assert_eq!(set.get("timeout").and_then(Value::num), Some(45.5), "{set:?}");
+        assert_eq!(set.get("max_retries").and_then(Value::num), Some(7.0), "{set:?}");
+        assert!(v.s("bad").contains("LLM_MAX_RETRIES must be a number, got 'many'"), "{}", v.s("bad"));
     }
 
     /// With "keep last tool results" on, a real LangChain agent sends the model placeholders for older tool results.
@@ -520,5 +609,111 @@ print(json.dumps(seen[-1][1]), file=rr._out)
         assert_eq!(on, ["openai:gpt-4o", "gpt-4o-mini", "o3", "azure_openai:my-deploy", "x"], "{flags:?}");
         assert_eq!(flags[9].1, Some(false), "an explicit choice in the code wins");
         assert!(lines.next().unwrap().contains("\"temperature\": 0"));
+    }
+
+    /// Read events until one of `kind`, keeping them all in `log`.
+    fn until(h: &mut Handle, kind: &str, log: &mut Vec<Value>) -> Value {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(60) {
+            for m in h.poll() {
+                if let Msg::Event(v) = m {
+                    log.push(v.clone());
+                    if v.s("event") == kind {
+                        return v;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no `{kind}` event within a minute: {:?}", log.iter().map(|e| e.s("event")).collect::<Vec<_>>());
+    }
+
+    fn ctl(pairs: Vec<(&str, Value)>) -> Value {
+        json::obj(pairs)
+    }
+
+    const SLOW_MODULE: &str = r#"
+import os, time
+from typing import TypedDict
+from langgraph.graph import StateGraph, START, END
+class S(TypedDict, total=False):
+    n: int
+    trail: list
+HERE = os.path.dirname(os.path.abspath(__file__))
+def mk(name):
+    def f(s):
+        time.sleep(0.3)
+        if name == "c" and not os.path.exists(os.path.join(HERE, "fixed")):
+            raise RuntimeError("c is broken")
+        return {"n": s.get("n", 0) + 1, "trail": (s.get("trail") or []) + [name]}
+    f.__name__ = name
+    return f
+g = StateGraph(S)
+for n in "abc":
+    g.add_node(n, mk(n))
+g.add_edge(START, "a"); g.add_edge("a", "b"); g.add_edge("b", "c"); g.add_edge("c", END)
+app = g.compile()
+"#;
+
+    fn slow_module(name: &str) -> (PathBuf, PathBuf) {
+        let dir = crate::history::tests::temp(name);
+        let module = dir.join("slow.py");
+        std::fs::write(&module, SLOW_MODULE).unwrap();
+        (dir, module)
+    }
+
+    #[test]
+    fn a_running_workflow_pauses_at_its_next_step_steps_and_goes_on() {
+        let Some(py) = python() else { return };
+        let (_dir, module) = slow_module("pause");
+        let mut h = Handle::spawn_with(&py, &module, "{\"n\": 0}", 25, true, &[], &["--serve"]).unwrap();
+        let mut log = vec![];
+        let start = until(&mut h, "start", &mut log);
+        assert!(start.b("controls"), "the runner offers pause and retry: {start:?}");
+        h.control(&ctl(vec![("cmd", json::string("pause"))]));
+        let paused = until(&mut h, "paused", &mut log);
+        let first: Vec<String> = paused.get("next").unwrap().arr().iter().filter_map(|v| v.str().map(str::to_string)).collect();
+        assert!(first == ["a"] || first == ["b"], "held before a step: {first:?}");
+        // Step: one node runs, then it holds again.
+        h.control(&ctl(vec![("cmd", json::string("resume")), ("step", Value::Bool(true))]));
+        let again = until(&mut h, "paused", &mut log);
+        assert_ne!(again.get("next"), paused.get("next"), "it moved on by one step");
+        assert!(log.iter().any(|e| e.s("event") == "update"), "a node ran in between");
+        h.control(&ctl(vec![("cmd", json::string("resume")), ("step", Value::Bool(false))]));
+        let end = until(&mut h, "error", &mut log); // c is broken
+        assert!(end.s("message").contains("c is broken"), "{end:?}");
+    }
+
+    #[test]
+    fn a_failed_run_can_be_retried_from_the_step_that_failed_after_fixing_the_workflow() {
+        let Some(py) = python() else { return };
+        let (dir, module) = slow_module("retry");
+        let mut h = Handle::spawn_with(&py, &module, "{\"n\": 0}", 25, true, &[], &["--serve"]).unwrap();
+        let mut log = vec![];
+        until(&mut h, "error", &mut log);
+        let cp = log.iter().rev().find(|e| e.s("event") == "checkpoint" && e.get("next").is_some_and(|n| n.arr().iter().any(|v| v.str() == Some("c")))).map(|e| e.s("id")).expect("a checkpoint before c");
+        assert!(!cp.is_empty());
+        std::fs::write(dir.join("fixed"), "1").unwrap();
+        log.clear();
+        let env = json::obj(vec![("RELAY_TEST_VAR", json::string("1"))]);
+        h.control(&ctl(vec![("cmd", json::string("retry")), ("checkpoint", json::string(&cp)), ("step", Value::Bool(false)), ("env", env)]));
+        let done = until(&mut h, "done", &mut log);
+        let trail: Vec<String> = done.get("state").and_then(|s| s.get("trail")).unwrap().arr().iter().filter_map(|v| v.str().map(str::to_string)).collect();
+        assert_eq!(trail, ["a", "b", "c"], "a and b were not run again, c ran again");
+        let updates: Vec<String> = log.iter().filter(|e| e.s("event") == "update").map(|e| e.s("node")).collect();
+        assert_eq!(updates, ["c"]);
+        assert!(log.iter().any(|e| e.s("event") == "restart"), "the retry announces where it starts");
+        assert!(h.alive(), "the process stays for the next retry");
+        // An unknown step is an error, not a crash.
+        h.control(&ctl(vec![("cmd", json::string("retry")), ("checkpoint", json::string("nope"))]));
+        let e = until(&mut h, "error", &mut log);
+        assert!(e.s("message").contains("not known"), "{e:?}");
+        assert!(h.alive());
+    }
+
+    #[test]
+    fn a_reply_cannot_pose_as_a_control_command() {
+        let line = "x\u{1e}y";
+        assert!(!line.replace(['\r', '\n', CTL], " ").contains(CTL));
     }
 }

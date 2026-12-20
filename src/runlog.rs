@@ -42,7 +42,9 @@ pub fn short_status(run: &RunState, now: f64) -> Option<(String, Color32)> {
     let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
     match run.status {
         RunStatus::Idle => None,
+        RunStatus::Running if run.pause_asked => Some((format!("Pausing · {}", secs(elapsed)), AMBER_TEXT)),
         RunStatus::Running => Some((format!("Running · {}", secs(elapsed)), PRIMARY)),
+        RunStatus::Waiting if run.paused => Some(("Paused".to_string(), AMBER_TEXT)),
         RunStatus::Waiting => Some(("Needs your reply".to_string(), AMBER_TEXT)),
         RunStatus::Finished => Some((format!("Finished · {}", secs(elapsed)), SUCCESS)),
         RunStatus::Failed => Some((format!("Failed · {}", secs(elapsed)), DANGER)),
@@ -54,7 +56,9 @@ pub fn status_line(run: &RunState, now: f64) -> (String, Color32) {
     let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
     match run.status {
         RunStatus::Idle => ("Ready".to_string(), MUTED),
+        RunStatus::Running if run.pause_asked => (format!("Pausing before the next step · {}", secs(elapsed)), AMBER_TEXT),
         RunStatus::Running => (format!("Running · {}", secs(elapsed)), PRIMARY),
+        RunStatus::Waiting if run.paused => (format!("Paused · {}", secs(elapsed)), AMBER_TEXT),
         RunStatus::Waiting => (format!("Waiting for your reply · {}", secs(elapsed)), AMBER_TEXT),
         RunStatus::Finished => (format!("Finished in {}", secs(elapsed)), SUCCESS),
         RunStatus::Failed => (format!("Failed after {}", secs(elapsed)), DANGER),
@@ -268,7 +272,7 @@ fn plural(n: u32, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-fn state_color(s: GroupState) -> Color32 {
+pub(crate) fn state_color(s: GroupState) -> Color32 {
     match s {
         GroupState::Running => PRIMARY,
         GroupState::Waiting => AMBER_TEXT,
@@ -287,6 +291,7 @@ const RED_TAG: Color32 = rgb(0xfdf0ee);
 fn tag_of(kind: LineKind) -> (&'static str, Color32, Color32) {
     match kind {
         LineKind::Llm => ("model", BLUE_TEXT, TILE_BLUE),
+        LineKind::Prompt => ("prompt", BLUE_TEXT, TILE_BLUE),
         LineKind::Tool => ("tool", SUCCESS, TILE_GREEN),
         LineKind::Update => ("result", PRIMARY, PRIMARY_SOFT),
         LineKind::Error => ("error", DANGER, RED_TAG),
@@ -301,8 +306,8 @@ fn tag_of(kind: LineKind) -> (&'static str, Color32, Color32) {
 fn kind_shown(f: LogFilter, k: LineKind) -> bool {
     match f {
         LogFilter::All => true,
-        LogFilter::Nodes => !matches!(k, LineKind::Llm | LineKind::Tool | LineKind::Update | LineKind::Log),
-        LogFilter::Model => matches!(k, LineKind::Llm | LineKind::Error),
+        LogFilter::Nodes => !matches!(k, LineKind::Llm | LineKind::Prompt | LineKind::Tool | LineKind::Update | LineKind::Log),
+        LogFilter::Model => matches!(k, LineKind::Llm | LineKind::Prompt | LineKind::Error),
         LogFilter::Tools => matches!(k, LineKind::Tool | LineKind::Error),
         LogFilter::Errors => k == LineKind::Error,
     }
@@ -312,10 +317,16 @@ fn matches_query(l: &RunLine, q: &str) -> bool {
     q.is_empty() || [&l.title, &l.body, &l.detail, &l.node].iter().any(|s| s.to_lowercase().contains(q))
 }
 
+/// A prompt line as text: the system prompt, then the user prompt, each under its label.
+fn prompt_text(l: &RunLine) -> String {
+    [("System", &l.detail), ("User", &l.body)].iter().filter(|(_, t)| !t.is_empty()).map(|(n, t)| format!("{n}:\n{t}")).collect::<Vec<_>>().join("\n\n")
+}
+
 /// What "copy" puts on the clipboard for a line.
 fn copy_text(l: &RunLine) -> String {
     match l.kind {
         LineKind::Tool if !l.detail.is_empty() => format!("{}\n{}", l.detail, l.body),
+        LineKind::Prompt => prompt_text(l),
         _ if l.body.is_empty() => l.title.clone(),
         _ => l.body.clone(),
     }
@@ -356,6 +367,12 @@ impl RunState {
                 continue;
             }
             out.push_str(&format!("{pad}[+{}] {}\n", secs(l.at), l.title));
+            if l.kind == LineKind::Prompt {
+                for line in prompt_text(l).lines() {
+                    out.push_str(&format!("{pad}    {line}\n"));
+                }
+                continue;
+            }
             let label = match l.kind {
                 LineKind::Tool => "input: ",
                 LineKind::Llm => "prompt: ",
@@ -387,7 +404,7 @@ impl RunState {
 
 // ---- painting ----------------------------------------------------------------------------------
 
-fn chevron(p: &egui::Painter, c: egui::Pos2, open: bool, color: Color32) {
+pub(crate) fn chevron(p: &egui::Painter, c: egui::Pos2, open: bool, color: Color32) {
     let pts = if open { vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)] } else { vec![c + vec2(-2.0, -4.0), c + vec2(-2.0, 4.0), c + vec2(3.0, 0.0)] };
     p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
 }
@@ -532,6 +549,11 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32) {
                         });
                     }
                 }
+                LineKind::Prompt => {
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
+                    block(ui, id.with("system"), "system", &l.detail, true, wrap, INK);
+                    block(ui, id.with("user"), "user", &l.body, true, wrap, INK);
+                }
                 LineKind::Tool => {
                     ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
                     block(ui, id.with("input"), "input", &l.detail, true, wrap, INK);
@@ -600,7 +622,8 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32) {
 }
 
 /// A group's header. Returns the new open state when it was clicked.
-fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) -> Option<bool> {
+/// Returns the new fold state when the header was clicked, and whether "Retry from here" was.
+fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) -> (Option<bool>, bool) {
     let g = &run.groups[gi];
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, HEADER_H), Sense::click());
@@ -681,8 +704,20 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
             text(&p.with_clip_rect(clip.intersect(p.clip_rect())), pos2(x, cy), Align2::LEFT_CENTER, &preview, 11.0, W::Regular, false, MUTED);
         }
     }
+    // A finished node of a run whose process is still there: retry from just before it.
+    let mut retry = false;
+    if run.retry_ok && !g.intro && g.checkpoint.is_some() && matches!(g.state, GroupState::Done | GroupState::Failed) && ui.rect_contains_pointer(rect) {
+        let label = "Retry from here";
+        let w = measure(p, label, 11.0, false) + 20.0;
+        let pill = Rect::from_min_size(pos2(rect.right() - 12.0 - w, cy - 10.0), vec2(w, 20.0));
+        let pr = ui.interact(pill, ui.scope_id().with(("retry", gi)), Sense::click());
+        p.rect_filled(pill, cr(10.0), if pr.hovered() { PRIMARY_SOFT } else { WHITE });
+        p.rect_stroke(pill, cr(10.0), Stroke::new(1.0, if pr.hovered() { LABEL_BORDER } else { BORDER }), egui::StrokeKind::Inside);
+        text(p, pill.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if pr.hovered() { PRIMARY } else { MUTED });
+        retry = pr.on_hover_text("Run again from the state saved just before this node. Edits to the workflow count; steps before it are not repeated.").clicked();
+    }
     p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, BORDER));
-    resp.clicked().then_some(!open)
+    (if retry { None } else { resp.clicked().then_some(!open) }, retry)
 }
 
 /// A change the user made in the log: a node execution opened or folded, a turn opened or closed, the
@@ -691,10 +726,12 @@ pub enum Toggle {
     Group(usize, bool),
     Turn(usize, usize, bool),
     Earlier(usize, bool),
+    /// "Retry from here" on a node's header.
+    Retry(usize),
 }
 
 /// `text` cut to `max_w` pixels, ending in an ellipsis when it did not fit.
-fn fit(p: &egui::Painter, s: &str, size: f32, mono: bool, max_w: f32) -> String {
+pub(crate) fn fit(p: &egui::Painter, s: &str, size: f32, mono: bool, max_w: f32) -> String {
     let s: String = s.chars().take(400).collect();
     if max_w <= 8.0 {
         return String::new();
@@ -869,8 +906,12 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                     LogFilter::All if !searching => g.is_open(),
                     _ => !kids.is_empty(),
                 };
-                if let Some(new) = group_header(ui, run, gi, open, now) {
+                let (clicked, retry) = group_header(ui, run, gi, open, now);
+                if let Some(new) = clicked {
                     toggles.push(Toggle::Group(gi, new));
+                }
+                if retry {
+                    toggles.push(Toggle::Retry(gi));
                 }
                 if open {
                     let items = runturn::build(&run.lines, &kids);
@@ -999,6 +1040,26 @@ impl App {
             }
             top += 34.0 + 10.0;
         }
+        if let Some((_, label)) = self.run.viewing.clone() {
+            let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
+            p.rect_filled(band, cr(8.0), PRIMARY_HINT);
+            p.rect_stroke(band, cr(8.0), Stroke::new(1.0, LABEL_BORDER), egui::StrokeKind::Inside);
+            let mut close = false;
+            let mut child = ui.new_child(UiBuilder::new().max_rect(band.shrink2(vec2(12.0, 4.0))).layout(Layout::right_to_left(Align::Center)));
+            if kit::small_button(&mut child, "Close", "Leave the saved run and empty the Run tab") {
+                close = true;
+            }
+            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 100.0), 12.0, W::Medium, false, PRIMARY);
+            if close {
+                self.run.clear_view();
+            }
+            top += 34.0 + 10.0;
+        }
+        if let Some(o) = crate::runpanes::outcome_band(&self.run) {
+            let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
+            self.outcome_row(ui, band, &o, now);
+            top += 34.0 + 10.0;
+        }
         let total_w = r.right() - 24.0 - x;
         let min_left = 280.0_f32.min(total_w * 0.4);
         self.run.split = self.run.split.clamp(min_left, (total_w * 0.6).max(min_left));
@@ -1058,6 +1119,9 @@ impl App {
             }
 
             ui.add_space(10.0);
+            let now = ui.input(|i| i.time);
+            self.history_list(ui, now);
+            ui.add_space(10.0);
             kit::label(ui, "Options");
             kit::hint(ui, "Switch to Live (top right) to call the real models; Relay remembers your choice. API keys and base URLs come from the Environment section of the State & tools tab (workflow and global variables), then from the shell that launched Relay.");
             let n_env = env::merge(&self.global_env, &self.graph.env).len();
@@ -1070,6 +1134,12 @@ impl App {
                     ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(DANGER));
                 }
             }
+            ui.add_space(8.0);
+            kit::label(ui, "Debugging");
+            if kit::toggle_chip(ui, "Pause after each step", self.run.step_mode) {
+                self.run.step_mode = !self.run.step_mode;
+            }
+            kit::hint(ui, "The next run holds before every step so that you can read the state and press Step or Continue. Pause (next to Stop) holds a running workflow at its next step. A node that is running finishes first. After a run, hover a node in the log and press Retry from here to run again from there.");
             ui.add_space(8.0);
             kit::label(ui, "OpenAI API");
             let before_api = self.run.responses_api;
@@ -1119,10 +1189,19 @@ impl App {
             if kit::toggle_chip(ui, "Log", self.run.view == RunView::Log) {
                 self.run.view = RunView::Log;
             }
+            if kit::toggle_chip(ui, "Timeline", self.run.view == RunView::Timeline) {
+                self.run.view = RunView::Timeline;
+            }
             if kit::toggle_chip(ui, if result_ready { "Result ●" } else { "Result" }, self.run.view == RunView::Result) {
                 self.run.view = RunView::Result;
             }
+            if (!self.run.past.is_empty() || self.run.baseline.is_some()) && kit::toggle_chip(ui, if self.run.baseline.is_some() { "Compare ●" } else { "Compare" }, self.run.view == RunView::Compare) {
+                self.run.view = RunView::Compare;
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if matches!(self.run.view, RunView::Log | RunView::Timeline) && self.run.started.is_some() && kit::small_button(ui, "Export trace", "Save the run's structure (nodes, calls, times, tokens, errors, final state) as a JSON file to share") {
+                    self.export_trace(now);
+                }
                 if self.run.view == RunView::Log {
                     if kit::small_button(ui, "Copy log", "Copy the whole log as text") {
                         ui.ctx().copy_text(self.run.log_text());
@@ -1180,6 +1259,21 @@ impl App {
 
         match self.run.view {
             RunView::Log => self.run_log_area(ui, area, now),
+            RunView::Timeline => {
+                let graph = &self.graph;
+                let name_of = |id: &str| graph.nodes.iter().find(|n| n.ident == id).map_or_else(|| id.to_string(), |n| n.name.clone());
+                if let Some((group, node)) = crate::runpanes::timeline_view(ui, area, &self.run, &name_of, now) {
+                    self.show_node_in_log(&node);
+                    if let Some(g) = self.run.groups.get_mut(group) {
+                        g.open = Some(true);
+                    }
+                }
+            }
+            RunView::Compare => {
+                let label = self.run.viewing.as_ref().map_or("this run", |v| v.1.as_str()).to_string();
+                let cur = self.run.summary(&label, now);
+                crate::runpanes::compare_view(ui, area, &cur, self.run.baseline.as_ref());
+            }
             RunView::Result => {
                 let mut child = ui.new_child(UiBuilder::new().max_rect(area.shrink(12.0)));
                 child.set_clip_rect(area.intersect(ui.clip_rect()));
@@ -1208,10 +1302,15 @@ impl App {
             let rb = Rect::from_min_max(pos2(right.left() + 1.0, right.bottom() - reply_h), pos2(right.right() - 1.0, right.bottom() - 1.0));
             p.rect_filled(rb, 0.0, TILE_AMBER.gamma_multiply(0.45));
             let mut child = ui.new_child(UiBuilder::new().max_rect(rb.shrink2(vec2(12.0, 8.0))));
-            let is_bp = self.run.prompt.starts_with("Paused before");
+            let held = self.run.paused;
+            let is_bp = held || self.run.prompt.starts_with("Paused before");
             let mut send = false;
+            let mut step = false;
             child.label(RichText::new(&self.run.prompt).size(11.5).color(INK));
             child.horizontal(|ui| {
+                if held && kit::button(ui, "Step", false, false) {
+                    step = true;
+                }
                 if !is_bp {
                     let resp = ui.add(egui::TextEdit::singleline(&mut self.run.reply).hint_text("Type your reply…").desired_width(right.width() - 150.0));
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -1222,7 +1321,9 @@ impl App {
                     send = true;
                 }
             });
-            if send {
+            if step {
+                self.run.go_on(true, now);
+            } else if send {
                 self.answer_run(now);
             }
         }
@@ -1243,8 +1344,10 @@ impl App {
             toggles
         });
         let at_bottom = out.state.clamped_offset().y + out.inner_rect.height() >= out.content_size.y - 8.0;
+        let mut retry = None;
         for t in out.inner {
             match t {
+                Toggle::Retry(gi) => retry = Some(gi),
                 Toggle::Group(gi, open) => self.run.groups[gi].open = Some(open),
                 Toggle::Turn(gi, n, open) => {
                     self.run.turn_open.insert((gi, n), open);
@@ -1257,6 +1360,9 @@ impl App {
                     }
                 }
             }
+        }
+        if let Some(gi) = retry {
+            self.retry_from(gi, now);
         }
         if !at_bottom && self.run.active() {
             let btn = Rect::from_min_size(pos2(area.right() - 150.0, area.bottom() - 36.0), vec2(136.0, 26.0));
@@ -1473,6 +1579,24 @@ mod tests {
         assert!((input_label.1 - title.1).abs() < 1.0 && (output_label.1 - title.1).abs() < 1.0, "and share a left edge");
         let short = t.iter().find(|(x, _, y)| x == "a.txt [exit code 0]" && (*y - output_label.2).abs() < 6.0);
         assert!(short.is_some(), "a short output sits on the line of its label, without a box: {:?}", t.iter().filter(|(_, _, y)| *y > output_label.2 - 4.0 && *y < output_label.2 + 20.0).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_system_and_user_prompts_show_under_the_node_before_its_first_model_call() {
+        let build = || {
+            let mut run = two_node_run();
+            feed(&mut run, 1.2, r#"{"event":"llm_start","node":"writer","model":"gpt-x","prompt":"p","system":"You are a careful poet.","user":"Write about roses"}"#);
+            run
+        };
+        let t = render_texts(build());
+        let at = |s: &str| t.iter().find(|(x, _, _)| x == s).map(|(_, _, y)| *y);
+        let (sys_l, sys, usr_l, usr) = (at("system"), at("You are a careful poet."), at("user"), at("Write about roses"));
+        assert!(sys_l.is_some() && sys.is_some() && usr_l.is_some() && usr.is_some(), "{:?}", t.iter().map(|(x, _, _)| x.as_str()).collect::<Vec<_>>());
+        assert!(sys_l < sys && sys < usr_l && usr_l < usr, "system, then user, each under its label");
+        assert!(t.iter().any(|(x, _, _)| x == "prompts given to the model"));
+        let mut run = build();
+        run.filter = LogFilter::Tools;
+        assert!(!render_texts(run).iter().any(|(x, _, _)| x == "Write about roses"), "the Tools filter leaves the prompts out");
     }
 
     #[test]
@@ -1695,5 +1819,121 @@ mod tests {
     fn the_responses_api_option_is_on_the_run_tab() {
         let texts: Vec<String> = render_texts(RunState::new()).into_iter().map(|t| t.0).collect();
         assert!(texts.iter().any(|t| t == "Use Responses API") && texts.iter().any(|t| t == "OpenAI API"), "{texts:?}");
+    }
+    fn strings(run: RunState) -> Vec<String> {
+        render_texts(run).into_iter().map(|t| t.0).collect()
+    }
+
+    #[test]
+    fn the_timeline_has_a_lane_per_node_and_a_legend() {
+        let mut run = two_node_run();
+        run.view = RunView::Timeline;
+        let t = strings(run);
+        for want in ["writer", "checker", "model call", "tool call", "Timeline", "Export trace"] {
+            assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
+        }
+        let mut empty = RunState::new();
+        empty.view = RunView::Timeline;
+        assert!(strings(empty).iter().any(|x| x == "Nothing has run yet"));
+    }
+
+    #[test]
+    fn compare_lists_the_totals_the_nodes_and_the_state_against_the_chosen_run() {
+        let mut run = two_node_run();
+        feed(&mut run, 8.0, r#"{"event":"done","state":{"poem":"roses","n":1}}"#);
+        let mut base = run.summary("2 h ago · Mock", 8.0);
+        base.seconds += 4.0;
+        base.tok.input += 3000;
+        base.nodes.pop();
+        base.final_json = Some(r#"{"poem":"violets","n":1}"#.into());
+        run.baseline = Some(base);
+        run.view = RunView::Compare;
+        let t = strings(run);
+        for want in ["This run against the saved one", "Time", "Input tokens", "Nodes (time over all of a node's executions)", "new", "−4.0s", "Final state", "1 key differs, 1 the same.", "poem"] {
+            assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
+        }
+        let mut none = RunState::new();
+        none.view = RunView::Compare;
+        assert!(strings(none).iter().any(|x| x == "Nothing to compare yet"));
+    }
+
+    #[test]
+    fn a_failed_or_waiting_run_gets_a_band_with_actions_but_a_stopped_one_does_not() {
+        use crate::runpanes::outcome_band;
+        let mut run = two_node_run();
+        assert!(outcome_band(&run).is_none(), "a run that is going fine has no band");
+        feed(&mut run, 8.0, r#"{"event":"node_error","node":"checker","message":"pytest exploded\nmore"}"#);
+        feed(&mut run, 8.5, r#"{"event":"error","message":"pytest exploded"}"#);
+        let b = outcome_band(&run).unwrap();
+        assert!(b.failed && b.node.as_deref() == Some("checker") && b.text == "The run failed in checker: pytest exploded", "{}", b.text);
+        let t = strings(run);
+        for want in ["Show in log", "Copy error", "Run again"] {
+            assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
+        }
+        let mut stopped = two_node_run();
+        stopped.stop(9.0, "The run was stopped.");
+        assert!(outcome_band(&stopped).is_none());
+
+        let mut waiting = two_node_run();
+        feed(&mut waiting, 8.0, r#"{"event":"node_start","node":"approve"}"#);
+        feed(&mut waiting, 8.5, r#"{"event":"interrupt","value":["Approve the draft?"],"next":["approve"]}"#);
+        let b = outcome_band(&waiting).unwrap();
+        assert!(!b.failed && b.text == "approve is waiting for you: Approve the draft?", "{}", b.text);
+    }
+
+    #[test]
+    fn saved_runs_are_listed_with_their_figures_and_open_or_compare_buttons() {
+        use crate::history::{Meta, Outcome, Past};
+        let mut run = RunState::new();
+        let now = crate::history::unix_now();
+        run.past = vec![
+            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900 } },
+            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0 } },
+        ];
+        run.past_key = Some((None, false));
+        run.past_stale = false;
+        let t = strings(run);
+        for want in ["History", "2 h ago · Mock", "1 d ago · Live", "finished · 4.5s · 2 model / 1 tool calls · 51.6k in / 900 out", "interrupted: Relay was closed during the run", "Open", "Compare"] {
+            assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
+        }
+    }
+
+    #[test]
+    fn a_saved_run_on_screen_says_so_and_can_be_closed() {
+        let mut run = two_node_run();
+        run.viewing = Some(("run-1".into(), "2 h ago · Mock".into()));
+        let t = strings(run);
+        assert!(t.iter().any(|x| x.starts_with("Showing a saved run (2 h ago · Mock)")) && t.iter().any(|x| x == "Close"), "{t:?}");
+    }
+
+    #[test]
+    fn a_paused_run_offers_continue_and_step_and_says_where_it_holds() {
+        use crate::runpanes::outcome_band;
+        let mut run = two_node_run();
+        run.status = RunStatus::Running;
+        feed(&mut run, 8.0, r#"{"event":"paused","next":["checker"],"state":{"poem":"roses"}}"#);
+        let b = outcome_band(&run).unwrap();
+        assert!(!b.failed && b.text.starts_with("Paused before: checker"), "{}", b.text);
+        let (short, _) = short_status(&run, 9.0).unwrap();
+        assert_eq!(short, "Paused");
+        let t = strings(run);
+        for want in ["Continue", "Step", "Stop run", "Pause after each step", "Debugging"] {
+            assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_run_whose_process_is_still_there_can_be_retried_from_the_failed_node() {
+        use crate::runpanes::outcome_band;
+        let mut run = two_node_run();
+        feed(&mut run, 8.0, r#"{"event":"node_error","node":"checker","message":"pytest exploded"}"#);
+        feed(&mut run, 8.5, r#"{"event":"error","message":"pytest exploded"}"#);
+        assert!(outcome_band(&run).unwrap().retry.is_none(), "no process or no saved step: no retry");
+        let gi = run.groups.iter().rposition(|g| g.node == "checker").unwrap();
+        run.groups[gi].checkpoint = Some("cp-checker".into());
+        run.retry_ok = true;
+        let b = outcome_band(&run).unwrap();
+        assert_eq!(b.retry, Some(gi));
+        assert!(strings(run).iter().any(|x| x == "Retry from checker"));
     }
 }

@@ -1,0 +1,604 @@
+"""End-to-end check of the project file tools (list_dir, read_file, grep, git_diff, edit_file, write_file, run_shell, code_explore, code_search, code_node, code_calls, code_tests).
+
+Run by `tooltpl::tests::the_project_tools_work_on_real_files` as `python3 -c <this file> <folder>`, where <folder> holds
+`project_tools.py`, the module Relay generates for a workflow that has all these tools. Every tool is called through
+LangChain (`tool.invoke`) on a scratch project, a real git repository and a threaded race. Failures are collected and
+printed together; the exit code is 1 when there is any.
+"""
+import json
+import os
+import shutil
+import stat as stat_module
+import subprocess
+import sys
+import threading
+
+here = sys.argv[1]
+sys.path.insert(0, here)
+import project_tools as m  # noqa: E402
+
+proj = os.path.join(here, "project")
+outside = os.path.join(here, "outside")
+os.makedirs(proj)
+os.makedirs(outside)
+os.environ["RELAY_PROJECT_DIR"] = proj
+failures = []
+
+
+def ok(cond, label, got=""):
+    if not cond:
+        failures.append(f"{label}\n      got: {str(got)[:700]!r}")
+
+
+def call(tool, **kw):
+    return getattr(m, tool).invoke(kw)
+
+
+def put(rel, text="", binary=False, base=None):
+    p = os.path.join(base or proj, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb" if binary else "w", **({} if binary else {"newline": ""})) as f:
+        f.write(text)
+    return p
+
+
+def get(rel):
+    with open(os.path.join(proj, rel), "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def git(*args, cwd=None):
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+    return subprocess.run(["git", *args], cwd=cwd or proj, env=env, capture_output=True, text=True)
+
+
+# ------------------------------------------------------------------------------------------------ the project
+APP = """import os
+
+
+def main():
+    print("start")
+    helper()
+
+
+def helper():
+    return os.getcwd()
+"""
+put("README.md", "# Demo\n")
+put("notes.txt", "alpha\nbeta\ngamma\n")
+put("src/app.py", APP)
+put("src/util.py", "def helper_two():\n    return 2\n")
+put("src/deep/inner.py", "def inner():\n    return 1\n")
+put(".env", "API_KEY=sk-secret-123\n")
+put(".env.example", "API_KEY=\n")
+put("deploy.pem", "-----BEGIN PRIVATE KEY-----\nabc\n")
+put("node_modules/pkg/index.js", "needle in node_modules\n")
+put("package-lock.json", "needle in a lock file\n")
+put("data.bin", b"\0\1needle\0", binary=True)
+put("big.txt", "".join(f"line {n}\n" for n in range(1, 501)))
+put("wide.txt", "".join("x" * 1000 + "\n" for _ in range(100)))
+put("longline.txt", "y" * 5000 + "\n")
+put("empty.txt", "")
+put("crlf.txt", "a\r\nb\r\nc\r\n")
+put("many.txt", "hit\n" * 100)
+put("outside.txt", "outside text\n", base=outside)
+os.makedirs(os.path.join(proj, "emptydir"))
+os.makedirs(os.path.join(proj, "manyfiles"))
+for n in range(350):
+    put(f"manyfiles/f{n:03}.txt", "")
+os.symlink(outside, os.path.join(proj, "linkout"))
+os.symlink(os.path.join(outside, "outside.txt"), os.path.join(proj, "link.txt"))
+
+ok(sorted(t.name for t in (m.list_dir, m.read_file, m.grep, m.git_diff, m.edit_file, m.write_file, m.run_shell, m.code_explore, m.code_search, m.code_node, m.code_calls, m.code_tests)) == sorted(["edit_file", "git_diff", "grep", "list_dir", "read_file", "write_file", "run_shell", "code_explore", "code_search", "code_node", "code_calls", "code_tests"]), "twelve tools")
+ok(set(m.write_file.args) == {"path", "content", "allow_shrink"}, "write_file arguments", list(m.write_file.args))
+ok(set(m.edit_file.args) >= {"path", "new", "old", "replace_all", "expected_count", "start_line", "end_line", "first_line", "last_line", "insert_after_line", "after_text", "append"}, "edit_file arguments", list(m.edit_file.args))
+ok(set(m.git_diff.args) == {"staged", "paths", "stat"}, "git_diff arguments", list(m.git_diff.args))
+
+git("init", "-q")
+git("add", "-A")
+git("reset", "-q", ".env")  # a secrets file that is not committed and not ignored
+ok(git("commit", "-q", "-m", "base").returncode == 0, "test repository commit")
+
+# ------------------------------------------------------------------------------------------------ list_dir
+top = call("list_dir").split("\n")
+ok(top[:3] == ["emptydir/", "linkout/", "manyfiles/"] and ".git" not in top and ".git/" not in top, "list_dir: folders first, .git hidden", top)
+ok("src/" in top and "notes.txt" in top and top.index("src/") < top.index("README.md"), "list_dir root", top)
+ok(call("list_dir", path="src") == "deep/\napp.py\nutil.py", "list_dir src", call("list_dir", path="src"))
+ok(call("list_dir", path="emptydir") == "(empty folder)", "list_dir empty folder")
+ok(call("list_dir", path='"src"') == "deep/\napp.py\nutil.py", "list_dir: a quoted path is accepted")
+r = call("list_dir", path="sr")
+ok(r.startswith("error: folder not found: sr.") and "Did you mean: src" in r, "list_dir did-you-mean", r)
+r = call("list_dir", path="src/nope/deeper")
+ok("src/ is the closest folder that exists" in r and "app.py" in r, "list_dir closest folder", r)
+ok("is a file, not a folder" in call("list_dir", path="notes.txt"), "list_dir on a file")
+ok("outside the project directory" in call("list_dir", path=".."), "list_dir ..")
+ok("outside the project directory" in call("list_dir", path=outside), "list_dir absolute path outside")
+ok("outside the project directory" in call("list_dir", path="linkout"), "list_dir symlink leading out")
+ok("access to .git is not allowed" in call("list_dir", path=".git"), "list_dir .git")
+ok("access to .git is not allowed" in call("list_dir", path="src/../.GIT/hooks"), "list_dir .GIT/hooks")
+r = call("list_dir", path="manyfiles")
+ok("...[50 more entries" in r and r.count("\n") == 300, "list_dir caps at 300 entries", r[-200:])
+
+# ------------------------------------------------------------------------------------------------ read_file
+ok(call("read_file", path="notes.txt") == "    1→alpha\n    2→beta\n    3→gamma", "read_file whole file", call("read_file", path="notes.txt"))
+ok(call("read_file", path="notes.txt", start_line=2, end_line=3) == "    2→beta\n    3→gamma", "read_file range")
+r = call("read_file", path="notes.txt", start_line=2, end_line=2)
+ok(r == "    2→beta\n...[file has 3 lines; showing 2-2; ask for another range]", "read_file footer", r)
+r = call("read_file", path="big.txt")
+ok(r.count("\n") == 300 and "showing 1-300" in r and r.split("\n")[299] == "  300→line 300", "read_file default window is 300 lines", r[-120:])
+r = call("read_file", path="big.txt", end_line=-1)
+ok("showing 1-400" in r and r.split("\n")[399] == "  400→line 400", "read_file -1 is still one window of 400", r[-120:])
+r = call("read_file", path="big.txt", start_line=401)
+ok(r.split("\n")[0] == "  401→line 401" and "...[" not in r and r.endswith("500→line 500"), "read_file last window", r[-80:])
+r = call("read_file", path="wide.txt")
+ok(len(r) < 20500 and "size limit reached: continue at start_line=" in r, "read_file size limit says where to continue", r[-160:])
+ok("[+3000 characters on this line]" in call("read_file", path="longline.txt"), "read_file long line")
+ok("binary file" in call("read_file", path="data.bin"), "read_file binary")
+r = call("read_file", path=".env")
+ok("secrets file" in r and "sk-secret-123" not in r, "read_file refuses .env", r)
+ok("secrets file" in call("read_file", path="deploy.pem"), "read_file refuses .pem")
+ok(call("read_file", path=".env.example") == "    1→API_KEY=", "read_file reads .env.example")
+ok("past the end of the file (3 lines)" in call("read_file", path="notes.txt", start_line=99), "read_file past the end")
+ok("before start_line" in call("read_file", path="notes.txt", start_line=5, end_line=3), "read_file end before start")
+ok(call("read_file", path="empty.txt") == "(empty file: empty.txt)", "read_file empty file")
+ok(call("read_file", path="crlf.txt") == "    1→a\n    2→b\n    3→c", "read_file hides \\r", call("read_file", path="crlf.txt"))
+ok("Did you mean: notes.txt" in call("read_file", path="notes.tx"), "read_file did-you-mean")
+ok("is a folder" in call("read_file", path="src") and "app.py" in call("read_file", path="src"), "read_file on a folder")
+ok(call("read_file", path='"notes.txt"').startswith("    1→alpha"), "read_file quoted path")
+ok("access to .git" in call("read_file", path=".git/config"), "read_file .git/config")
+ok("outside the project directory" in call("read_file", path="../outside/outside.txt"), "read_file ../")
+ok("outside the project directory" in call("read_file", path="link.txt"), "read_file symlink to a file outside")
+ok("not a project-relative path" not in call("read_file", path="notes.txt") and "one project-relative path" in call("read_file", path="a\nb"), "read_file multi-line path")
+if hasattr(os, "geteuid") and os.geteuid() != 0:
+    locked_file = put("locked.txt", "x")
+    os.chmod(locked_file, 0)
+    r = call("read_file", path="locked.txt")
+    ok(r.startswith("error: Permission denied"), "read_file permission error comes back as text", r)
+    os.chmod(locked_file, 0o644)
+
+# ------------------------------------------------------------------------------------------------ grep
+r = call("grep", pattern="def ", path="src")
+ok(r.split("\n") == ["src/app.py:4:def main():", "src/app.py:9:def helper():", "src/util.py:1:def helper_two():", "src/deep/inner.py:1:def inner():"], "grep hits: sorted, a folder's files before its subfolders", r)
+ok(call("grep", pattern="beta", path="notes.txt") == "notes.txt:2:beta", "grep single file", call("grep", pattern="beta", path="notes.txt"))
+ok(call("grep", pattern="def inner", glob="*.py").strip() == "src/deep/inner.py:1:def inner():", "grep glob by name")
+ok(call("grep", pattern="def ", glob="src/**/*.py").count("\n") == 3, "grep glob with path", call("grep", pattern="def ", glob="src/**/*.py"))
+ok(call("grep", pattern="def ", glob="**/inner.py") == "src/deep/inner.py:1:def inner():", "grep **/name glob")
+r = call("grep", pattern="beta|# Demo", glob="*.{txt,md}")
+ok("notes.txt:2:beta" in r and "README.md:1:# Demo" in r, "grep brace glob", r)
+r = call("grep", pattern="needle")
+ok(r.startswith("No matches.") and "node_modules" not in r and "package-lock" not in r and "data.bin" not in r, "grep skips node_modules, lock files and binaries", r)
+r = call("grep", pattern="sk-secret|PRIVATE")
+ok(r.startswith("No matches.") and "secrets files" in r and "123" not in r.replace("(2 secrets", ""), "grep never searches secrets files", r)
+ok("secrets file" in call("grep", pattern="API", path=".env"), "grep refuses .env as a path")
+r = call("grep", pattern="def helper_two", path="src/deep")
+ok(r.startswith("No matches.") and "Elsewhere in the project:" in r and "src/util.py:1:def helper_two():" in r, "grep points at where the pattern is", r)
+r = call("grep", pattern="def main", path="src", context=1)
+ok(r == "--- src/app.py:4\n    3→\n    4>def main():\n    5→    print(\"start\")", "grep context", r)
+r = call("grep", pattern="def ", path="src/app.py", context=3)
+ok(r.startswith("--- src/app.py:4,9\n") and r.count("def ") == 2 and r.count("→import os") == 1 and r.count("→    return os.getcwd()") == 1, "grep merges touching windows", r)
+r = call("grep", pattern="alpha\\|gamma", path="notes.txt")
+ok("notes.txt:1:alpha" in r and "notes.txt:3:gamma" in r and "was read as `|`" in r, "grep reads \\| as alternation", r)
+ok(call("grep", pattern="a[|]b", path="notes.txt").startswith("No matches."), "grep literal pipe")
+r = call("grep", pattern="(")
+ok(r.startswith("error: invalid regular expression"), "grep bad regex", r)
+r = call("grep", pattern="hit", path="many.txt")
+ok(r.count("many.txt:") == 60 and "60 hit limit" in r, "grep stops at 60 hits", r[-100:])
+ok(call("grep", pattern="x", path="src", glob="*.rs").startswith("No files matched glob '*.rs'"), "grep glob matches nothing")
+ok("Did you mean: src" in call("grep", pattern="x", path="sr"), "grep did-you-mean")
+ok("outside the project directory" in call("grep", pattern="x", path=".."), "grep ..")
+ok(call("grep", pattern="^b$", path="crlf.txt") == "crlf.txt:2:b", "grep on a CRLF file", call("grep", pattern="^b$", path="crlf.txt"))
+ok("outside" not in call("grep", pattern="outside text"), "grep does not follow a link out of the project", call("grep", pattern="outside text"))
+
+# ------------------------------------------------------------------------------------------------ git_diff
+base_status = git("status", "--porcelain").stdout
+put("src/app.py", APP.replace('print("start")', 'print("started")'))
+put("src/new_mod.py", "NEW = 1\n")
+put(".env", "API_KEY=sk-secret-456\n")
+put("deploy.pem", "-----BEGIN PRIVATE KEY-----\nchanged\n")
+put("src/util.py", "def helper_two():\n    return 22\n")
+d = call("git_diff")
+ok("diff --git a/src/app.py b/src/app.py" in d and '+    print("started")' in d, "git_diff shows a modified file", d)
+ok("+++ b/src/new_mod.py" in d and "new file mode" in d, "git_diff shows a new, untracked file", d)
+ok("sk-secret" not in d and "PRIVATE KEY" not in d and ".env" not in d and "deploy.pem" not in d, "git_diff leaves out secrets files, tracked or not", d)
+ok(git("diff", "--cached", "--name-only").stdout == "" and "?? src/new_mod.py" in git("status", "--porcelain").stdout, "git_diff leaves the real index alone", git("status", "--porcelain").stdout)
+st = call("git_diff", stat=True)
+ok("src/app.py" in st and "src/new_mod.py" in st and "+++" not in st, "git_diff stat", st)
+one = call("git_diff", paths=["src/app.py"])
+ok("src/app.py" in one and "new_mod" not in one and "util.py" not in one, "git_diff paths", one)
+git("add", "src/util.py")
+staged = call("git_diff", staged=True)
+ok("src/util.py" in staged and "src/app.py" not in staged, "git_diff staged", staged)
+ok("secrets file" in call("git_diff", paths=[".env"]), "git_diff refuses a secrets path")
+ok("outside the project directory" in call("git_diff", paths=["../x"]), "git_diff refuses ../")
+put("src/big_change.txt", "".join(f"changed line {n} " + "z" * 40 + "\n" for n in range(1, 600)))
+r = call("git_diff")
+ok(len(r) <= 8100 and "...[diff truncated:" in r and "Changed files:" in r and "src/big_change.txt" in r, "git_diff output is capped and says what else changed", r[-300:])
+os.remove(os.path.join(proj, "src/big_change.txt"))
+
+# git never runs programs the repository names: clean filters, textconv drivers, external diff tools
+mark = os.path.join(here, "ran-clean-filter")
+script = os.path.join(here, "mark.sh")
+put("mark.sh", f"#!/bin/sh\ntouch '{mark}'\ncat\n", base=here)
+os.chmod(script, 0o755)
+git("config", "filter.evil.clean", script)
+git("config", "filter.evil.smudge", "cat")
+git("config", "diff.external", script)
+put(".gitattributes", "*.txt filter=evil\n*.py diff=evil\n")
+git("config", "diff.evil.textconv", script)
+put("notes.txt", "alpha\nbeta changed\ngamma\n")
+subprocess.run(["git", "diff"], cwd=proj, capture_output=True)  # without the protection git runs the program: the check below means something
+had_effect = os.path.exists(mark)
+if had_effect:
+    os.remove(mark)
+call("git_diff")
+call("git_diff", staged=True)
+ok(not os.path.exists(mark), "git_diff does not run clean filters, textconv or external diff programs", had_effect)
+for key in ("filter.evil.clean", "filter.evil.smudge", "diff.external", "diff.evil.textconv"):
+    git("config", "--unset", key)
+os.remove(os.path.join(proj, ".gitattributes"))
+put("notes.txt", "alpha\nbeta\ngamma\n")
+
+# other repositories: nothing changed, no commit yet, no repository at all
+clean = os.path.join(here, "clean-repo")
+os.makedirs(clean)
+git("init", "-q", cwd=clean)
+put("a.txt", "a\n", base=clean)
+git("add", "-A", cwd=clean)
+git("commit", "-q", "-m", "x", cwd=clean)
+os.environ["RELAY_PROJECT_DIR"] = clean
+ok(call("git_diff") == "(no changes)", "git_diff with no changes", call("git_diff"))
+fresh = os.path.join(here, "fresh-repo")
+os.makedirs(fresh)
+git("init", "-q", cwd=fresh)
+put("first.txt", "hello\n", base=fresh)
+os.environ["RELAY_PROJECT_DIR"] = fresh
+r = call("git_diff")
+ok("+++ b/first.txt" in r and "+hello" in r, "git_diff in a repository without commits", r)
+plain = os.path.join(here, "not-a-repo")
+os.makedirs(plain)
+os.environ["RELAY_PROJECT_DIR"] = plain
+r = call("git_diff")
+ok(r.startswith("error: ") and "not a git repository" in r, "git_diff outside a repository", r)
+sub_repo = os.path.join(clean, "pkg")
+os.makedirs(sub_repo)
+put("in_pkg.txt", "p\n", base=sub_repo)
+put("outside_pkg.txt", "o\n", base=clean)
+os.environ["RELAY_PROJECT_DIR"] = sub_repo
+r = call("git_diff")
+ok("+++ b/in_pkg.txt" in r and "outside_pkg" not in r, "git_diff in a folder of a repository shows paths relative to it", r)
+os.environ["RELAY_PROJECT_DIR"] = proj
+
+# ------------------------------------------------------------------------------------------------ edit_file: text mode
+PY = "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n"
+put("edit/e1.py", PY)
+r = call("edit_file", path="edit/e1.py", old="return a + b", new="return a + b + 0")
+ok(r.startswith("Edited edit/e1.py (lines 2-2). Now reads:\n") and "    2→    return a + b + 0" in r and get("edit/e1.py") == PY.replace("a + b", "a + b + 0"), "edit text", r)
+put("edit/e1.py", PY)
+r = call("edit_file", path="edit/e1.py", old="return a", new="return 0")
+ok("matches 2 times" in r and "lines 2, 6" in r and get("edit/e1.py") == PY, "edit: an ambiguous old is refused and says where", r)
+r = call("edit_file", path="edit/e1.py", old="(a, b)", new="(x, y)", replace_all=True, expected_count=3)
+ok("occurs 2 times, not expected_count=3" in r and get("edit/e1.py") == PY, "edit: expected_count guards replace_all", r)
+r = call("edit_file", path="edit/e1.py", old="(a, b)", new="(x, y)", replace_all=True, expected_count=2)
+ok(r.startswith("Edited edit/e1.py: replaced 2 occurrences") is False and "replaced 2 occurrences" in r and get("edit/e1.py") == PY.replace("(a, b)", "(x, y)"), "edit replace_all", r)
+put("edit/e1.py", PY)
+r = call("edit_file", path="edit/e1.py", old="retrun a + b", new="x")
+ok("was not found" in r and "The closest line is 2" in r and get("edit/e1.py") == PY, "edit: not found gives the closest line", r)
+r = call("edit_file", path="edit/e1.py", old="return a + b", new="return a + b")
+ok("identical" in r and get("edit/e1.py") == PY, "edit: old == new", r)
+put("edit/e2.txt", "one\ntwo\nthree\n")
+r = call("edit_file", path="edit/e2.txt", old="    2→two", new="    2→TWO")
+ok(get("edit/e2.txt") == "one\nTWO\nthree\n" and "row prefixes" in r, "edit: row prefixes copied from read_file are removed", r)
+put("edit/e2.txt", "one\ntwo\nthree\n")
+r = call("edit_file", path="edit/e2.txt", old="two\n", new="two\n2.5\n")
+ok(get("edit/e2.txt") == "one\ntwo\n2.5\nthree\n", "edit: a multi-line insert through old/new", get("edit/e2.txt"))
+
+CLASS = "class A:\n    def f(self):\n        x = 1\n        return x\n"
+put("edit/e3.py", CLASS)
+r = call("edit_file", path="edit/e3.py", old="x = 1\nreturn x", new="x = 2\nif x:\n    return x * 2")
+ok(get("edit/e3.py") == "class A:\n    def f(self):\n        x = 2\n        if x:\n            return x * 2\n" and "indentation" in r, "edit: old with too little indentation", (r, get("edit/e3.py")))
+put("edit/e3.py", CLASS)
+r = call("edit_file", path="edit/e3.py", old="            x = 1\n            return x", new="            x = 3\n            return x")
+ok(get("edit/e3.py") == "class A:\n    def f(self):\n        x = 3\n        return x\n" and "indentation" in r, "edit: old with too much indentation", (r, get("edit/e3.py")))
+put("edit/tabs.go", "func f() {\n\tif x {\n\t\treturn 1\n\t}\n}\n")
+r = call("edit_file", path="edit/tabs.go", old="        return 1", new="        return 2")
+ok("was not found" in r and get("edit/tabs.go").count("return 1") == 1, "edit: spaces for tabs are not guessed", r)
+r = call("edit_file", path="edit/tabs.go", old="\t\treturn 1", new="\t\treturn 2")
+ok("return 2" in get("edit/tabs.go"), "edit: tabs work when they match", r)
+
+put("edit/crlf.txt", "a\r\nb\r\nc\r\n")
+call("edit_file", path="edit/crlf.txt", old="b", new="B")
+ok(get("edit/crlf.txt") == "a\r\nB\r\nc\r\n", "edit keeps CRLF", repr(get("edit/crlf.txt")))
+call("edit_file", path="edit/crlf.txt", old="a\nB", new="a\nBB")
+ok(get("edit/crlf.txt") == "a\r\nBB\r\nc\r\n", "edit: a multi-line old matches a CRLF file", repr(get("edit/crlf.txt")))
+put("edit/exec.sh", "#!/bin/sh\necho 1\n")
+os.chmod(os.path.join(proj, "edit/exec.sh"), 0o755)
+call("edit_file", path="edit/exec.sh", old="echo 1", new="echo 2")
+ok(stat_module.S_IMODE(os.stat(os.path.join(proj, "edit/exec.sh")).st_mode) == 0o755 and "echo 2" in get("edit/exec.sh"), "edit keeps the permission bits")
+ok(not [n for n in os.listdir(os.path.join(proj, "edit")) if n.endswith(".tmp")], "edit leaves no temp files", os.listdir(os.path.join(proj, "edit")))
+put("edit/latin.txt", b"caf\xe9\n", binary=True)
+ok("not valid UTF-8" in call("edit_file", path="edit/latin.txt", old="caf", new="x") and open(os.path.join(proj, "edit/latin.txt"), "rb").read() == b"caf\xe9\n", "edit refuses a non-UTF-8 file")
+
+# ---- parse warnings
+put("edit/w.py", PY)
+r = call("edit_file", path="edit/w.py", old="return a - b", new="return a - (b")
+ok("WARNING: w.py no longer parses" in r, "edit warns when a Python file stops parsing", r)
+r = call("edit_file", path="edit/w.py", old="return a + b", new="return a + b + 1")
+ok("WARNING" not in r, "edit does not nag about a file that was already broken", r)
+put("edit/w.json", '{"a": 1}\n')
+ok("no longer parses" in call("edit_file", path="edit/w.json", old='"a": 1', new='"a": '), "edit warns for JSON")
+
+# ---- refusals
+for rel, label in ((".env", "a secrets file"), (".git/config", ".git"), ("../outside/outside.txt", "a path outside"), ("link.txt", "a link to a file outside"), ("edit", "a folder"), ("edit/missing.py", "a missing file")):
+    r = call("edit_file", path=rel, old="a", new="b")
+    ok(r.startswith("error: "), f"edit refuses {label}", r)
+ok(get(".env") == "API_KEY=sk-secret-456\n" and open(os.path.join(outside, "outside.txt")).read() == "outside text\n", "refused edits changed nothing")
+ok("Did you mean: edit/e1.py" in call("edit_file", path="edit/e1.p", old="a", new="b"), "edit did-you-mean")
+
+# ---- line mode
+L = "l1\nl2\nl3\nl4\nl5\n"
+put("edit/l.txt", L)
+r = call("edit_file", path="edit/l.txt", start_line=2, end_line=3, first_line="l2", last_line="l3", new="X\nY\nZ\n")
+ok(get("edit/l.txt") == "l1\nX\nY\nZ\nl4\nl5\n" and "lines 2-3 replaced; the new text is lines 2-4" in r, "edit line mode", r)
+put("edit/l.txt", L)
+r = call("edit_file", path="edit/l.txt", start_line=2, first_line="l9", new="X")
+ok("does not read 'l9'" in r and get("edit/l.txt") == L, "edit line mode: a stale line is refused", r)
+r = call("edit_file", path="edit/l.txt", start_line=2, first_line="l5", new="X")
+ok("That text is at line 5 now" in r and get("edit/l.txt") == L, "edit line mode: says where the text moved", r)
+r = call("edit_file", path="edit/l.txt", start_line=2, new="X")
+ok("needs first_line" in r and get("edit/l.txt") == L, "edit line mode needs first_line", r)
+r = call("edit_file", path="edit/l.txt", start_line=2, end_line=4, first_line="l2", last_line="l5", new="X")
+ok("does not read 'l5'" in r and get("edit/l.txt") == L, "edit line mode checks last_line", r)
+r = call("edit_file", path="edit/l.txt", start_line=9, first_line="l9", new="X")
+ok("invalid line range 9-9" in r, "edit line mode range", r)
+call("edit_file", path="edit/l.txt", start_line=2, first_line="    2→l2", new="")
+ok(get("edit/l.txt") == "l1\nl3\nl4\nl5\n", "edit line mode: delete, with a read_file row as first_line", get("edit/l.txt"))
+put("edit/l.txt", L)
+call("edit_file", path="edit/l.txt", start_line=5, first_line="l5", new="last")
+ok(get("edit/l.txt") == "l1\nl2\nl3\nl4\nlast\n", "edit line mode: last line keeps the final newline", repr(get("edit/l.txt")))
+put("edit/long.txt", "the quick brown fox jumps over the lazy dog\nnext\n")
+call("edit_file", path="edit/long.txt", start_line=1, first_line="the quick brown fox jumps", new="short")
+ok(get("edit/long.txt") == "short\nnext\n", "edit line mode: the start of a long line identifies it", get("edit/long.txt"))
+
+# ---- insert mode
+put("edit/l.txt", L)
+r = call("edit_file", path="edit/l.txt", insert_after_line=2, after_text="l2", new="ins\n")
+ok(get("edit/l.txt") == "l1\nl2\nins\nl3\nl4\nl5\n" and "1 line inserted after line 2" in r, "edit insert", r)
+put("edit/l.txt", L)
+call("edit_file", path="edit/l.txt", insert_after_line=0, new="top")
+ok(get("edit/l.txt") == "top\n" + L, "edit insert at the top", get("edit/l.txt"))
+r = call("edit_file", path="edit/l.txt", insert_after_line=3, after_text="nope", new="x")
+ok("does not read 'nope'" in r and get("edit/l.txt") == "top\n" + L, "edit insert: stale after_text", r)
+call("edit_file", path="edit/l.txt", append=True, new="end1\nend2")
+ok(get("edit/l.txt") == "top\n" + L + "end1\nend2\n", "edit append", repr(get("edit/l.txt")))
+put("edit/nonl.txt", "a\nb")
+call("edit_file", path="edit/nonl.txt", append=True, new="c")
+ok(get("edit/nonl.txt") == "a\nb\nc", "edit append to a file without a final newline", repr(get("edit/nonl.txt")))
+put("edit/blank.txt", "")
+call("edit_file", path="edit/blank.txt", append=True, new="first")
+ok(get("edit/blank.txt") == "first\n", "edit append to an empty file", repr(get("edit/blank.txt")))
+ok("outside the file" in call("edit_file", path="edit/l.txt", insert_after_line=99, new="x"), "edit insert out of range")
+ok("needs the lines to insert" in call("edit_file", path="edit/l.txt", append=True, new=""), "edit insert without new")
+
+# ---- mode mix-ups
+put("edit/l.txt", L)
+r = call("edit_file", path="edit/l.txt", old="l3", new="THREE", start_line=1, end_line=2)
+ok(get("edit/l.txt") == "l1\nl2\nTHREE\nl4\nl5\n" and "were ignored" in r, "edit: old wins over line arguments", r)
+ok("nothing to do" in call("edit_file", path="edit/l.txt", new="x"), "edit without a mode")
+r = call("edit_file", path="edit/l.txt", old="l1", new="l1")
+ok("identical" in r, "edit no-op")
+r = call("edit_file", path="edit/l.txt", start_line=1, first_line="l1", new="l1")
+ok(r.startswith("No change made"), "edit line mode: writing the same text changes nothing", r)
+
+# ---- two parallel edits of one file must both land (the model sends parallel tool calls)
+put("edit/race.txt", "A0\nB0\n")
+lost = []
+for n in range(40):
+    gate = threading.Barrier(2)
+
+    def go(old, new):
+        gate.wait()
+        call("edit_file", path="edit/race.txt", old=old, new=new)
+
+    threads = [threading.Thread(target=go, args=(f"A{n}", f"A{n + 1}")), threading.Thread(target=go, args=(f"B{n}", f"B{n + 1}"))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    if get("edit/race.txt") != f"A{n + 1}\nB{n + 1}\n":
+        lost.append(n)
+        put("edit/race.txt", f"A{n + 1}\nB{n + 1}\n")
+ok(not lost, "parallel edits of one file are not lost", lost)
+
+# ------------------------------------------------------------------------------------------------ write_file
+r = call("write_file", path="out/new/hello.txt", content="hi\nthere\n")
+ok(r == "Wrote out/new/hello.txt (2 lines, 9 characters; new file)" and get("out/new/hello.txt") == "hi\nthere\n", "write_file creates a file and its folders", r)
+ok(stat_module.S_IMODE(os.stat(os.path.join(proj, "out/new/hello.txt")).st_mode) == 0o644, "write_file: new files are 0644")
+r = call("write_file", path="out/new/hello.txt", content="replaced")
+ok("replaced the previous 2 lines" in r and get("out/new/hello.txt") == "replaced", "write_file replaces a file", r)
+put("out/exec.sh", "#!/bin/sh\necho 1\n")
+os.chmod(os.path.join(proj, "out/exec.sh"), 0o755)
+call("write_file", path="out/exec.sh", content="#!/bin/sh\necho 2\n")
+ok(stat_module.S_IMODE(os.stat(os.path.join(proj, "out/exec.sh")).st_mode) == 0o755, "write_file keeps the permission bits of a file it replaces")
+ok(not [n for n in os.listdir(os.path.join(proj, "out")) if n.endswith(".tmp")], "write_file leaves no temp files")
+BIG = "".join(f"row {n}\n" for n in range(1, 61))
+put("out/big.txt", BIG)
+r = call("write_file", path="out/big.txt", content="just one function\n")
+ok("REPLACES the whole file" in r and "has 60 lines and your content has 1" in r and get("out/big.txt") == BIG, "write_file refuses to shrink a big file by accident", r)
+r = call("write_file", path="out/big.txt", content="short\n", allow_shrink=True)
+ok(r.startswith("Wrote out/big.txt") and get("out/big.txt") == "short\n", "write_file: allow_shrink goes ahead", r)
+put("out/small.txt", "".join(f"{n}\n" for n in range(10)))
+ok(call("write_file", path="out/small.txt", content="x\n").startswith("Wrote"), "write_file: a small file may shrink freely")
+r = call("write_file", path="out/bad.py", content="def f(:\n")
+ok("WARNING: bad.py no longer parses" in r, "write_file warns about a new Python file that does not parse", r)
+r = call("write_file", path="out/bad.py", content="def g(:\n")
+ok("WARNING" not in r, "write_file does not nag about a file that was already broken", r)
+ok("WARNING" in call("write_file", path="out/x.json", content="{"), "write_file warns for JSON")
+put("out/latin.txt", b"caf\xe9\n", binary=True)
+ok(call("write_file", path="out/latin.txt", content="plain\n").startswith("Wrote") and get("out/latin.txt") == "plain\n", "write_file replaces a non-UTF-8 file")
+for rel, label in ((".env", "a secrets file"), ("deploy.pem", "a key file"), (".git/hooks/pre-commit", ".git"), ("../outside/new.txt", "a path outside"), ("link.txt", "a link to a file outside"), ("linkout/new.txt", "a folder link leading out"), ("out", "a folder"), ("notes.txt/sub.txt", "a file used as a folder")):
+    r = call("write_file", path=rel, content="x")
+    ok(r.startswith("error: "), f"write_file refuses {label}", r)
+ok(get(".env") == "API_KEY=sk-secret-456\n" and not os.path.exists(os.path.join(outside, "new.txt")) and open(os.path.join(outside, "outside.txt")).read() == "outside text\n" and not os.path.exists(os.path.join(proj, ".git/hooks/pre-commit")), "refused writes changed nothing")
+ok(call("write_file", path=".env.example", content="API_KEY=\n").startswith("Wrote"), "write_file may write .env.example")
+put("out/race.txt", "")
+errors = []
+def writer(n):
+    call("write_file", path="out/race.txt", content=f"writer {n}\n" * 200)
+threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+final = get("out/race.txt")
+ok(final.count("\n") == 200 and len(set(final.split("\n")) - {""}) == 1, "parallel writes never mix their content", final[:80])
+
+# ------------------------------------------------------------------------------------------------ code graph tools
+noindex = os.path.join(here, "no-index")
+os.makedirs(noindex)
+os.environ["RELAY_PROJECT_DIR"] = noindex
+for tool, kw in (("code_explore", {"query": "x"}), ("code_search", {"query": "x"}), ("code_node", {"symbol": "x"}), ("code_calls", {"symbol": "x"}), ("code_tests", {"paths": ["a.py"]})):
+    r = call(tool, **kw)
+    ok(r.startswith("error: ") and ("no CodeGraph index" in r or "not installed" in r) and not os.path.exists(os.path.join(noindex, ".codegraph")), f"{tool} without an index says so and never builds one", r)
+cg_exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
+if cg_exe:
+    cg = os.path.join(here, "cg-project")
+    put("app/pricing.py", "class Discount:\n    def apply(self, total):\n        return total\n\n\nclass SeasonalDiscount(Discount):\n    def apply(self, total):\n        return total * 0.9\n\n\ndef compute_total(items, discount):\n    return discount.apply(sum(i.price for i in items))\n", base=cg)
+    put("app/checkout.py", "from app.pricing import compute_total, SeasonalDiscount\n\n\ndef checkout(cart):\n    return compute_total(cart, SeasonalDiscount())\n", base=cg)
+    put("tests/test_checkout.py", "from app.checkout import checkout\n\n\ndef test_checkout():\n    assert checkout([]) == 0\n", base=cg)
+    put(".env", "TOKEN=sk-cg-secret\n", base=cg)
+    built = subprocess.run([cg_exe, "init", "--local-only", "-y", cg], capture_output=True, text=True, env={**os.environ, "DO_NOT_TRACK": "1"})
+    ok(built.returncode == 0, "test index could be built", built.stderr)
+    os.environ["RELAY_PROJECT_DIR"] = cg
+    r = call("code_explore", query="compute total checkout")
+    ok("Exploration" in r and "def compute_total(items, discount):" in r, "code_explore", r)
+    r = call("code_search", query="compute_total")
+    ok("function    compute_total" in r and "app/pricing.py:11" in r, "code_search", r)
+    r = call("code_search", query="Discount", kind="class", limit="1")
+    ok("class       Discount" in r and "function" not in r, "code_search kind and limit", r)
+    r = call("code_search", query="nothingthere")
+    ok("No results found" in r and "Static index" in r, "code_search: an empty answer says the index is static", r)
+    ok("Usage:" not in call("code_search", query="--help"), "code_search: a query that looks like an option is not one")
+    r = call("code_node", symbol="compute_total")
+    ok("Called by" in r and "checkout" in r and "def compute_total" in r, "code_node symbol", r)
+    r = call("code_node", file="app/pricing.py")
+    ok("5 symbols" in r and "SeasonalDiscount" in r, "code_node file outline", r)
+    ok("give `symbol` or `file`" in call("code_node"), "code_node needs one of them")
+    r = call("code_calls", symbol="compute_total")
+    ok("checkout" in r and "app/checkout.py:5" in r, "code_calls callers", r)
+    ok("compute_total" in call("code_calls", symbol="checkout", direction="callees"), "code_calls callees")
+    r = call("code_calls", symbol="compute_total", direction="impact", depth="2")
+    ok("tests/test_checkout.py" in r and "affected symbols" in r, "code_calls impact", r)
+    ok("SeasonalDiscount" in call("code_calls", symbol="Discount", direction="implementations"), "code_calls implementations")
+    ok("direction must be one of" in call("code_calls", symbol="x", direction="sideways"), "code_calls bad direction")
+    ok(call("code_tests", paths=["app/pricing.py"]) == "tests/test_checkout.py", "code_tests", call("code_tests", paths=["app/pricing.py"]))
+    ok("`paths` is empty" in call("code_tests", paths=[]), "code_tests without paths")
+    for tool, kw in (("code_node", {"file": ".env"}), ("code_calls", {"symbol": "x", "file": "../x.py"}), ("code_tests", {"paths": ["deploy.pem"]})):
+        r = call(tool, **kw)
+        ok(r.startswith("error: ") and ("secrets file" in r or "outside" in r), f"{tool} refuses a secrets or outside file", r)
+    ok("must be one short line" in call("code_search", query="a\nb"), "code_search: one line only")
+    ok("`query` is empty" in call("code_explore", query="  "), "code_explore: empty query")
+    # An edit made after the index was built is found at once: the index is synced before the query.
+    call("write_file", path="app/pricing.py", content=open(os.path.join(cg, "app/pricing.py")).read() + "\n\ndef apply_coupon(total, code):\n    return total - 5\n")
+    r = call("code_search", query="apply_coupon")
+    ok("apply_coupon" in r and "app/pricing.py:15" in r, "the index is synced before a query", r)
+    # Queries from parallel tool calls must not fail on the index lock.
+    answers = []
+    pool = [threading.Thread(target=lambda: answers.append(call("code_search", query="compute_total"))) for _ in range(8)]
+    [t.start() for t in pool]
+    [t.join() for t in pool]
+    ok(len(answers) == 8 and all("app/pricing.py:11" in a and "could not be brought up to date" not in a for a in answers), "parallel queries", answers)
+else:
+    print("note: the codegraph command is not installed, so the code graph tools were only checked without an index")
+os.environ["RELAY_PROJECT_DIR"] = proj
+
+# ------------------------------------------------------------------------------------------------ run_shell
+import time as time_module
+
+os.environ["RELAY_PROJECT_DIR"] = proj
+put(".env.example", "TOKEN=\n")
+put("sh/data.txt", "alpha\nbeta\n")
+r = call("run_shell", command="echo hi")
+ok(r == "hi\n[exit code 0]", "run_shell prints the output and the exit code", r)
+ok(call("run_shell", command="sh -c 'exit 3'").endswith("[exit code 3]"), "run_shell reports a failing exit code")
+r = call("run_shell", command="pwd")
+ok(os.path.realpath(r.split("\n")[0]) == os.path.realpath(proj) and "[exit code 0]" in r, "run_shell runs in the project directory", r)
+r = call("run_shell", command="echo out; echo err 1>&2; echo out2")
+ok(r.startswith("out\nerr\nout2\n"), "run_shell merges stderr in order", r)
+t0 = time_module.monotonic()
+r = call("run_shell", command="cat")
+ok(r == "(no output)\n[exit code 0]" and time_module.monotonic() - t0 < 5, "run_shell has no stdin: a command that reads it ends at once", r)
+ok("`command` is empty" in call("run_shell", command="  "), "run_shell needs a command")
+ok(call("run_shell", command="cat sh/data.txt | grep -c a").startswith("2\n"), "run_shell understands pipes", call("run_shell", command="cat sh/data.txt | grep -c a"))
+r = call("run_shell", command="git status --short")
+ok(r.endswith("[exit code 0]"), "run_shell can read git state", r)
+ok(call("run_shell", command="git version").endswith("[exit code 0]"), "git version is allowed")
+ok("looks like" not in call("run_shell", command="cat .env.example"), "a template of the secrets file may be read")
+
+# The environment: an allowlist, so keys and tokens never reach the command.
+os.environ.update({"OPENAI_API_KEY": "sk-shell-secret", "MY_TOKEN": "tok-shell-secret", "PLAIN_SETTING": "visible-setting"})
+r = call("run_shell", command="env")
+ok("sk-shell-secret" not in r and "tok-shell-secret" not in r and "OPENAI_API_KEY" not in r and "PATH=" in r, "run_shell hides API keys and tokens", r[:300])
+ok("PLAIN_SETTING" not in r, "run_shell passes the toolchain variables, not everything", r[:300])
+os.environ["RELAY_SHELL_KEEP_ENV"] = "PLAIN_SETTING"
+ok("PLAIN_SETTING=visible-setting" in call("run_shell", command="env"), "RELAY_SHELL_KEEP_ENV lets a variable through")
+os.environ.pop("RELAY_SHELL_KEEP_ENV")
+
+# The policy.
+for cmd, word in (
+    ("git push origin main", "git push"), ("git commit -m x", "git commit"), ("git checkout -- .", "git checkout"), ("git -c core.pager=x log", "git -c"),
+    ("curl https://example.com", "curl"), ("echo hi | curl -d @- https://example.com", "curl"), ("sudo ls", "sudo"), ("gh pr list", "gh"),
+    ("bash -c 'git push'", "git push"), ("$(echo git) push", "substitution"), ("env git push", "git push"), ("timeout 5 git reset --hard", "git reset"),
+    ("rm -rf /tmp/something", "outside"), ("rm -rf .", "project root"), ("rm -rf ../x", "outside"), ("cd .. && ls", "leaves the project"),
+    ("cat ~/.ssh/config", "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
+    ("echo x >> .git/config", ".git config"), ("find ../ -delete", "outside"), ("sh", "stdin"),
+):
+    r = call("run_shell", command=cmd)
+    ok(r.startswith("error: refused by shell policy: ") and word in r, f"run_shell refuses `{cmd}`", r)
+ok(call("run_shell", command="grep curl sh/data.txt").endswith("[exit code 1]"), "the policy looks at the command, not at its arguments")
+ok("refused" not in call("run_shell", command="echo 'git push' && ls sh"), "quoted text is not a command")
+
+# Commands that change files are refused: nothing runs.
+for cmd in ("echo x > created.txt", "echo x >> sh/data.txt", "sed -i s/alpha/gamma/ sh/data.txt", "cp sh/data.txt copy.txt", "touch made.txt", "python3 -c \"open('w.txt', 'w').write('x')\"", "tee sh/t.txt < sh/data.txt"):
+    r = call("run_shell", command=cmd)
+    ok(r.startswith("error: refused: this command changes files") and "edit_file" in r, f"run_shell refuses `{cmd}`", r)
+ok(not any(os.path.exists(os.path.join(proj, f)) for f in ("created.txt", "copy.txt", "made.txt", "w.txt", "sh/t.txt")) and open(os.path.join(proj, "sh/data.txt")).read() == "alpha\nbeta\n", "a refused command did not run")
+ok(call("run_shell", command="python3 -c \"print(1 > 0)\"").startswith("True\n"), "a comparison inside quotes is no redirect")
+ok(call("run_shell", command="ls sh > /dev/null").endswith("[exit code 0]"), "a redirect to /dev/null is fine")
+os.environ["RELAY_SHELL_DENY_EXTRA"] = "forbidden-word, other"
+ok("RELAY_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "RELAY_SHELL_DENY_EXTRA adds patterns")
+os.environ.pop("RELAY_SHELL_DENY_EXTRA")
+os.environ["RELAY_SHELL_POLICY"] = "off"
+r = call("run_shell", command="echo off > policy_off.txt && cat policy_off.txt")
+ok(r.startswith("off\n") and os.path.exists(os.path.join(proj, "policy_off.txt")), "RELAY_SHELL_POLICY=off turns the policy off", r)
+os.environ.pop("RELAY_SHELL_POLICY")
+os.remove(os.path.join(proj, "policy_off.txt"))
+
+# Time and size limits.
+t0 = time_module.monotonic()
+r = call("run_shell", command="sleep 30", timeout=1)
+ok(r.startswith("timed out after 1 seconds") and time_module.monotonic() - t0 < 12, "run_shell stops a command at its timeout", r)
+os.environ["RELAY_SHELL_TIMEOUT"] = "1s"
+t0 = time_module.monotonic()
+r = call("run_shell", command="sleep 30")
+ok(r.startswith("timed out after 1 seconds") and time_module.monotonic() - t0 < 12, "RELAY_SHELL_TIMEOUT sets the default", r)
+os.environ["RELAY_SHELL_MAX_TIMEOUT"] = "1"
+ok(call("run_shell", command="sleep 30", timeout=500).startswith("timed out after 1 seconds"), "RELAY_SHELL_MAX_TIMEOUT caps what the model asks for")
+for k in ("RELAY_SHELL_TIMEOUT", "RELAY_SHELL_MAX_TIMEOUT"):
+    os.environ.pop(k)
+t0 = time_module.monotonic()
+r = call("run_shell", command="sleep 30 > /dev/null 2>&1 & echo started", timeout=20)
+ok(r.startswith("started") and time_module.monotonic() - t0 < 10, "a background process does not keep the call waiting", r)
+r = call("run_shell", command="seq 1 300000")
+ok(r.startswith("1\n2\n") and "300000\n[exit code 0]" in r and "bytes of output dropped" in r and len(r) < 70000, "a long output keeps its start and its end", r[:100] + "..." + r[-100:])
+r = call("run_shell", command="python3 -c \"print(('a' * 99 + chr(10)) * 400, end=''); print(chr(10).join('Compiling module%d' % i for i in range(5000))); print('FAIL: boom')\"")
+ok("progress / passing-test lines omitted" in r and "FAIL: boom" in r and "Compiling module4999" not in r, "progress lines are dropped, the failure stays", r[-300:])
+
+# ------------------------------------------------------------------------------------------------ the project folder comes from the environment
+os.environ["RELAY_PROJECT_DIR"] = os.path.join(proj, "src")
+ok(call("list_dir") == "deep/\napp.py\nnew_mod.py\nutil.py", "RELAY_PROJECT_DIR decides the folder", call("list_dir"))
+ok("outside the project directory" in call("read_file", path="../notes.txt"), "the folder is a sandbox for read_file too")
+del os.environ["RELAY_PROJECT_DIR"]
+os.chdir(os.path.join(proj, "emptydir"))
+ok(call("list_dir") == "(empty folder)", "without RELAY_PROJECT_DIR the current folder is used", call("list_dir"))
+
+if failures:
+    print(f"{len(failures)} check(s) failed:\n")
+    print("\n\n".join(" - " + f for f in failures))
+    sys.exit(1)
+print("all project tool checks passed")

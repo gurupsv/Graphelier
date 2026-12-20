@@ -60,6 +60,7 @@ impl App {
         kit::label(ui, "Default model");
         changed |= kit::line(ui, &mut s.default_model, true);
         kit::hint(ui, "Used by every agent and LLM router that has no model of its own. \"$LLM_MODEL|anthropic:claude-sonnet-5-5\" reads the model from the LLM_MODEL environment variable (see below) and falls back to the name after |.");
+        kit::hint(ui, "Every model call takes its request timeout and retry count from the LLM_TIMEOUT (seconds) and LLM_MAX_RETRIES environment variables below (Add variable: Model timeout and retries). Unset means the provider's default.");
         ui.add_space(4.0);
         let forced = self.graph.nodes.iter().any(|n| n.kind == crate::model::Kind::Human || n.cfg.pause_before || n.cfg.pause_after);
         let s = &mut self.graph.settings;
@@ -219,21 +220,40 @@ impl App {
         kit::hint(ui, "Python functions an AI agent can decide to call (LangChain @tool). Enable them per agent in the inspector.");
         let mut remove: Option<usize> = None;
         let used: Vec<String> = self.graph.nodes.iter().flat_map(|n| n.cfg.tools.clone()).collect();
-        for name in BUILTIN_TOOLS {
-            if self.graph.tools.iter().any(|t| t.name == name) {
-                continue;
-            }
+        let shown_builtins: Vec<&str> = BUILTIN_TOOLS.iter().copied().filter(|n| !self.graph.tools.iter().any(|t| t.name == *n)).collect();
+        if shown_builtins.len() + self.graph.tools.len() > 1 {
+            ui.horizontal(|ui| {
+                if kit::small_button(ui, "Collapse all", "Fold every tool to one line") {
+                    self.tools_folded = shown_builtins.iter().map(|n| builtin_key(n)).chain(self.graph.tools.iter().map(|t| t.name.clone())).collect();
+                }
+                if kit::small_button(ui, "Expand all", "Open every tool") {
+                    self.tools_folded.clear();
+                }
+            });
+        }
+        for name in shown_builtins {
+            let key = builtin_key(name);
+            let folded = self.tools_folded.contains(&key);
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if fold_toggle(ui, !folded) {
+                        toggle(&mut self.tools_folded, &key);
+                    }
                     ui.label(RichText::new("@tool").monospace().size(11.0).color(PRIMARY));
                     ui.label(RichText::new(name).monospace().size(12.0).strong().color(INK));
                     ui.label(RichText::new("built in").size(11.0).color(MUTED));
+                    if folded && used.iter().any(|t| t == name) {
+                        ui.label(RichText::new("· used by an agent").size(11.0).color(MUTED));
+                    }
                 });
+                if folded {
+                    return;
+                }
                 if name == BASH_TOOL {
                     kit::hint(ui, "Runs a shell command (cat, grep, sed, awk, echo, python3, …) and returns its output and exit code. Commands start in the project directory: the folder of the saved .relay.json file (or of the imported .py file), else the folder Relay was started in. Set RELAY_PROJECT_DIR in Environment to use another folder.");
                     kit::hint(ui, "It is not a sandbox: a command can still reach files outside that folder. Give it only to agents you trust to run commands on this computer.");
                 } else {
-                    kit::hint(ui, "Asks the project's CodeGraph index (the `codegraph` command) for the symbols, source and call paths that answer a question about the code. Needs a .codegraph/ index in the project directory: run `codegraph init` there once. Relay never builds the index for you. It only reads.");
+                    kit::hint(ui, "Asks the project's CodeGraph index (the `codegraph` command) for the symbols, source and call paths that answer a question about the code. Needs a .codegraph/ index in the project directory: run `codegraph init` there once. Relay never builds the index for you; an existing one is brought up to date (`codegraph sync`) before each query.");
                 }
                 ui.horizontal(|ui| {
                     if kit::small_button(ui, "Customize…", "Add an editable copy of this tool to the workflow (it replaces the built-in one)") {
@@ -250,15 +270,34 @@ impl App {
         }
         let mut renames: Vec<(String, String)> = vec![];
         for (i, t) in self.graph.tools.iter_mut().enumerate() {
+            let folded = self.tools_folded.contains(&t.name);
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if fold_toggle(ui, !folded) {
+                        toggle(&mut self.tools_folded, &t.name);
+                    }
                     ui.label(RichText::new("@tool").monospace().size(11.0).color(PRIMARY));
+                    if folded {
+                        ui.label(RichText::new(&t.name).monospace().size(12.0).strong().color(if is_py_ident(&t.name) { INK } else { DANGER }));
+                        let about = t.description.lines().next().unwrap_or("").trim().to_string();
+                        let note = match (about.is_empty(), used.contains(&t.name)) {
+                            (false, true) => format!("{about} · used by an agent"),
+                            (false, false) => about,
+                            (true, true) => "used by an agent".to_string(),
+                            (true, false) => String::new(),
+                        };
+                        ui.add(egui::Label::new(RichText::new(note).size(11.0).color(MUTED)).truncate());
+                        return;
+                    }
                     let old = t.name.clone();
                     if kit::line(ui, &mut t.name, true) {
                         changed = true;
                         renames.push((old, t.name.clone()));
                     }
                 });
+                if folded {
+                    return;
+                }
                 if !is_py_ident(&t.name) {
                     ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(DANGER));
                 }
@@ -284,6 +323,9 @@ impl App {
             });
         }
         for (old, new) in renames {
+            if self.tools_folded.remove(&old) {
+                self.tools_folded.insert(new.clone());
+            }
             for n in &mut self.graph.nodes {
                 for t in n.cfg.tools.iter_mut().filter(|t| **t == old) {
                     *t = new.clone();
@@ -292,6 +334,7 @@ impl App {
         }
         if let Some(i) = remove {
             let gone = self.graph.tools.remove(i).name;
+            self.tools_folded.remove(&gone);
             for n in &mut self.graph.nodes {
                 n.cfg.tools.retain(|t| *t != gone);
             }
@@ -300,14 +343,23 @@ impl App {
         egui::ComboBox::from_id_salt("add_tool").selected_text("+ Add tool…").show_ui(ui, |ui| {
             for preset in ToolDef::PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
-                    let mut t = ToolDef::preset(preset);
-                    let base = t.name.clone();
-                    let mut k = 2;
-                    while self.graph.tools.iter().any(|x| x.name == t.name) {
-                        t.name = format!("{base}_{k}");
-                        k += 1;
-                    }
-                    self.graph.tools.push(t);
+                    self.graph.add_tool_preset(preset);
+                    changed = true;
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Project files (work in the project directory)").size(10.0).strong().color(MUTED));
+            for preset in ToolDef::PROJECT_PRESETS {
+                if ui.selectable_label(false, preset).clicked() {
+                    self.graph.add_tool_preset(preset);
+                    changed = true;
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Code graph (needs a CodeGraph index: codegraph init)").size(10.0).strong().color(MUTED));
+            for preset in ToolDef::CODE_PRESETS {
+                if ui.selectable_label(false, preset).clicked() {
+                    self.graph.add_tool_preset(preset);
                     changed = true;
                 }
             }
@@ -328,6 +380,23 @@ impl App {
 }
 
 /// One line for the Observability section and the Run tab, with its colour.
+fn builtin_key(name: &str) -> String {
+    format!("built-in:{name}")
+}
+
+fn toggle(set: &mut std::collections::HashSet<String>, key: &str) {
+    if !set.remove(key) {
+        set.insert(key.to_string());
+    }
+}
+
+/// The chevron that folds a tool card. Returns true when clicked.
+fn fold_toggle(ui: &mut Ui, open: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 20.0), egui::Sense::click());
+    crate::runlog::chevron(ui.painter(), rect.center(), open, if resp.hovered() { INK } else { MUTED });
+    resp.on_hover_text(if open { "Fold this tool" } else { "Open this tool" }).clicked()
+}
+
 pub fn tracing_line(t: &env::Tracing) -> (String, egui::Color32) {
     match t {
         env::Tracing::Off => ("Langfuse tracing: off (no LANGFUSE_* keys set)".to_string(), MUTED),

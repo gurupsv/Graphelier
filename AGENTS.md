@@ -15,7 +15,7 @@ Read this file first. `README.md` is the user-facing description; this file is t
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native "open file" dialog). Nothing else: the Python parser is hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
-| Test | `cargo test` (143 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
+| Test | `cargo test` (189 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `relay --dump file.py`, `relay --export file.py` (see section 6) |
 | Ground-truth check | `python tools/check_langgraph.py` (needs `pip install langgraph`) |
@@ -50,6 +50,10 @@ src/
   export.rs     Graph -> LangGraph Python: from scratch, or by patching imported source
   nodegen.rs    Python for nodes built in Relay: agent / router / tool / human functions, `@tool` defs,
                 import lines + `_fmt` / `_text` helpers (added only when missing from the target module)
+  tooltpl.rs    ready-made project file tools in the "+ Add tool…" menu (`ToolDef::PROJECT_PRESETS`): `list_dir`, `read_file`, `grep`, `git_diff`,
+                `edit_file`, `write_file`, `run_shell`, plus the CodeGraph group (`CODE_LABELS`, `ToolDef::CODE_PRESETS`): `code_explore`, `code_search`, `code_node`, `code_calls`,
+                `code_tests`. Python bodies in `tooltpl/*.py` (`prelude.py`, `finder.py`, `lock.py`, `writer.py` and `cg.py` are shared, each tool file ends in `def run():`, `TAIL` calls it
+                and turns every failure into an `error: ...` text); `tooltpl/check.py` is the end-to-end test. See section 3, Project file tools
   project.rs    `*.relay.json` save/load (source of truth for graphs built in Relay)
   env.rs        environment variables: `EnvVar`, global settings file (0600, also holds the remembered Mock / Live choice `run_mock`), `merge`, `$VAR|fallback` model refs, `.env.example`
   docs.rs       document tabs: `Doc` (everything per workflow), `App::docs` / `active`, switch/open/close
@@ -62,10 +66,14 @@ src/
                 names, PEM private keys) from every runner event and stderr line before the UI stores it
   runlog Result tab: `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier runs folded) with the whole final state folded at the end
   json.rs (note)  `to_string_readable` lays results out for people (reports as indented text, not `\n` escapes); `RunState::node_out` / `final_state` and the log's result line use it, `final_json` (Copy) stays real JSON
+  history.rs    run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.relay/runs/run-<unix>/`, a `meta.json` once it ended, a `.gitignore`
+                with `*` in `.relay/`), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`, `Outcome`, the record builders, UTC date / age text. Keeps `KEEP_RUNS` (30) runs, caps a file at 64 MB
+  runreport.rs  pure functions of `RunState`: `timeline` (lanes, bars, call marks), `summary` / `compare_totals` / `compare_nodes` / `compare_state`, `trace_json`
+  runpanes.rs   Run tab panes of phase 3: `timeline_view`, `compare_view`, `App::history_list` (tick boxes, Select all, two-step Delete: `App::hist_sel` / `hist_confirm`, UI only; `delete_past` never touches `RunState::recording_id`), `outcome_band` / `outcome_row`, `open_past`, `compare_past`, `export_trace`
   runturn.rs    pure log logic, no egui: turns (a model call plus the tool calls after it), folding of earlier turns
                 (`plan`), one-line tool input, `[exit code N]` outcome
   runview.rs    RunState, start/stop/answer/poll, event handling (`apply_event`), log groups, per-node run status for canvas badges (`node_run`, plus `node_count` / `node_preview` for the badge tooltip)
-  settings_view.rs  "State & tools" tab (state fields, tools, settings, generated-code preview)
+  settings_view.rs  "State & tools" tab (state fields, tools, settings, generated-code preview); a tool card folds to one line (`App::tools_folded`, by name, `built-in:<name>` for built-ins; UI only, not saved)
   ui_kit.rs     plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
 fixtures/       sample LangGraph files; used by importer tests (include_str!) and tools/
 tools/
@@ -147,10 +155,48 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
   module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human replies.
   `codegraph(query, max_files=0)` runs `codegraph --no-color explore --path <root> -- <query>` and answers with an error
   (never an index build: indexing is the user's decision) when the command or `<root>/.codegraph` is missing. `start_run`
-  sets `RELAY_PROJECT_DIR` when an agent uses any built-in. The run log then starts with a "Project directory" line (also when the
+  sets `RELAY_PROJECT_DIR` when an agent uses any tool whose code mentions it (`Graph::project_dir_tools`: the built-ins, customized copies
+  and the project file tools below). The run log then starts with a "Project directory" line naming those tools (also when the
   Environment table supplies the value) and an "Agent tools" line listing each agent's enabled tools: check these first when
   "the model never called tool X". Tests: `export.rs` (generated code), `runner.rs` (real Python;
   the codegraph one is skipped without the `codegraph` command).
+* **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`, `read_file`, `grep`, `git_diff`,
+  `edit_file`, `write_file`, distilled from a coding-agent framework's repository-sandboxed tool set. Unlike the built-ins they are **ordinary workflow
+  tools** (copied into `Graph.tools`, editable, exported with the workflow; `Graph::add_tool_preset` numbers a name that is taken), so each one is
+  a standalone function body with no framework imports: everything resolves inside `RELAY_PROJECT_DIR` (else the current folder), `.git`, links
+  that lead out, and secrets files (`.env`, `*.pem`, `id_rsa*`, ...; `.env.example` and `*.pub` are fine) are refused, output is capped with a hint where to
+  continue, a missing path gets "did you mean" hints, and a failure is returned as `error: ...` (an exception would abort the run).
+  `git_diff` includes new files by adding them intent-to-add to a **throw-away copy of the index**, leaves secrets out, and neutralises hooks, fsmonitor,
+  external diff, textconv and the repository's own clean/smudge filters. `edit_file` has text, line and insert modes: line and insert modes make the model
+  quote the current text of the line (`first_line` / `after_text`) so a stale number is refused; a wrong indentation of `old` is corrected when exactly one
+  place matches; CRLF files and permission bits are kept; writes go through a temp file and rename under a lock on the folder (parallel tool calls); a
+  Python / JSON file that stops parsing gets a warning (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which creates folders and refuses to replace
+  a file of 30+ lines with under half as many unless `allow_shrink=true`: the framework asked for the same call twice, which needs run state, so this is a flag). Left out on purpose: the framework's run-wide state (undo history, "stuck on this file" refusals,
+  write guards, repeat detection), `read_files`, symbol reads, `restore_file`, the cut-off-content check of `write_file`. These tools are a guard rail, **not a sandbox** (a symlink swapped after the check, a
+  hostile repository config beyond the filters named above). **`run_shell`** (`run_shell.py`, from the framework's `run_shell`): the built-in `bash` plus a policy, run through `Popen(shell=True)` in a new session
+  (the whole process group is killed at the end), stdout and stderr merged, output cut to its first 16 kB and last 48 kB with progress / passing-test lines dropped
+  once the head is full, ending with `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only, `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and
+  `sh -c` / `eval` / `find -exec` payloads checked recursively, `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths and secrets files (`is_secret`) refused;
+  `write_reason` refuses commands that change files (heuristic; only a `.log` redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted
+  environment (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` / `_POLICY`, read from the environment (design rule). Left out: `repeat`, rerun
+  detection, build-output condensing, pipe stripping, the run controller's abort. A guard rail, **not a sandbox**: an interpreter that writes through a path the heuristic does not know gets past it.
+  **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin wrappers over `codegraph explore | query | node | callers | callees | impact |
+  implementations | affected` (flags checked against codegraph 1.6.7). `cli()` runs `codegraph sync` and then the query under a lock on `.codegraph/`
+  (two syncs at once fail), because an index goes stale after every edit (a new function is "not found" until synced; the framework tracked writes
+  with hooks, a template cannot). **Never `init` / `index`**: indexing is the user's decision, as for the built-in `codegraph` tool; a missing
+  command or index is an `error:` text. If the sync fails (for example another process holds the lock) the query still runs, with a note that the answer may be
+  out of date. The program gets a reduced environment (no API keys) and `DO_NOT_TRACK=1`; file arguments go through `resolve` (secrets, `.git`,
+  outside); empty or `not found` answers get the "static index is not proof" note. The framework also appended a long `PROMPT_NOTE` to the system prompt
+  of agents with these tools (prefer `code_explore`, then `code_search` / `code_node` / `code_calls`, keep grep for exact text): templates cannot do that,
+  so the advice is in the descriptions; paste more into the agent's system prompt if models keep grepping. **Models reach for the shell by habit**: an agent that has `run_shell` next to `read_file` / `grep` / `git_diff` used it for 72% of
+  its shell calls to read and search (measured on a saved run), mostly because its prompt still described a two-tool `bash` + `codegraph` setup
+  ("there is no edit tool"). So every agent prompt must (1) name each tool the agent has, (2) say which tool replaces which shell command,
+  (3) scope `run_shell` to builds, tests, linters and `git status` / `log`, and (4) say commands start in the project root (`cd` out of it is
+  refused). The descriptions of `list_dir`, `read_file`, `grep`, `git_diff` and `run_shell` say the same (`tooltpl::tests`), and
+  `project::tests::the_dev_pipeline_prompts_name_the_tools_their_agents_have` fails when a prompt of `workflows/dev_pipeline.relay.json` drifts. `check.py` tests them when the `codegraph`
+  command is installed. Add a template by adding a label to `tooltpl::LABELS` (or `CODE_LABELS`), a `template` arm and a file;
+  keep it standalone (no imports of its own besides the standard library, `os` comes from `nodegen::IMPORTS`) and extend `tooltpl/check.py`. In nested
+  helper functions never assign to a tool parameter (`old`, `new`, `path`, ...): that makes it a local and breaks the closure.
 * `Node.cfg: NodeCfg` is one flat struct for every kind (agent model/prompts/tools/output key, tool code,
   updates, LLM-router settings, human question/answer key, retry, breakpoints, notes). Defaults per kind:
   `NodeCfg::for_kind`. `Graph.tools: Vec<ToolDef>`, `Graph.settings` (checkpointer, recursion limit,
@@ -166,6 +212,11 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
 * `NodeCfg.context_keys` (agents): state keys whose values are appended to the user message as `## <Key in words>` sections by the generated `_sections` helper (empty values left out; a key the
   prompt already inserts as `{state.key}` is skipped; the agent's own answer key is labelled "Your previous ..."). This is how a later agent gets an earlier one's output (preflight -> developer / tester / reviewer).
   The inspector lists `Graph::context_candidates` (keys written by other nodes first, then run inputs) as checkboxes. Tests: `nodegen::tests::agents_take_earlier_outputs_as_labelled_sections`, `runner::tests::context_keys_reach_the_model_and_empty_ones_do_not`.
+* **Model timeout and retries**: every `init_chat_model(..)` the generator writes (`nodegen::model_call`: agents and LLM routers) ends in `**_llm_options()`, a generated
+  helper (`LLM_OPTIONS_HELPER`, added only when missing, like `_fmt`) that reads `LLM_TIMEOUT` (seconds, `timeout=`) and `LLM_MAX_RETRIES` (`max_retries=`) from the environment.
+  Unset adds nothing (provider defaults); a non-number raises a `ValueError` naming the variable. Design rule: the values live in the Environment table (Add variable ->
+  "Model timeout and retries"), never in the code. Providers whose chat class has no `timeout` / `max_retries` field reject them, which is why they are opt-in. Test:
+  `runner::tests::model_timeout_and_retries_come_from_the_environment`.
 * `NodeCfg.keep_tool_results` / `clear_after` (agents only, 0 = off): the generated `create_agent` gets `middleware=[ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=clear_after, keep=keep_tool_results, ..)])]`,
   so once the conversation passes `clear_after` (approximate) tokens, all but the latest N tool results are replaced by a placeholder before each model call. Every model call re-sends the whole conversation,
   so in a tool-heavy run this is the biggest input-token saving (a long run measured 43M input tokens against 0.3M output). The prompts of such agents must tell the model to keep what it needs in its own notes. Test: `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
@@ -274,7 +325,9 @@ Run details: `relay_runner.py` always attaches a small callback handler (`make_t
 script). Work is attributed to the **top-level** node it ran in (also for agents that run an inner graph).
 `RunState::apply_event` (runview.rs) turns them into `NodeRun::Running/Failed`, `activity` (what a running node is
 doing, shown as a pill under the node on the canvas), `node_stats` (time, calls, tokens) and log lines
-(`LineKind::Node/Llm/Tool`, with `at` = seconds since start). The log is **grouped**: `RunState::groups` has one
+(`LineKind::Node/Llm/Tool`, with `at` = seconds since start). The tracer adds `system` / `user` (all system and human messages
+before the first AI / tool message) to the **first** `llm_start` of a node execution (`Tracer.prompted`, reset by `node_start`: later calls resend the same text);
+`apply_event` turns them into one `LineKind::Prompt` line (`detail` = system, `body` = user) before that call's turn, so it replays from saved runs and is scrubbed like everything else. The log is **grouped**: `RunState::groups` has one
 `LogGroup` per node execution (a loop gives several) plus the "Run started" block; a `RunLine` points to its group
 with `group`, the `Node` line is the header's position. Finished groups are folded by default, running / paused /
 failed ones open, the user's click wins (`LogGroup::open`). Rendering rule learned the hard way: **a `Frame` inherits
@@ -290,6 +343,17 @@ Everything from the runner goes through `RunState::ingest` (`scrub.rs`) before `
 `Scrubber` from `scrub::secret_values(global, local)`; a new event field that can carry text needs no change (all strings and secret-named
 fields are cleaned), a new *source* of text (a file, a new stream) must be passed through `RunState::scrub` too. It narrows leaks to what Relay
 shows and stores; Langfuse traces come straight from the Python process.
+**Run history** (`history.rs`, `runview.rs`): `start_run` opens a `Recorder` in `<project dir>/.relay/runs` (project dir as for `bash`: saved project, else
+imported source, else, for an unsaved workflow, `<settings folder>/runs`; under `cfg!(test)` the last case saves nothing so tests never touch the
+developer's settings folder). What is saved is what the UI was given **after the scrubber**: events (`ingest`), lines added with `RunState::note` (program
+output, "You replied"), the intro block (`RunState::intro`, `set_intro_summary`) and the actions that change state (`resume`, `stop`, `process_exited`).
+`RunState::replay` runs the same code over the file, so a saved run looks like the live one did (a file without an end replays as failed, "Interrupted").
+Rules: a line the run shows must either come from an event or go through `note` / `intro`, otherwise it is missing from saved runs; a state change needs a
+record kind (see the top of `history.rs`). `seal` writes `meta.json` when the run ends (also from `stop`); runs without it list as interrupted. `Open` in the
+left pane's History replaces `App::run` with the replay (`keep_settings_of` carries the settings over, `viewing` marks it, `clear_view` ends it) and is refused
+while a run is active. Compare keeps a `Summary` of the chosen run (`RunState::baseline`). The Timeline reads `groups` and the calls' `at` / `call.ms`;
+the failed / waiting band is `runpanes::outcome_band` (a run the user stopped is not shown as a failure). The trace file (`trace_json`) has structure only,
+never prompts or tool output. Tests: `runview::tests` (replay, secrets), `runreport::tests`, `history::tests`, `app::smoke_tests::a_run_is_saved_next_to_the_project_listed_opened_and_compared`.
 Run tab figures: `RunState::tok` (`Tokens`: input, of which cached, output, of which reasoning; `llm_end` carries `cached_tokens` /
 `reasoning_tokens` when the provider reports them), `history` (`CallPoint`), `model_ms` / `tool_ms`; `runlog::kpis` turns them into the tile strip
 (no prices: they change too often to keep right). `RunState::note_call` counts similar tool calls per node (same tool and input apart from
@@ -300,6 +364,7 @@ log to one of them. **Responses API option** (Run tab -> Options, `RunState::res
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list); `relay_runner.py`
 `install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless the code sets it.
 Live runs only; models built another way (`ChatOpenAI(...)` directly) are not touched, and generated code stays free of it.
+**Pause and retry** (`relay_runner.py`, `runview.rs`): the runner streams LangGraph's `checkpoints` mode (a checkpointer is injected with `app.checkpointer = InMemorySaver()` when the graph has none; `RELAY_CHECKPOINTS=0` or a LangGraph without that mode turns it off, and the `start` event says `controls`). Stdin lines starting with U+001E are JSON control commands (`pause`, `resume{step}`, `retry{checkpoint, step, env}`); every other line is a reply (`Handle::reply` strips U+001E). A `Control` thread reads stdin so `pause` works while a node runs; the main thread holds *between* steps: at each new checkpoint with a `next` it emits `checkpoint` and, when held, `paused{next, state}` and waits for `resume`. `--step` starts held, `--serve` keeps the process alive after `done` / `error` and waits for `retry` (the app always passes `--serve`; the Rust tests that use `Handle::spawn` do not, so the process exits). A retry re-imports the module (`load_module`), gives the new graph the old checkpointer, emits `restart{state}` and streams `None` from the checkpoint's config (a fork; `get_state` always asks for the thread's newest checkpoint, not the forked one). Rust side: a `paused` event sets `RunState::paused` with status `Waiting` (so the band, reply box and status are the breakpoint ones), `pause_now` / `go_on` send the commands and write notes (`note` + `resume`, so saved runs replay them), `LogGroup::checkpoint` is the checkpoint announced for the node before its `node_start`, `RunState::retry_ok` (refreshed by `poll`) says the process is alive and the run ended without Stop. `App::retry_from` writes the module again, builds a *new* `RunState` (settings, scrubber rebuilt, the handle moved over), starts a new `Recorder` and sends `retry`; `write_module`, `run_env` and `open_recorder` are shared with `start_run`. A retry shows only what ran from the checkpoint on; the earlier steps are in the run it continued (History / Compare). Never persist checkpoints to disk: they hold raw state that the scrubber has not seen. `Handle::spawn_with` takes extra runner flags; `script_path` writes the script atomically because tests and tabs start runners in parallel. Tests: `runner::tests` (real Python: pause, step, retry), `runview::tests`, `runlog::tests`, `app::smoke_tests::a_real_run_pauses_before_each_step_and_a_node_can_be_retried_afterwards`.
 Tokens are always shown through `runlog::tokens` (`65.3k`, `1.7M`). The Node library and the inspector are drawn on the Graph tab only; on the
 Run tab the status bar shows `status_line` (the tab row always shows `short_status`), on State & tools it shows neither Grid / Snap nor run status. `tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending` queues each start under it (first-in-first-out per node and tool when an older runner sends none), so parallel calls to one tool keep their own input. All detail events are optional: an older runner or
 a missing field changes nothing. Add new event kinds there, with a test feeding JSON lines to `apply_event`.

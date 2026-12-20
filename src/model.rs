@@ -963,10 +963,35 @@ impl Graph {
         self.tools.iter().find(|t| t.name == name).cloned().or_else(|| ToolDef::builtin(name))
     }
 
-    /// True when an AI agent has a built-in tool switched on (or a customized copy of one): those
-    /// tools work in the project directory.
+    /// The tools an AI agent has switched on that work in the project directory (`RELAY_PROJECT_DIR`),
+    /// in `available_tools` order: the built-in ones (or customized copies) and any tool of the workflow
+    /// whose code reads that variable, such as the project file tools of the "+ Add tool…" menu.
+    pub fn project_dir_tools(&self) -> Vec<String> {
+        self.available_tools()
+            .into_iter()
+            .filter(|name| self.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.contains(name)))
+            .filter(|name| self.find_tool(name).is_some_and(|t| t.code.contains(PROJECT_DIR_VAR)))
+            .collect()
+    }
+
+    /// True when an AI agent has a tool switched on that works in the project directory.
     pub fn agents_use_project_dir(&self) -> bool {
-        self.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| BUILTIN_TOOLS.contains(&t.as_str())))
+        !self.project_dir_tools().is_empty()
+    }
+
+    /// Adds the ready-made tool `preset` (a label of `ToolDef::PRESETS` or `PROJECT_PRESETS`); its name gets
+    /// a number when the workflow already has a tool of that name. Returns the name used.
+    pub fn add_tool_preset(&mut self, preset: &str) -> String {
+        let mut t = ToolDef::preset(preset);
+        let base = t.name.clone();
+        let mut k = 2;
+        while self.tools.iter().any(|x| x.name == t.name) {
+            t.name = format!("{base}_{k}");
+            k += 1;
+        }
+        let name = t.name.clone();
+        self.tools.push(t);
+        name
     }
 
     /// True when the built-in `name` is in use by an agent and the workflow has no tool of that name.
@@ -991,10 +1016,10 @@ impl ToolDef {
     pub fn codegraph() -> ToolDef {
         ToolDef {
             name: CODEGRAPH_TOOL.into(),
-            description: "Search the project's code with CodeGraph. Give a question or a few symbol or file names (for example 'how does login create a session' or 'AuthService loginUser') and get back the relevant functions' source with line numbers plus the call paths between them. Prefer this over grep or cat to understand or locate code. Needs a CodeGraph index (.codegraph/) in the project directory.".into(),
+            description: "Search the project's code with CodeGraph. Give a question or a few symbol or file names (for example 'how does login create a session' or 'AuthService loginUser') and get back the relevant functions' source with line numbers plus the call paths between them. Prefer this over grep or cat to understand or locate code. Needs a CodeGraph index (.codegraph/) in the project directory; an existing index is brought up to date before each query.".into(),
             params: "query: str, max_files: int = 0".into(),
             returns: "str".into(),
-            code: CODEGRAPH_CODE.into(),
+            code: crate::tooltpl::codegraph_code(),
         }
     }
 
@@ -1013,7 +1038,16 @@ impl ToolDef {
     /// Names of the ready-made tools offered by "Add tool".
     pub const PRESETS: [&'static str; 4] = ["Blank tool", "Calculator", "Current time", "Fetch a URL"];
 
+    /// The ready-made tools that work on the project's files (listed after `PRESETS` in the menu).
+    pub const PROJECT_PRESETS: [&'static str; 7] = crate::tooltpl::LABELS;
+
+    /// The ready-made tools that ask the project's CodeGraph index (a third group in the menu).
+    pub const CODE_PRESETS: [&'static str; 5] = crate::tooltpl::CODE_LABELS;
+
     pub fn preset(which: &str) -> ToolDef {
+        if let Some(t) = crate::tooltpl::template(which) {
+            return t;
+        }
         let t = |name: &str, description: &str, params: &str, code: &str| ToolDef {
             name: name.into(),
             description: description.into(),
@@ -1063,30 +1097,6 @@ if done.stderr:
 if len(out) > 10000:
     out = out[:10000] + f"\n[truncated: {len(out)} characters in total]"
 return f"{out or '(no output)'}\n[exit code {done.returncode}]""#;
-
-const CODEGRAPH_CODE: &str = r#"import shutil
-import subprocess
-
-root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
-exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
-if not exe:
-    return "error: the codegraph command is not installed on this computer"
-if not os.path.isdir(os.path.join(root, ".codegraph")):
-    return f"error: {root} has no CodeGraph index. Ask the user to run `codegraph init` in that folder, or use another tool."
-cmd = [exe, "--no-color", "explore", "--path", root]
-if max_files > 0:
-    cmd += ["--max-files", str(min(max_files, 20))]
-cmd += ["--", query]
-try:
-    done = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
-except subprocess.TimeoutExpired:
-    return "error: codegraph did not answer within 120 seconds"
-out = done.stdout.strip()
-if done.returncode != 0:
-    return f"error: codegraph failed (exit code {done.returncode}): {(done.stderr.strip() or out)[:2000]}"
-if len(out) > 20000:
-    out = out[:20000] + f"\n[truncated: {len(out)} characters in total]"
-return out or "(codegraph found nothing for that query)""#;
 
 #[cfg(test)]
 mod tests {

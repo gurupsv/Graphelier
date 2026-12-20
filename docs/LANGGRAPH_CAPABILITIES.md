@@ -33,6 +33,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
 | Checkpointer (`InMemorySaver`) + `thread_id` | Saves progress; required for the two rows above | Workflow setting (forced on when needed) | **Done** (in memory) |
 | `RetryPolicy(max_attempts=…)` | Retry a node on error | "Retry attempts" in the inspector | **Done** (attempts only) |
+| `init_chat_model(.., timeout=, max_retries=)` | Request timeout and provider-level retries of every model call | `LLM_TIMEOUT` / `LLM_MAX_RETRIES` in the Environment table | **Done** (workflow wide) |
 | `recursion_limit` | Stops runaway loops | Workflow setting; passed to every run | **Done** |
 | Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
 | Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |

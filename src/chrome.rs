@@ -165,6 +165,32 @@ impl App {
         }
         right = btn.left() - 12.0;
 
+        // Pause (a running workflow), Step and Continue (a paused one)
+        if active && self.run.controls {
+            let held = self.run.paused;
+            let put = |ui: &mut Ui, right: &mut f32, id: &str, label: &str, tip: &str| -> bool {
+                let w = 12.0 + measure(&p, label, 12.0, false) + 12.0;
+                let b = Rect::from_min_size(pos2(*right - w, cy - 14.0), vec2(w, 28.0));
+                let resp = button(ui, b, id);
+                p.rect_filled(b, cr(7.0), if resp.hovered() { PRIMARY_SOFT } else { WHITE });
+                p.rect_stroke(b, cr(7.0), Stroke::new(1.0, if resp.hovered() { PRIMARY } else { BORDER }), StrokeKind::Inside);
+                text(&p, b.center(), Align2::CENTER_CENTER, label, 12.0, W::Semi, false, if resp.hovered() { PRIMARY } else { INK });
+                *right = b.left() - 8.0;
+                resp.on_hover_text(tip).clicked()
+            };
+            if held {
+                if put(ui, &mut right, "run_continue", "Continue", "Let the run go on") {
+                    self.run.go_on(false, now);
+                }
+                if put(ui, &mut right, "run_step", "Step", "Run one step, then pause again") {
+                    self.run.go_on(true, now);
+                }
+            } else if self.run.status == crate::runview::RunStatus::Running && !self.run.pause_asked && put(ui, &mut right, "run_pause", "Pause", "Hold the run before its next step (a node that is running now finishes first)") {
+                self.run.pause_now(now);
+            }
+            right -= 4.0;
+        }
+
         // Mock | Live
         let sw = Rect::from_min_max(pos2(right - 118.0, cy - 13.0), pos2(right, cy + 13.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).layout(egui::Layout::right_to_left(egui::Align::Center)));

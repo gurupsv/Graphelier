@@ -1,0 +1,500 @@
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+# Everything here is configured from the environment (the workflow's Environment table), nothing is baked in:
+#   RELAY_SHELL_TIMEOUT (default 180 s), RELAY_SHELL_MAX_TIMEOUT (900 s), RELAY_SHELL_POLICY=off, RELAY_SHELL_DENY_EXTRA (comma separated regexes
+#   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see).
+head_bytes, tail_bytes = 16000, 48000
+git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
+git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
+git_bad_opts = ("-c", "--config-env", "--exec-path")
+git_bad_subopts = ("--output", "--ext-diff", "--open-files-in-pager")
+deny_bins = {"gh", "hub", "sudo", "su", "curl", "wget", "nc", "ncat", "ssh", "scp", "sftp", "codesign", "notarytool", "stapler", "productsign", "security", "osascript", "launchctl", "doas", "pkexec"}
+wrappers = {"command": set(), "exec": {"-a"}, "time": set(), "nohup": set(), "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+            "xcrun": {"-sdk", "--sdk", "-toolchain", "--toolchain", "--log"}, "nice": {"-n", "--adjustment"}, "caffeinate": {"-t", "-w"},
+            "stdbuf": {"-i", "-o", "-e"}, "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s"},
+            "timeout": {"-s", "--signal", "-k", "--kill-after"}, "gtimeout": {"-s", "--signal", "-k", "--kill-after"},
+            "arch": {"-arch", "-d", "-e"}, "ionice": {"-c", "--class", "-n", "--classdata"},
+            "chrt": {"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"}, "taskset": set(),
+            "watch": {"-n", "--interval", "-d"}, "script": {"-c", "--command", "-t", "-T", "-I", "-O", "-B", "-E"},
+            "unbuffer": set(), "flock": {"-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"},
+            "setsid": set(), "parallel": {"-j", "--jobs", "-S", "--sshlogin", "--joblog", "--results", "--delay"}}
+wrapper_positionals = {"timeout": 1, "gtimeout": 1, "flock": 1, "script": 1, "taskset": 1, "chrt": 1}
+wrapper_shell_opts = {"env": {"-S", "--split-string"}, "script": {"-c", "--command"}, "flock": {"-c", "--command"}}
+shell_string_wrappers = {"watch"}
+shells = {"bash", "sh", "zsh", "dash", "ksh"}
+cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b)")
+git_state_paths = re.compile(r"\.git(/(config|hooks|info)\b|attributes\b|modules\b)", re.IGNORECASE)
+write_hint = re.compile(r"(>|\btee\b|\bsed\b.*\s-i|\bcp\b|\bmv\b|\bln\b|\btouch\b|\bchmod\b|\binstall\b|\bdd\b|\bmkdir\b|\bgit\s+(-C\s+\S+\s+)?config\b|\b(python3?|perl|ruby|node|php|awk|sh|bash|zsh|dash|ksh)\b)")
+secret_word = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|DSN|DATABASE_URL)", re.I)
+env_allow = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "PWD", "LANG", "TERM", "TZ", "CI", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "VIRTUAL_ENV", "PYENV_ROOT", "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY", "COLUMNS", "LINES"}
+env_allow_prefix = ("LC_", "XDG_", "SWIFT_", "SWIFTPM_", "XCODE_", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_TEMP", "RUNNER_TOOL_CACHE")
+noise = re.compile(r"^\s*(?:\[\d+\s*/\s*\d+\]|Test Case '.*' (?:started|passed)\b|\[\s*\d+%\]|Compiling\b|Linking\b|Building for\b|(?:PASS|ok)\s+\S+.*\(\d+(?:\.\d+)?\s*m?s\)\s*$|.*\bPASSED\b\s*(?:\[\s*\d+%\])?\s*$)")
+
+# A command that changes files is refused: file changes go through edit_file / write_file, which check the result.
+# Heuristic, on the command's shell surface (quoted text and heredoc bodies removed), so `print(a > b.c)` is no redirect.
+surface_writes = [
+    (re.compile(r"\bsed\s+(?:-[^\s]+\s+)*-i|\bsed\s+-\w*i\b"), "`sed -i` edits the file in place"),
+    (re.compile(r"\bperl\s+-\w*i"), "`perl -i` edits the file in place"),
+    (re.compile(r"\bplutil\b(?=.*\s-(?:insert|replace|remove|convert)\b)(?!.*\s-o\s)"), "`plutil -insert/-replace/-remove/-convert` rewrites the whole file in place"),
+    (re.compile(r"\btee\s+(?:-a\s+)?(?!/dev/|/tmp/)[\w.]"), "`tee` writes the file"),
+    (re.compile(r"(?<![\d&>=<-])>>?\s*(?!&|/dev/|/tmp/|\.build/|build/)(?=[\w./-]*[./])(?![\w./-]*\.log\b)[\w./-]+"), "a `>`/`>>` redirect writes {m}"),
+    (re.compile(r"\b(?:cp|mv|install|ln)\b"), "a copy/move/install/link command changes files"),
+    (re.compile(r"\b(?:touch|truncate|chmod|chown|chgrp|unlink|rename)\b"), "a file-mutating command changes files"),
+    (re.compile(r"\bdd\b[^\n]*\bof="), "`dd ... of=...` changes the output file"),
+]
+script_writes = re.compile(
+    r"\.write_(?:text|bytes)\(|\b(?:open|io\.open)\([^)]*,\s*[\"'][wax]\+?b?[\"']|\.open\(\s*[\"'][wax]"
+    r"|\.?(?:touch|unlink|rmdir|mkdir|makedirs|chmod|chown|rename|replace)\("
+    r"|(?:os|shutil)\.(?:remove|unlink|rename|replace|chmod|chown|mkdir|makedirs|rmdir|copy(?:file|2)?|move|rmtree)\("
+    r"|fs\.(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rename(?:Sync)?|mkdir(?:Sync)?|rm(?:Sync)?|copyFile(?:Sync)?)"
+    r"|\bjson\.dump\((?![^)]*sys\.std)")
+segment_split = re.compile(r"\n|;|&&|\|\|?")
+heredoc_body = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*\n).*?^\s*\3\s*$", re.S | re.M)
+quoted = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+
+
+def write_reason(cmd):
+    surface = quoted.sub("''", heredoc_body.sub(r"\1", cmd))
+    for seg in segment_split.split(surface):
+        for rx, what in surface_writes:
+            m = rx.search(seg)
+            if m and ("{m}" in what or "/tmp/" not in seg):
+                return what.format(m=m.group(0).lstrip(">").strip())
+    for line in cmd.split("\n"):
+        if script_writes.search(line) and "/tmp/" not in line:
+            return "a script writes the file"
+    return None
+
+
+def split_segments(cmd):
+    """Simple commands of a command line: split on unquoted ; & | newline ( ) and around $( ) / backticks. Quoted text stays whole,
+    substitutions inside double quotes are still split out (the shell runs them). A substitution that is (part of) the command name
+    becomes a `$(...)` segment, which is refused: the command name is unknowable."""
+    segs, cur, word, stack, q, i = [], [], [], [], None, 0
+
+    def flush():
+        s = "".join(cur).strip()
+        if s:
+            segs.append(s)
+        cur.clear()
+
+    def add(t):
+        cur.append(t)
+        word.append(t)
+
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and q != "'":
+            add(cmd[i:i + 2])
+            i += 2
+            continue
+        if q == "'":
+            add(c)
+            q = None if c == "'" else q
+            i += 1
+            continue
+        if c == "'" and q is None:
+            q = "'"
+            add(c)
+            i += 1
+            continue
+        if c == '"':
+            q = None if q == '"' else '"'
+            add(c)
+            i += 1
+            continue
+        if cmd.startswith("$(", i) or c == "`":
+            closing = c == "`" and bool(stack) and stack[-1][0] == "`"
+            flush()
+            if closing:
+                _, q, word = stack.pop()
+                word.append("X")
+            else:
+                if names_command("".join(word), q):
+                    segs.append("$(...)")
+                stack.append(("`" if c == "`" else "(", q, word))
+                q = None
+                word = []
+            i += 1 if c == "`" else 2
+            continue
+        if q is None:
+            if c == ")":
+                flush()
+                if stack and stack[-1][0] == "(":
+                    _, q, word = stack.pop()
+                    word.append("X")
+                else:
+                    word = []
+                i += 1
+                continue
+            if c in ";&|\n(":
+                flush()
+                word = []
+                i += 1
+                continue
+        add(c)
+        i += 1
+    flush()
+    return segs
+
+
+def names_command(prefix, q):
+    text = prefix + ('"' if q == '"' else "")
+    glued = bool(text) and not text[-1].isspace()
+    toks, _ = strip_wrappers(tokens(text), 1)
+    return len(toks) == 1 if glued else not toks
+
+
+def tokens(seg):
+    try:
+        return shlex.split(seg)
+    except ValueError:
+        return seg.split()
+
+
+def strip_wrappers(toks, depth):
+    """Drop VAR=x prefixes and wrapper commands with their flags: (remaining tokens, refusal or None)."""
+    while toks:
+        if re.match(r"^\w+=", toks[0]):
+            toks = toks[1:]
+            continue
+        base = os.path.basename(toks[0])
+        if base not in wrappers:
+            break
+        toks = toks[1:]
+        if base == "command" and toks and toks[0] in ("-v", "-V"):
+            return [], None
+        shell_opts = wrapper_shell_opts.get(base, set())
+
+        def options(rest):
+            while rest and (rest[0].startswith("-") or re.match(r"^\w+=", rest[0])):
+                flag, rest = rest[0], rest[1:]
+                name, eq, value = flag.partition("=")
+                if eq and name in shell_opts:
+                    inner = check_policy(value, depth + 1)
+                    if inner:
+                        return [], inner
+                elif flag in wrappers[base] and rest:
+                    if flag in shell_opts:
+                        inner = check_policy(rest[0], depth + 1)
+                        if inner:
+                            return [], inner
+                    rest = rest[1:]
+            return rest, None
+
+        toks, bad = options(toks)
+        if bad:
+            return [], bad
+        toks = toks[wrapper_positionals.get(base, 0):]
+        if base in ("flock", "script"):
+            toks, bad = options(toks)
+            if bad:
+                return [], bad
+        if base in shell_string_wrappers and toks:
+            return [], check_policy(" ".join(toks), depth + 1)
+        if base == "parallel" and toks and toks[0] in (":::", "::::", ":::+"):
+            for arg in toks[1:]:
+                inner = check_policy(arg, depth + 1)
+                if inner:
+                    return [], inner
+            return [], None
+    return toks, None
+
+
+def path_problem(t):
+    """Why a path operand of a destructive command is off limits: "outside" the project, its "root" (or all of it, `./*`), "git"; else None."""
+    if t.startswith(("/", "~", "$")):
+        return "outside"
+    parts = os.path.normpath(t).split(os.sep)
+    if ".." in t.split("/") or (parts and parts[0] == ".."):
+        return "outside"
+    if os.path.normpath(t) in (".", "*", ".*"):
+        return "root"
+    if parts and parts[0].lower() == ".git":
+        return "git"
+    return None
+
+
+def cd_problem(target):
+    if target is None:
+        return "`cd` without a directory goes to $HOME, outside the project"
+    if target == "-" or "$" in target or "`" in target or target.startswith(("+", "~")):
+        return f"`cd {target}` goes to a directory that cannot be checked"
+    kind = path_problem(target)
+    if kind == "outside":
+        return f"`cd {target}` leaves the project; later paths would no longer be checked against it. Use a project-relative subdirectory (`cd src && ...`) or pass the path to the command instead"
+    if kind == "git":
+        return "`cd` into .git is not allowed"
+    return None
+
+
+def check_cd(head, toks, seg):
+    if head in ("cd", "pushd", "chdir"):
+        args = [t for t in toks[1:] if t not in ("-L", "-P", "-e", "-@", "-n", "--")]
+        return cd_problem(args[0] if args else None)
+    raw = tokens(seg)
+    for i, t in enumerate(raw):
+        if os.path.basename(t) != "env":
+            continue
+        for j in range(i + 1, len(raw)):
+            a = raw[j]
+            if a in ("-C", "--chdir"):
+                return cd_problem(raw[j + 1] if j + 1 < len(raw) else None)
+            if a.startswith("--chdir="):
+                return cd_problem(a.split("=", 1)[1])
+            if a.startswith("-C") and len(a) > 2:
+                return cd_problem(a[2:])
+            if not a.startswith("-") and not re.match(r"^\w+=", a):
+                break
+    return None
+
+
+def operands(toks, opts_with_arg=frozenset()):
+    out, i, dashdash = [], 1, False
+    while i < len(toks):
+        t = toks[i]
+        if not dashdash and t == "--":
+            dashdash = True
+        elif not dashdash and t.startswith("-") and t != "-":
+            i += 1 if t in opts_with_arg else 0
+        else:
+            out.append(t)
+        i += 1
+    return out
+
+
+def check_git(toks):
+    i = 1
+    while i < len(toks) and toks[i].startswith("-"):
+        o = toks[i]
+        if o in git_bad_opts or o.startswith(("--config-env=", "--exec-path=", "-c")):
+            return f"`git {o}` can run arbitrary commands and is not allowed"
+        i += 2 if o in git_opts_with_arg else 1
+    sub = toks[i] if i < len(toks) else ""
+    if sub not in git_allowed:
+        return f"`git {sub}` is not allowed: git is read-only here. Allowed git subcommands: {', '.join(sorted(git_allowed))}"
+    for r in toks[i + 1:]:
+        if r.startswith(git_bad_subopts) or (sub == "grep" and r.startswith("-O")):
+            return f"`git {sub} {r}` can write files or run programs and is not allowed"
+    return None
+
+
+def check_policy(cmd, depth=0):
+    """A refusal reason, or None when the command is allowed."""
+    if os.environ.get("RELAY_SHELL_POLICY", "on").lower() in ("off", "0", "false", "no"):
+        return None
+    if depth > 4:
+        return "commands nested too deeply to check"
+    if depth == 0:
+        for rx in filter(None, (r.strip() for r in os.environ.get("RELAY_SHELL_DENY_EXTRA", "").split(","))):
+            if re.search(rx, cmd):
+                return f"matches RELAY_SHELL_DENY_EXTRA pattern {rx!r}"
+        for t in tokens(cmd):
+            name = os.path.basename(t.strip("\"'`;&|()<>"))
+            if name and is_secret(name):
+                return f"{name} looks like a secrets file (keys or credentials); use its template (for example .env.example) to learn the variable names"
+    if cred_paths.search(cmd):
+        return "access to credential files (ssh/aws/gh/gpg/netrc/...) is not allowed"
+    if git_state_paths.search(cmd) and write_hint.search(cmd):
+        return "writing .git config, hooks or attributes is not allowed (git would run what is written there)"
+    for seg in split_segments(cmd):
+        toks, bad = strip_wrappers(tokens(seg), depth)
+        if bad:
+            return bad
+        if not toks:
+            continue
+        head = os.path.basename(toks[0])
+        names = [os.path.basename(t) for t in toks]
+        if "$" in toks[0] or "`" in toks[0]:
+            return "the command name comes from a variable/substitution, which cannot be checked"
+        if head == "eval":
+            inner = check_policy(" ".join(toks[1:]), depth + 1)
+            if inner:
+                return inner
+        if head in shells:
+            clusters = [i for i, t in enumerate(toks[1:], 1) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", t)]
+            payloads = [toks[clusters[0] + 1]] if clusters and clusters[0] + 1 < len(toks) else []
+            payloads += [toks[i + 1] for i, t in enumerate(toks) if t == "<<<" and i + 1 < len(toks)]
+            for p in payloads:
+                inner = check_policy(p, depth + 1)
+                if inner:
+                    return inner
+            if not clusters and not any(not t.startswith("-") and t != "<<<" for t in toks[1:]):
+                return "a shell reading commands from stdin cannot be checked"
+        bad = check_cd(head, toks, seg)
+        if bad:
+            return bad
+        if head in deny_bins:
+            return f"`{head}` is not allowed (no network/GitHub/signing/privileged tools)"
+        if any(n.startswith("build_production") for n in names):
+            return "production builds are not allowed"
+        if head == "git":
+            bad = check_git(toks)
+            if bad:
+                return bad
+        if head in ("rm", "rmdir", "unlink", "shred"):
+            if any(path_problem(t) for t in operands(toks)):
+                return f"refusing destructive {head} outside the project, of the project root, or of .git"
+        if head == "mv":
+            ops = operands(toks) + [t.split("=", 1)[1] for t in toks if t.startswith("--target-directory=")]
+            if any(path_problem(t) == "git" for t in ops):
+                return "refusing to move or overwrite .git"
+            if any(path_problem(t) in ("root", "outside") and t.startswith((".", "*")) for t in ops[:-1]):
+                return "refusing to move the project root or a parent directory"
+        if head in ("cp", "ln", "install", "rsync"):
+            ops = operands(toks, frozenset({"-t", "--target-directory", "-S", "--suffix", "-m", "--mode", "-o", "-g", "--owner", "--group", "-e"}))
+            dest = next((toks[i + 1] for i, t in enumerate(toks[:-1]) if t in ("-t", "--target-directory")), None)
+            dest = dest or next((t.split("=", 1)[1] for t in toks if t.startswith("--target-directory=")), None)
+            dest = dest or (ops[-1] if len(ops) > 1 else None)
+            if dest and path_problem(dest) == "git":
+                return f"refusing {head} into .git (git would read or run what is written there)"
+        if head == "find":
+            starts = []
+            for t in toks[1:]:
+                if t in ("-H", "-L", "-P"):
+                    continue
+                if t.startswith(("-", "(", "!", ")")):
+                    break
+                starts.append(t)
+            execs = [os.path.basename(toks[i + 1]) for i, t in enumerate(toks[:-1]) if t in ("-exec", "-execdir", "-ok", "-okdir")]
+            if "-delete" in toks or any(e in ("rm", "rmdir", "unlink", "shred", "mv") for e in execs):
+                if any(path_problem(t) in ("outside", "git") for t in starts):
+                    return "refusing find that deletes or moves files outside the project or in .git"
+            for i, t in enumerate(toks):
+                if t in ("-exec", "-execdir", "-ok", "-okdir"):
+                    j = i + 1
+                    while j < len(toks) and toks[j] not in (";", "+"):
+                        j += 1
+                    inner = check_policy(shlex.join(toks[i + 1:j]), depth + 1)
+                    if inner:
+                        return inner
+    return None
+
+
+def seconds(name, default):
+    """`90`, `90s` or `15m` from the environment."""
+    raw = os.environ.get(name, "").strip().lower()
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([sm]?)", raw)
+    return float(m.group(1)) * (60 if m.group(2) == "m" else 1) if m else default
+
+
+def child_env():
+    """An allowlist: toolchain variables only, so API keys and tokens never reach the command (a name that looks secret is dropped even if
+    allowed). RELAY_SHELL_KEEP_ENV=NAME1,NAME2 adds variables the command needs."""
+    keep = {k.strip() for k in os.environ.get("RELAY_SHELL_KEEP_ENV", "").split(",") if k.strip()}
+    env = {k: v for k, v in os.environ.items() if k in keep or ((k in env_allow or k.startswith(env_allow_prefix)) and not secret_word.search(k))}
+    for k, v in (("NO_COLOR", "1"), ("CI", "1"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat"), ("PAGER", "cat")):
+        env.setdefault(k, v)
+    here = os.path.dirname(sys.executable)  # inside a virtualenv `python` means the interpreter running this workflow
+    if sys.prefix != sys.base_prefix and here:
+        env["PATH"] = here + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def execute(cmd, limit):
+    """(why it ended early or "", exit code, output with the middle dropped when long). Memory stays bounded: a runaway `yes` must not fill RAM."""
+    proc = subprocess.Popen(cmd, shell=True, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(), start_new_session=(os.name == "posix"))
+    head, tail, total, pend, skipped = bytearray(), bytearray(), [0], bytearray(), [0, 0]
+
+    def keep(b):
+        room = head_bytes - len(head)
+        if room > 0:
+            head.extend(b[:room])
+            b = b[room:]
+        if b:
+            tail.extend(b)
+            if len(tail) > 2 * tail_bytes:
+                del tail[:-tail_bytes]
+
+    def feed(block):
+        if len(head) < head_bytes:
+            return keep(block)
+        for line in block.splitlines(keepends=True):
+            if noise.match(line.decode("utf-8", "replace")):  # progress lines must not push the failures out of the tail
+                skipped[0] += 1
+                skipped[1] += len(line)
+            else:
+                keep(line)
+
+    def pump():
+        try:
+            while True:
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                total[0] += len(chunk)
+                pend.extend(chunk)
+                cut = pend.rfind(b"\n") + 1
+                if cut:
+                    block = bytes(pend[:cut])
+                    del pend[:cut]
+                    feed(block)
+                elif len(pend) > 65536:
+                    keep(bytes(pend))
+                    pend.clear()
+            if pend:
+                block = bytes(pend)
+                pend.clear()
+                feed(block)
+        except (OSError, ValueError):
+            pass
+
+    def kill():
+        try:
+            if os.name == "posix":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    deadline = time.monotonic() + limit
+    ended = ""
+    try:
+        while True:
+            try:
+                proc.wait(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > deadline:
+                    ended = f"timed out after {limit:g} seconds"
+                    break
+    finally:
+        kill()  # also what the command left running in the background (it would hold the pipe open)
+        reader.join(2)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    last = bytes(tail[-tail_bytes:]) + bytes(pend)
+    dropped = total[0] - len(head) - len(last) - skipped[1]
+    text = head.decode("utf-8", "replace")
+    if dropped > 0:
+        text += f"\n...[{dropped} bytes of output dropped]...\n"
+    if skipped[0]:
+        text += f"...[{skipped[0]} progress / passing-test lines omitted]\n"
+    return ended, proc.returncode, text + last.decode("utf-8", "replace")
+
+
+def run():
+    cmd = command.strip()
+    if not cmd:
+        raise ValueError("`command` is empty")
+    reason = check_policy(cmd)
+    if reason:
+        return f"error: refused by shell policy: {reason}"
+    what = write_reason(cmd)
+    if what and os.environ.get("RELAY_SHELL_POLICY", "on").lower() not in ("off", "0", "false", "no"):
+        return f"error: refused: this command changes files ({what}). Nothing was run. Change files with edit_file or write_file, which check the result; to check a file use a command that only reads it."
+    limit = max(1, min(timeout or seconds("RELAY_SHELL_TIMEOUT", 180), seconds("RELAY_SHELL_MAX_TIMEOUT", 900)))
+    ended, code, out = execute(cmd, limit)
+    if ended:
+        return f"{ended}. Partial output:\n{out.strip() or '(none)'}\n[exit code {code}]"
+    return f"{out.strip() or '(no output)'}\n[exit code {code}]"

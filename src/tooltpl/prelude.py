@@ -1,0 +1,44 @@
+import fnmatch
+import re
+
+# Every project tool works inside one folder: RELAY_PROJECT_DIR (Relay sets it to the folder of the saved
+# workflow), else the folder the process runs in. This is a guard rail, not a security boundary.
+root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+secret_names = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.p8", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account*.json")
+public_endings = (".example", ".sample", ".template", ".dist", ".defaults", ".pub", ".tmpl")
+skip_dirs = {".git", ".relay", ".codegraph", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".idea", ".build", "DerivedData", "Pods"}
+
+
+def is_secret(name):
+    """True for a file name that usually holds credentials. Templates (.env.example) and public keys are fine."""
+    name = name.lower()
+    return not name.endswith(public_endings) and any(fnmatch.fnmatchcase(name, g) for g in secret_names)
+
+
+def inside(full):
+    """True when an absolute, resolved path is the project directory or below it."""
+    up = os.path.relpath(full, root)
+    return up != ".." and not up.startswith(".." + os.sep)
+
+
+def relative(full):
+    return os.path.relpath(full, root).replace(os.sep, "/")
+
+
+def resolve(rel):
+    """The absolute path of a project-relative path. Raises ValueError for paths these tools may not touch."""
+    rel = rel.strip().strip("\"'`") or "."
+    if "\n" in rel or len(rel) > 400:
+        raise ValueError("`path` must be one project-relative path (no file contents, line numbers or second path)")
+    full = os.path.realpath(os.path.join(root, rel))
+    if not inside(full):
+        raise ValueError(f"{rel} is outside the project directory")
+    if any(part.lower() == ".git" for part in relative(full).split("/")):
+        raise ValueError(f"access to .git is not allowed: {rel}")
+    if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))):
+        raise ValueError(f"{rel} looks like a secrets file (keys or credentials), so it is not read or written here. Use its template (for example .env.example) to learn the variable names")
+    return full
+
+
+def clip(text, cap=8000):
+    return text if len(text) <= cap else text[:cap] + f"\n...[truncated {len(text) - cap} characters]"

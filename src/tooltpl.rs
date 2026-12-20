@@ -1,0 +1,215 @@
+//! Ready-made tools that work on the project's files: the "Project files" and "Code graph" parts of the "+ Add tool…"
+//! dropdown: `list_dir`, `read_file`, `grep`, `git_diff`, `edit_file`, `write_file` (`LABELS`) and the CodeGraph tools `code_explore`,
+//! `code_search`, `code_node`, `code_calls`, `code_tests` (`CODE_LABELS`).
+//!
+//! They are distilled from the tool set of a coding-agent framework (a repository-sandboxed
+//! `build_tools`) into plain `ToolDef`s: each one is a single Python function body with no imports of
+//! its own framework, so the exported workflow stays standalone and the user can edit the code in
+//! State & tools. What was kept: the sandbox (everything resolves inside `RELAY_PROJECT_DIR`, `.git` and
+//! secrets files are refused), output caps with a hint on how to continue, "did you mean" hints for
+//! wrong paths, a diff that includes new files without touching the real index, and an editor with
+//! text, line and insert modes that catches stale line numbers, tolerates a wrong indentation, keeps
+//! CRLF files and writes atomically. What was left out: the run-wide state of the framework (edit
+//! history and undo, "stuck on this file" refusals, write guards, repeat detection).
+//!
+//! The Python lives in `src/tooltpl/*.py` (embedded here) so it can be read, linted and tested as
+//! Python: `prelude.py`, `finder.py`, `lock.py`, `writer.py` and `cg.py` are shared pieces, every other file ends in `def run():` and
+//! `TAIL` calls it, so a failure is returned as an `error: ...` text and never aborts the run.
+//! `src/tooltpl/check.py` is the end-to-end test (`tests::the_project_tools_work_on_real_files`).
+
+use crate::model::ToolDef;
+
+/// Labels in the dropdown, in display order. `template` turns one into a tool.
+pub const LABELS: [&str; 7] = ["List directory", "Read file", "Search files (grep)", "Git diff", "Edit file", "Write file", "Run shell"];
+
+/// Labels of the code graph tools (second group of the dropdown): they ask the project's CodeGraph index.
+pub const CODE_LABELS: [&str; 5] = ["Code explore", "Code search", "Code node", "Code calls", "Code tests"];
+
+const PRELUDE: &str = include_str!("tooltpl/prelude.py");
+const FINDER: &str = include_str!("tooltpl/finder.py");
+const LOCK: &str = include_str!("tooltpl/lock.py");
+const WRITER: &str = include_str!("tooltpl/writer.py");
+const CODE_GRAPH: &str = include_str!("tooltpl/cg.py");
+
+/// Every tool is `run()` plus this: errors come back as text for the model.
+const TAIL: &str = r#"try:
+    return run()
+except ValueError as e:
+    return f"error: {e}"
+except OSError as e:
+    return f"error: {e.strerror or e}" + (f" ({os.path.basename(e.filename)})" if isinstance(e.filename, str) else "")
+except Exception as e:  # a tool must never abort the run: the model gets the error and can react
+    return f"error: {type(e).__name__}: {e}"
+"#;
+
+/// The shared pieces and the tool's own file, joined into one function body.
+fn compose(parts: &[&str]) -> String {
+    let mut out = parts.iter().map(|p| p.trim_end()).collect::<Vec<_>>().join("\n\n\n");
+    out.push_str("\n\n\n");
+    out.push_str(TAIL.trim_end());
+    out
+}
+
+/// The code of the built-in `codegraph` tool (`ToolDef::codegraph`): the same helper as the Code graph templates, so it also
+/// brings an existing index up to date before the query.
+pub fn codegraph_code() -> String {
+    compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/codegraph.py")])
+}
+
+/// The tool behind a dropdown label.
+pub fn template(label: &str) -> Option<ToolDef> {
+    let t = |name: &str, description: &str, params: &str, code: String| ToolDef { name: name.into(), description: description.into(), params: params.into(), returns: "str".into(), code };
+    Some(match label {
+        "List directory" => t(
+            "list_dir",
+            "List the files and folders in ONE project folder (folders first, marked with a trailing /). The path is relative to the project directory. `.git` is hidden and the output is capped, so list a narrow folder rather than the root of a big project. Use it instead of ls or find in a shell.",
+            "path: str = \".\"",
+            compose(&[PRELUDE, FINDER, include_str!("tooltpl/list_dir.py")]),
+        ),
+        "Read file" => t(
+            "read_file",
+            "Read ONE project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which edit_file needs.",
+            "path: str, start_line: int = 1, end_line: int = 0",
+            compose(&[PRELUDE, FINDER, include_str!("tooltpl/read_file.py")]),
+        ),
+        "Search files (grep)" => t(
+            "grep",
+            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files and secrets files are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell.",
+            "pattern: str, path: str = \".\", glob: str = \"*\", context: int = 0",
+            compose(&[PRELUDE, FINDER, include_str!("tooltpl/grep.py")]),
+        ),
+        "Git diff" => t(
+            "git_diff",
+            "Show the uncommitted changes of the project's git repository (what has been changed so far): everything against HEAD, new files included, or only the staged changes with staged=True. The output is capped: when it was truncated, call again with paths=[...] for specific files, or stat=True for a per-file summary. Secrets files are left out of the diff and git never runs hooks. Use it instead of `git diff` in a shell.",
+            "staged: bool = False, paths: list[str] | None = None, stat: bool = False",
+            compose(&[PRELUDE, include_str!("tooltpl/git_diff.py")]),
+        ),
+        "Edit file" => t(
+            "edit_file",
+            "Edit an existing project file, in one of three modes. TEXT mode: replace one exact, unique occurrence of `old` with `new`; `old` must match character for character, indentation included (CRLF files keep their CRLF); when it matches zero or several places the error says where; replace_all=True replaces every occurrence (with expected_count=N it is refused unless there are exactly N). LINE mode, for a block you have read: lines start_line..end_line (1-indexed, inclusive) are replaced by `new`; first_line (and last_line, when end_line > start_line) must repeat the current text of those lines, so a stale line number is refused; an empty `new` deletes the lines. INSERT mode, to add lines: insert_after_line=N puts `new` after line N (0 = before line 1) and after_text must repeat the current text of line N; append=True adds `new` at the end of the file. Never put row numbers or arrows from a file listing into old, new, first_line or after_text. Returns the changed lines as they read now, with a warning when a Python or JSON file stopped parsing.",
+            "path: str, new: str, old: str = \"\", replace_all: bool = False, expected_count: int = 0, start_line: int = 0, end_line: int = 0, first_line: str = \"\", last_line: str = \"\", insert_after_line: int = -1, after_text: str = \"\", append: bool = False",
+            compose(&[PRELUDE, FINDER, LOCK, WRITER, include_str!("tooltpl/edit_file.py")]),
+        ),
+        "Write file" => t(
+            "write_file",
+            "Create a project file or replace it completely with `content` (missing folders are created). Use it for new files or full rewrites; to change part of an existing file use an edit tool instead. To protect against sending only a fragment, replacing a file of 30 or more lines with less than half as many lines is refused unless allow_shrink=True. Returns what was written, with a warning when a Python or JSON file does not parse.",
+            "path: str, content: str, allow_shrink: bool = False",
+            compose(&[PRELUDE, LOCK, WRITER, include_str!("tooltpl/write_file.py")]),
+        ),
+        "Run shell" => t(
+            "run_shell",
+            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file.",
+            "command: str, timeout: int = 0",
+            compose(&[PRELUDE, include_str!("tooltpl/run_shell.py")]),
+        ),
+        "Code explore" => t(
+            "code_explore",
+            "FIRST CALL for 'where is X' and 'how does X work': describe the feature, bug or symbols in a few words (for example 'refresh app icon when application updates' or 'IconCache loadIcon'). Returns the verbatim, line-numbered source of the most relevant symbols plus the call paths between them, from a prebuilt CodeGraph index of the whole project, tests included. Usually replaces several grep and read rounds, so do not read a region it already shows. The index is brought up to date before each query. It is static: dynamic calls, macros and generated code are missing.",
+            "query: str",
+            compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_explore.py")]),
+        ),
+        "Code search" => t(
+            "code_search",
+            "Find symbols (functions, classes, methods, ...) by name: fuzzy match over the whole project, tests included. Returns kind, name and file:line for each. `kind` narrows it (function, class, method, struct, ...). Use it to locate a definition instead of grepping for `def name` or `func name`.",
+            "query: str, kind: str = \"\", limit: int = 10",
+            compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_search.py")]),
+        ),
+        "Code node" => t(
+            "code_node",
+            "One symbol's source with its callers and callees (`symbol`, optionally `file` to pick between same-named ones), or a file's outline (`file` only): its symbols with line numbers and the files that depend on it. Use the line numbers to read exactly the part you need.",
+            "symbol: str = \"\", file: str = \"\"",
+            compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_node.py")]),
+        ),
+        "Code calls" => t(
+            "code_calls",
+            "Who uses a symbol, or what it uses, from the call graph. direction: `callers` (who calls it), `callees` (what it calls), `impact` (everything affected if you change it, to `depth` levels) or `implementations` (types implementing or extending it). `file` picks between same-named symbols. Check `impact` before changing a function's signature or behaviour; grep matches text and misses renamed receivers, this does not.",
+            "symbol: str, direction: str = \"callers\", file: str = \"\", depth: int = 2, limit: int = 20",
+            compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_calls.py")]),
+        ),
+        "Code tests" => t(
+            "code_tests",
+            "Test files that depend on the given source files (directly or through what they import), that is: which tests to run after changing them. `paths`: project-relative source files (the ones you changed). Returns test file paths, one per line.",
+            "paths: list[str]",
+            compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_tests.py")]),
+        ),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{is_py_ident, Kind};
+    use std::process::{Command, Stdio};
+
+    fn all() -> Vec<ToolDef> {
+        LABELS.iter().chain(&CODE_LABELS).map(|l| template(l).unwrap_or_else(|| panic!("no template for {l}"))).collect()
+    }
+
+    #[test]
+    fn every_label_has_a_tool_with_a_valid_name_and_a_one_line_description() {
+        let tools = all();
+        assert_eq!(tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["list_dir", "read_file", "grep", "git_diff", "edit_file", "write_file", "run_shell", "code_explore", "code_search", "code_node", "code_calls", "code_tests"]);
+        for t in &tools {
+            assert!(is_py_ident(&t.name), "{}", t.name);
+            assert!(!t.description.contains('\n') && !t.description.contains("\"\"\"") && !t.description.ends_with('"'), "{}: the description goes into a docstring", t.name);
+            assert!(!t.params.trim().is_empty() && t.returns == "str", "{}", t.name);
+            assert!(t.code.contains("RELAY_PROJECT_DIR"), "{}: works in the project directory like the built-in tools", t.name);
+            assert!(t.code.contains("def run():") && t.code.trim_end().ends_with("return f\"error: {type(e).__name__}: {e}\""), "{}: failures are returned, never raised", t.name);
+            assert!(t.code.lines().all(|l| !l.starts_with('\t')), "{}: spaces only", t.name);
+        }
+        assert!(template("Calculator").is_none(), "only project templates live here");
+        // models reach for the shell by habit: each file tool says which shell command it replaces, and run_shell says what it is not for
+        let by_name = |n: &str| tools.iter().find(|t| t.name == n).map(|t| t.description.clone()).unwrap_or_default();
+        for (tool, shell) in [("list_dir", "ls or find"), ("read_file", "cat, head, tail or sed -n"), ("grep", "grep or rg"), ("git_diff", "`git diff`")] {
+            assert!(by_name(tool).contains(&format!("instead of {shell} in a shell")), "{tool} should say it replaces {shell}");
+        }
+        let shell = by_name("run_shell");
+        assert!(shell.contains("Not for reading, searching or listing files") && shell.contains("never `cd` out of it"));
+    }
+
+    #[test]
+    fn the_tools_can_be_added_from_the_dropdown_and_reach_the_run_environment() {
+        let mut g = crate::model::Graph::default();
+        let agent = g.add_node(Kind::Agent, egui::pos2(0.0, 0.0));
+        assert!(!g.agents_use_project_dir());
+        for label in LABELS.iter().chain(&CODE_LABELS) {
+            g.add_tool_preset(label);
+        }
+        g.add_tool_preset("Read file"); // a second one gets its own name
+        assert_eq!(g.tools.len(), 13);
+        assert_eq!(g.tools[12].name, "read_file_2");
+        g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into()];
+        assert!(g.agents_use_project_dir(), "a project tool needs RELAY_PROJECT_DIR just like bash");
+        assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string()]);
+        g.node_mut(agent).unwrap().cfg.tools = vec!["bash".into(), "list_dir".into(), "edit_file".into()];
+        assert_eq!(g.project_dir_tools(), vec!["bash".to_string(), "list_dir".into(), "edit_file".into()]);
+        // a tool that does not look at the project directory does not ask for one
+        let mut h = crate::model::Graph::default();
+        let a = h.add_node(Kind::Agent, egui::pos2(0.0, 0.0));
+        h.add_tool_preset("Calculator");
+        h.node_mut(a).unwrap().cfg.tools = vec!["calculator".into()];
+        assert!(!h.agents_use_project_dir());
+    }
+
+    /// The generated module with real LangChain, on a real folder and a real git repository (skipped without
+    /// langgraph, langchain or git). The assertions are in `tooltpl/check.py`.
+    #[test]
+    fn the_project_tools_work_on_real_files() {
+        let ready = Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        let git = Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success());
+        if !ready || !git {
+            return;
+        }
+        let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        g.tools = all();
+        let agent = g.nodes.iter_mut().find(|n| n.kind == Kind::Agent).expect("the fixture has an agent");
+        agent.cfg.tools = g.tools.iter().map(|t| t.name.clone()).collect();
+        let dir = std::env::temp_dir().join("relay-test-project-tools");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("project_tools.py"), crate::export::langgraph_python(&g, "Project tools")).unwrap();
+        let out = Command::new("python3").arg("-c").arg(include_str!("tooltpl/check.py")).arg(&dir).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+}

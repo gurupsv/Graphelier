@@ -636,7 +636,7 @@ mod authoring_tests {
         g.node_mut(agent).unwrap().cfg.model.clear();
         g.env = vec![crate::env::EnvVar::new("OPENAI_API_KEY", "sk-super-secret", true), crate::env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false)];
         let py = langgraph_python(&g, "x");
-        assert!(py.contains("init_chat_model(os.environ.get(\"LLM_MODEL\", \"anthropic:claude-sonnet-5-5\"))"), "{py}");
+        assert!(py.contains("init_chat_model(os.environ.get(\"LLM_MODEL\", \"anthropic:claude-sonnet-5-5\"), **_llm_options())"), "{py}");
         assert!(py.contains("import os\n"), "{py}");
         assert!(py.contains("Environment variables: OPENAI_API_KEY, OPENAI_BASE_URL, LLM_MODEL."), "{py}");
         // values never reach the generated code

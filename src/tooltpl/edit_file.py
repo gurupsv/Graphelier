@@ -1,0 +1,215 @@
+row_prefix = re.compile(r"^ *\d+[→>]")  # what read_file / grep put in front of a line
+
+
+def bare(line):
+    """A line as the model quotes it: without a row prefix and without surrounding whitespace."""
+    return row_prefix.sub("", line.rstrip("\r\n"), count=1).strip()
+
+
+def indent_of(line):
+    return line[:len(line) - len(line.lstrip(" \t"))]
+
+
+def count_all(text, want):
+    """How often `want` occurs, overlapping occurrences included (str.count calls "aa" unique in "aaa")."""
+    n, at = 0, text.find(want)
+    while at != -1 and n < 1000:
+        n += 1
+        at = text.find(want, at + 1)
+    return n
+
+
+def unnumbered(want, repl):
+    """`want` and `repl` without row prefixes, when every non-empty line of `want` has one (the model copied the tool output whole)."""
+    rows = [l for l in want.split("\n") if l.strip()]
+    if not rows or not all(row_prefix.match(l) for l in rows):
+        return None
+    strip = lambda s: "\n".join(row_prefix.sub("", l, count=1) for l in s.split("\n"))
+    return strip(want), strip(repl)
+
+
+def reindented(tl, want, repl):
+    """(first line index, line count, new lines) when `want` differs from exactly one place in the file only by a constant
+    indentation shift (models copy code with extra or missing leading spaces) or by trailing whitespace; else None."""
+    ol, nl = want.split("\n"), repl.split("\n")
+    hits = []
+    for i in range(len(tl) - len(ol) + 1):
+        if tl[i].strip() != ol[0].strip():
+            continue
+        fw, ow = indent_of(tl[i]), indent_of(ol[0])
+        if fw.endswith(ow):  # the file is deeper (or equal): add the missing prefix to every line
+            add, pre = True, fw[:len(fw) - len(ow)]
+        elif ow.endswith(fw):  # `old` is deeper: take the extra prefix off every line
+            add, pre = False, ow[:len(ow) - len(fw)]
+        else:  # different indentation characters (tabs against spaces): not this case
+            continue
+        same = True
+        for a, b in zip(ol, tl[i:i + len(ol)]):
+            if not a.strip() and not b.strip():
+                continue
+            shift_ok = indent_of(b) == pre + indent_of(a) if add else indent_of(a) == pre + indent_of(b)
+            same = same and a.strip() == b.strip() and shift_ok
+        if same:
+            hits.append((i, add, pre))
+    if len(hits) != 1:
+        return None
+    i, add, pre = hits[0]
+    shifted = []
+    for l in nl:
+        if not l.strip():
+            shifted.append(l)
+        elif add:
+            shifted.append(pre + l)
+        elif l.startswith(pre):
+            shifted.append(l[len(pre):])
+        else:  # `new` is shallower than the shift: it cannot be applied safely
+            return None
+    return i, len(ol), shifted
+
+
+def near_miss(tl, want):
+    """Where the first line of a `want` that was not found is closest to a real line."""
+    first = next((l.strip() for l in want.split("\n") if l.strip()), "")
+    close = difflib.get_close_matches(first, [l.strip() for l in tl], n=1, cutoff=0.6) if first else []
+    if not close:
+        return ""
+    at = next(i for i, l in enumerate(tl, 1) if l.strip() == close[0])
+    return f" The closest line is {at}: {close[0][:100]!r}."
+
+
+def check_line(tl, n, quoted, which):
+    """Raises ValueError unless line n (1-indexed) still reads `quoted`; several quoted lines are fine (first_line: the first
+    one is line n, otherwise the last one is). A stale line number is caught here instead of editing the wrong lines."""
+    quoted_lines = [l for l in quoted.split("\n") if l.strip()]
+    want = bare(quoted_lines[0 if which == "first_line" else -1]) if quoted_lines else ""
+    if not want:
+        raise ValueError(f"this edit needs {which}: the current text of line {n}, as read_file showed it")
+    have = bare(tl[n - 1])
+    if have == want or (len(want) >= 20 and have.startswith(want)):  # a long line need not be retyped: its start identifies it
+        return
+    near = sorted((i + 1 for i in range(max(0, n - 200), min(len(tl), n + 200)) if bare(tl[i]) == want), key=lambda m: abs(m - n))
+    where = f" That text is at line {near[0]} now." if near else " That text is not near there."
+    raise ValueError(f"line {n} does not read {want[:80]!r} ({which}): the file changed since you read it, or the line numbers are off.{where} Read the region again and retry with the current numbers.")
+
+
+def replace_text(text, tl, want, repl, everywhere, expected):
+    """TEXT mode: (new text, first changed line, new line count, how) or ValueError."""
+    if want == repl:
+        raise ValueError("`old` and `new` are identical, so the edit would change nothing")
+    note = ""
+    n = count_all(text, want)
+    if n == 0 and (plain := unnumbered(want, repl)):
+        want, repl = plain
+        n = count_all(text, want)
+        note = "; the row prefixes (`12→`) were removed from `old` and `new`"
+    if n == 0 and not everywhere:
+        w, r = (want[:-1], repl[:-1]) if want.endswith("\n") and repl.endswith("\n") else (want, repl)
+        found = reindented(tl, w, r) if w.strip() else None
+        if found:
+            i, k, lines = found
+            return "\n".join(tl[:i] + lines + tl[i + k:]), i + 1, len(lines), f"lines {i + 1}-{i + len(lines)}; `old` was off by a constant indentation or by trailing whitespace and was corrected"
+    if n == 0:
+        again = " NOTE: `new` already appears in the file: this edit was probably applied already." if repl and repl in text else ""
+        raise ValueError(f"`old` was not found. Copy it exactly from read_file output (only the text after the arrow, indentation included).{near_miss(tl, want)}{again}")
+    sites = []
+    at = text.find(want)
+    while at != -1 and len(sites) < 8:
+        sites.append(text.count("\n", 0, at) + 1)
+        at = text.find(want, at + 1)
+    if everywhere:
+        n = text.count(want)  # replace_all replaces non-overlapping occurrences, like str.replace
+        if expected and n != expected:
+            raise ValueError(f"`old` occurs {n} times, not expected_count={expected}; nothing was changed. It starts at lines {', '.join(map(str, sites))}.")
+        return text.replace(want, repl), sites[0], repl.count("\n") + 1, f"replaced {n} occurrence{'s' if n > 1 else ''}, the first at line {sites[0]} (starts at lines {', '.join(map(str, sites))}, numbered before the edit)"
+    if n > 1:
+        raise ValueError(f"`old` matches {n} times (must be exactly 1), at lines {', '.join(map(str, sites))}. Add more surrounding text to make it unique, or pass replace_all=True to change every one.")
+    at = text.index(want)
+    first = text.count("\n", 0, at) + 1
+    return text[:at] + repl + text[at + len(want):], first, repl.count("\n") + 1, f"lines {first}-{first + repl.count(chr(10))}{note}"
+
+
+def replace_lines(tl, repl, start, end, first_text, last_text):
+    """LINE mode: lines start..end (1-indexed, inclusive) become `repl`; "" deletes them."""
+    total = len(tl) - 1 if tl[-1] == "" else len(tl)  # the final newline does not start another line
+    end = end or start
+    if start < 1 or end < start or end > total:
+        raise ValueError(f"invalid line range {start}-{end}: the file has {total} lines (1-indexed, end_line inclusive)")
+    check_line(tl, start, first_text, "first_line")
+    if end > start:
+        check_line(tl, end, last_text, "last_line")
+    if repl and (plain := unnumbered(repl, repl)):
+        repl = plain[0]
+    lines = (repl[:-1] if repl.endswith("\n") else repl).split("\n") if repl else []
+    how = f"deleted lines {start}-{end}" if not lines else f"lines {start}-{end} replaced; the new text is lines {start}-{start + len(lines) - 1}"
+    return "\n".join(tl[:start - 1] + lines + tl[end:]), start, len(lines), how
+
+
+def insert_lines(tl, repl, after, anchor, at_end):
+    """INSERT mode: `repl` goes after line `after` (0 = before line 1), or at the end of the file."""
+    total = len(tl) - 1 if tl[-1] == "" else len(tl)
+    if at_end:
+        after = total
+    if after < 0 or after > total:
+        raise ValueError(f"insert_after_line={after} is outside the file (it has {total} lines; 0 inserts before line 1; append=true adds at the end)")
+    if after and not at_end:
+        check_line(tl, after, anchor, "after_text")
+    if repl and (plain := unnumbered(repl, repl)):
+        repl = plain[0]
+    body = repl[:-1] if repl.endswith("\n") else repl
+    if not body:
+        raise ValueError("insert mode needs the lines to insert in `new`")
+    lines = body.split("\n")
+    return "\n".join(tl[:after] + lines + tl[after:]), after + 1, len(lines), f"{len(lines)} line{'s' if len(lines) > 1 else ''} inserted after line {after}; the new text is lines {after + 1}-{after + len(lines)}"
+
+
+def snippet(result, first, count):
+    """The edited lines with two lines of context on each side, so the file need not be read again to check the edit."""
+    rl = result.split("\n")
+    total = len(rl) - 1 if rl[-1] == "" else len(rl)
+    lo, hi = max(1, first - 2), min(total, first + count + 1)
+    row = lambda n: f"{n:>5}→{rl[n - 1].rstrip(chr(13))[:200]}"
+    if hi - lo <= 16:
+        shown = "\n".join(row(n) for n in range(lo, hi + 1))
+    else:  # a big edit shows its first and last rows: a broken edit (unclosed block, doubled line) shows at its edges
+        shown = "\n".join(row(n) for n in range(lo, lo + 8)) + f"\n  ...[lines {lo + 8}-{hi - 8} of the edit not shown; read them to check]\n" + "\n".join(row(n) for n in range(hi - 7, hi + 1))
+    return shown + (f"\n  [the file now has {total} lines]" if hi >= total - 12 else "")
+
+
+def run():
+    target = resolve(path)
+    if os.path.isdir(target):
+        return f"error: {path} is a folder, not a file. It has: {entries(target)}"
+    if not os.path.isfile(target):
+        return f"error: file not found: {path}." + suggest(target)
+    with locked(os.path.dirname(target)):
+        with open(target, "rb") as f:
+            raw = f.read()
+        try:
+            before = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"error: {path} is not valid UTF-8 (binary or legacy encoding), so it cannot be edited here"
+        # A CRLF file is edited as LF text and written back with CRLF, so the diff is only the change.
+        crlf = "\r\n" in before and "\n" not in before.replace("\r\n", "")
+        text = before.replace("\r\n", "\n") if crlf else before
+        repl = new.replace("\r\n", "\n") if crlf else new
+        tl = text.split("\n")
+        line_args = bool(start_line or end_line)
+        insert_args = insert_after_line >= 0 or append
+        ignored = ""
+        if old:
+            if line_args or insert_args:
+                ignored = " (start_line/end_line/insert_after_line/append were ignored: `old` is set, so this is a text replace)"
+            result, first, count, how = replace_text(text, tl, old.replace("\r\n", "\n") if crlf else old, repl, replace_all, expected_count)
+        elif line_args:
+            result, first, count, how = replace_lines(tl, repl, start_line, end_line, first_line, last_line)
+        elif insert_args:
+            result, first, count, how = insert_lines(tl, repl, insert_after_line, after_text, append)
+        else:
+            return "error: nothing to do. Send `old` (replace that text), start_line/end_line (replace lines you have read) or insert_after_line / append=true (add lines), together with `new`."
+        if result == text:
+            return f"No change made to {path}: the result is the text the file already has."
+        write_atomic(target, (result.replace("\n", "\r\n") if crlf else result).encode("utf-8"))
+    warning = ""
+    if (broken := parse_error(target, result)) and parse_error(target, text) is None:  # only when the file was fine before
+        warning = f"\nWARNING: {os.path.basename(target)} no longer parses ({broken}). Fix it before moving on."
+    return f"Edited {path} ({how}){ignored}. Now reads:\n{snippet(result, first, count)}{warning}"

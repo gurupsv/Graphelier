@@ -358,4 +358,37 @@ mod tests {
             ]
         );
     }
+
+    /// The prompts once described a `bash` and a `codegraph` tool the agents no longer had ("there is no edit tool"),
+    /// so the models ran nearly everything through `run_shell`. A prompt must name every tool its agent has and no
+    /// tool the workflow does not give it.
+    #[test]
+    fn the_dev_pipeline_prompts_name_the_tools_their_agents_have() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        let mut checked = 0;
+        for n in l.graph.nodes.iter().filter(|n| n.kind == Kind::Agent && !n.cfg.tools.is_empty()) {
+            let p = &n.cfg.system_prompt;
+            checked += 1;
+            for t in &n.cfg.tools {
+                assert!(p.contains(&format!("{t}(")) || p.contains(t.as_str()), "{}: the prompt never mentions its tool {t}", n.name);
+            }
+            for gone in ["bash", "codegraph", "There is no edit tool"] {
+                assert!(!p.contains(gone), "{}: the prompt still talks about `{gone}`", n.name);
+            }
+            // reading and searching go through the file tools, not through shell recipes
+            assert!(!p.contains("sed -n '"), "{}: teaches sed -n instead of read_file", n.name);
+            assert!(p.contains("read_file") && p.contains("grep"), "{}", n.name);
+            // and none it does not have: a reviewer without a shell must not be told to run git status
+            for t in ["run_shell", "edit_file", "write_file"] {
+                assert!(n.cfg.tools.iter().any(|x| x == t) || !p.contains(t), "{}: the prompt names {t}, which the agent does not have", n.name);
+            }
+            if n.cfg.tools.iter().any(|t| t == "run_shell") {
+                assert!(p.contains("run_shell") && p.contains("never `cd`"), "{}: run_shell is scoped, and the root is stated", n.name);
+            }
+            if n.cfg.tools.iter().any(|t| t == "edit_file") {
+                assert!(p.contains("edit_file") && p.contains("never through run_shell"), "{}", n.name);
+            }
+        }
+        assert_eq!(checked, 4, "preflight, developer, tester, reviewer");
+    }
 }

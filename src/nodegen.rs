@@ -75,9 +75,10 @@ fn model_expr(spec: &str) -> String {
 }
 
 fn model_call(model: &str, temperature: Option<f32>) -> String {
+    // `**_llm_options()`: request timeout and retries from LLM_TIMEOUT / LLM_MAX_RETRIES (nothing when unset).
     match temperature {
-        Some(t) => format!("init_chat_model({}, temperature={})", model_expr(model), fmt_f(t)),
-        None => format!("init_chat_model({})", model_expr(model)),
+        Some(t) => format!("init_chat_model({}, temperature={}, **_llm_options())", model_expr(model), fmt_f(t)),
+        None => format!("init_chat_model({}, **_llm_options())", model_expr(model)),
     }
 }
 
@@ -229,6 +230,7 @@ const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"
 
 const SECTIONS_HELPER: &str = "def _sections(state: dict, items) -> str:\n    \"\"\"Labelled blocks for the outputs of earlier steps; empty values are left out.\"\"\"\n    out = \"\"\n    for label, key in items:\n        value = state.get(key)\n        if value not in (None, \"\", [], {}):\n            out += f\"\\n\\n## {label}\\n{value}\"\n    return out\n";
 
+const LLM_OPTIONS_HELPER: &str = "def _llm_options() -> dict:\n    \"\"\"Request timeout (seconds) and retry count of every model call, from LLM_TIMEOUT and LLM_MAX_RETRIES. Unset: the provider's default.\"\"\"\n    options = {}\n    for name, key, cast in ((\"LLM_TIMEOUT\", \"timeout\", float), (\"LLM_MAX_RETRIES\", \"max_retries\", int)):\n        value = os.environ.get(name, \"\").strip()\n        if value:\n            try:\n                options[key] = cast(value)\n            except ValueError:\n                raise ValueError(f\"{name} must be a number, got {value!r}\") from None\n    return options\n";
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
 /// Tools the given agents use, in registry order.
@@ -303,6 +305,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(SECTIONS_HELPER);
         out.push_str("\n\n");
     }
+    if code.contains("_llm_options(") && !existing.contains("def _llm_options(") {
+        out.push_str(LLM_OPTIONS_HELPER);
+        out.push_str("\n\n");
+    }
     if code.contains("_text(") && !existing.contains("def _text(") {
         out.push_str(TEXT_HELPER);
         out.push_str("\n\n");
@@ -353,7 +359,7 @@ mod tests {
             n.cfg.model = "anthropic:claude-sonnet-5-5".into();
         }
         let py = node_def(g.node(id).unwrap(), "State");
-        assert!(py.contains("create_agent(\n        init_chat_model(\"anthropic:claude-sonnet-5-5\", temperature=0.2),\n        tools=[lookup],"), "{py}");
+        assert!(py.contains("create_agent(\n        init_chat_model(\"anthropic:claude-sonnet-5-5\", temperature=0.2, **_llm_options()),\n        tools=[lookup],"), "{py}");
         assert!(py.contains("SystemMessage(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
         assert!(py.contains("\"messages\": [HumanMessage(prompt), AIMessage(reply)]"), "{py}");
         assert!(py.contains("\"\"\"Researcher (AI agent)\"\"\""));
@@ -400,19 +406,19 @@ mod tests {
 
     #[test]
     fn model_references_read_environment_variables() {
-        assert_eq!(model_call("$LLM_MODEL", None), "init_chat_model(os.environ[\"LLM_MODEL\"])");
+        assert_eq!(model_call("$LLM_MODEL", None), "init_chat_model(os.environ[\"LLM_MODEL\"], **_llm_options())");
         assert_eq!(
             model_call("$LLM_MODEL|openai:gpt-4o", Some(0.0)),
-            "init_chat_model(os.environ.get(\"LLM_MODEL\", \"openai:gpt-4o\"), temperature=0)"
+            "init_chat_model(os.environ.get(\"LLM_MODEL\", \"openai:gpt-4o\"), temperature=0, **_llm_options())"
         );
         assert!(support_for("x = os.environ[\"A\"]", "").contains("import os\n"));
     }
 
     #[test]
     fn temperature_is_omitted_unless_set() {
-        assert_eq!(model_call("m", None), "init_chat_model(\"m\")");
-        assert_eq!(model_call("m", Some(0.0)), "init_chat_model(\"m\", temperature=0)");
-        assert_eq!(model_call("m", Some(0.75)), "init_chat_model(\"m\", temperature=0.75)");
+        assert_eq!(model_call("m", None), "init_chat_model(\"m\", **_llm_options())");
+        assert_eq!(model_call("m", Some(0.0)), "init_chat_model(\"m\", temperature=0, **_llm_options())");
+        assert_eq!(model_call("m", Some(0.75)), "init_chat_model(\"m\", temperature=0.75, **_llm_options())");
     }
 
     #[test]

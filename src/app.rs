@@ -78,6 +78,11 @@ pub struct App {
     pub snap: bool,
     pub search: String,
     pub inspector_open: bool,
+    /// Tools folded to one line on the State & tools tab (by name; built-ins as `built-in:<name>`).
+    pub tools_folded: std::collections::HashSet<String>,
+    /// Run History: ids of the saved runs ticked for deletion, and whether "Delete" waits for a second click (UI only).
+    pub hist_sel: std::collections::HashSet<String>,
+    pub hist_confirm: bool,
     pub node_drag: Option<NodeDrag>,
     pub connecting: Option<Connecting>,
     pub lib_drag: Option<Kind>,
@@ -124,6 +129,9 @@ impl App {
             snap: true,
             search: String::new(),
             inspector_open: true,
+            tools_folded: Default::default(),
+            hist_sel: Default::default(),
+            hist_confirm: false,
             node_drag: None,
             connecting: None,
             lib_drag: None,
@@ -666,9 +674,14 @@ mod smoke_tests {
 
     /// Every text the whole window paints in `tab`.
     fn window_texts(app: &mut App, tab: Tab) -> Vec<String> {
+        window_texts_sized(app, tab, 920.0)
+    }
+
+    /// As `window_texts`, in a window of the given height (long tabs show more of their content).
+    fn window_texts_sized(app: &mut App, tab: Tab, height: f32) -> Vec<String> {
         app.tab = tab;
         let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, height))), ..Default::default() };
         let mut texts = vec![];
         for _ in 0..3 {
             let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
@@ -706,6 +719,54 @@ mod smoke_tests {
         app.run.status = crate::runview::RunStatus::Failed;
         let t = window_texts(&mut app, Tab::Graph);
         assert!(has(&t, "Run workflow") && t.iter().any(|x| x.starts_with("Failed · ")), "{t:?}");
+    }
+
+    /// Every tool on the State & tools tab folds to one line (names and one-line descriptions stay), all at once or one by one.
+    #[test]
+    fn tools_fold_to_one_line_each() {
+        let mut app = demo();
+        app.global_env.clear();
+        app.graph.tools.clear();
+        for preset in crate::model::ToolDef::PRESETS.iter().take(2) {
+            let mut t = crate::model::ToolDef::preset(preset);
+            t.name = format!("tool_{}", app.graph.tools.len());
+            t.description = "Looks things up.\nSecond line.".into();
+            app.graph.tools.push(t);
+        }
+        let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        let open = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
+        assert!(has(&open, "Collapse all") && has(&open, "Expand all"), "{open:?}");
+        assert!(open.iter().filter(|x| *x == "Remove tool").count() == 2, "both tools show their fields: {open:?}");
+        app.tools_folded.insert("tool_0".into());
+        let one = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
+        assert_eq!(one.iter().filter(|x| *x == "Remove tool").count(), 1, "{one:?}");
+        assert!(has(&one, "tool_0") && one.iter().any(|x| x.starts_with("Looks things up.") && !x.contains("Second")), "a folded tool keeps its name and first description line: {one:?}");
+        app.tools_folded = ["tool_0", "tool_1", "built-in:bash", "built-in:codegraph"].iter().map(|s| s.to_string()).collect();
+        let all = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
+        assert!(!has(&all, "Remove tool") && !has(&all, "Customize…"), "{all:?}");
+    }
+
+    /// A running workflow can be paused from any tab; a paused one is released with Step or Continue.
+    #[test]
+    fn pause_step_and_continue_are_next_to_stop_on_every_tab() {
+        let mut app = demo();
+        app.global_env.clear();
+        let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        app.run.status = crate::runview::RunStatus::Running;
+        app.run.started = Some(0.0);
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(!has(&t, "Pause"), "a runner without controls offers no pause: {t:?}");
+        app.run.controls = true;
+        for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
+            let t = window_texts(&mut app, tab);
+            assert!(has(&t, "Pause") && has(&t, "Stop") && !has(&t, "Step"), "{tab:?}: {t:?}");
+        }
+        app.run.paused = true;
+        app.run.status = crate::runview::RunStatus::Waiting;
+        for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
+            let t = window_texts(&mut app, tab);
+            assert!(has(&t, "Continue") && has(&t, "Step") && !has(&t, "Pause") && has(&t, "Paused"), "{tab:?}: {t:?}");
+        }
     }
 
     /// The node library, the inspector and the canvas settings belong to the Graph tab; Run and State & tools use the width.
@@ -862,6 +923,89 @@ mod smoke_tests {
         frame(&mut app, |a, ui, r| a.settings_view(ui, r));
     }
 
+    /// A mock run in a saved project is kept under `.relay/runs`, listed, and can be opened and compared later.
+    #[test]
+    fn a_run_is_saved_next_to_the_project_listed_opened_and_compared() {
+        use crate::runview::RunStatus;
+        use std::time::{Duration, Instant};
+        let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let dir = crate::history::tests::temp("e2e");
+        let mut app = App::new();
+        app.global_env.clear();
+        app.open_graph(crate::docs::blank_graph(), "Saved".into(), false);
+        let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
+        let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
+        app.graph.node_mut(a).unwrap().cfg.prompt = "{state.input}".into();
+        app.graph.settings.default_model = "$RELAY_UNSET_MODEL_VAR".into();
+        app.graph.connect(s, 0, a, 0);
+        app.graph.connect(a, 0, e, 0);
+        app.project_path = Some(dir.join("flow.relay.json"));
+        app.run.python = "python3".into();
+        app.run.mock = true;
+        for _ in 0..2 {
+            assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+            let t = Instant::now();
+            while app.run.active() && t.elapsed() < Duration::from_secs(60) {
+                app.run.poll(1.0);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(app.run.status, RunStatus::Finished);
+            std::thread::sleep(Duration::from_millis(1100)); // run folders are named by the second
+        }
+        assert!(dir.join(".relay/.gitignore").is_file(), "the hidden folder keeps itself out of git");
+        app.run.past_stale = true;
+        app.refresh_past();
+        assert_eq!(app.run.past.len(), 2, "both runs are listed");
+        assert!(app.run.past.iter().all(|p| p.meta.outcome == crate::history::Outcome::Finished && p.meta.llm_calls == 1 && p.meta.mock));
+        assert!(app.run.lines.iter().any(|l| l.title == "Run history" && l.body.contains(".relay")), "the log says where the run is kept");
+
+        let ident = app.graph.node(a).unwrap().ident.clone();
+        let live_groups = app.run.groups.len();
+        let first = app.run.past.last().unwrap().clone();
+        app.open_past(&first.dir, &first.meta.id, "the first run", 2.0);
+        assert_eq!(app.run.viewing.as_ref().map(|v| v.0.as_str()), Some(first.meta.id.as_str()));
+        assert_eq!((app.run.status, app.run.groups.len()), (RunStatus::Finished, live_groups), "the saved run looks like the live one did");
+        assert_eq!(app.run.node_stats.get(&ident).map(|s| s.llm_calls), Some(1));
+        assert!(app.run.final_json.is_some() && !app.run.past.is_empty(), "the list survives opening a run");
+
+        let second = app.run.past.first().unwrap().clone();
+        app.compare_past(&second.dir, "the second run", 3.0);
+        assert!(app.run.baseline.is_some() && app.run.view == crate::runview::RunView::Compare);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ticked_saved_runs_are_deleted_and_the_rest_stay() {
+        use crate::history::{self, Meta, Outcome, Recorder};
+        let dir = history::tests::temp("del-ui");
+        let runs = dir.join(".relay").join("runs");
+        let mut ids = vec![];
+        for i in 0..3u64 {
+            let r = Recorder::start(&runs, "Demo", true, "{}").unwrap();
+            r.write_meta(&Meta { id: r.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000 + i, outcome: Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 10, tokens_out: 5 });
+            ids.push(r.id.clone());
+        }
+        let mut app = App::new();
+        app.global_env.clear();
+        app.project_path = Some(dir.join("flow.relay.json"));
+        app.run.past_stale = true;
+        app.refresh_past();
+        assert_eq!(app.run.past.len(), 3);
+        app.hist_sel.insert(ids[0].clone());
+        app.hist_sel.insert(ids[2].clone());
+        app.hist_confirm = true;
+        app.delete_past(0.0);
+        assert!(app.hist_sel.is_empty() && !app.hist_confirm);
+        app.refresh_past();
+        let left: Vec<String> = app.run.past.iter().map(|p| p.meta.id.clone()).collect();
+        assert_eq!(left, vec![ids[1].clone()], "only the ticked runs are gone");
+        assert!(app.toast.as_ref().is_some_and(|t| t.0.contains("Deleted 2")), "{:?}", app.toast.as_ref().map(|t| t.0.clone()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn mock_run_with_a_model_variable_that_is_not_set_still_finishes() {
         use crate::runview::RunStatus;
@@ -944,5 +1088,71 @@ mod smoke_tests {
         let log: Vec<String> = app.run.lines.iter().map(|l| l.body.clone()).collect();
         assert_eq!(app.run.status, crate::runview::RunStatus::Finished, "{log:?}");
         Some(log)
+    }
+
+    #[test]
+    fn a_real_run_pauses_before_each_step_and_a_node_can_be_retried_afterwards() {
+        use crate::runview::RunStatus;
+        use std::time::{Duration, Instant};
+        let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let dir = crate::history::tests::temp("pause-retry");
+        let mut app = App::new();
+        app.global_env.clear();
+        app.open_graph(crate::docs::blank_graph(), "Stepper".into(), false);
+        let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
+        let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
+        let b = app.graph.add_node(Kind::Agent, pos2(368.0, 380.0));
+        for n in [a, b] {
+            app.graph.node_mut(n).unwrap().cfg.prompt = "{state.input}".into();
+            app.graph.node_mut(n).unwrap().cfg.model = "mock:offline".into();
+        }
+        app.graph.connect(s, 0, a, 0);
+        app.graph.connect(a, 0, b, 0);
+        app.graph.connect(b, 0, e, 0);
+        app.project_path = Some(dir.join("flow.relay.json"));
+        app.run.python = "python3".into();
+        app.run.mock = true;
+        app.run.step_mode = true;
+        assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        let (ia, ib) = (app.graph.node(a).unwrap().ident.clone(), app.graph.node(b).unwrap().ident.clone());
+        let wait = |app: &mut App, what: &dyn Fn(&App) -> bool| {
+            let t = Instant::now();
+            while !what(app) && t.elapsed() < Duration::from_secs(60) {
+                app.run.poll(1.0);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(what(app), "gave up waiting: {:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        };
+        wait(&mut app, &|a| a.run.paused);
+        assert!(app.run.prompt.contains(&ia), "held before the first node: {}", app.run.prompt);
+        assert!(app.run.groups.iter().all(|g| g.intro), "nothing has run yet");
+        app.run.go_on(true, 2.0);
+        wait(&mut app, &|a| a.run.paused);
+        assert!(app.run.prompt.contains(&ib), "one step later it holds before the second node: {}", app.run.prompt);
+        app.run.go_on(false, 3.0);
+        wait(&mut app, &|a| a.run.status == RunStatus::Finished && a.run.retry_ok);
+        let gi = app.run.groups.iter().position(|g| g.node == ib).unwrap();
+        assert!(app.run.groups[gi].checkpoint.is_some(), "the node knows the step before it");
+
+        // Retry from the second node: a new run that shows only that node.
+        app.run.step_mode = false;
+        assert!(app.retry_from(gi, 4.0));
+        assert_eq!(app.run.status, RunStatus::Running);
+        wait(&mut app, &|a| a.run.status == RunStatus::Finished);
+        let ran: Vec<&str> = app.run.groups.iter().filter(|g| !g.intro).map(|g| g.node.as_str()).collect();
+        assert_eq!(ran, [ib.as_str()], "the first node was not run again");
+        assert!(app.run.lines.iter().any(|l| l.title == "Retry" && l.body.contains(&ib)));
+        assert!(app.run.final_state.is_some(), "the retry ends with the whole final state");
+        app.run.past_stale = true;
+        app.refresh_past();
+        assert_eq!(app.run.past.len(), 2, "the retry is a run of its own in the history");
+        // The retry can be retried again, and a stopped run cannot.
+        wait(&mut app, &|a| a.run.retry_ok);
+        app.run.stopped = true;
+        assert!(!app.run.can_retry());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

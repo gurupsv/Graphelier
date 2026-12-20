@@ -6,6 +6,7 @@ mod chrome;
 mod docs;
 mod env;
 mod export;
+mod history;
 mod icons;
 mod importer;
 mod json;
@@ -18,11 +19,14 @@ mod project;
 mod pysrc;
 mod runner;
 mod runlog;
+mod runpanes;
+mod runreport;
 mod runturn;
 mod runview;
 mod scrub;
 mod settings_view;
 mod theme;
+mod tooltpl;
 mod ui_kit;
 
 /// `relay --dump file.py` prints the imported graph without opening a window (used by the tests
