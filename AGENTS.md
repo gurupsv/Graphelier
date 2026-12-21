@@ -113,6 +113,11 @@ src/
                 egui layout only for text blocks. `status_line` / `totals_line` are also used by the status bar
                 **Result tab:** `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier runs folded) with the whole final state folded at the end
                 **Folding:** prompt and result lines (`LineKind::Prompt` / `Update`) fold under their title (`fold_title`, `RunState::line_open`, folded by default; Collapse all folds them, Expand all opens them; a search keeps them open)
+  undo.rs       undo / redo, pure logic: `History` (one per tab, `Doc::history` / `App::history`) keeps `model::Snapshot`s (everything an edit can change; **not** `provenance`). `App::app_ui` calls
+                `observe` once per frame **after** the panels ran: a graph that differs from the last recorded state opens an edit group, which becomes one step once edits pause `SETTLE` (0.6 s, from
+                `App::last_edit` or the group's start) with no mouse button held, so a drag or a burst of typing is one step and **no edit path needs to report itself**. `undo` / `redo` close an open group
+                first; a new edit drops redo; `LIMIT` 100 steps; `Graph::restore` never lowers `next_id` (ids are not reused). Keys: Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, Ctrl+Y (not while a text field has focus: it
+                keeps its own undo), buttons next to the zoom card (`canvas.rs`). `App::after_history` drops a selection that points at what is gone and marks the tab unsaved
   scrub.rs      `Scrubber`: removes secrets (exact values of secret variables, key shapes, `password=` assignments, JSON fields with secret-like
                 names, PEM private keys) from every runner event and stderr line before the UI stores it
   history.rs    run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.relay/runs/run-<unix>/`, a `meta.json` once it ended, a `.gitignore`
@@ -202,6 +207,7 @@ Layers (an arrow means "uses"):
 * Always open graphs through `App::open_graph(graph, name, reuse_pristine)`, never by assigning
   `self.graph`. `is_pristine()` (the startup sample or an untouched blank) is replaced instead of keeping a
   useless tab. There is always at least one tab (`close_doc` on the last one leaves a blank workflow).
+* Undo / redo is per tab (`Doc::history`, captured / installed like the graph). A reload from disk (`folder::adopt`, Apply of a merge) is a step too: undo goes back to what was on screen before it.
 * Background runs: `RunState::poll` is called for every document each frame (`App::poll_run`), so a run
   continues and finishes while another tab is in front. Closing a tab drops its `Handle`, which kills the
   Python process.
@@ -534,7 +540,7 @@ Generated/exported code is deliberately free of Langfuse code.
   with a warning. Possible enhancement: expand `for x in (literal, ...)` loops.
 * Export comments between wiring statements are dropped; constants become strings.
 * Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
-  No undo/redo. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
+  Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
   structured output, middleware, durable checkpointers).
 * **A conditional branch has exactly one destination** (`Graph::connect` replaces the existing edge on that port): LangGraph's multi-destination branch and `Send` lists cannot be authored. Dynamic edges are display-only and never exported.
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.

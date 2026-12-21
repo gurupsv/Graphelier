@@ -27,6 +27,7 @@ pub struct Doc {
     pub pending_fit: Option<f32>,
     pub unsaved: bool,
     pub last_edit: Option<f64>,
+    pub history: crate::undo::History,
     pub project_path: Option<PathBuf>,
     pub export_path: Option<PathBuf>,
     pub folder: Option<Folder>,
@@ -57,6 +58,7 @@ impl Doc {
             pending_fit: Some(1.0),
             unsaved: false,
             last_edit: None,
+            history: Default::default(),
             project_path: None,
             export_path: None,
             folder: None,
@@ -93,6 +95,7 @@ impl App {
             pending_fit: self.pending_fit.take(),
             unsaved: self.unsaved,
             last_edit: self.last_edit.take(),
+            history: std::mem::take(&mut self.history),
             project_path: self.project_path.take(),
             export_path: self.export_path.take(),
             folder: self.folder.take(),
@@ -117,6 +120,7 @@ impl App {
         self.pending_fit = d.pending_fit;
         self.unsaved = d.unsaved;
         self.last_edit = d.last_edit;
+        self.history = d.history;
         self.project_path = d.project_path;
         self.export_path = d.export_path;
         self.folder = d.folder;

@@ -21,6 +21,7 @@ mod toolpage;
 mod toolparams;
 mod toolpkg;
 mod toolsync;
+mod undo;
 mod layout;
 mod library;
 mod merge;

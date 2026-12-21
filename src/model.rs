@@ -306,7 +306,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub id: NodeId,
     pub kind: Kind,
@@ -355,6 +355,55 @@ pub struct Graph {
     pub env: Vec<EnvVar>,
     /// Set when the graph was imported from Python; lets Export patch the original source.
     pub provenance: Option<Box<Provenance>>,
+}
+
+/// Everything an edit can change in a `Graph`, for undo / redo (`undo.rs`). `provenance` is left out: edits never change
+/// it (the imported source is only read), and it can be large.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    nodes: Vec<Node>,
+    edges: Vec<Edge>,
+    next_id: NodeId,
+    state_fields: Vec<(String, String)>,
+    tools: Vec<ToolDef>,
+    settings: Settings,
+    env: Vec<EnvVar>,
+}
+
+impl Graph {
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            nodes: self.nodes.clone(),
+            edges: self.edges.clone(),
+            next_id: self.next_id,
+            state_fields: self.state_fields.clone(),
+            tools: self.tools.clone(),
+            settings: self.settings.clone(),
+            env: self.env.clone(),
+        }
+    }
+
+    /// Whether the graph still equals `s` (compares in place, no copy).
+    pub fn matches(&self, s: &Snapshot) -> bool {
+        self.nodes == s.nodes
+            && self.edges == s.edges
+            && self.state_fields == s.state_fields
+            && self.tools == s.tools
+            && self.settings == s.settings
+            && self.env == s.env
+    }
+
+    /// Puts the graph back to `s`; the provenance stays. `next_id` never goes down, so a node added after an undo gets
+    /// a new id, not the id of the node that was undone (run badges and provenance are keyed by id).
+    pub fn restore(&mut self, s: Snapshot) {
+        self.nodes = s.nodes;
+        self.edges = s.edges;
+        self.next_id = self.next_id.max(s.next_id);
+        self.state_fields = s.state_fields;
+        self.tools = s.tools;
+        self.settings = s.settings;
+        self.env = s.env;
+    }
 }
 
 const PY_RESERVED: [&str; 40] = [

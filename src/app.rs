@@ -96,6 +96,8 @@ pub struct App {
     pub lib_drag: Option<Kind>,
     pub toast: Option<(String, f64)>,
     pub last_edit: Option<f64>,
+    /// Undo / redo of the active tab's graph (per tab: `Doc::history`).
+    pub history: crate::undo::History,
     /// Zoom limit for a one-shot fit-to-view on the next canvas frame (set after an import).
     pub pending_fit: Option<f32>,
     /// Edits since the last import / export.
@@ -163,6 +165,7 @@ impl App {
             lib_drag: None,
             toast: None,
             last_edit: None,
+            history: Default::default(),
             pending_fit: None,
             unsaved: false,
             pending: None,
@@ -439,6 +442,40 @@ impl App {
         }
     }
 
+    /// Steps the active tab's graph back one edit (`undo.rs`).
+    pub fn undo(&mut self, now: f64) {
+        if self.history.undo(&mut self.graph) {
+            self.after_history();
+        } else {
+            self.show_toast("Nothing to undo", now);
+        }
+    }
+
+    /// Steps forward again after an undo.
+    pub fn redo(&mut self, now: f64) {
+        if self.history.redo(&mut self.graph) {
+            self.after_history();
+        } else {
+            self.show_toast("Nothing to redo", now);
+        }
+    }
+
+    /// After the graph was put back: drop a selection or gesture that points at what is gone, and count it as an
+    /// unsaved change (Save writes the graph as it is now).
+    fn after_history(&mut self) {
+        let gone = match self.sel {
+            Sel::Node(id) => self.graph.node(id).is_none(),
+            Sel::Edge(i) => i >= self.graph.edges.len(),
+            Sel::None => false,
+        };
+        if gone {
+            self.sel = Sel::None;
+        }
+        self.node_drag = None;
+        self.connecting = None;
+        self.unsaved = true;
+    }
+
     pub fn delete_selection(&mut self, now: f64) {
         match self.sel {
             Sel::Node(id) => self.graph.remove_node(id),
@@ -510,6 +547,14 @@ impl App {
             self.next_doc(-1);
         } else if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
             self.next_doc(1);
+        }
+        // Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z or Ctrl+Y redoes; a focused text field keeps these keys for its own undo.
+        if !ui.ctx().egui_wants_keyboard_input() && !self.settings_tab.active {
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y)) {
+                self.redo(now);
+            } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+                self.undo(now);
+            }
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) && !self.settings_tab.active {
             self.start_run(now);
@@ -593,6 +638,11 @@ impl App {
             painter.rect_filled(canvas, 0.0, PRIMARY_SOFT.gamma_multiply(0.85));
             painter.rect_stroke(canvas.shrink(14.0), cr(12.0), Stroke::new(2.0, PRIMARY), egui::StrokeKind::Inside);
             text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py, a Relay .json or a project folder to open it", 16.0, W::Bold, false, PRIMARY);
+        }
+        // Undo / redo: everything the panels changed this frame is compared with the last recorded state.
+        let busy = ui.input(|i| i.pointer.any_down());
+        if self.history.observe(&self.graph, now, self.last_edit, busy) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
 }
@@ -1081,6 +1131,58 @@ mod smoke_tests {
         app.run.apply_event(&json::parse(&ev).unwrap(), 2.0);
         app.tab = Tab::Graph;
         frame(&mut app, |a, ui, r| a.canvas_ui(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(r.right() - 306.0, r.bottom() - 34.0))));
+    }
+
+    /// One whole-window frame at time `t`, with an optional key press.
+    fn frame_at(app: &mut App, t: f64, key: Option<(Key, Modifiers)>) {
+        let ctx = egui::Context::default();
+        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0)));
+        let mut input = egui::RawInput { screen_rect: screen, time: Some(t), ..Default::default() };
+        if let Some((key, modifiers)) = key {
+            input.events.push(egui::Event::ModifiersChanged(modifiers));
+            input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers });
+        }
+        let mut out = ctx.run_ui(input, |ui| app.app_ui(ui));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn undo_and_redo_step_through_edits_per_tab_with_the_keyboard() {
+        let mut app = demo();
+        frame_at(&mut app, 0.0, None);
+        let agent = app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
+        let count = app.graph.nodes.len();
+        app.sel = Sel::Node(agent);
+        frame_at(&mut app, 0.1, Some((Key::Backspace, Modifiers::NONE)));
+        assert!(app.graph.node(agent).is_none(), "Backspace deleted the selected node");
+        frame_at(&mut app, 1.0, None); // the edit settles into a step
+
+        frame_at(&mut app, 1.1, Some((Key::Z, Modifiers::COMMAND)));
+        assert!(app.graph.node(agent).is_some() && app.graph.nodes.len() == count, "Cmd/Ctrl+Z brings the node back");
+        assert!(app.unsaved, "an undo is an unsaved change");
+        frame_at(&mut app, 1.2, Some((Key::Z, Modifiers::COMMAND | Modifiers::SHIFT)));
+        assert!(app.graph.node(agent).is_none(), "Cmd/Ctrl+Shift+Z deletes it again");
+        frame_at(&mut app, 1.3, Some((Key::Z, Modifiers::COMMAND)));
+        frame_at(&mut app, 1.4, Some((Key::Y, Modifiers::CTRL)));
+        assert!(app.graph.node(agent).is_none(), "Ctrl+Y redoes too");
+        frame_at(&mut app, 1.5, Some((Key::Z, Modifiers::COMMAND)));
+        assert!(app.graph.node(agent).is_some());
+
+        // a second tab has its own history; going back to the first keeps the first one's
+        app.open_graph(crate::docs::blank_graph(), "Other".into(), false);
+        frame_at(&mut app, 2.0, None);
+        app.graph.settings.description = "edited in the second tab".into();
+        app.mark_dirty(2.1);
+        frame_at(&mut app, 2.1, None);
+        frame_at(&mut app, 3.0, None);
+        app.switch_to(0);
+        frame_at(&mut app, 3.1, Some((Key::Z, Modifiers::COMMAND | Modifiers::SHIFT)));
+        assert!(app.graph.node(agent).is_none(), "the first tab kept its history across the switch: its redo deletes the node again");
+        app.switch_to(1);
+        frame_at(&mut app, 3.2, Some((Key::Z, Modifiers::COMMAND)));
+        assert_eq!(app.graph.settings.description, "", "the second tab undoes its own edit");
+        frame_at(&mut app, 3.3, Some((Key::Z, Modifiers::COMMAND)));
+        assert!(app.toast.as_ref().is_some_and(|(m, _)| m == "Nothing to undo"), "{:?}", app.toast);
     }
 
     fn key_press(app: &mut App, key: Key, modifiers: Modifiers) {

@@ -231,7 +231,7 @@ The analysis of what LangGraph offers and what is built is in
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
 | **Run** | Runs the generated module in a Python child process, streams node updates, supports human input and breakpoints, Stop. |
 
-Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
+Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `Z` undo (`Shift+Z` or `Ctrl+Y` redo) · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
 
 ## Importing existing Python
 
@@ -314,6 +314,7 @@ src/
   main.rs       window + startup
   app.rs        state, layout, shortcuts, toasts
   docs.rs       open workflows (document tabs): Doc, switch / open / close
+  undo.rs       undo / redo of graph edits, one history per tab
   theme.rs      design tokens + text helpers
   icons.rs      painter-drawn icons
   model.rs      graph model (nodes, rules, edges, validation)

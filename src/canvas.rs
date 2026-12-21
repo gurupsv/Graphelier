@@ -621,6 +621,31 @@ impl App {
             self.zoom_about(1.0, centre, r);
         }
 
+        // Undo / redo (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z): greyed out when there is nothing to step to
+        let ur = Rect::from_min_size(pos2(zr.right() + 8.0, zr.top()), vec2(62.0, 37.0));
+        card(p, ur, 8.0);
+        let now = ui.input(|i| i.time);
+        let (undo, redo) = (self.history.can_undo(&self.graph), self.history.can_redo(&self.graph));
+        let ukey = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        for (i, icon, id, enabled, tip) in [
+            (0.0, Icon::Undo, "undo", undo, format!("Undo ({ukey}Z)")),
+            (1.0, Icon::Redo, "redo", redo, format!("Redo ({ukey}⇧Z)")),
+        ] {
+            let rect = Rect::from_center_size(pos2(ur.left() + 17.0 + i * 28.0, ur.center().y), vec2(24.0, 24.0));
+            let resp = button(ui, rect, id);
+            if enabled && resp.hovered() {
+                p.rect_filled(rect, cr(4.0), SURFACE);
+            }
+            icons::paint(p, icon, rect.center(), 15.0, if enabled { MUTED } else { FAINT });
+            if resp.on_hover_text(tip).clicked() && enabled {
+                if icon == Icon::Undo {
+                    self.undo(now);
+                } else {
+                    self.redo(now);
+                }
+            }
+        }
+
         self.minimap(ui, p, r);
     }
 
