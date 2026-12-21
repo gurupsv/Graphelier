@@ -120,6 +120,8 @@ pub struct App {
     pub run: RunState,
     /// The Settings tab (open, in front, its page and what the pages are doing).
     pub settings_tab: crate::settings_tab::SettingsState,
+    /// The Run viewer tab (next to Settings).
+    pub rundash: crate::rundash::RunDashState,
     /// What the importer could not map exactly; shown in a dismissible card.
     pub notes: Vec<String>,
     /// A failed Open, shown in a modal until dismissed (a toast is too easy to miss).
@@ -178,6 +180,7 @@ impl App {
             last_location: None,
             run,
             settings_tab: Default::default(),
+            rundash: Default::default(),
             notes: vec![],
             open_error: None,
             insp_scroll: 0.0,
@@ -537,8 +540,13 @@ impl App {
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
             self.open_settings(None);
         }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::R)) {
+            self.open_rundash();
+        }
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) {
-            if self.settings_tab.active {
+            if self.rundash.active {
+                self.close_rundash();
+            } else if self.settings_tab.active {
                 self.close_settings();
             } else {
                 self.request_close(self.active);
@@ -550,14 +558,14 @@ impl App {
             self.next_doc(1);
         }
         // Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z or Ctrl+Y redoes; a focused text field keeps these keys for its own undo.
-        if !ui.ctx().egui_wants_keyboard_input() && !self.settings_tab.active {
+        if !ui.ctx().egui_wants_keyboard_input() && !self.overlay_active() {
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y)) {
                 self.redo(now);
             } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
                 self.undo(now);
             }
         }
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) && !self.settings_tab.active {
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) && !self.overlay_active() {
             self.start_run(now);
         }
         self.poll_run(ui, now);
@@ -573,7 +581,7 @@ impl App {
         let dropping = ui.input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_ref().is_none_or(|p| openable(p))));
 
         // Global shortcuts (only when no text field is being edited).
-        if !ui.ctx().egui_wants_keyboard_input() && !self.settings_tab.active {
+        if !ui.ctx().egui_wants_keyboard_input() && !self.overlay_active() {
             let del = ui.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Delete)
                     || i.consume_key(Modifiers::NONE, Key::Backspace)
@@ -604,7 +612,7 @@ impl App {
         let status = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STATUS_H), screen.max);
         let (y0, y1) = (tabs.bottom(), status.top());
         // The node library and the inspector are for building the graph: they show on the Graph tab only.
-        let on_graph = self.tab == Tab::Graph && !self.settings_tab.active;
+        let on_graph = self.tab == Tab::Graph && !self.overlay_active();
         let lib_w = if on_graph { LIBRARY_W } else { 0.0 };
         let lib = Rect::from_min_max(pos2(screen.left(), y0), pos2(screen.left() + lib_w, y1));
         let show_inspector = on_graph && self.inspector_open;
@@ -612,7 +620,9 @@ impl App {
         let insp = Rect::from_min_max(pos2(screen.right() - insp_w, y0), pos2(screen.right(), y1));
         let canvas = Rect::from_min_max(pos2(lib.right(), y0), pos2(insp.left(), y1));
 
-        if self.settings_tab.active {
+        if self.rundash.active {
+            self.rundash_ui(ui, canvas);
+        } else if self.settings_tab.active {
             self.settings_tab_ui(ui, canvas);
         } else {
             self.canvas_ui(ui, canvas);
@@ -1225,6 +1235,108 @@ mod smoke_tests {
         assert_eq!(app.doc_count(), docs);
         let t = window_texts(&mut app, Tab::Graph);
         assert!(t.iter().any(|x| x == "Run workflow") && t.iter().any(|x| x == "Graph"));
+    }
+
+    const RUN_TEXT: &str = concat!(
+        "{\"k\":\"head\",\"v\":1,\"workflow\":\"wf\",\"mock\":true,\"unix\":1000,\"input\":\"{\\\"task\\\": \\\"Fix the thing\\\"}\"}\n",
+        "{\"k\":\"ev\",\"t\":0.5,\"e\":{\"event\":\"node_start\",\"node\":\"dev_agent\"}}\n",
+        "{\"k\":\"ev\",\"t\":1.0,\"e\":{\"event\":\"llm_end\",\"node\":\"dev_agent\",\"model\":\"m-1\",\"ms\":500,\"text\":\"x\",\"input_tokens\":1000,\"output_tokens\":20,\"cached_tokens\":900}}\n",
+        "{\"k\":\"ev\",\"t\":3.0,\"e\":{\"event\":\"node_end\",\"node\":\"dev_agent\"}}\n",
+        "{\"k\":\"ev\",\"t\":4.0,\"e\":{\"event\":\"done\",\"state\":{\"report\":\"All good\"}}}\n"
+    );
+
+    #[test]
+    fn the_run_viewer_opens_with_its_shortcut_shows_the_run_in_both_palettes_and_stays_out_of_the_workflow() {
+        let mut app = demo();
+        app.run = crate::runview::RunState::replay(RUN_TEXT).expect("replays");
+        key_press(&mut app, Key::R, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(app.rundash.open && app.rundash.active);
+        assert_eq!(app.rundash.pick, crate::rundash::Pick::Live, "the run in front is shown first");
+        for dark in [true, false] {
+            app.rundash.dark_pref = Some(dark);
+            let t = window_texts(&mut app, Tab::Graph);
+            for want in ["Run viewer", "Fix the thing", "Run timeline", "Recent activity", "Dev agent", "The run finished cleanly"] {
+                assert!(t.iter().any(|x| x.contains(want)), "{want} missing (dark={dark}): {t:?}");
+            }
+            for gone in ["Run workflow", "Node library"] {
+                assert!(!t.iter().any(|x| x == gone), "{gone} is not shown while the Run viewer is in front");
+            }
+        }
+        // Keys do not reach the workflow underneath.
+        key_press(&mut app, Key::Enter, Modifiers::COMMAND);
+        assert!(app.run.handle.is_none(), "Run is not started from the Run viewer");
+        // Settings and the Run viewer take turns in front; both stay open as tabs.
+        app.open_settings(None);
+        assert!(app.settings_tab.active && !app.rundash.active && app.rundash.open);
+        app.open_rundash();
+        assert!(app.rundash.active && !app.settings_tab.active && app.settings_tab.open);
+        for active in [true, false] {
+            app.rundash.active = active;
+            frame(&mut app, |a, ui, r| a.doctabs_ui(ui, Rect::from_min_size(pos2(0.0, TOPBAR_H), vec2(r.width(), DOCTABS_H))));
+        }
+        app.rundash.active = true;
+        key_press(&mut app, Key::W, Modifiers::COMMAND);
+        assert!(!app.rundash.open && !app.rundash.active && app.settings_tab.open);
+        // Choosing a workflow tab brings it in front of the Run viewer too.
+        app.open_rundash();
+        app.new_workflow(0.0);
+        app.switch_to(0);
+        assert!(!app.rundash.active && app.rundash.open);
+    }
+
+    #[test]
+    fn the_run_viewer_lists_saved_runs_of_the_project_and_shows_the_newest() {
+        let dir = std::env::temp_dir().join(format!("relay-test-rundash-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let runs = dir.join(".relay").join("runs");
+        let mut rec = crate::history::Recorder::start(&runs, "wf", true, "{\"task\": \"Saved task\"}").expect("starts");
+        for (t, e) in [(0.5, r#"{"event":"node_start","node":"writer"}"#), (2.5, r#"{"event":"node_end","node":"writer"}"#), (3.0, r#"{"event":"done","state":{}}"#)] {
+            rec.write(&crate::history::rec_event(t, &crate::json::parse(e).expect("json")));
+        }
+        let id = rec.id.clone();
+        rec.write_meta(&crate::history::Meta { id: id.clone(), workflow: "wf".into(), mock: true, unix: rec.unix, outcome: crate::history::Outcome::Finished, seconds: 3.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() });
+
+        let mut app = demo();
+        app.project_path = Some(dir.join("wf.relay.json"));
+        app.open_rundash();
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let mut found = false;
+        for _ in 0..200 {
+            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+            found = out.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Text(t) if t.galley.text() == "Saved task"));
+            out.textures_delta.clear();
+            if found {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(found, "the saved run was not shown; pick = {:?}", app.rundash.pick);
+        assert_eq!(app.rundash.pick, crate::rundash::Pick::Saved(id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_run_viewer_asks_langfuse_when_it_is_the_source_and_says_why_it_cannot() {
+        let mut app = demo();
+        app.graph.env = vec![crate::env::EnvVar::new("LANGFUSE_PUBLIC_KEY", "pk", false), crate::env::EnvVar::new("LANGFUSE_SECRET_KEY", "sk-unreachable", true), crate::env::EnvVar::new("LANGFUSE_HOST", "http://127.0.0.1:1", false)];
+        app.open_rundash();
+        app.rundash.source = 1;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let mut texts = String::new();
+        for _ in 0..300 {
+            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+            texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|");
+            out.textures_delta.clear();
+            if texts.contains("Couldn't read the list of runs") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(texts.contains("Couldn't read the list of runs"), "{texts}");
+        assert!(!texts.contains("sk-unreachable"));
+        assert!(texts.contains("Last 24 hours") && texts.contains("All traces"), "range and workflow filter are offered: {texts}");
     }
 
     #[test]

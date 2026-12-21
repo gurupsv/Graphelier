@@ -40,6 +40,7 @@ pub enum Icon {
     DragHandle,
     Alert,
     Gear,
+    Chart,
     Undo,
     Redo,
 }
@@ -260,6 +261,11 @@ pub fn paint(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
                 let a = (k as f32 * 45.0).to_radians();
                 g.line((8.0 + 4.6 * a.cos(), 8.0 + 4.6 * a.sin()), (8.0 + 6.6 * a.cos(), 8.0 + 6.6 * a.sin()));
             }
+        }
+        Icon::Chart => {
+            g.rect((2.5, 8.5), (5.0, 13.5), 0.8);
+            g.rect((6.8, 4.0), (9.3, 13.5), 0.8);
+            g.rect((11.1, 6.5), (13.6, 13.5), 0.8);
         }
         Icon::Alert => {
             g.path(&[(8.0, 2.5), (14.0, 13.0), (2.0, 13.0)], true);

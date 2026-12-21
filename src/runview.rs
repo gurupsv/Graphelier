@@ -83,6 +83,8 @@ pub struct CallPoint {
     pub ms: u64,
     /// Model calls: the size of the prompt.
     pub tokens_in: u64,
+    /// Model calls: how much of the prompt the provider read from its cache.
+    pub cached: u64,
 }
 
 /// A tool call that keeps repeating in one node.
@@ -924,7 +926,7 @@ impl RunState {
                 r.tok.output += tout;
                 r.tok.reasoning += reasoning.min(tout);
                 r.model_ms += ms.unwrap_or(0);
-                r.record(CallPoint { llm: true, ms: ms.unwrap_or(0), tokens_in: tin });
+                r.record(CallPoint { llm: true, ms: ms.unwrap_or(0), tokens_in: tin, cached: cached.min(tin) });
                 let st = r.node_stats.entry(node.clone()).or_default();
                 st.llm_calls += 1;
                 st.tokens_in += tin;
@@ -978,7 +980,7 @@ impl RunState {
                 r.set_what(&node, "running".into(), now);
                 let input = r.take_pending(&tool_key(&node, &tool, &e.s("id")));
                 r.tool_ms += ms.unwrap_or(0);
-                r.record(CallPoint { llm: false, ms: ms.unwrap_or(0), tokens_in: 0 });
+                r.record(CallPoint { llm: false, ms: ms.unwrap_or(0), tokens_in: 0, cached: 0 });
                 let repeat = r.note_call(&node, &tool, &input);
                 let call = CallInfo { ms, name: tool.clone(), repeat, ..CallInfo::default() };
                 // `chars` is the size of the whole result (what the model read); the event text is only its start.
@@ -1534,6 +1536,9 @@ impl App {
                 }
             }
         }
+        // Names the workflow on its Langfuse traces (tag `relay-workflow:<name>`), which the Run viewer filters by.
+        env.retain(|(k, _)| k != "RELAY_WORKFLOW");
+        env.push(("RELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
         (env, tool_dir)
     }
 

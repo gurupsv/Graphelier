@@ -47,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 28  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 29  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -2576,6 +2576,13 @@ def langfuse_callbacks():
     return [handler]
 
 
+def langfuse_metadata(name=None):
+    """Run config metadata the Langfuse handler turns into trace tags: `relay` and `relay-workflow:<name>` (the Run
+    viewer lists a workflow's traces by that tag). `name` is the definition's; RELAY_WORKFLOW (set by Relay) wins."""
+    name = os.environ.get("RELAY_WORKFLOW") or name
+    return {"langfuse_tags": ["relay"] + ([f"relay-workflow:{name}"] if name else [])}
+
+
 def flush_langfuse():
     if "langfuse" not in sys.modules:
         return
@@ -2786,6 +2793,8 @@ def cmd_run(args):
         except Exception as e:  # noqa: BLE001 - detail events are optional
             print(f"Run details are off: {type(e).__name__}: {e}", file=sys.stderr)
         config["callbacks"] = callbacks
+        if any(type(c).__module__.startswith("langfuse") for c in callbacks):
+            config["metadata"] = langfuse_metadata(d.name)
         from langgraph.types import Command
 
         cmd, last = state_in, state_in

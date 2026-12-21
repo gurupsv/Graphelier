@@ -85,6 +85,7 @@ from relay_run import (  # noqa: E402,F401
     install_mock_llm,
     install_responses_api,
     langfuse_callbacks,
+    langfuse_metadata,
     make_tracer,
     responses_wrapper,
 )
@@ -345,6 +346,8 @@ def main():
             print(f"Run details are off: {type(e).__name__}: {e}", file=sys.stderr)
         if callbacks:
             config["callbacks"] = callbacks
+            if any(type(c).__module__.startswith("langfuse") for c in callbacks):
+                config["metadata"] = langfuse_metadata()
         cmd = json.loads(args.input)
         info = RunInfo(cmd if isinstance(cmd, dict) else {})
         ended = run_once(app, cmd, config, ctl, controls, info)

@@ -36,6 +36,7 @@ mod runtime;
 mod runlog;
 mod runpanes;
 mod runreport;
+mod rundash;
 mod runturn;
 mod runview;
 mod scrub;

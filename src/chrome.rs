@@ -89,6 +89,12 @@ impl App {
         border_line(&p, r.left_bottom(), r.right_bottom());
         let cy = r.center().y;
 
+        if self.rundash.active {
+            icons::paint(&p, Icon::Chart, pos2(r.left() + 22.0 + 8.0, cy), 16.0, PRIMARY);
+            text(&p, pos2(r.left() + 22.0 + 26.0, cy), Align2::LEFT_CENTER, "Run viewer", 13.0, W::Semi, false, INK);
+            text(&p, pos2(r.left() + 22.0 + 114.0, cy), Align2::LEFT_CENTER, "An overview of one run: the one going now, or a saved one.", 11.5, W::Regular, false, MUTED);
+            return;
+        }
         if self.settings_tab.active {
             // Settings is not a workflow: no Graph / State / Run tabs and no run controls, only where you are.
             icons::paint(&p, Icon::Gear, pos2(r.left() + 22.0 + 8.0, cy), 16.0, PRIMARY);
@@ -269,6 +275,10 @@ impl App {
         let cy = r.center().y;
 
         let now = ui.input(|i| i.time);
+        if self.rundash.active {
+            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, "Times are shown in UTC. Saved runs are read from the project's .relay/runs folder.", 11.0, W::Medium, false, MUTED);
+            return;
+        }
         if self.settings_tab.active {
             let msg = match crate::config::settings_path() {
                 Some(path) => format!("Settings are kept in {} (readable only by you)", path.display()),
@@ -357,6 +367,8 @@ impl App {
 
 /// Width of the Settings tab in the document tab row.
 const SETTINGS_TAB_W: f32 = 120.0;
+/// Width of the Run viewer tab, which sits left of Settings.
+const RUNDASH_TAB_W: f32 = 130.0;
 
 impl App {
     /// Document tabs: one per open workflow, with an unsaved / running dot and a close button.
@@ -370,7 +382,9 @@ impl App {
         let gap = 4.0;
         let titles: Vec<(String, bool)> = (0..n).map(|i| self.doc_title(i)).collect();
         let mut widths: Vec<f32> = titles.iter().map(|(t, _)| (measure(&p, t, 12.0, false) + 70.0).clamp(120.0, 240.0)).collect();
-        let avail = r.width() - 16.0 - plus_w - 12.0 - SETTINGS_TAB_W - 12.0;
+        let settings_w = if self.settings_tab.open { SETTINGS_TAB_W } else { 30.0 };
+        let rundash_w = if self.rundash.open { RUNDASH_TAB_W } else { 30.0 };
+        let avail = r.width() - 16.0 - plus_w - 12.0 - settings_w - 8.0 - rundash_w - 12.0;
         let total: f32 = widths.iter().sum::<f32>() + gap * n as f32;
         if total > avail {
             let k = (avail - gap * n as f32).max(60.0 * n as f32) / widths.iter().sum::<f32>();
@@ -386,7 +400,7 @@ impl App {
         let top_round = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
         for (i, (title, dirty)) in titles.iter().enumerate() {
             let tab = Rect::from_min_size(pos2(x, r.top() + 6.0), vec2(widths[i], r.height() - 6.0));
-            let active = i == self.active && !self.settings_tab.active;
+            let active = i == self.active && !self.settings_tab.active && !self.rundash.active;
             let resp = button(ui, tab, &format!("doc_{i}"));
             if active {
                 active_span = (tab.left(), tab.right());
@@ -468,6 +482,47 @@ impl App {
             }
         }
 
+        // The Run viewer tab (or its button), left of Settings.
+        let mut close_rundash = false;
+        let mut open_rundash = false;
+        let rd_right = r.right() - 12.0 - settings_w - 8.0;
+        if self.rundash.open {
+            let tab = Rect::from_min_size(pos2(rd_right - RUNDASH_TAB_W, r.top() + 6.0), vec2(RUNDASH_TAB_W, r.height() - 6.0));
+            let active = self.rundash.active;
+            let resp = button(ui, tab, "rundash_tab");
+            if active {
+                active_span = (tab.left(), tab.right());
+                p.rect_filled(tab, top_round, WHITE);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, PRIMARY);
+            } else if resp.hovered() {
+                p.rect_filled(tab, top_round, Color32::from_rgba_unmultiplied(98, 93, 114, 18));
+            }
+            icons::paint(&p, Icon::Chart, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { PRIMARY } else { MUTED });
+            text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Run viewer", 12.0, if active { W::Semi } else { W::Medium }, false, if active { INK } else { MUTED });
+            let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
+            let cresp = button(ui, close_r, "rundash_close");
+            if cresp.hovered() {
+                p.rect_filled(close_r, cr(5.0), BORDER);
+            }
+            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { INK } else { FAINT });
+            if cresp.on_hover_text("Close Run viewer (Ctrl/Cmd+W)").clicked() || resp.middle_clicked() {
+                close_rundash = true;
+            } else if resp.on_hover_text("Run viewer (Ctrl/Cmd+Shift+R)").clicked() {
+                open_rundash = true;
+            }
+        } else {
+            let btn = Rect::from_min_size(pos2(rd_right - 30.0, r.top() + 9.0), vec2(30.0, 24.0));
+            let bresp = button(ui, btn, "rundash_open");
+            if bresp.hovered() {
+                p.rect_filled(btn, cr(6.0), BORDER);
+            }
+            icons::paint(&p, Icon::Chart, btn.center(), 15.0, MUTED);
+            if bresp.on_hover_text("Run viewer: overview of a run (Ctrl/Cmd+Shift+R)").clicked() {
+                open_rundash = true;
+            }
+        }
+
         // Baseline under the tabs, open under the active one so it joins the page.
         let y = r.bottom() - 0.5;
         let line = Stroke::new(1.0, BORDER);
@@ -484,7 +539,11 @@ impl App {
             self.new_workflow(now);
         }
 
-        if close_settings {
+        if close_rundash {
+            self.close_rundash();
+        } else if open_rundash {
+            self.open_rundash();
+        } else if close_settings {
             self.close_settings();
         } else if open_settings {
             self.open_settings(None);

@@ -164,6 +164,7 @@ impl App {
 
     pub fn switch_to(&mut self, i: usize) {
         self.settings_tab.active = false; // choosing a workflow brings it in front of Settings
+        self.rundash.active = false;
         if i == self.active || i >= self.docs.len() {
             return;
         }

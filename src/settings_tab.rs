@@ -106,6 +106,7 @@ impl App {
     pub fn open_settings(&mut self, page: Option<Page>) {
         self.settings_tab.open = true;
         self.settings_tab.active = true;
+        self.rundash.active = false;
         if let Some(p) = page {
             self.settings_tab.page = p;
         }
