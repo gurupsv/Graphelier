@@ -43,8 +43,8 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
 | Subgraphs (a compiled graph as a node) | Reuse and nest workflows | A "Subgraph" block pointing to another project file | **Not yet** |
-| `response_format` / structured output | Typed model replies | Schema editor on the agent block | **Not yet** |
-| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, human approval of tool calls, model fallback | Checklist on the agent block | **Not yet** |
+| `response_format` / structured output | Typed model replies | "Answer with fields" on the agent (str, int, float, bool, list[str]); the output key holds a dict | **Yes** (flat fields only) |
+| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, human approval of tool calls, model fallback | Summarisation and clearing of old tool results on the agent (node → `LLM_*` variable → off) | **Partial** (no guardrails, approval, fallback, limits yet) |
 | `BaseStore` (long-term memory) | Cross-thread memory | Store setting + read/write blocks | **Not yet** |
 | Durable checkpointers (SQLite / Postgres) | Resume after a restart | Setting with a path/URL | **Not yet** |
 | `cache_policy`, `TimeoutPolicy`, `error_handler`, `defer=True` | Per-node caching, time limits, fallbacks, deferred execution | Extra rows in "Reliability" | **Not yet** |
@@ -77,7 +77,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 
 ## 3. Suggested next steps (in order of value)
 
-1. Structured output + agent middleware (guardrails, summarisation, tool-call approval).
+1. More agent middleware: human approval of tool calls, model fallback, call limits, guardrails.
 2. Subgraph block and project templates (supervisor, RAG, reflection loop).
 3. Time travel over saved runs (durable checkpointers are done: `CHECKPOINT_URL`).
 4. Auto-layout button for authored graphs, left-to-right orientation.

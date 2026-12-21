@@ -282,7 +282,25 @@ pub fn node_def(n: &Node, state: &str) -> String {
                 format!("        tools=[{}],\n", listed.join(", "))
             };
             let runner = format!("_{}_agent", n.ident);
-            let middleware = format!("        middleware=_context_edits({}, {}),\n", c.keep_tool_results, c.clear_after);
+            // middleware, in order: summarising (rewrites the conversation), then clearing of old tool results (per call)
+            let middleware = format!(
+                "        middleware=_summarization(lambda: {}, {}, {}) + _context_edits({}, {}),\n",
+                model_call(&c.model, c.temperature, &c.reasoning),
+                c.summarize_after,
+                c.summarize_keep,
+                c.keep_tool_results,
+                c.clear_after
+            );
+            let fields: Vec<String> = c
+                .answer_fields
+                .iter()
+                .map(|(f, t, d)| format!("({}, {}, {})", py_str(f.trim()), py_str(t.trim()), py_str(d.trim())))
+                .collect();
+            let middleware = if fields.is_empty() {
+                middleware
+            } else {
+                format!("{middleware}        response_format=_answer_format({}, [{}]),\n", py_str(&format!("{}_answer", n.ident)), fields.join(", "))
+            };
             let mut s = format!(
                 "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}{middleware}    )\n\n\n",
                 model_call(&c.model, c.temperature, &c.reasoning)
@@ -313,11 +331,16 @@ pub fn node_def(n: &Node, state: &str) -> String {
             }
             msgs.push("HumanMessage(prompt)".into());
             s.push_str(&format!("    result = {runner}().invoke({{\"messages\": [{}]}})\n", msgs.join(", ")));
-            s.push_str("    reply = _text(result[\"messages\"][-1].content)\n");
+            if c.answer_fields.is_empty() {
+                s.push_str("    reply = _text(result[\"messages\"][-1].content)\n");
+            } else {
+                s.push_str("    reply = result[\"structured_response\"]\n");
+            }
             let key = py_str(&c.output_key);
             let own = if c.resume { format!(", {conversation}: [m for m in result[\"messages\"] if m.type != \"system\"]") } else { String::new() };
             if c.use_history {
-                s.push_str(&format!("    return {{{key}: reply, \"messages\": [HumanMessage(prompt), AIMessage(reply)]{own}}}\n"));
+                let said = if c.answer_fields.is_empty() { "reply" } else { "json.dumps(reply, ensure_ascii=False)" };
+                s.push_str(&format!("    return {{{key}: reply, \"messages\": [HumanMessage(prompt), AIMessage({said})]{own}}}\n"));
             } else {
                 s.push_str(&format!("    return {{{key}: reply{own}}}\n"));
             }
@@ -355,6 +378,52 @@ pub const CHUNKED_CLEAR_HELPER: &str = "class _ChunkedClearToolUses(ClearToolUse
 
 /// Context editing of an agent; the node's numbers win, 0 = from the environment (design rule: no built-in values).
 const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: int = 0) -> list:\n    \"\"\"Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens.\n\n    Each number comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER. No `keep` = off,\n    no `trigger` = LangChain's own default.\n    \"\"\"\n\n    def setting(name, own):\n        if own:\n            return own\n        value = os.environ.get(name, \"\").strip()\n        if not value:\n            return 0\n        try:\n            number = int(value)\n        except ValueError:\n            raise ValueError(f\"{name} must be a whole number, got {value!r}\") from None\n        if number < 0:\n            raise ValueError(f\"{name} must not be negative, got {value!r}\")\n        return number\n\n    keep = setting(\"LLM_KEEP_TOOL_RESULTS\", keep)\n    if not keep:\n        return []\n    trigger = setting(\"LLM_CLEAR_AFTER\", trigger)\n    edit = _ChunkedClearToolUses(keep=keep, placeholder=CLEARED_PLACEHOLDER, **({\"trigger\": trigger} if trigger else {}))\n    return [ContextEditingMiddleware(edits=[edit])]\n";
+
+/// `response_format=` of an agent with a structured answer (`NodeCfg::answer_fields`): the model fills the fields through
+/// a tool named after the node (`ToolStrategy`, so any model that calls tools can do it); the agent's output key gets
+/// them as a dict. Same text in `tools/relay_run.py` (a `runtime` test compares them).
+pub const ANSWER_FORMAT_HELPER: &str = r#"def _answer_format(name: str, fields: list):
+    """A structured answer: `fields` is [(name, type, description)], the type one of str, int, float, bool, list[str]."""
+    from langchain.agents.structured_output import ToolStrategy
+
+    kinds = {"str": {"type": "string"}, "int": {"type": "integer"}, "float": {"type": "number"}, "bool": {"type": "boolean"}, "list[str]": {"type": "array", "items": {"type": "string"}}}
+    props = {f: dict(kinds[t], **({"description": d} if d else {})) for f, t, d in fields}
+    schema = {"title": name, "description": "Give your answer with these fields.", "type": "object", "properties": props, "required": [f for f, _, _ in fields]}
+    return ToolStrategy(schema)
+"#;
+
+/// Summarising of long conversations (`SummarizationMiddleware`), env-first like `_context_edits`. Same text in
+/// `tools/relay_run.py` (a `runtime` test compares them).
+pub const SUMMARIZATION_HELPER: &str = r#"def _summarization(model, after: int = 0, keep: int = 0) -> list:
+    """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
+    keeping the latest `keep` messages as they are.
+
+    Each number comes from the node, else LLM_SUMMARIZE_AFTER / LLM_SUMMARIZE_KEEP. No `after` = off, no `keep` =
+    LangChain's own default. `model` makes the model; it is called only when summarising is on.
+    """
+
+    def setting(name, own):
+        if own:
+            return own
+        value = os.environ.get(name, "").strip()
+        if not value:
+            return 0
+        try:
+            number = int(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+        if number < 0:
+            raise ValueError(f"{name} must not be negative, got {value!r}")
+        return number
+
+    after = setting("LLM_SUMMARIZE_AFTER", after)
+    if not after:
+        return []
+    from langchain.agents.middleware import SummarizationMiddleware
+
+    keep = setting("LLM_SUMMARIZE_KEEP", keep)
+    return [SummarizationMiddleware(model=model(), trigger=("tokens", after), **({"keep": ("messages", keep)} if keep else {}))]
+"#;
 
 /// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
 pub const STATUS_HELPER: &str = "def _status(text) -> str:\n    \"\"\"The value of the first `STATUS: x` or `VERDICT: x` line of a report, in lower case (\"\" when there is none).\n\n    Lets a router rule compare exactly (`status(state.test_report) == \"pass\"` never matches `pass_needs_seam`)\n    instead of asking a model. Markdown around the label (`**STATUS:** pass`, `# Verdict: approve`) is ignored.\n    \"\"\"\n    for line in str(text or \"\").splitlines():\n        m = re.match(r\"[\\s#>*`]*(?:status|verdict)[\\s*`]*:[\\s*`]*([\\w-]+)\", line, re.I)\n        if m:\n            return m.group(1).lower()\n    return \"\"\n";
@@ -467,8 +536,9 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 22] = [
+const IMPORTS: [(&str, &str); 23] = [
     ("os.environ", "import os"),
+    ("json.dumps(reply", "import json"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),
     ("re.search(", "import re"),
@@ -535,6 +605,14 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("**_env_temperature(") && !existing.contains("def _env_temperature(") {
         out.push_str(ENV_TEMPERATURE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_answer_format(") && !existing.contains("def _answer_format(") {
+        out.push_str(ANSWER_FORMAT_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_summarization(") && !existing.contains("def _summarization(") {
+        out.push_str(SUMMARIZATION_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_handoff(") && !existing.contains("def _handoff(") {
@@ -614,18 +692,33 @@ mod tests {
         let (mut g, id) = agent();
         g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
         let off = node_def(g.node(id).unwrap(), "State");
-        assert!(off.contains("tools=[lookup],\n        middleware=_context_edits(0, 0),"), "{off}");
+        assert!(off.contains("tools=[lookup],\n        middleware=_summarization(lambda: init_chat_model("), "{off}");
+        assert!(off.contains(", 0, 0) + _context_edits(0, 0),"), "{off}");
         {
             let c = &mut g.node_mut(id).unwrap().cfg;
             c.keep_tool_results = 6;
             c.clear_after = 15000;
         }
         let on = node_def(g.node(id).unwrap(), "State");
-        assert!(on.contains("middleware=_context_edits(6, 15000),"), "{on}");
+        assert!(on.contains(" + _context_edits(6, 15000),"), "{on}");
         let support = support_for(&on, "");
         assert!(support.contains("def _context_edits(") && support.contains("class _ChunkedClearToolUses(") && support.contains("CLEARED_PLACEHOLDER = \"[earlier tool output cleared"), "{support}");
         assert!(support.contains("from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"), "{support}");
         assert!(support.contains("LLM_KEEP_TOOL_RESULTS") && support.contains("LLM_CLEAR_AFTER"), "{support}");
+        assert!(support.contains("def _summarization(") && support.contains("LLM_SUMMARIZE_AFTER"), "{support}");
+        // the node's own numbers, and a structured answer
+        {
+            let c = &mut g.node_mut(id).unwrap().cfg;
+            c.summarize_after = 8000;
+            c.summarize_keep = 6;
+            c.answer_fields = vec![("score".into(), "int".into(), "1 to 5".into()), ("why".into(), "str".into(), String::new())];
+        }
+        let s = node_def(g.node(id).unwrap(), "State");
+        assert!(s.contains(", 8000, 6) + _context_edits(6, 15000),"), "{s}");
+        let ident = g.node(id).unwrap().ident.clone();
+        assert!(s.contains(&format!("response_format=_answer_format(\"{ident}_answer\", [(\"score\", \"int\", \"1 to 5\"), (\"why\", \"str\", \"\")]),")), "{s}");
+        assert!(s.contains("    reply = result[\"structured_response\"]\n"), "{s}");
+        assert!(support_for(&s, "").contains("def _answer_format("));
     }
 
     #[test]

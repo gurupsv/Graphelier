@@ -73,6 +73,37 @@ class _ChunkedClearToolUses(ClearToolUsesEdit):
         return ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
 
 
+def _summarization(model, after: int = 0, keep: int = 0) -> list:
+    """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
+    keeping the latest `keep` messages as they are.
+
+    Each number comes from the node, else LLM_SUMMARIZE_AFTER / LLM_SUMMARIZE_KEEP. No `after` = off, no `keep` =
+    LangChain's own default. `model` makes the model; it is called only when summarising is on.
+    """
+
+    def setting(name, own):
+        if own:
+            return own
+        value = os.environ.get(name, "").strip()
+        if not value:
+            return 0
+        try:
+            number = int(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+        if number < 0:
+            raise ValueError(f"{name} must not be negative, got {value!r}")
+        return number
+
+    after = setting("LLM_SUMMARIZE_AFTER", after)
+    if not after:
+        return []
+    from langchain.agents.middleware import SummarizationMiddleware
+
+    keep = setting("LLM_SUMMARIZE_KEEP", keep)
+    return [SummarizationMiddleware(model=model(), trigger=("tokens", after), **({"keep": ("messages", keep)} if keep else {}))]
+
+
 def _handoff(node, key):
     """The tool `transfer_to_<node>`: ends this agent and continues the run at `node`, the task in state key `key`."""
     from langchain_core.tools import tool
@@ -176,7 +207,7 @@ def _writer_agent():
     return create_agent(
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
         tools=[_handoff("editor", "draft")],
-        middleware=_context_edits(0, 0),
+        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0) + _context_edits(0, 0),
     )
 
 
@@ -192,7 +223,7 @@ def writer(state: State) -> dict:
 def _editor_agent():
     return create_agent(
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
-        middleware=_context_edits(0, 0),
+        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0) + _context_edits(0, 0),
     )
 
 

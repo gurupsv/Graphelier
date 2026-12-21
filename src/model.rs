@@ -171,6 +171,13 @@ pub struct NodeCfg {
     pub context_keys: Vec<String>,
     /// Token count (approximate) from which old tool results are cleared. 0 = `LLM_CLEAR_AFTER`, else LangChain's default.
     pub clear_after: u32,
+    /// Structured output: `(name, type, description)` per field (`ANSWER_TYPES`). Set = the agent answers with these
+    /// fields (`response_format`), and its output key holds them as a dict instead of text.
+    pub answer_fields: Vec<(String, String, String)>,
+    /// Token count (approximate) from which older messages are replaced by a summary. 0 = `LLM_SUMMARIZE_AFTER`, unset = off.
+    pub summarize_after: u32,
+    /// Latest messages kept word for word when summarising. 0 = `LLM_SUMMARIZE_KEEP`, else LangChain's default.
+    pub summarize_keep: u32,
     // --- Tool (Python step) -----------------------------------------------------------------
     /// Function body. `state` is the graph state; return a dict of state updates.
     pub code: String,
@@ -205,6 +212,9 @@ pub struct NodeCfg {
     pub notes: String,
 }
 
+/// Field types of a structured answer (`NodeCfg::answer_fields`; `_answer_format` maps them to JSON schema).
+pub const ANSWER_TYPES: [&str; 5] = ["str", "int", "float", "bool", "list[str]"];
+
 /// Values of `NodeCfg::reasoning` and `LLM_REASONING_EFFORT` (passed to the provider as `reasoning_effort`;
 /// OpenAI knows none .. xhigh, Anthropic low .. max: a provider rejects a level it does not know).
 pub const REASONING_LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -224,6 +234,9 @@ impl Default for NodeCfg {
             keep_tool_results: 0,
             context_keys: vec![],
             clear_after: 0,
+            answer_fields: vec![],
+            summarize_after: 0,
+            summarize_keep: 0,
             code: String::new(),
             updates: vec![],
             llm_router: false,
@@ -1115,6 +1128,18 @@ impl Graph {
                 for k in &c.context_keys {
                     key("context key", k);
                 }
+                // structured answer: `relay_run.py` `answer_problems` has the same texts
+                for (i, (f, t, _)) in c.answer_fields.iter().enumerate() {
+                    let f = f.trim();
+                    if !is_py_ident(f) {
+                        out.push(format!("{}: answer field “{f}” is not a valid Python name", n.name));
+                    } else if c.answer_fields[..i].iter().any(|(g, _, _)| g.trim() == f) {
+                        out.push(format!("{}: two answer fields are named “{f}”", n.name));
+                    }
+                    if !ANSWER_TYPES.contains(&t.trim()) {
+                        out.push(format!("{}: answer field “{f}” has the type “{}”; use one of {}", n.name, t.trim(), ANSWER_TYPES.join(", ")));
+                    }
+                }
             }
             Kind::Human => key("answer key", &c.answer_key),
             Kind::UpdateState => {
@@ -1305,7 +1330,7 @@ impl Graph {
             let c = &n.cfg;
             match n.kind {
                 Kind::Agent => {
-                    add(&c.output_key, "str");
+                    add(&c.output_key, if c.answer_fields.is_empty() { "str" } else { "dict" });
                     for text in [&c.prompt, &c.system_prompt] {
                         for k in state_refs(text) {
                             add(&k, "str");

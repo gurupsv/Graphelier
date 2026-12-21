@@ -950,6 +950,95 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Structured answers and summarising, in the generated module and the runtime, with the mock model: “Judge”
+    /// answers with fields (`response_format`), so its output key holds a dict of them; “Chat” gets a long history and
+    /// a low `summarize_after`, so its own conversation ends up with a summary in place of the older messages. With
+    /// both numbers unset (node and environment) nothing is summarised; LLM_SUMMARIZE_AFTER turns it on.
+    #[test]
+    fn agents_answer_with_fields_and_long_conversations_are_summarised() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+        let judge = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        let chat = g.add_node(Kind::Agent, egui::pos2(0.0, 200.0));
+        for (id, ident, key) in [(judge, "judge", "judgement"), (chat, "chat", "reply")] {
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.into();
+            n.name = ident.into();
+            n.cfg.output_key = key.into();
+            n.cfg.model = "openai:gpt-4o-mini".into();
+            n.cfg.prompt = "{state.input}".into();
+        }
+        g.node_mut(judge).unwrap().cfg.answer_fields = vec![("score".into(), "int".into(), "1 to 5".into()), ("verdict".into(), "str".into(), String::new())];
+        {
+            let c = &mut g.node_mut(chat).unwrap().cfg;
+            c.use_history = true;
+            c.resume = true;
+            c.summarize_keep = 2;
+        }
+        assert!(g.connect(start, 0, judge, 0) && g.connect(judge, 0, chat, 0) && g.connect(chat, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(g.all_state_fields().contains(&("judgement".into(), "dict".into())));
+
+        let dir = std::env::temp_dir().join(format!("relay-test-answer-summary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("as_mod.py"), crate::export::langgraph_python(&g, "Answers")).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Answers", "").unwrap() {
+            let p = dir.join("as_rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+import as_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+history = []
+for i in range(8):
+    history += [("user", f"question {i}: " + "words " * 40), ("ai", f"answer {i}: " + "words " * 40)]
+out = {}
+for setting in ("", "60"):
+    if setting:
+        os.environ["LLM_SUMMARIZE_AFTER"] = setting
+    else:
+        os.environ.pop("LLM_SUMMARIZE_AFTER", None)
+    for name, app in (("gen", as_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+        if name == "gen":
+            as_mod._chat_agent.cache_clear()  # the agent is built once; the variable is read when it is built
+        final = app.invoke({"input": "rate this", "messages": history})
+        conv = [m.content for m in final["chat_conversation"]]
+        out[f"{name}{setting}"] = {"judgement": final["judgement"], "summary": any("summary of the conversation" in str(c) for c in conv), "kept": len(conv)}
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py)
+            .arg("-c")
+            .arg(script)
+            .arg(&dir)
+            .arg(&tools)
+            .env_remove("CHECKPOINT_URL")
+            .env_remove("LLM_SUMMARIZE_KEEP")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for name in ["gen", "rt", "gen60", "rt60"] {
+            let r = v.get(name).unwrap();
+            let j = r.get("judgement").unwrap();
+            assert_eq!((j.get("score").and_then(Value::num), j.s("verdict")), (Some(0.0), "[mock verdict]".into()), "{name}: {v:?}");
+            let summarised = r.get("summary").and_then(Value::bool) == Some(true);
+            assert_eq!(summarised, name.ends_with("60"), "{name}: summarised only when LLM_SUMMARIZE_AFTER is set: {v:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;

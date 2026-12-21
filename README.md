@@ -43,6 +43,13 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      graph=Command.PARENT)`); a node reached only by handoffs needs no edge. Tell the agent in its prompt when to hand off.
      In mock runs an agent whose prompt names one of its handoff tools calls the first one named.
    * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
+   * AI agent – **Answer with fields**: give the agent a structured answer (fields of type str, int, float, bool or
+     list[str], each with an optional description). The model answers through a tool with exactly those fields
+     (LangChain `response_format`) and the output key holds them as a dict, so a router rule can read
+     `state.judgement["score"]`. Without fields the answer is text. Mock runs fill each field with a placeholder.
+   * AI agent – **Summarise after** N tokens, **keeping the last** M messages: past that size older messages are replaced
+     by a summary the agent's own model writes (LangChain `SummarizationMiddleware`, one extra model call each time).
+     0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins.
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages, lists that each node appends to, dicts that

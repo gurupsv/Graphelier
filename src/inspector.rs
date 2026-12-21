@@ -420,6 +420,7 @@ impl App {
         }
         ui.add_space(4.0);
         changed |= kit::field(ui, "Write answer to state key", &mut c.output_key, true);
+        changed |= Self::answer_fields(ui, nid, &mut c.answer_fields);
         changed |= kit::check(ui, &mut c.use_history, "Keep conversation history (state.messages)");
         changed |= kit::check(ui, &mut c.resume, "Continue its own conversation when a loop comes back");
         if c.resume {
@@ -445,6 +446,26 @@ impl App {
             kit::hint(ui, "0 = LLM_CLEAR_AFTER");
         });
         kit::hint(ui, "Older tool results are replaced by a short note before each model call, so a long tool-using run stops re-sending every file it read.");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            kit::label(ui, "Summarise after");
+            let mut t = c.summarize_after;
+            if ui.add(egui::DragValue::new(&mut t).range(0..=10_000_000).speed(100.0).suffix(" tokens")).changed() {
+                c.summarize_after = t;
+                changed = true;
+            }
+            kit::hint(ui, "0 = LLM_SUMMARIZE_AFTER (unset: never)");
+        });
+        ui.horizontal(|ui| {
+            kit::label(ui, "keeping the last");
+            let mut k = c.summarize_keep;
+            if ui.add(egui::DragValue::new(&mut k).range(0..=10_000).speed(0.2).suffix(" messages")).changed() {
+                c.summarize_keep = k;
+                changed = true;
+            }
+            kit::hint(ui, "0 = LLM_SUMMARIZE_KEEP");
+        });
+        kit::hint(ui, "Past that size, older messages are replaced by a summary the agent's own model writes (one extra model call each time). Runs before the tool-result clearing.");
         ui.add_space(4.0);
         let enabled = tool_names.iter().filter(|t| c.tools.contains(t)).count();
         egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(INK)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
@@ -478,6 +499,48 @@ impl App {
                 ui,
                 "Each one is a tool transfer_to_<node>(task): calling it ends this agent and the run continues at that node (LangGraph Command), with the task in this agent's output key. Say in the prompt when to hand off; mock runs follow the first handoff tool the prompt names.",
             );
+        });
+        changed
+    }
+
+    /// The fields of an agent's structured answer (`NodeCfg::answer_fields`): name, type, description; none = text.
+    fn answer_fields(ui: &mut Ui, nid: u32, fields: &mut Vec<(String, String, String)>) -> bool {
+        let mut changed = false;
+        let title = if fields.is_empty() { "Answer with fields (off: text)".to_string() } else { format!("Answer with fields ({})", fields.len()) };
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("answer_fields", nid)).default_open(!fields.is_empty()).show(ui, |ui| {
+            let mut remove = None;
+            for (i, (name, ty, about)) in fields.iter_mut().enumerate() {
+                kit::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("field").size(10.5).color(MUTED));
+                        changed |= kit::line(ui, name, true);
+                        egui::ComboBox::from_id_salt(("answer_type", nid, i)).selected_text(ty.as_str()).width(78.0).show_ui(ui, |ui| {
+                            for t in crate::model::ANSWER_TYPES {
+                                if ui.selectable_label(ty == t, t).clicked() {
+                                    *ty = t.to_string();
+                                    changed = true;
+                                }
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("about").size(10.5).color(MUTED));
+                        changed |= kit::line(ui, about, false);
+                        if kit::small_button(ui, "Remove", "Remove this field") {
+                            remove = Some(i);
+                        }
+                    });
+                });
+            }
+            if let Some(i) = remove {
+                fields.remove(i);
+                changed = true;
+            }
+            if kit::button(ui, "+ Add field", false, false) {
+                fields.push((format!("field_{}", fields.len() + 1), "str".into(), String::new()));
+                changed = true;
+            }
+            kit::hint(ui, "With fields, the model answers through a tool with exactly these fields (LangChain response_format) and the output key holds them as a dict: a rule can read state.key[\"field\"]. Without fields the answer is text.");
         });
         changed
     }

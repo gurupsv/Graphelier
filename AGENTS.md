@@ -355,7 +355,18 @@ Layers (an arrow means "uses"):
   Unset adds nothing (provider defaults); a non-number raises a `ValueError` naming the variable. Design rule: the values live in the Environment table (Add variable ->
   "Model timeout and retries"), never in the code. Providers whose chat class has no `timeout` / `max_retries` field reject them, which is why they are opt-in. Test:
   `runner::tests::model_timeout_and_retries_come_from_the_environment`.
-* `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there too = off / LangChain's trigger default): every generated agent gets `middleware=_context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,
+* **Structured answers** (`NodeCfg::answer_fields`: `(name, type, description)`, types `model::ANSWER_TYPES`): the agent gets
+  `response_format=_answer_format("<ident>_answer", [..])` (`nodegen::ANSWER_FORMAT_HELPER`, the same text in `relay_run.py`):
+  a `ToolStrategy` over a JSON schema, so any tool-calling model can answer; the node returns `result["structured_response"]`
+  (a dict) under its output key, whose state type is then `dict` (`all_state_fields`, runtime `fields`). Answer-field checks have
+  the same texts in `issues()` and `problems_of` (`runtime::tests::answer_field_mistakes_read_the_same_in_relay_and_the_runtime`).
+  The mock model answers through the bound `*_answer` tool with a placeholder per field.
+* **Summarising** (`NodeCfg::summarize_after` / `summarize_keep`; 0 = `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP`, unset = off /
+  LangChain's keep): `_summarization(lambda: <model>, after, keep)` (`nodegen::SUMMARIZATION_HELPER`, same text in `relay_run.py`)
+  returns `[SummarizationMiddleware(model=.., trigger=("tokens", after), keep=("messages", keep))]` or `[]`; the model is built only
+  when it is on. Middleware order is fixed: `_summarization(..) + _context_edits(..)`. Test (both features, module and runtime):
+  `runner::tests::agents_answer_with_fields_and_long_conversations_are_summarised`.
+* `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there too = off / LangChain's trigger default): every generated agent gets `middleware=_summarization(..) + _context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,
   so once the conversation passes `clear_after` (approximate) tokens, older tool results are replaced by a placeholder before each model call. The edit is `_ChunkedClearToolUses` (`nodegen::CHUNKED_CLEAR_HELPER`, the same class as `relay_run.chunked_clear_edit`; a `runtime` test compares them): it clears **in chunks of N**, so between N and 2N recent results stay and the text sent changes only once every N tool results. The plain `ClearToolUsesEdit` changed the middle of the conversation on every call, which defeated the provider's prompt cache (a measured run: 119 calls re-read ~5.7M tokens uncached). Every model call re-sends the whole conversation,
   so in a tool-heavy run this is the biggest input-token saving (a long run measured 43M input tokens against 0.3M output). The prompts of such agents must tell the model to keep what it needs in its own notes. Test: `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
 * Agents are generated as `create_agent(init_chat_model(..), tools=[..])` wrapped in a node function

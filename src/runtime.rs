@@ -219,6 +219,8 @@ mod tests {
     fn the_runtime_reads_report_status_lines_like_generated_code() {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/relay_run.py _route drifted from nodegen::ROUTE_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::ANSWER_FORMAT_HELPER), "tools/relay_run.py _answer_format drifted from nodegen::ANSWER_FORMAT_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/relay_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
@@ -336,6 +338,50 @@ mod tests {
         let second = run(&dir, &["run", "--mock", "--quiet", "--set", "input=cats"], &[]);
         let reply = json::parse(&second.stdout).unwrap().s("reply");
         assert!(reply.contains("Version two\nfor cats"), "{reply}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Bad answer fields of a structured answer: Relay and the runtime's `validate` say the same.
+    #[test]
+    fn answer_field_mistakes_read_the_same_in_relay_and_the_runtime() {
+        if python().is_none() {
+            return;
+        }
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let a = g.add_node(Kind::Agent, pos2(0.0, 100.0));
+        let e = g.add_node(Kind::End, pos2(0.0, 200.0));
+        {
+            let n = g.node_mut(a).unwrap();
+            n.name = "Judge".into();
+            n.ident = "judge".into();
+            n.cfg.output_key = "judgement".into();
+            n.cfg.model = "openai:gpt-4o-mini".into();
+            n.cfg.answer_fields = vec![
+                ("score".into(), "int".into(), String::new()),
+                ("score".into(), "str".into(), String::new()),
+                ("2nd".into(), "str".into(), String::new()),
+                ("tags".into(), "dict".into(), String::new()),
+            ];
+        }
+        for (x, y) in [(s, a), (a, e)] {
+            g.edges.push(Edge { from: x, port: 0, to: y, to_port: 0, kind: EdgeKind::Static });
+        }
+        let issues = g.issues();
+        let expected = [
+            "Judge: two answer fields are named “score”",
+            "Judge: answer field “2nd” is not a valid Python name",
+            "Judge: answer field “tags” has the type “dict”; use one of str, int, float, bool, list[str]",
+        ];
+        for text in expected {
+            assert!(issues.iter().any(|i| i == text), "{text}: {issues:?}");
+        }
+        let dir = folder(&g, "answer-fields");
+        let v = run(&dir, &["validate", "--mock"], &[]);
+        assert_eq!(v.code, 2, "{}", v.stdout);
+        for text in expected {
+            assert!(v.stdout.contains(text), "{text}: {}", v.stdout);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

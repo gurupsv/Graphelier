@@ -128,6 +128,22 @@
         "context_keys": { "type": "array", "items": { "type": "string" } },
         "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200, "description": "0 = LLM_KEEP_TOOL_RESULTS, else off" },
         "clear_after": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "0 = LLM_CLEAR_AFTER, else LangChain's default" },
+        "answer_fields": {
+          "type": "array",
+          "description": "Agents: a structured answer (response_format) instead of text, one field each; the output key then holds a dict.",
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "enum": ["str", "int", "float", "bool", "list[str]"] },
+              "description": { "type": "string" }
+            }
+          }
+        },
+        "summarize_after": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "0 = LLM_SUMMARIZE_AFTER, unset there too = no summarising" },
+        "summarize_keep": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "0 = LLM_SUMMARIZE_KEEP, else LangChain's default" },
         "code": { "$ref": "#/$defs/text", "description": "Tool nodes: the function body." },
         "updates": {
           "type": "array",

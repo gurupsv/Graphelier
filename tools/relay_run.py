@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 14  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 15  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -86,6 +86,9 @@ CFG_DEFAULTS = {
     "context_keys": [],
     "keep_tool_results": 0,
     "clear_after": 0,
+    "answer_fields": [],
+    "summarize_after": 0,
+    "summarize_keep": 0,
     "code": "",
     "updates": [],
     "llm_router": False,
@@ -268,13 +271,15 @@ def load_definition(arg):
                     cfg[k] = x
                 else:
                     d.warnings.append(f"node “{ident}”: reasoning effort “{x}” is not one of {', '.join(REASONING_LEVELS)}; the environment's is used")
-            elif k in ("keep_tool_results", "clear_after", "retry"):
-                lo, hi = {"keep_tool_results": (0, 200), "clear_after": (0, 1000000), "retry": (0, 50)}[k]
+            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep"):
+                lo, hi = {"keep_tool_results": (0, 200), "clear_after": (0, 1000000), "retry": (0, 50), "summarize_after": (0, 10000000), "summarize_keep": (0, 10000)}[k]
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
             elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after"):
                 cfg[k] = x is True
             elif k in ("tools", "context_keys", "handoffs"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
+            elif k == "answer_fields":
+                cfg[k] = [(str(f.get("name", "")), str(f.get("type", "")), str(f.get("description", ""))) for f in x if isinstance(f, dict)] if isinstance(x, list) else []
             elif k == "updates":
                 cfg[k] = [(str(u.get("key", "")), str(u.get("expr", ""))) for u in x if isinstance(u, dict)] if isinstance(x, list) else []
             else:
@@ -358,7 +363,7 @@ def all_state_fields(d):
                     add(k, "str")
         c = n.cfg
         if n.kind == "agent":
-            add(c["output_key"], "str")
+            add(c["output_key"], "dict" if c["answer_fields"] else "str")  # model::Graph::all_state_fields
             for text in (c["prompt"], c["system_prompt"]):
                 for k in state_refs(text):
                     add(k, "str")
@@ -888,10 +893,14 @@ def build_app(d, ignore_breakpoints=False):
             kwargs = {}
             if agent_tools:
                 kwargs["tools"] = agent_tools
-            middleware = _context_edits(c["keep_tool_results"], c["clear_after"])
+            # in order: summarising (rewrites the conversation), then clearing of old tool results (nodegen: same order)
+            make = lambda: new_chat_model(spec, c["temperature"], c["reasoning"])  # noqa: E731
+            middleware = _summarization(make, c["summarize_after"], c["summarize_keep"]) + _context_edits(c["keep_tool_results"], c["clear_after"])
             if middleware:
                 kwargs["middleware"] = middleware
-            return create_agent(new_chat_model(spec, c["temperature"], c["reasoning"]), **kwargs)
+            if c["answer_fields"]:
+                kwargs["response_format"] = _answer_format(f"{n.ident}_answer", [(f.strip(), t.strip(), d.strip()) for f, t, d in c["answer_fields"]])
+            return create_agent(make(), **kwargs)
 
         mentioned = state_refs(c["prompt"]) + state_refs(c["system_prompt"])
         sections = [(context_label(k.strip(), k.strip() == c["output_key"].strip()), k.strip()) for k in c["context_keys"] if k.strip() and k.strip() not in mentioned]
@@ -909,10 +918,10 @@ def build_app(d, ignore_breakpoints=False):
                 msgs.extend(state.get(conversation_key(n.ident)) or [])
             msgs.append(HumanMessage(prompt))
             result = runner().invoke({"messages": msgs})
-            reply = _text(result["messages"][-1].content)
+            reply = result["structured_response"] if c["answer_fields"] else _text(result["messages"][-1].content)
             out = {c["output_key"]: reply}
             if c["use_history"]:
-                out["messages"] = [HumanMessage(prompt), AIMessage(reply)]
+                out["messages"] = [HumanMessage(prompt), AIMessage(json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply)]
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
             return out
@@ -1140,6 +1149,50 @@ def _handoff(node, key):
     return transfer
 
 
+def _answer_format(name: str, fields: list):
+    """A structured answer: `fields` is [(name, type, description)], the type one of str, int, float, bool, list[str]."""
+    from langchain.agents.structured_output import ToolStrategy
+
+    kinds = {"str": {"type": "string"}, "int": {"type": "integer"}, "float": {"type": "number"}, "bool": {"type": "boolean"}, "list[str]": {"type": "array", "items": {"type": "string"}}}
+    props = {f: dict(kinds[t], **({"description": d} if d else {})) for f, t, d in fields}
+    schema = {"title": name, "description": "Give your answer with these fields.", "type": "object", "properties": props, "required": [f for f, _, _ in fields]}
+    return ToolStrategy(schema)
+
+
+ANSWER_TYPES = ("str", "int", "float", "bool", "list[str]")  # model::ANSWER_TYPES
+
+
+def _summarization(model, after: int = 0, keep: int = 0) -> list:
+    """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
+    keeping the latest `keep` messages as they are.
+
+    Each number comes from the node, else LLM_SUMMARIZE_AFTER / LLM_SUMMARIZE_KEEP. No `after` = off, no `keep` =
+    LangChain's own default. `model` makes the model; it is called only when summarising is on.
+    """
+
+    def setting(name, own):
+        if own:
+            return own
+        value = os.environ.get(name, "").strip()
+        if not value:
+            return 0
+        try:
+            number = int(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+        if number < 0:
+            raise ValueError(f"{name} must not be negative, got {value!r}")
+        return number
+
+    after = setting("LLM_SUMMARIZE_AFTER", after)
+    if not after:
+        return []
+    from langchain.agents.middleware import SummarizationMiddleware
+
+    keep = setting("LLM_SUMMARIZE_KEEP", keep)
+    return [SummarizationMiddleware(model=model(), trigger=("tokens", after), **({"keep": ("messages", keep)} if keep else {}))]
+
+
 def commands(n):
     """model::Node::commands: an Update-state node with branches picks its next node itself (Command)."""
     return n.kind == "update_state" and bool(n.rules)
@@ -1267,6 +1320,14 @@ def node_key_and_rule_problems(n):
         key("output key", c["output_key"])
         for k in c["context_keys"]:
             key("context key", k)
+        for i, (f, t, _) in enumerate(c["answer_fields"]):  # a structured answer (model.rs, same texts)
+            f = f.strip()
+            if not is_py_ident(f):
+                out.append(f"{n.name}: answer field “{f}” is not a valid Python name")
+            elif any(g.strip() == f for g, _, _ in c["answer_fields"][:i]):
+                out.append(f"{n.name}: two answer fields are named “{f}”")
+            if t.strip() not in ANSWER_TYPES:
+                out.append(f"{n.name}: answer field “{f}” has the type “{t.strip()}”; use one of {', '.join(ANSWER_TYPES)}")
     elif n.kind == "human":
         key("answer key", c["answer_key"])
     elif n.kind == "update_state":
@@ -1736,9 +1797,15 @@ def install_mock_llm():
         def _llm_type(self) -> str:
             return "relay-mock"
 
+        answer: dict = {}  # the bound structured-answer tool: {"name", "properties"}
+
         def bind_tools(self, tools, **kwargs):
-            names = [getattr(t, "name", "") for t in tools]
-            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")]})
+            from langchain_core.utils.function_calling import convert_to_openai_tool
+
+            specs = [convert_to_openai_tool(t)["function"] for t in tools]
+            names = [f["name"] for f in specs]
+            answer = next(({"name": f["name"], "properties": (f.get("parameters") or {}).get("properties") or {}} for f in specs if f["name"].endswith("_answer")), {})
+            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")], "answer": answer})
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             last = messages[-1].content if messages else ""
@@ -1749,6 +1816,11 @@ def install_mock_llm():
             named = sorted((last.find(h), h) for h in self.handoffs if h in last)
             if named and messages[-1].type == "human":
                 call = {"name": named[0][1], "args": {"task": f"[mock handoff] {last.strip()[:120]}"}, "id": "mock-handoff", "type": "tool_call"}
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+            if self.answer and messages[-1].type == "human":  # a structured answer: fill each field with a placeholder
+                fill = {"string": lambda f: f"[mock {f}]", "integer": lambda f: 0, "number": lambda f: 0.0, "boolean": lambda f: False, "array": lambda f: []}
+                args = {f: fill.get(p.get("type"), lambda f: None)(f) for f, p in self.answer["properties"].items()}
+                call = {"name": self.answer["name"], "args": args, "id": "mock-answer", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
             if marker in last:  # an LLM router: pick the first route
                 text = last.split(marker, 1)[1].split(",")[0].strip()

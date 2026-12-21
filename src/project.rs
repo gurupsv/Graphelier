@@ -42,6 +42,12 @@ pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
         ("context_keys", Value::Arr(c.context_keys.iter().map(|k| string(k)).collect())),
         ("keep_tool_results", num(c.keep_tool_results)),
         ("clear_after", num(c.clear_after)),
+        (
+            "answer_fields",
+            Value::Arr(c.answer_fields.iter().map(|(n, t, d)| obj(vec![("name", string(n)), ("type", string(t)), ("description", string(d))])).collect()),
+        ),
+        ("summarize_after", num(c.summarize_after)),
+        ("summarize_keep", num(c.summarize_keep)),
         ("code", string(&c.code)),
         (
             "updates",
@@ -78,6 +84,9 @@ pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
         context_keys: v.get("context_keys").map_or(&[][..], Value::arr).iter().filter_map(|k| k.str().map(str::to_string)).collect(),
         keep_tool_results: v.f("keep_tool_results", 0.0).clamp(0.0, 200.0) as u32,
         clear_after: v.f("clear_after", 0.0).clamp(0.0, 1_000_000.0) as u32,
+        answer_fields: v.get("answer_fields").map_or(&[][..], Value::arr).iter().map(|f| (f.s("name"), f.s("type"), f.s("description"))).collect(),
+        summarize_after: v.f("summarize_after", 0.0).clamp(0.0, 10_000_000.0) as u32,
+        summarize_keep: v.f("summarize_keep", 0.0).clamp(0.0, 10_000.0) as u32,
         code: s("code", ""),
         updates: v.get("updates").map_or(&[][..], Value::arr).iter().map(|u| (u.s("key"), u.s("expr"))).collect(),
         llm_router: v.b("llm_router"),
