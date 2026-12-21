@@ -296,6 +296,8 @@ Everything the workflow needs comes from the environment of the process that sta
 Edit any of them in your editor and open the folder in Relay again (Relay also notices changes while it is open). `{MANIFEST}` has a JSON Schema (`relay.workflow.schema.json`) for editor completion.\n\n\
 ## In CI\n\n\
 `.github/workflows/{slug}.yml` (when it was generated) has a `smoke` job that validates and runs the workflow with the mock model and no secrets, and a manually started `run` job that gets the secrets above from the repository settings (*Settings > Secrets and variables > Actions*) and passes the text you type to the run through an environment variable.\n\n\
+## Investigating a run\n\n\
+`relay_run.py` runs unattended: it has no pause, step or retry, and it ignores breakpoints (with a note on stderr). To see what a run did, read the job log (one line per node, model call and tool call; secrets hidden), keep the file written by `--events events.jsonl`, or set `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` to trace every prompt and tool call in Langfuse. To debug step by step, open this folder in Relay with the same input.\n\n\
 ## Trust\n\n\
 The definition contains code that is executed (tool bodies, Tool-node code, router conditions): treat this folder like any Python repository. Do not give secrets to jobs triggered by pull requests from forks.\n",
         secrets = list(&n.secrets),

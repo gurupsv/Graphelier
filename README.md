@@ -303,9 +303,30 @@ The analysis of what LangGraph offers and what is built is in
 | **Status bar** | Real validation: unconnected outputs, unreachable nodes, invalid or duplicate names, agents without model/output key, unknown tools, … |
 | **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Unsaved-changes prompt. |
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
-| **Run** | Runs the generated module in a Python child process, streams node updates, supports human input and breakpoints, Stop. |
+| **Run** | Runs the workflow in a Python child process, streams node updates, supports human input, breakpoints, pause / step / retry from a checkpoint (IDE only, see *Debugging in Relay, running in CI*), Stop. |
 
 Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `Z` undo (`Shift+Z` or `Ctrl+Y` redo) · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
+
+## Debugging in Relay, running in CI
+
+A workflow runs in two places, built for different jobs:
+
+| | **Relay (the IDE)** | **`runner/relay_run.py` (CI/CD, scripts, servers)** |
+| --- | --- | --- |
+| Purpose | Build and debug a workflow | Run it unattended, the same way every time |
+| Pause, step, breakpoints (pause before / after a node) | Yes | **No**: ignored, with a note on stderr (nobody is there to continue) |
+| Retry a node from a checkpoint | Yes, while the run's process is alive | **No**: run again, or `--resume` a stopped durable thread |
+| Human input | Reply box in the Run tab | `--human file:answers.json` / `default`, else exit code `3`; `--resume` with a durable `CHECKPOINT_URL` |
+| What you look at | Live log, turns, timeline, run badges, History / Compare | Log on stderr, `--events events.jsonl`, `--output result.json`, `$GITHUB_STEP_SUMMARY`, Langfuse trace |
+| Checkpoints on disk | Never (they hold unscrubbed state) | Only when `CHECKPOINT_URL` is set |
+
+This split is deliberate: pause / step / retry are **debugging tools of the IDE only**, and the runtime will not get
+them. To find out why a CI run went wrong:
+* read the job log: one line per node, model call and tool call, secrets hidden;
+* keep `--events events.jsonl` as a build artifact for the full event stream;
+* turn on Langfuse tracing: set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (and `LANGFUSE_HOST`) in the job,
+  and every prompt, model answer and tool call is traced;
+* to debug it step by step, open the same project folder in Relay with the same input, and pause, step or retry there.
 
 ## Importing existing Python
 
