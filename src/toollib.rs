@@ -166,6 +166,18 @@ impl Library {
         d.name = id.to_string();
         let revision = self.get(id).map_or(1, |t| t.revision + 1);
         let t = LibTool { id: id.to_string(), revision, updated: now, requires: requires.iter().map(|r| r.trim().to_string()).filter(|r| crate::env::valid_name(r)).collect(), def: d };
+        self.put(t)
+    }
+
+    /// Store `t` exactly as it is (its revision and time too): what `save` ends with, and how a tool taken from a share
+    /// file keeps its revision. `t.id` must be a valid name.
+    pub fn put(&mut self, mut t: LibTool) -> Result<LibTool, String> {
+        let id = t.id.clone();
+        if !is_ident(&id) {
+            return Err(format!("“{id}” is not a valid tool name (letters, digits and _, not starting with a digit)"));
+        }
+        t.def.origin = None;
+        t.def.name = id.clone();
         if let Some(dir) = self.dirs.first() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
             let path = dir.join(format!("{id}.json"));
@@ -213,7 +225,7 @@ fn is_ident(s: &str) -> bool {
     c.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && c.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn to_value(t: &LibTool) -> Value {
+pub fn to_value(t: &LibTool) -> Value {
     obj(vec![
         ("format", string("relay-tool")),
         ("revision", num(t.revision)),
@@ -240,17 +252,24 @@ fn read_tool(path: &Path) -> Result<LibTool, String> {
     if !is_ident(&id) {
         return Err("the file name is not a valid tool name".into());
     }
-    let mut def = ToolDef { name: id.clone(), description: v.s("description"), params: v.s("params"), returns: v.s("returns"), code: v.s("code"),
-    ..Default::default()
-};
-    options_from_json(&v, &mut def);
-    Ok(LibTool {
-        id,
+    Ok(from_value(&id, &v))
+}
+
+/// A library tool from the object `to_value` wrote, under the name `id` (the caller checked it is a valid one).
+pub fn from_value(id: &str, v: &Value) -> LibTool {
+    let mut def = ToolDef { name: id.to_string(), description: v.s("description"), params: v.s("params"), returns: v.s("returns"), code: v.s("code"), ..Default::default() };
+    options_from_json(v, &mut def);
+    LibTool {
+        id: id.to_string(),
         revision: v.f("revision", 1.0).max(1.0) as u32,
         updated: v.f("updated", 0.0) as u64,
         requires: v.get("requires").map_or(&[][..], Value::arr).iter().filter_map(|r| r.str().map(str::to_string)).collect(),
         def,
-    })
+    }
+}
+
+pub fn valid_id(s: &str) -> bool {
+    is_ident(s)
 }
 
 /// How a workflow's copy relates to its library entry.

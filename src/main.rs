@@ -41,6 +41,8 @@ mod runview;
 mod scrub;
 mod settings_tab;
 mod settings_view;
+mod share;
+mod sharepage;
 mod theme;
 mod tooltpl;
 mod ui_kit;

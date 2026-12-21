@@ -516,3 +516,7 @@ editor.
 | F | Profile chip lives in the run controls; selection is per tab, session only, last one remembered globally | yes |
 | G | A profile may be marked reference-only for documenting production values | optional, off by default; skip unless wanted |
 | H | Not set is a warning, not an error: it counts as a gap only for a **required** variable the workflow uses, and only for Live runs; new variables are required by default, with an "optional" box per variable | yes |
+
+## Addendum: Team sharing page
+
+Settings > Team sharing (`share.rs`, `sharepage.rs`) exports and imports library tools and MCP servers as one `relay-share.json` so a team can share and sync a setup (keep the file in a shared folder or git). MCP servers had no home outside a workflow, so settings gained an **MCP library** (`Config::mcp_servers`) next to the tool library; a workflow's servers are copied in with *Save this workflow's servers here* and out with *Add to this workflow*. Import previews every entry (new / same / differs / invalid) and changes nothing the user did not choose; the file carries no secret values (see AGENTS.md, `share.rs`).

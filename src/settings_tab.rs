@@ -23,6 +23,7 @@ pub enum Page {
     General,
     Profiles,
     Tools,
+    Share,
     Python,
     Run,
     NewWorkflows,
@@ -30,13 +31,14 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::General, Page::Profiles, Page::Tools, Page::Python, Page::Run, Page::NewWorkflows, Page::Files];
+    pub const ALL: [Page; 8] = [Page::General, Page::Profiles, Page::Tools, Page::Share, Page::Python, Page::Run, Page::NewWorkflows, Page::Files];
 
     pub fn title(self) -> &'static str {
         match self {
             Page::General => "General",
             Page::Profiles => "Profiles",
             Page::Tools => "Tool library",
+            Page::Share => "Team sharing",
             Page::Python => "Python",
             Page::Run => "Run",
             Page::NewWorkflows => "New workflows",
@@ -49,6 +51,7 @@ impl Page {
             Page::General => "Where Relay keeps your settings on this computer.",
             Page::Profiles => "The variables, keys and run settings of each setup you run with locally.",
             Page::Tools => "Tools you keep on this computer, with versions, to use in any workflow.",
+            Page::Share => "Export and import tools and MCP servers, to share a setup with your team.",
             Page::Python => "Which Python runs your workflows, and whether it has what they need.",
             Page::Run => "How runs behave on this computer.",
             Page::NewWorkflows => "What a new workflow starts with.",
@@ -88,12 +91,13 @@ pub struct SettingsState {
     files: Option<Vec<FileRow>>,
     reset_confirm: bool,
     pub prof: crate::profiles::ProfileUi,
+    pub share: crate::sharepage::ShareUi,
 }
 
 impl Default for SettingsState {
     fn default() -> Self {
         let (tx, rx) = channel();
-        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, reset_confirm: false, prof: Default::default() }
+        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, reset_confirm: false, prof: Default::default(), share: Default::default() }
     }
 }
 
@@ -151,6 +155,7 @@ impl App {
                 Page::General => self.general_page(ui, now),
                 Page::Profiles => self.profiles_page(ui, now),
                 Page::Tools => self.tools_page(ui, now),
+                Page::Share => self.share_page(ui, now),
                 Page::Python => self.python_page(ui, now),
                 Page::Run => self.run_page(ui, now),
                 Page::NewWorkflows => self.new_workflows_page(ui, now),
@@ -753,6 +758,74 @@ mod tests {
                 assert!(t.iter().any(|x| x == other.title()), "the list of pages shows {other:?} on {page:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_team_share_file_goes_out_and_comes_in_through_the_settings_page() {
+        let dir = std::env::temp_dir().join(format!("relay-test-team-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("relay-share.json");
+        // one person: a workflow with a server (with a pasted token) and a library tool
+        let mut a = App::new();
+        let mut srv = crate::mcp::McpServer::new("github");
+        srv.transport = "http".into();
+        srv.url = "https://mcp.example.test".into();
+        srv.headers = vec![("Authorization".into(), "Bearer ghp_secret".into())];
+        a.graph.mcp_servers = vec![srv];
+        a.save_workflow_servers(0.0);
+        assert_eq!(a.config.mcp_servers.len(), 1);
+        let def = crate::model::ToolDef { name: "lookup".into(), code: "return q".into(), params: "q: str".into(), returns: "str".into(), ..Default::default() };
+        a.library.save("lookup", &def, &["API_URL".to_string()], 1).unwrap();
+        a.open_settings(Some(Page::Share));
+        let t = page_texts(&mut a);
+        assert!(has(&t, "github") && has(&t, "Export 2 to the share file"), "{t:?}");
+        a.settings_tab.share.path = file.display().to_string();
+        a.export_share(0.0);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("ghp_secret") && text.contains("lookup") && text.contains("${AUTHORIZATION}"), "{text}");
+        assert!(a.settings_tab.share.notes.iter().any(|n| n.contains("AUTHORIZATION")));
+        assert_eq!(a.config.share_file, file.display().to_string());
+        // a third person exports a different `lookup` into the same file: the file keeps what is in it, and asks about the clash
+        let mut c = App::new();
+        c.open_settings(Some(Page::Share));
+        let other = crate::model::ToolDef { name: "lookup".into(), code: "return q.upper()".into(), ..Default::default() };
+        c.library.save("lookup", &other, &[], 1).unwrap();
+        c.config.share_file = file.display().to_string();
+        let t = page_texts(&mut c);
+        assert!(has(&t, "Already in the share file with other content") && has(&t, "Replace the one in the file"), "{t:?}");
+        c.export_share(0.0);
+        assert!(c.toast.as_ref().is_some_and(|(m, _)| m.contains("choose Replace or Rename")), "{:?}", c.toast);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("return q\""), "the file is untouched");
+        c.settings_tab.share.resolutions.insert(crate::share::key(crate::share::Kind::Tool, "lookup"), crate::share::Resolution::Rename("lookup_c".into()));
+        c.export_share(0.0);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"lookup\"") && text.contains("lookup_c") && text.contains("github") && text.contains("return q.upper()"), "{text}");
+        // a teammate: reads it, sees both as new, takes them, and can add the server to a workflow
+        let mut b = App::new();
+        b.open_settings(Some(Page::Share));
+        b.settings_tab.share.path = file.display().to_string();
+        b.read_share(0.0);
+        let pv = b.settings_tab.share.preview.as_ref().expect("a preview");
+        assert_eq!(pv.items.len(), 3);
+        assert!(pv.items.iter().all(|i| i.status == crate::share::Status::New));
+        let t = page_texts(&mut b);
+        assert!(has(&t, "lookup") && has(&t, "github") && has(&t, "Import 3"), "{t:?}");
+        b.apply_share(0.0);
+        assert!(b.settings_tab.share.preview.is_none());
+        assert_eq!(b.library.get("lookup").map(|t| t.requires.clone()), Some(vec!["API_URL".to_string()]));
+        assert_eq!(b.config.mcp_servers.len(), 1);
+        assert!(b.add_library_server("github", 0.0));
+        assert_eq!(b.graph.mcp_servers[0].headers[0].1, "Bearer ${AUTHORIZATION}");
+        assert!(b.graph.env.iter().any(|v| v.name == "AUTHORIZATION" && v.value.is_empty()), "the variable it reads is declared, without a value");
+        // reading it again finds nothing new
+        b.read_share(0.0);
+        assert!(b.settings_tab.share.preview.as_ref().unwrap().items.iter().all(|i| i.status == crate::share::Status::Same));
+        // a file that is not a share file is reported, not applied
+        std::fs::write(&file, "{}").unwrap();
+        b.read_share(0.0);
+        assert!(b.settings_tab.share.preview.is_none() && b.settings_tab.share.error.as_deref().is_some_and(|e| e.contains("not a Relay share file")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

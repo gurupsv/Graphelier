@@ -27,7 +27,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 12] = ["projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 14] = ["mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +116,12 @@ pub struct Config {
     /// Workflows opened or created here, most recent first (project folders and `.relay.json` files): the Tool library page
     /// looks at them to say which tools are out of date and to update them in one go. Paths only, never content.
     pub projects: Vec<String>,
+    /// MCP servers kept on this computer (the **MCP library**, Settings > Team sharing): any workflow can take a copy, and they
+    /// travel in a share file. Names of variables only, never a secret value (`mcp.rs`).
+    pub mcp_servers: Vec<crate::mcp::McpServer>,
+    /// The team's share file (Settings > Team sharing): the path last used to export to or import from, so a file kept in a
+    /// shared folder or repository is one click away. Empty = none yet.
+    pub share_file: String,
     /// Stop a run when a node makes this many similar tool calls among its latest calls; `None`: never chosen.
     pub loop_stop: Option<u32>,
     /// The settings came from the old flat format with variables in it: the Profiles page tells so until it is
@@ -125,7 +131,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], loop_stop: None, from_v1: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), loop_stop: None, from_v1: false }
     }
 }
 
@@ -630,6 +636,8 @@ impl Config {
         }
         c.tool_folders = v.get("tool_folders").map_or(&[][..], Value::arr).iter().filter_map(|f| f.str().map(str::to_string)).filter(|f| !f.trim().is_empty()).collect();
         c.projects = v.get("projects").map_or(&[][..], Value::arr).iter().filter_map(|f| f.str().map(str::to_string)).filter(|f| !f.trim().is_empty()).take(MAX_PROJECTS).collect();
+        c.mcp_servers = crate::mcp::list_from_json(v.get("mcp_servers"));
+        c.share_file = v.s("share_file");
         let active = v.s("active_profile");
         if c.profile(&active).is_some() {
             c.active = active;
@@ -716,6 +724,12 @@ impl Config {
         }
         if !self.tool_folders.is_empty() {
             items.push(("tool_folders", Value::Arr(self.tool_folders.iter().map(|f| string(f)).collect())));
+        }
+        if !self.mcp_servers.is_empty() {
+            items.push(("mcp_servers", crate::mcp::list_to_json(&self.mcp_servers)));
+        }
+        if !self.share_file.is_empty() {
+            items.push(("share_file", string(&self.share_file)));
         }
         if let Some(n) = self.loop_stop {
             items.push(("loop_stop", json::num(n)));
@@ -1126,6 +1140,18 @@ mod tests {
         for s in ["sk-default", "sk-work", "sk-stripe"] {
             assert!(secrets.iter().any(|v| v == s), "{s} must be masked even while another profile is selected: {secrets:?}");
         }
+    }
+
+    #[test]
+    fn mcp_servers_and_the_share_file_are_kept_in_the_settings() {
+        let mut c = Config::default();
+        assert!(!json::to_string_pretty(&c.to_json()).contains("mcp_servers"));
+        let mut s = crate::mcp::McpServer::new("files");
+        s.command = "npx".into();
+        c.mcp_servers = vec![s];
+        c.share_file = "/team/relay-share.json".into();
+        let back = Config::from_json(&json::parse(&json::to_string_pretty(&c.to_json())).unwrap());
+        assert_eq!((back.mcp_servers, back.share_file), (c.mcp_servers, c.share_file));
     }
 
     #[test]
