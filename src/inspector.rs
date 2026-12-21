@@ -379,6 +379,7 @@ impl App {
         ui.add_space(4.0);
         changed |= Self::temperature_picker(ui, &mut c.temperature, None);
         changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
+        changed |= Self::fallback_models(ui, nid, &mut c.fallback_models);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
             changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
@@ -471,15 +472,30 @@ impl App {
         egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(INK)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
             for t in &tool_names {
                 let mut on = c.tools.contains(t);
-                if kit::check(ui, &mut on, t) {
-                    if on {
-                        c.tools.push(t.clone());
-                    } else {
-                        c.tools.retain(|x| x != t);
+                ui.horizontal(|ui| {
+                    if kit::check(ui, &mut on, t) {
+                        if on {
+                            c.tools.push(t.clone());
+                        } else {
+                            c.tools.retain(|x| x != t);
+                            c.approve_tools.retain(|x| x.trim() != t);
+                        }
+                        changed = true;
                     }
-                    changed = true;
-                }
+                    if on {
+                        let mut ask = c.approve_tools.iter().any(|x| x.trim() == t);
+                        if kit::check(ui, &mut ask, "ask first") {
+                            if ask {
+                                c.approve_tools.push(t.clone());
+                            } else {
+                                c.approve_tools.retain(|x| x.trim() != t);
+                            }
+                            changed = true;
+                        }
+                    }
+                });
             }
+            kit::hint(ui, "“ask first”: each call of the tool waits for your approval. Reply approve (or yes) to run it, {\"args\": {...}} to run it with other arguments, or anything else to reject it; the model reads your reason. Runs from the command line stop with exit code 3 unless --human answers.");
         });
         ui.add_space(4.0);
         let handing = c.handoffs.len();
@@ -499,6 +515,34 @@ impl App {
                 ui,
                 "Each one is a tool transfer_to_<node>(task): calling it ends this agent and the run continues at that node (LangGraph Command), with the task in this agent's output key. Say in the prompt when to hand off; mock runs follow the first handoff tool the prompt names.",
             );
+        });
+        changed
+    }
+
+    /// Models tried in turn when the agent's model call fails (`NodeCfg::fallback_models`); none = `LLM_FALLBACK_MODELS`.
+    fn fallback_models(ui: &mut Ui, nid: u32, models: &mut Vec<String>) -> bool {
+        let mut changed = false;
+        let title = if models.is_empty() { "Fallback models (LLM_FALLBACK_MODELS)".to_string() } else { format!("Fallback models ({})", models.len()) };
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("fallback_models", nid)).default_open(!models.is_empty()).show(ui, |ui| {
+            let mut remove = None;
+            for (i, m) in models.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).size(10.5).color(MUTED));
+                    changed |= kit::line(ui, m, true);
+                    if kit::small_button(ui, "Remove", "Remove this model") {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                models.remove(i);
+                changed = true;
+            }
+            if kit::button(ui, "+ Add model", false, false) {
+                models.push(String::new());
+                changed = true;
+            }
+            kit::hint(ui, "When a model call fails (an outage, a rate limit after its retries), the same call goes to each of these in turn: provider:model or $VARIABLE. None here = LLM_FALLBACK_MODELS (comma separated); unset = no fallback. In mock runs a model whose name contains “unavailable” fails.");
         });
         changed
     }

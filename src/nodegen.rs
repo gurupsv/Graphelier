@@ -89,12 +89,17 @@ fn model_expr(spec: &str) -> String {
 }
 
 fn model_call(model: &str, temperature: Option<f32>, reasoning: &str) -> String {
+    model_call_of(&model_expr(model), temperature, reasoning)
+}
+
+/// `init_chat_model(<name>, ..)` for a Python expression `name` (a fallback model is passed in by name).
+fn model_call_of(name: &str, temperature: Option<f32>, reasoning: &str) -> String {
     // `**_llm_options()`: request timeout, retries and reasoning effort from LLM_TIMEOUT / LLM_MAX_RETRIES /
     // LLM_REASONING_EFFORT (nothing when unset); a node's own reasoning effort is passed in and wins.
     let opts = if reasoning.is_empty() { "**_llm_options()".to_string() } else { format!("**_llm_options({})", py_str(reasoning)) };
     match temperature {
-        Some(t) => format!("init_chat_model({}, temperature={}, {opts})", model_expr(model), fmt_f(t)),
-        None => format!("init_chat_model({}, {opts})", model_expr(model)),
+        Some(t) => format!("init_chat_model({name}, temperature={}, {opts})", fmt_f(t)),
+        None => format!("init_chat_model({name}, {opts})"),
     }
 }
 
@@ -282,12 +287,18 @@ pub fn node_def(n: &Node, state: &str) -> String {
                 format!("        tools=[{}],\n", listed.join(", "))
             };
             let runner = format!("_{}_agent", n.ident);
-            // middleware, in order: summarising (rewrites the conversation), then clearing of old tool results (per call)
+            // middleware, in order: summarising (rewrites the conversation), model fallback, clearing of old tool
+            // results (per call), approval of tool calls (after the model asked for them)
+            let fallbacks: Vec<String> = c.fallback_models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).map(model_expr).collect();
+            let approve: Vec<String> = c.approve_tools.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).map(py_str).collect();
+            let approval = if approve.is_empty() { String::new() } else { format!(" + _tool_approval([{}])", approve.join(", ")) };
             let middleware = format!(
-                "        middleware=_summarization(lambda: {}, {}, {}) + _context_edits({}, {}),\n",
+                "        middleware=_summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {}){approval},\n",
                 model_call(&c.model, c.temperature, &c.reasoning),
                 c.summarize_after,
                 c.summarize_keep,
+                model_call_of("name", c.temperature, &c.reasoning),
+                fallbacks.join(", "),
                 c.keep_tool_results,
                 c.clear_after
             );
@@ -423,6 +434,35 @@ pub const SUMMARIZATION_HELPER: &str = r#"def _summarization(model, after: int =
 
     keep = setting("LLM_SUMMARIZE_KEEP", keep)
     return [SummarizationMiddleware(model=model(), trigger=("tokens", after), **({"keep": ("messages", keep)} if keep else {}))]
+"#;
+
+/// Model fallback (`ModelFallbackMiddleware`): the node's own models, else `LLM_FALLBACK_MODELS`, else off. Same text in
+/// `tools/relay_run.py` (a `runtime` test compares them).
+pub const MODEL_FALLBACK_HELPER: &str = r#"def _model_fallback(make, models=()) -> list:
+    """Model fallback: when a model call fails, the same call goes to each of these models in turn.
+
+    `models` are the node's own (provider:model), else LLM_FALLBACK_MODELS (comma separated). None = off.
+    `make(name)` builds one with the agent's own settings (temperature, reasoning, timeout).
+    """
+    names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
+    if not names:
+        return []
+    from langchain.agents.middleware import ModelFallbackMiddleware
+
+    return [ModelFallbackMiddleware(*[make(name) for name in names])]
+"#;
+
+/// Human approval of tool calls (`HumanInTheLoopMiddleware`). Same text in `tools/relay_run.py`.
+pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
+    """Human approval of tool calls: a call to one of `names` stops the run (an interrupt) until a person answers
+    approve, edit (run it with other arguments) or reject (the model reads the reason). Needs a checkpointer.
+    """
+    if not names:
+        return []
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    allowed = {"allowed_decisions": ["approve", "edit", "reject"]}
+    return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
 "#;
 
 /// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
@@ -611,6 +651,14 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(ANSWER_FORMAT_HELPER);
         out.push_str("\n\n");
     }
+    if code.contains("_model_fallback(") && !existing.contains("def _model_fallback(") {
+        out.push_str(MODEL_FALLBACK_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_tool_approval(") && !existing.contains("def _tool_approval(") {
+        out.push_str(TOOL_APPROVAL_HELPER);
+        out.push_str("\n\n");
+    }
     if code.contains("_summarization(") && !existing.contains("def _summarization(") {
         out.push_str(SUMMARIZATION_HELPER);
         out.push_str("\n\n");
@@ -693,14 +741,15 @@ mod tests {
         g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
         let off = node_def(g.node(id).unwrap(), "State");
         assert!(off.contains("tools=[lookup],\n        middleware=_summarization(lambda: init_chat_model("), "{off}");
-        assert!(off.contains(", 0, 0) + _context_edits(0, 0),"), "{off}");
+        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _context_edits(0, 0),\n"), "{off}");
+        assert!(!off.contains("_tool_approval"), "{off}");
         {
             let c = &mut g.node_mut(id).unwrap().cfg;
             c.keep_tool_results = 6;
             c.clear_after = 15000;
         }
         let on = node_def(g.node(id).unwrap(), "State");
-        assert!(on.contains(" + _context_edits(6, 15000),"), "{on}");
+        assert!(on.contains("        + _context_edits(6, 15000),"), "{on}");
         let support = support_for(&on, "");
         assert!(support.contains("def _context_edits(") && support.contains("class _ChunkedClearToolUses(") && support.contains("CLEARED_PLACEHOLDER = \"[earlier tool output cleared"), "{support}");
         assert!(support.contains("from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"), "{support}");
@@ -714,7 +763,18 @@ mod tests {
             c.answer_fields = vec![("score".into(), "int".into(), "1 to 5".into()), ("why".into(), "str".into(), String::new())];
         }
         let s = node_def(g.node(id).unwrap(), "State");
-        assert!(s.contains(", 8000, 6) + _context_edits(6, 15000),"), "{s}");
+        assert!(s.contains(", 8000, 6)\n"), "{s}");
+        // fallback models and approval of tool calls
+        {
+            let c = &mut g.node_mut(id).unwrap().cfg;
+            c.fallback_models = vec!["anthropic:claude-haiku-5-5".into(), "$BACKUP_MODEL|openai:gpt-4o-mini".into()];
+            c.approve_tools = vec!["lookup".into()];
+        }
+        let f = node_def(g.node(id).unwrap(), "State");
+        assert!(f.contains("+ _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [\"anthropic:claude-haiku-5-5\", os.environ.get(\"BACKUP_MODEL\", \"openai:gpt-4o-mini\")])"), "{f}");
+        assert!(f.contains("+ _context_edits(6, 15000) + _tool_approval([\"lookup\"]),\n"), "{f}");
+        let support = support_for(&f, "");
+        assert!(support.contains("def _model_fallback(") && support.contains("def _tool_approval(") && support.contains("LLM_FALLBACK_MODELS"), "{support}");
         let ident = g.node(id).unwrap().ident.clone();
         assert!(s.contains(&format!("response_format=_answer_format(\"{ident}_answer\", [(\"score\", \"int\", \"1 to 5\"), (\"why\", \"str\", \"\")]),")), "{s}");
         assert!(s.contains("    reply = result[\"structured_response\"]\n"), "{s}");

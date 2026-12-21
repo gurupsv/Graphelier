@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 15  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 16  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -97,6 +97,8 @@ CFG_DEFAULTS = {
     "map_over": "",
     "map_as": "item",
     "handoffs": [],
+    "fallback_models": [],
+    "approve_tools": [],
     "question": "Please review and reply.",
     "answer_key": "",
     "retry": 0,
@@ -276,7 +278,7 @@ def load_definition(arg):
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
             elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after"):
                 cfg[k] = x is True
-            elif k in ("tools", "context_keys", "handoffs"):
+            elif k in ("tools", "context_keys", "handoffs", "fallback_models", "approve_tools"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
             elif k == "answer_fields":
                 cfg[k] = [(str(f.get("name", "")), str(f.get("type", "")), str(f.get("description", ""))) for f in x if isinstance(f, dict)] if isinstance(x, list) else []
@@ -759,7 +761,10 @@ def new_chat_model(spec, temperature=None, reasoning=""):
 
 
 def needs_checkpointer(d):
-    return d.settings["checkpointer"] or any(n.kind == "human" or n.cfg["pause_before"] or n.cfg["pause_after"] for n in d.nodes)
+    """export::needs_checkpointer: a Human node, a pause, or an agent whose tool calls wait for approval."""
+    return d.settings["checkpointer"] or any(
+        n.kind == "human" or n.cfg["pause_before"] or n.cfg["pause_after"] or (n.kind == "agent" and any(t.strip() for t in n.cfg["approve_tools"])) for n in d.nodes
+    )
 
 
 def _type_namespace():
@@ -885,6 +890,9 @@ def build_app(d, ignore_breakpoints=False):
         spec = d.model_of(c["model"])
         agent_tools = tools_of(c["tools"], f"agent “{n.name}”")
         agent_tools += [_handoff(h.strip(), c["output_key"].strip()) for h in c["handoffs"] if h.strip()]
+        approve = {t.strip() for t in c["approve_tools"] if t.strip()}
+        # tools that wait for approval are marked (on a copy) so the offline mock model calls one, to show the approval step
+        agent_tools = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) if t.name in approve else t for t in agent_tools]
 
         @lru_cache(maxsize=None)
         def runner():
@@ -895,7 +903,12 @@ def build_app(d, ignore_breakpoints=False):
                 kwargs["tools"] = agent_tools
             # in order: summarising (rewrites the conversation), then clearing of old tool results (nodegen: same order)
             make = lambda: new_chat_model(spec, c["temperature"], c["reasoning"])  # noqa: E731
-            middleware = _summarization(make, c["summarize_after"], c["summarize_keep"]) + _context_edits(c["keep_tool_results"], c["clear_after"])
+            middleware = (
+                _summarization(make, c["summarize_after"], c["summarize_keep"])
+                + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"]), [m.strip() for m in c["fallback_models"] if m.strip()])
+                + _context_edits(c["keep_tool_results"], c["clear_after"])
+                + _tool_approval([t.strip() for t in c["approve_tools"] if t.strip()])
+            )
             if middleware:
                 kwargs["middleware"] = middleware
             if c["answer_fields"]:
@@ -1193,6 +1206,71 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
     return [SummarizationMiddleware(model=model(), trigger=("tokens", after), **({"keep": ("messages", keep)} if keep else {}))]
 
 
+def _model_fallback(make, models=()) -> list:
+    """Model fallback: when a model call fails, the same call goes to each of these models in turn.
+
+    `models` are the node's own (provider:model), else LLM_FALLBACK_MODELS (comma separated). None = off.
+    `make(name)` builds one with the agent's own settings (temperature, reasoning, timeout).
+    """
+    names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
+    if not names:
+        return []
+    from langchain.agents.middleware import ModelFallbackMiddleware
+
+    return [ModelFallbackMiddleware(*[make(name) for name in names])]
+
+
+def _tool_approval(names) -> list:
+    """Human approval of tool calls: a call to one of `names` stops the run (an interrupt) until a person answers
+    approve, edit (run it with other arguments) or reject (the model reads the reason). Needs a checkpointer.
+    """
+    if not names:
+        return []
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    allowed = {"allowed_decisions": ["approve", "edit", "reject"]}
+    return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
+
+
+def is_approval(value):
+    """An interrupt of `_tool_approval` (LangChain's HITL request) rather than a question of a Human node."""
+    return isinstance(value, dict) and isinstance(value.get("action_requests"), list)
+
+
+def approval_text(value):
+    """An approval request as one readable question (the run log, the --human error)."""
+    calls = "; ".join(f"{a.get('name')}({_clip(json.dumps(a.get('args'), ensure_ascii=False, default=str), 300)})" for a in value["action_requests"])
+    return (
+        f"Approve the tool call {calls}? Reply approve (or yes) to run it, "
+        '{"args": {...}} to run it with other arguments, or anything else to reject it (the model reads your reply as the reason).'
+    )
+
+
+APPROVE_WORDS = ("approve", "approved", "yes", "y", "ok", "okay")
+
+
+def approval_answer(value, reply):
+    """The resume value of an approval request, from a person's reply: approve / yes / ok approves every call,
+    {"args": {..}} runs each call with these arguments, a list of LangChain decisions (or {"decisions": [..]}) is
+    passed on as it is, anything else rejects every call with the reply as the reason (an empty one: "not approved")."""
+    actions = value["action_requests"]
+    if isinstance(reply, str) and reply.strip()[:1] in ("{", "["):
+        try:
+            reply = json.loads(reply)
+        except ValueError:
+            pass
+    if isinstance(reply, dict) and isinstance(reply.get("decisions"), list):
+        return reply
+    if isinstance(reply, list):
+        return {"decisions": reply}
+    if isinstance(reply, dict) and isinstance(reply.get("args"), dict):
+        return {"decisions": [{"type": "edit", "edited_action": {"name": a["name"], "args": reply["args"]}} for a in actions]}
+    text = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False, default=str)
+    if text.strip().lower().rstrip(".!") in APPROVE_WORDS:
+        return {"decisions": [{"type": "approve"} for _ in actions]}
+    return {"decisions": [{"type": "reject", "message": text.strip() or "not approved"} for _ in actions]}
+
+
 def commands(n):
     """model::Node::commands: an Update-state node with branches picks its next node itself (Command)."""
     return n.kind == "update_state" and bool(n.rules)
@@ -1377,6 +1455,12 @@ def problems_of(d, check_env=True):
             for t in c["tools"]:
                 if not any(x.name == t for x in d.tools):
                     out.append(f"{n.name} uses the unknown tool “{t}”")
+            for t in (t.strip() for t in c["approve_tools"]):  # model.rs, same texts
+                if not any(x.strip() == t for x in c["tools"]):
+                    out.append(f"{n.name}: asks for approval of “{t}”, a tool it does not use")
+            for m in (m.strip() for m in c["fallback_models"]):
+                if not m or (not m.startswith("$") and ":" not in m):
+                    out.append(f"{n.name}: fallback model “{m}” is not provider:model or $VARIABLE")
         elif n.kind == "human" and not c["answer_key"].strip():
             out.append(f"{n.name} has no answer key")
         elif n.kind == "conditional":
@@ -1798,6 +1882,7 @@ def install_mock_llm():
             return "relay-mock"
 
         answer: dict = {}  # the bound structured-answer tool: {"name", "properties"}
+        approval: dict = {}  # the first bound tool that waits for approval: {"name", "properties"}
 
         def bind_tools(self, tools, **kwargs):
             from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -1805,9 +1890,13 @@ def install_mock_llm():
             specs = [convert_to_openai_tool(t)["function"] for t in tools]
             names = [f["name"] for f in specs]
             answer = next(({"name": f["name"], "properties": (f.get("parameters") or {}).get("properties") or {}} for f in specs if f["name"].endswith("_answer")), {})
-            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")], "answer": answer})
+            marked = [f for t, f in zip(tools, specs) if (getattr(t, "metadata", None) or {}).get("relay_approval")]
+            approval = {"name": marked[0]["name"], "properties": (marked[0].get("parameters") or {}).get("properties") or {}} if marked else {}
+            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")], "answer": answer, "approval": approval})
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            if "unavailable" in self.label:  # a way to try model fallbacks offline
+                raise RuntimeError(f"mock model {self.label} is unavailable (in mock runs a model whose name contains “unavailable” fails)")
             last = messages[-1].content if messages else ""
             if isinstance(last, list):
                 last = " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in last)
@@ -1817,8 +1906,12 @@ def install_mock_llm():
             if named and messages[-1].type == "human":
                 call = {"name": named[0][1], "args": {"task": f"[mock handoff] {last.strip()[:120]}"}, "id": "mock-handoff", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
-            if self.answer and messages[-1].type == "human":  # a structured answer: fill each field with a placeholder
-                fill = {"string": lambda f: f"[mock {f}]", "integer": lambda f: 0, "number": lambda f: 0.0, "boolean": lambda f: False, "array": lambda f: []}
+            fill = {"string": lambda f: f"[mock {f}]", "integer": lambda f: 0, "number": lambda f: 0.0, "boolean": lambda f: False, "array": lambda f: []}
+            if self.approval and messages[-1].type == "human":  # a tool that waits for approval: call it once
+                args = {f: fill.get(p.get("type"), lambda f: None)(f) for f, p in self.approval["properties"].items()}
+                call = {"name": self.approval["name"], "args": args, "id": "mock-approval", "type": "tool_call"}
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+            if self.answer and messages[-1].type in ("human", "tool"):  # a structured answer: fill each field with a placeholder
                 args = {f: fill.get(p.get("type"), lambda f: None)(f) for f, p in self.answer["properties"].items()}
                 call = {"name": self.answer["name"], "args": args, "id": "mock-answer", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
@@ -2112,12 +2205,12 @@ def cmd_run(args):
             if not found:
                 break
             pend = pending_interrupts(app, config, found)
-            emit(event="interrupt", value=[q for _, _, q in pend])
+            emit(event="interrupt", value=[approval_text(q) if is_approval(q) else q for _, _, q in pend])
             resume = {}
             for node, iid, question in pend:
                 ok, got = policy.answer(d, node, question)
                 if not ok:
-                    error = f"human input needed at “{node}”: {_clip(question, 400)}\n{got}"
+                    error = f"human input needed at “{node}”: {_clip(approval_text(question) if is_approval(question) else question, 400)}\n{got}"
                     if durable:
                         error += f"\nThe run is saved: answer it later with --thread-id {thread} --resume --human file:answers.json"
                     status, final = "waiting for a human answer", last
@@ -2125,7 +2218,7 @@ def cmd_run(args):
                     print(f"error: {error}", file=sys.stderr)
                     return finish(EXIT_HUMAN)
                 rep.say(f"  answering “{node}” from {'the answers file' if policy.mode == 'file' else 'the default'}", always=True)
-                resume[iid] = got
+                resume[iid] = approval_answer(question, got) if is_approval(question) else got
             cmd = Command(resume=next(iter(resume.values())) if len(resume) == 1 or None in resume else resume)
         final, status, code = last, "succeeded", 0
         emit(event="done", state=final)

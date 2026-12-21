@@ -73,6 +73,20 @@ class _ChunkedClearToolUses(ClearToolUsesEdit):
         return ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
 
 
+def _model_fallback(make, models=()) -> list:
+    """Model fallback: when a model call fails, the same call goes to each of these models in turn.
+
+    `models` are the node's own (provider:model), else LLM_FALLBACK_MODELS (comma separated). None = off.
+    `make(name)` builds one with the agent's own settings (temperature, reasoning, timeout).
+    """
+    names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
+    if not names:
+        return []
+    from langchain.agents.middleware import ModelFallbackMiddleware
+
+    return [ModelFallbackMiddleware(*[make(name) for name in names])]
+
+
 def _summarization(model, after: int = 0, keep: int = 0) -> list:
     """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
     keeping the latest `keep` messages as they are.
@@ -207,7 +221,9 @@ def _writer_agent():
     return create_agent(
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
         tools=[_handoff("editor", "draft")],
-        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0) + _context_edits(0, 0),
+        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
+        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
+        + _context_edits(0, 0),
     )
 
 
@@ -223,7 +239,9 @@ def writer(state: State) -> dict:
 def _editor_agent():
     return create_agent(
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
-        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0) + _context_edits(0, 0),
+        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
+        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
+        + _context_edits(0, 0),
     )
 
 

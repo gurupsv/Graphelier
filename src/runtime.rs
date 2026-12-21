@@ -221,6 +221,8 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/relay_run.py _route drifted from nodegen::ROUTE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ANSWER_FORMAT_HELPER), "tools/relay_run.py _answer_format drifted from nodegen::ANSWER_FORMAT_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/relay_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_FALLBACK_HELPER), "tools/relay_run.py _model_fallback drifted from nodegen::MODEL_FALLBACK_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_APPROVAL_HELPER), "tools/relay_run.py _tool_approval drifted from nodegen::TOOL_APPROVAL_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
@@ -341,9 +343,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Bad answer fields of a structured answer: Relay and the runtime's `validate` say the same.
+    /// Bad answer fields, approval of a tool the agent does not use, a fallback model that is not one: Relay and the
+    /// runtime's `validate` say the same.
     #[test]
-    fn answer_field_mistakes_read_the_same_in_relay_and_the_runtime() {
+    fn agent_setting_mistakes_read_the_same_in_relay_and_the_runtime() {
         if python().is_none() {
             return;
         }
@@ -363,6 +366,8 @@ mod tests {
                 ("2nd".into(), "str".into(), String::new()),
                 ("tags".into(), "dict".into(), String::new()),
             ];
+            n.cfg.approve_tools = vec!["run_shell".into()];
+            n.cfg.fallback_models = vec!["gpt-4o".into(), "$BACKUP_MODEL".into()];
         }
         for (x, y) in [(s, a), (a, e)] {
             g.edges.push(Edge { from: x, port: 0, to: y, to_port: 0, kind: EdgeKind::Static });
@@ -372,7 +377,10 @@ mod tests {
             "Judge: two answer fields are named “score”",
             "Judge: answer field “2nd” is not a valid Python name",
             "Judge: answer field “tags” has the type “dict”; use one of str, int, float, bool, list[str]",
+            "Judge: asks for approval of “run_shell”, a tool it does not use",
+            "Judge: fallback model “gpt-4o” is not provider:model or $VARIABLE",
         ];
+        assert!(!issues.iter().any(|i| i.contains("BACKUP_MODEL")), "{issues:?}");
         for text in expected {
             assert!(issues.iter().any(|i| i == text), "{text}: {issues:?}");
         }

@@ -163,7 +163,7 @@ fn fan_out_lambda(keys: &[(String, Vec<(String, NodeId)>)], router: &str) -> Str
 
 /// Does the compiled graph need a checkpointer (human input, breakpoints, or asked for)?
 pub fn needs_checkpointer(g: &Graph) -> bool {
-    g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after)
+    g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || (n.kind == Kind::Agent && !n.cfg.approve_tools.is_empty()))
 }
 
 fn name_list(g: &Graph, pred: impl Fn(&Node) -> bool) -> String {

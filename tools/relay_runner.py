@@ -78,6 +78,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import relay_run  # noqa: E402
 from relay_run import (  # noqa: E402,F401
     _plain,
+    approval_answer,
+    approval_text,
+    is_approval,
     flush_langfuse,
     install_mock_llm,
     install_responses_api,
@@ -219,7 +222,7 @@ def run_once(app, cmd, config, ctl, controls, info):
     latest = {**config, "configurable": {"thread_id": config["configurable"]["thread_id"]}}
     try:
         while True:
-            pending = None  # "interrupt" | "breakpoint"
+            pending, asked = None, []  # "interrupt" | "breakpoint"; the interrupt values
             for mode, chunk in app.stream(cmd, config, stream_mode=modes):
                 if mode == "values":
                     info.last = chunk
@@ -243,7 +246,9 @@ def run_once(app, cmd, config, ctl, controls, info):
                     continue
                 for node, update in chunk.items():
                     if node == "__interrupt__":
-                        emit(event="interrupt", value=[getattr(i, "value", i) for i in update], next=pending_nodes(app, latest))
+                        asked = [getattr(i, "value", i) for i in update]
+                        # an approval of tool calls is shown as one question; the reply is turned into LangChain's decisions
+                        emit(event="interrupt", value=[approval_text(v) if is_approval(v) else v for v in asked], next=pending_nodes(app, latest))
                         pending = "interrupt"
                     else:
                         emit(event="update", node=node, update=update)
@@ -261,7 +266,10 @@ def run_once(app, cmd, config, ctl, controls, info):
             if kind == "eof":
                 emit(event="error", message="the run was stopped while waiting for input")
                 return "eof"
-            cmd = Command(resume=reply) if pending == "interrupt" else None
+            if pending == "interrupt":
+                cmd = Command(resume=approval_answer(asked[0], reply) if len(asked) == 1 and is_approval(asked[0]) else reply)
+            else:
+                cmd = None
         emit(event="done", state=info.last)
     except SystemExit as e:
         info.failed = True

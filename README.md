@@ -47,6 +47,16 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      list[str], each with an optional description). The model answers through a tool with exactly those fields
      (LangChain `response_format`) and the output key holds them as a dict, so a router rule can read
      `state.judgement["score"]`. Without fields the answer is text. Mock runs fill each field with a placeholder.
+   * AI agent – **Fallback models**: when a model call fails (an outage, a rate limit after its retries), the same call
+     goes to each listed model in turn (`provider:model` or `$VARIABLE`; LangChain `ModelFallbackMiddleware`). None on
+     the node = `LLM_FALLBACK_MODELS` (comma separated; Add variable → *Fallback models*); unset = no fallback. In mock
+     runs a model whose name contains `unavailable` fails, so the fallback can be tried offline.
+   * AI agent – **ask first** next to a tool in *Tools the agent may call*: every call of that tool waits for your approval
+     (LangChain `HumanInTheLoopMiddleware`). The Run tab asks "Approve the tool call …?": reply `approve` (or `yes`) to
+     run it, `{"args": {...}}` to run it with other arguments, or anything else to reject it (the model reads your
+     reply as the reason). `relay_run.py run` stops with exit code 3 unless `--human file:answers.json` answers it
+     (`{"<agent node>": "yes"}`); `--human default` rejects. In mock runs the agent calls such a tool once, so the step can
+     be tried offline.
    * AI agent – **Summarise after** N tokens, **keeping the last** M messages: past that size older messages are replaced
      by a summary the agent's own model writes (LangChain `SummarizationMiddleware`, one extra model call each time).
      0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never.

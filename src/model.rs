@@ -178,6 +178,10 @@ pub struct NodeCfg {
     pub summarize_after: u32,
     /// Latest messages kept word for word when summarising. 0 = `LLM_SUMMARIZE_KEEP`, else LangChain's default.
     pub summarize_keep: u32,
+    /// Models tried in turn when a model call fails (`provider:model`, `$VAR`, `$VAR|fallback`). Empty = `LLM_FALLBACK_MODELS`.
+    pub fallback_models: Vec<String>,
+    /// Tools of this agent whose calls wait for a person's approval (approve / edit / reject) before they run.
+    pub approve_tools: Vec<String>,
     // --- Tool (Python step) -----------------------------------------------------------------
     /// Function body. `state` is the graph state; return a dict of state updates.
     pub code: String,
@@ -237,6 +241,8 @@ impl Default for NodeCfg {
             answer_fields: vec![],
             summarize_after: 0,
             summarize_keep: 0,
+            fallback_models: vec![],
+            approve_tools: vec![],
             code: String::new(),
             updates: vec![],
             llm_router: false,
@@ -1128,6 +1134,17 @@ impl Graph {
                 for k in &c.context_keys {
                     key("context key", k);
                 }
+                // approval and fallback models: `relay_run.py` `problems_of` has the same texts
+                for t in c.approve_tools.iter().map(|t| t.trim()) {
+                    if !c.tools.iter().any(|x| x.trim() == t) {
+                        out.push(format!("{}: asks for approval of “{t}”, a tool it does not use", n.name));
+                    }
+                }
+                for m in c.fallback_models.iter().map(|m| m.trim()) {
+                    if m.is_empty() || (!m.starts_with('$') && !m.contains(':')) {
+                        out.push(format!("{}: fallback model “{m}” is not provider:model or $VARIABLE", n.name));
+                    }
+                }
                 // structured answer: `relay_run.py` `answer_problems` has the same texts
                 for (i, (f, t, _)) in c.answer_fields.iter().enumerate() {
                     let f = f.trim();
@@ -1274,6 +1291,9 @@ impl Graph {
         for n in self.nodes.iter().filter(|n| !self.is_imported(n.id)) {
             add(&n.cfg.model);
             add(&n.cfg.router_model);
+            for m in &n.cfg.fallback_models {
+                add(m);
+            }
         }
         out
     }
@@ -1298,7 +1318,12 @@ impl Graph {
         };
         for n in self.nodes.iter().filter(|n| !self.is_imported(n.id)) {
             match n.kind {
-                Kind::Agent => need(self.model_of(&n.cfg.model)),
+                Kind::Agent => {
+                    need(self.model_of(&n.cfg.model));
+                    for m in &n.cfg.fallback_models {
+                        need(m);
+                    }
+                }
                 Kind::Conditional if n.cfg.llm_router => need(self.model_of(&n.cfg.router_model)),
                 _ => {}
             }

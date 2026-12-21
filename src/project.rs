@@ -48,6 +48,8 @@ pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
         ),
         ("summarize_after", num(c.summarize_after)),
         ("summarize_keep", num(c.summarize_keep)),
+        ("fallback_models", Value::Arr(c.fallback_models.iter().map(|m| string(m)).collect())),
+        ("approve_tools", Value::Arr(c.approve_tools.iter().map(|t| string(t)).collect())),
         ("code", string(&c.code)),
         (
             "updates",
@@ -87,6 +89,8 @@ pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
         answer_fields: v.get("answer_fields").map_or(&[][..], Value::arr).iter().map(|f| (f.s("name"), f.s("type"), f.s("description"))).collect(),
         summarize_after: v.f("summarize_after", 0.0).clamp(0.0, 10_000_000.0) as u32,
         summarize_keep: v.f("summarize_keep", 0.0).clamp(0.0, 10_000.0) as u32,
+        fallback_models: v.get("fallback_models").map_or(&[][..], Value::arr).iter().filter_map(|m| m.str().map(str::to_string)).collect(),
+        approve_tools: v.get("approve_tools").map_or(&[][..], Value::arr).iter().filter_map(|t| t.str().map(str::to_string)).collect(),
         code: s("code", ""),
         updates: v.get("updates").map_or(&[][..], Value::arr).iter().map(|u| (u.s("key"), u.s("expr"))).collect(),
         llm_router: v.b("llm_router"),

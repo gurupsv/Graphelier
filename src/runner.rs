@@ -1039,6 +1039,138 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Start -> “Worker” (tool `lookup` waits for approval; model `openai:gpt-unavailable` fails in mock runs, the
+    /// fallback `openai:gpt-4o-mini` answers) -> End.
+    fn approval_graph() -> crate::model::Graph {
+        use crate::model::Kind;
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let worker = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 200.0));
+        g.tools.push(crate::model::ToolDef {
+            name: "lookup".into(),
+            description: "Look a word up".into(),
+            params: "query: str".into(),
+            returns: "str".into(),
+            code: "return f\"found {query}\"".into(),
+            origin: None,
+        });
+        {
+            let n = g.node_mut(worker).unwrap();
+            n.name = "Worker".into();
+            n.ident = "worker".into();
+            n.cfg.output_key = "reply".into();
+            n.cfg.prompt = "{state.input}".into();
+            n.cfg.model = "openai:gpt-unavailable".into();
+            n.cfg.fallback_models = vec!["openai:gpt-4o-mini".into()];
+            n.cfg.tools = vec!["lookup".into()];
+            n.cfg.approve_tools = vec!["lookup".into()];
+        }
+        assert!(g.connect(start, 0, worker, 0) && g.connect(worker, 0, end, 0));
+        g
+    }
+
+    /// Model fallback and approval of tool calls: the runtime (approve, edit, reject), the generated module (fallback,
+    /// also from LLM_FALLBACK_MODELS), the CLI (exit 3 without an answer, `--human file:` with one) and the in-app runner
+    /// (the approval is one readable question; the reply "yes" runs the tool).
+    #[test]
+    fn a_failing_model_falls_back_and_a_tool_call_waits_for_approval() {
+        let Some(py) = python() else { return };
+        let g = approval_graph();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(crate::export::needs_checkpointer(&g));
+        let dir = std::env::temp_dir().join(format!("relay-test-approval-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ap_mod.py"), crate::export::langgraph_python(&g, "Approval")).unwrap();
+        let project = dir.join("project");
+        for (path, text) in crate::projectdir::to_files(&g, "Approval", "").unwrap() {
+            let p = project.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+from langgraph.types import Command
+out = {}
+app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
+for i, reply in enumerate(["yes", '{"args": {"query": "dogs"}}', "not now"]):
+    cfg = {"configurable": {"thread_id": f"t{i}"}}
+    asked = [i.value for chunk in app.stream({"input": "cats"}, cfg, stream_mode="updates") for i in chunk.get("__interrupt__", ())]
+    final = app.invoke(Command(resume=relay_run.approval_answer(asked[0], reply)), cfg)
+    out[reply[:3]] = {"approval": relay_run.is_approval(asked[0]), "text": relay_run.approval_text(asked[0]), "reply": final["reply"]}
+import ap_mod
+cfg = {"configurable": {"thread_id": "gen"}}
+out["gen"] = ap_mod.app.invoke({"input": "cats"}, cfg)["reply"]
+print(json.dumps(out))
+"##;
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_FALLBACK_MODELS").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let yes = v.get("yes").unwrap();
+        assert_eq!(yes.get("approval").and_then(Value::bool), Some(true), "{v:?}");
+        assert!(yes.s("text").starts_with("Approve the tool call lookup({\"query\": \"[mock query]\"})?"), "{v:?}");
+        // the first model fails, the fallback answers after the approved call ran
+        assert!(yes.s("reply").starts_with("[mock openai:gpt-4o-mini]") && yes.s("reply").contains("found [mock query]"), "{v:?}");
+        // edited: LangChain tells the model the call was replaced (the mock echoes only the start of that text)
+        assert!(v.get("{\"a").unwrap().s("reply").contains("a human reviewer replaced this tool call"), "edited: {v:?}");
+        let no = v.get("not").unwrap().s("reply");
+        assert!(no.contains("not now") && !no.contains("found"), "rejected: {no}");
+        assert!(v.s("gen").starts_with("[mock openai:gpt-4o-mini]"), "generated module falls back: {v:?}");
+
+        // the CLI: no answer = exit 3 with the question; an answers file approves
+        let cli = |extra: &[&str]| {
+            let mut c = Command::new(&py);
+            c.arg(tools.join("relay_run.py")).args(["run", "--mock", "--set", "input=cats"]).args(extra).arg(project.join(crate::projectdir::MANIFEST));
+            c.env_remove("CHECKPOINT_URL").env_remove("LLM_FALLBACK_MODELS").stdin(Stdio::null()).output().unwrap()
+        };
+        let stop = cli(&[]);
+        assert_eq!(stop.status.code(), Some(3), "{}", String::from_utf8_lossy(&stop.stderr));
+        assert!(String::from_utf8_lossy(&stop.stderr).contains("Approve the tool call lookup"), "{}", String::from_utf8_lossy(&stop.stderr));
+        let answers = dir.join("answers.json");
+        std::fs::write(&answers, r#"{"worker": "yes"}"#).unwrap();
+        let ok = cli(&["--human", &format!("file:{}", answers.display())]);
+        assert_eq!(ok.status.code(), Some(0), "{}", String::from_utf8_lossy(&ok.stderr));
+        assert!(String::from_utf8_lossy(&ok.stdout).contains("found [mock query]"), "{}", String::from_utf8_lossy(&ok.stdout));
+
+        // the in-app runner, on the runtime as the app runs it
+        let shim = dir.join("relay_app.py");
+        std::fs::write(
+            &shim,
+            format!(
+                "import sys\nsys.path.insert(0, {:?})\nimport relay_run\napp = relay_run.build_app(relay_run.load_definition({:?}))\n",
+                crate::runner::script_dir().display().to_string(),
+                project.join(crate::projectdir::MANIFEST).display().to_string()
+            ),
+        )
+        .unwrap();
+        let mut h = Handle::spawn(&py, &shim, "{\"input\": \"cats\"}", 25, true, &[]).unwrap();
+        let (mut events, mut asked) = (vec![], String::new());
+        let t = Instant::now();
+        while h.running() && t.elapsed() < Duration::from_secs(60) {
+            for m in h.poll() {
+                if let Msg::Event(e) = m {
+                    if e.s("event") == "interrupt" && asked.is_empty() {
+                        asked = e.get("value").and_then(|v| v.arr().first().cloned()).map(|q| q.s("")).unwrap_or_default();
+                        asked = if asked.is_empty() { json::to_string(e.get("value").unwrap()) } else { asked };
+                        h.reply("yes");
+                    }
+                    events.push(e);
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(asked.contains("Approve the tool call lookup"), "{asked}");
+        let done = events.iter().find(|e| e.s("event") == "done").unwrap_or_else(|| panic!("the run finishes: {events:?}"));
+        assert!(done.get("state").unwrap().s("reply").contains("found [mock query]"), "{done:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;

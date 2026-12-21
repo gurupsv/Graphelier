@@ -361,12 +361,26 @@ Layers (an arrow means "uses"):
   (a dict) under its output key, whose state type is then `dict` (`all_state_fields`, runtime `fields`). Answer-field checks have
   the same texts in `issues()` and `problems_of` (`runtime::tests::answer_field_mistakes_read_the_same_in_relay_and_the_runtime`).
   The mock model answers through the bound `*_answer` tool with a placeholder per field.
+* **Model fallback** (`NodeCfg::fallback_models`, model refs; none = `LLM_FALLBACK_MODELS`, comma separated; unset = off):
+  `_model_fallback(lambda name: init_chat_model(name, <the agent's options>), [..])` (`nodegen::MODEL_FALLBACK_HELPER`, same
+  text in `relay_run.py`, `nodegen::model_call_of`) returns `[ModelFallbackMiddleware(..)]` or `[]`. Fallback models count in
+  `model_vars` / `missing_env`. The mock model raises for a model name containing `unavailable`.
+* **Approval of tool calls** (`NodeCfg::approve_tools`, a subset of `tools`; inspector "ask first"): `_tool_approval([..])`
+  (`nodegen::TOOL_APPROVAL_HELPER`, same text in `relay_run.py`) adds `HumanInTheLoopMiddleware` (approve / edit / reject);
+  `needs_checkpointer` (both sides) counts such agents. The interrupt value is LangChain's HITL request, not text:
+  `relay_run.is_approval` / `approval_text` (one readable question, shown by the Run tab and the exit-3 error) /
+  `approval_answer` (a reply -> `{"decisions": [..]}`: approve / yes / ok, `{"args": {..}}` = edit, a decision list as is,
+  anything else = reject with the reply as reason, empty = "not approved") are used by `relay_run.py run` (`--human`) and
+  `tools/relay_runner.py` (in-app reply), never written into generated modules. The runtime marks such tools (`metadata`
+  `relay_approval`, on a copy) so the mock model calls the first one once. Test (fallback and approval, runtime, module, CLI,
+  in-app runner): `runner::tests::a_failing_model_falls_back_and_a_tool_call_waits_for_approval`.
 * **Summarising** (`NodeCfg::summarize_after` / `summarize_keep`; 0 = `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP`, unset = off /
   LangChain's keep): `_summarization(lambda: <model>, after, keep)` (`nodegen::SUMMARIZATION_HELPER`, same text in `relay_run.py`)
   returns `[SummarizationMiddleware(model=.., trigger=("tokens", after), keep=("messages", keep))]` or `[]`; the model is built only
-  when it is on. Middleware order is fixed: `_summarization(..) + _context_edits(..)`. Test (both features, module and runtime):
+  when it is on. Middleware order is fixed: `_summarization(..) + _model_fallback(..) + _context_edits(..)` and, with
+  approval, `+ _tool_approval(..)`. Test (both features, module and runtime):
   `runner::tests::agents_answer_with_fields_and_long_conversations_are_summarised`.
-* `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there too = off / LangChain's trigger default): every generated agent gets `middleware=_summarization(..) + _context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,
+* `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there too = off / LangChain's trigger default): every generated agent gets `middleware=_summarization(..) + _model_fallback(..) + _context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,
   so once the conversation passes `clear_after` (approximate) tokens, older tool results are replaced by a placeholder before each model call. The edit is `_ChunkedClearToolUses` (`nodegen::CHUNKED_CLEAR_HELPER`, the same class as `relay_run.chunked_clear_edit`; a `runtime` test compares them): it clears **in chunks of N**, so between N and 2N recent results stay and the text sent changes only once every N tool results. The plain `ClearToolUsesEdit` changed the middle of the conversation on every call, which defeated the provider's prompt cache (a measured run: 119 calls re-read ~5.7M tokens uncached). Every model call re-sends the whole conversation,
   so in a tool-heavy run this is the biggest input-token saving (a long run measured 43M input tokens against 0.3M output). The prompts of such agents must tell the model to keep what it needs in its own notes. Test: `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
 * Agents are generated as `create_agent(init_chat_model(..), tools=[..])` wrapped in a node function
