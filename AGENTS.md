@@ -206,6 +206,20 @@ Layers (an arrow means "uses"):
   a reducer** (one write per item). Rule conditions are kept but ignored in this mode. `Graph::make_map_router` (the inspector's
   third mode) keeps the first and the default branch. The importer reads the generated body back (`Cx::map_router`, fixture
   `map_reduce.py`). Test: `runner::tests::a_map_router_runs_its_worker_once_per_item_in_parallel`.
+* **Command routing** (`Node::commands`: an Update-state node with `rules`): one output port per rule (`output_count`), the
+  last rule the default; it returns `Command(update=update, goto=..)` per branch (conditions see the state before its
+  update) with `-> Command[Literal[..]]` (`nodegen::node_def_in`; the runtime's `update_unit(n, gotos)` + `destinations=`).
+  Its edges are never written as `add_edge` and cannot be join sources. `Graph::set_commands` switches it (inspector:
+  *Pick the next node here*); `branch_rule_issues` checks its rules like a rule router's.
+* **Agent handoffs** (`NodeCfg::handoffs`, idents): one `_handoff(node, output_key)` tool each (`nodegen::HANDOFF_HELPER`, the
+  same text in `relay_run.py`), returning `Command(goto=node, graph=Command.PARENT, update={output_key: task})`; this works
+  although the agent's graph is invoked inside the node function (LangGraph re-targets the parent command to the outer
+  graph). The agent's `add_node` gets `destinations=(..)` (LangGraph's drawing then omits the node's static edges, which
+  still run; `check_langgraph.py` adds the builder's static edges for that reason). A handoff counts as a way into its
+  target (`issues()` "no incoming edge"). `handoff_issues` / `handoff_problems`: existing working nodes, not itself, once.
+  The tracer reports the `ParentCommand` that ends the agent as `node_end`, not `node_error`. The mock model calls the first
+  `transfer_to_*` tool the prompt names. Tests: `runner::tests::command_routing_and_an_agent_handoff_run_in_the_module_and_the_runtime`,
+  fixture `command_authoring.py`.
 * `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
 
 ### Project formats (`project.rs` vs `projectdir.rs`)
@@ -562,6 +576,7 @@ Generated/exported code is deliberately free of Langfuse code.
 * Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
   Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
   structured output, middleware, durable checkpointers).
+* Agent handoffs are not drawn on the canvas (the inspector lists them; an import of the exported code shows them dashed).
 * Only Relay's own map router form is read back as a map router; hand-written `Send` code imports as dashed dynamic edges (display-only, never exported).
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.
 * Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.

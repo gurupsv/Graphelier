@@ -35,7 +35,13 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      under; the first branch's nodes then run once per item, all at the same time, each with the whole state plus its item, and the
      second branch is taken when the list is empty. Give what the workers write a reducer (e.g. “list (each node appends)”) so every
      run's result is kept; validation names a key that has none.
-   * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask.
+   * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask. An Update-state node
+     can also **pick the next node itself** (LangGraph `Command(update=…, goto=…)`): tick *Pick the next node here*, add
+     branches with conditions (checked on the state before its update; the last is the default) and connect each output.
+   * **Agent handoffs**: *Can hand off to* on an agent gives it one `transfer_to_<node>(task)` tool per chosen node. Calling
+     it ends the agent and the run continues at that node, with the task in the agent's output key (`Command(goto=…,
+     graph=Command.PARENT)`); a node reached only by handoffs needs no edge. Tell the agent in its prompt when to hand off.
+     In mock runs an agent whose prompt names one of its handoff tools calls the first one named.
    * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins.
    * Any block – retry attempts and pause-before/after breakpoints.

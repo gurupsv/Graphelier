@@ -155,6 +155,73 @@ pub fn router_def_in(g: &crate::model::Graph, name: &str, state: &str, n: &Node)
     router_def(name, state, n)
 }
 
+/// A handoff tool of an agent (`NodeCfg::handoffs`): `transfer_to_<node>(task)` ends the agent and continues the run at
+/// `node`, with the task in state key `key` (`Command(goto=node, graph=Command.PARENT)`: the command is for the workflow,
+/// not for the agent's own loop). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+pub const HANDOFF_HELPER: &str = r#"def _handoff(node, key):
+    """The tool `transfer_to_<node>`: ends this agent and continues the run at `node`, the task in state key `key`."""
+    from langchain_core.tools import tool
+    from langgraph.types import Command
+
+    @tool(f"transfer_to_{node}", description=f"Hand the work over to {node}: say in `task` what it should do. You stop here; {node} continues.")
+    def transfer(task: str):
+        return Command(goto=node, graph=Command.PARENT, update={key: task} if key else {})
+
+    return transfer
+"#;
+
+/// `goto=` of a routing Update-state node's branch: one node, or a list when the branch has several.
+fn goto(targets: &[String]) -> String {
+    match targets {
+        [one] => py_str(one),
+        many => format!("[{}]", many.iter().map(|t| py_str(t)).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+/// The function of a node in `g`: a routing Update-state node (`Node::commands`) returns `Command(update=.., goto=..)`
+/// per branch (it needs its destinations), anything else is `node_def`.
+pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
+    if !n.commands() {
+        return node_def(n, state);
+    }
+    let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
+    let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
+    let mut all: Vec<String> = vec![];
+    for t in per_port.iter().flatten() {
+        if !all.contains(t) {
+            all.push(t.clone());
+        }
+    }
+    let literal = all.iter().map(|t| py_str(t)).collect::<Vec<_>>().join(", ");
+    let mut s = format!(
+        "def {}(state: {state}) -> Command[Literal[{literal}]]:\n    \"\"\"{} ({})\"\"\"\n    update = {}\n",
+        n.ident,
+        doc_escape(&n.name),
+        n.kind.label(),
+        update_dict(&n.cfg)
+    );
+    let last = n.rules.len() - 1;
+    for (i, r) in n.rules.iter().enumerate() {
+        let ret = format!("return Command(update=update, goto={})", goto(&per_port[i]));
+        match &r.expr {
+            Some(e) if i != last => s.push_str(&format!("    if {}:\n        {ret}\n", py_expr(e))),
+            _ => s.push_str(&format!("    {ret}\n")),
+        }
+    }
+    s
+}
+
+/// `{"key": expr, ...}` of an Update-state node (an empty value sets None).
+fn update_dict(c: &crate::model::NodeCfg) -> String {
+    let items: Vec<String> = c
+        .updates
+        .iter()
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, e)| format!("{}: {}", py_str(k.trim()), if e.trim().is_empty() { "None".into() } else { py_expr(e) }))
+        .collect();
+    format!("{{{}}}", items.join(", "))
+}
+
 /// A router function. Rule mode: `if cond: return "rule"` for each rule, the last unconditional.
 /// LLM mode: a model reads the route names and descriptions and picks one.
 pub fn router_def(name: &str, state: &str, n: &Node) -> String {
@@ -205,10 +272,14 @@ pub fn node_def(n: &Node, state: &str) -> String {
     let head = format!("def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
     match n.kind {
         Kind::Agent => {
-            let tools = if c.tools.is_empty() {
+            let mut listed: Vec<String> = c.tools.clone();
+            for h in c.handoffs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()) {
+                listed.push(format!("_handoff({}, {})", py_str(h), py_str(c.output_key.trim())));
+            }
+            let tools = if listed.is_empty() {
                 String::new()
             } else {
-                format!("        tools=[{}],\n", c.tools.join(", "))
+                format!("        tools=[{}],\n", listed.join(", "))
             };
             let runner = format!("_{}_agent", n.ident);
             let middleware = format!("        middleware=_context_edits({}, {}),\n", c.keep_tool_results, c.clear_after);
@@ -253,15 +324,7 @@ pub fn node_def(n: &Node, state: &str) -> String {
             s
         }
         Kind::Tool => format!("{head}{}\n", body(&c.code, "return {}")),
-        Kind::UpdateState => {
-            let items: Vec<String> = c
-                .updates
-                .iter()
-                .filter(|(k, _)| !k.trim().is_empty())
-                .map(|(k, e)| format!("{}: {}", py_str(k.trim()), if e.trim().is_empty() { "None".into() } else { py_expr(e) }))
-                .collect();
-            format!("{head}    return {{{}}}\n", items.join(", "))
-        }
+        Kind::UpdateState => format!("{head}    return {}\n", update_dict(c)),
         Kind::Human => format!(
             "{head}    answer = interrupt(_fmt({}, state))\n    return {{{}: answer}}\n",
             py_str(&c.question),
@@ -404,7 +467,7 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 20] = [
+const IMPORTS: [(&str, &str); 22] = [
     ("os.environ", "import os"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),
@@ -424,6 +487,8 @@ const IMPORTS: [(&str, &str); 20] = [
     ("add_messages", "from langgraph.graph.message import add_messages"),
     ("interrupt(", "from langgraph.types import interrupt"),
     ("Send(", "from langgraph.types import Send"),
+    ("Command[", "from langgraph.types import Command"),
+    ("Literal[", "from typing import Literal"),
     ("RetryPolicy(", "from langgraph.types import RetryPolicy"),
 ];
 
@@ -470,6 +535,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("**_env_temperature(") && !existing.contains("def _env_temperature(") {
         out.push_str(ENV_TEMPERATURE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_handoff(") && !existing.contains("def _handoff(") {
+        out.push_str(HANDOFF_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("return _send_each(") && !existing.contains("def _send_each(") {

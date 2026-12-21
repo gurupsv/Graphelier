@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::importer::Provenance;
 use crate::model::{EdgeKind, Graph, Kind, Node, NodeId};
-use crate::nodegen::{self, node_def, py_str};
+use crate::nodegen::{self, py_str};
 #[cfg(test)]
 use crate::nodegen::py_expr;
 
@@ -55,7 +55,15 @@ fn add_node_args(n: &Node, func: &str) -> String {
     } else {
         String::new()
     };
-    format!("{}, {func}{retry}", py_str(&n.ident))
+    // where a node may send the run besides its edges (agent handoffs): LangGraph draws them, Relay's importer reads them
+    let handoffs: Vec<String> = n.cfg.handoffs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()).map(py_str).collect();
+    let destinations = match handoffs.as_slice() {
+        _ if n.kind != Kind::Agent => String::new(),
+        [] => String::new(),
+        [one] => format!(", destinations=({one},)"),
+        many => format!(", destinations=({})", many.join(", ")),
+    };
+    format!("{}, {func}{retry}{destinations}", py_str(&n.ident))
 }
 
 /// The builder statements for the current graph (without indentation).
@@ -81,6 +89,9 @@ fn wiring_lines(
         let (Some(from), Some(to)) = (g.node(e.from), g.node(e.to)) else { continue };
         if from.kind == Kind::Conditional {
             continue; // written with the conditional's incoming edge
+        }
+        if from.commands() {
+            continue; // the node's Command(goto=..) routes it; `Command[Literal[..]]` tells LangGraph where it may go
         }
         if to.kind == Kind::Conditional {
             let keys = branch_keys(g, to);
@@ -192,7 +203,7 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     for n in &code_nodes {
         match n.kind {
             Kind::Conditional => defs.push_str(&format!("{}\n\n", nodegen::router_def_in(g, &n.ident, "State", n))),
-            _ => defs.push_str(&format!("{}\n\n", node_def(n, "State"))),
+            _ => defs.push_str(&format!("{}\n\n", nodegen::node_def_in(g, n, "State"))),
         }
     }
 
@@ -370,7 +381,7 @@ fn prepare(g: &Graph, p: &Provenance, allow_delete: bool) -> Prepared {
     }
     out.new_defs = format!("{tools}{}", out.new_defs);
     for stub in &fresh {
-        out.new_defs.push_str(&format!("{}\n\n", node_def(stub, state)));
+        out.new_defs.push_str(&format!("{}\n\n", nodegen::node_def_in(g, stub, state)));
     }
     out
 }

@@ -877,6 +877,79 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `Command` authoring end to end, in the generated module and the runtime, with the offline mock model:
+    /// a routing Update-state node loops through “Worker” until `state.n >= 3`, then goes on to “Reviewer”; “Writer”
+    /// hands off to “Editor” through its `transfer_to_editor` tool (`Command.PARENT` out of the agent's own loop), so
+    /// the editor runs with the task in `draft` and the writer's normal edge is never taken.
+    #[test]
+    fn command_routing_and_an_agent_handoff_run_in_the_module_and_the_runtime() {
+        let Some(py) = python() else { return };
+        let (g, _, _) = crate::model::command_sample();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let dir = std::env::temp_dir().join(format!("relay-test-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = crate::export::langgraph_python(&g, "Commands");
+        assert!(code.contains("def planner(state: State) -> Command[Literal[\"reviewer\", \"worker\"]]:"), "{code}");
+        assert!(code.contains(r#"graph.add_node("writer", writer, destinations=("editor",))"#), "{code}");
+        assert!(code.contains("tools=[_handoff(\"editor\", \"draft\")]"), "{code}");
+        std::fs::write(dir.join("cmd_mod.py"), &code).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Commands", "").unwrap() {
+            let p = dir.join("cmd_rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()  # before the module imports init_chat_model
+import cmd_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "cmd_rt"))
+out = {"problems": relay_run.problems_of(d, check_env=False)}
+for name, app in (("gen", cmd_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    order = []
+    for chunk in app.stream({"n": 0, "log": "", "topic": "rivers"}, stream_mode="updates"):
+        order += list(chunk)
+    final = app.invoke({"n": 0, "log": "", "topic": "rivers"})
+    out[name] = {"order": order, "n": final["n"], "log": final["log"], "done": final.get("done"), "draft": final.get("draft", ""), "edited": final.get("edited", "")}
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert!(v.get("problems").unwrap().arr().is_empty(), "{v:?}");
+        for name in ["gen", "rt"] {
+            let r = v.get(name).unwrap();
+            let order: Vec<&str> = r.get("order").unwrap().arr().iter().filter_map(Value::str).collect();
+            assert_eq!(order, ["planner", "worker", "planner", "worker", "planner", "worker", "planner", "reviewer", "writer", "editor"], "{name}: {v:?}");
+            assert_eq!((r.get("n").and_then(Value::num), r.s("log"), r.get("done").and_then(Value::bool)), (Some(4.0), "www".into(), Some(true)), "{name}");
+            assert!(r.s("draft").starts_with("[mock handoff]"), "{name}: the task goes into the writer's output key: {v:?}");
+            assert!(r.s("edited").starts_with("[mock"), "{name}: {v:?}");
+        }
+        // what CI runs: the runtime's CLI with the mock model
+        let o = Command::new(&py)
+            .arg(tools.join("relay_run.py"))
+            .args(["run", "--mock", "--quiet", "--input", r#"{"n": 0, "log": "", "topic": "x"}"#, "--events"])
+            .arg(dir.join("events.jsonl"))
+            .arg(dir.join("cmd_rt").join(crate::projectdir::MANIFEST))
+            .env_remove("CHECKPOINT_URL")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let state = json::parse(String::from_utf8_lossy(&o.stdout).trim()).unwrap();
+        assert!(state.s("edited").starts_with("[mock") && state.s("draft").starts_with("[mock handoff]"), "{state:?}");
+        // the handoff ends the writer through LangGraph's ParentCommand: the run log must not show it as a failure
+        let events = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        let bad: Vec<&str> = events.lines().filter(|l| l.contains("\"node_error\"") || l.contains("\"tool_error\"") || l.contains("\"error\"")).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+        assert!(events.contains("transfer_to_editor"), "the handoff is a tool call in the log");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;

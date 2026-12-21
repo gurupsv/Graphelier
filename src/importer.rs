@@ -1600,6 +1600,7 @@ mod tests {
     const FANOUT: &str = include_str!("../fixtures/fanout_join.py");
     const BRANCH_FAN_OUT: &str = include_str!("../fixtures/branch_fan_out.py");
     const MAP_REDUCE: &str = include_str!("../fixtures/map_reduce.py");
+    const COMMAND_AUTHORING: &str = include_str!("../fixtures/command_authoring.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
@@ -1803,6 +1804,30 @@ mod tests {
         assert_eq!(export::patch(&i.graph, i.graph.provenance.as_deref().unwrap()).unwrap(), code);
     }
 
+    /// Relay's export of Command routing and a handoff imports back with the routes and the handoff as dashed (dynamic)
+    /// edges, the nodes' kinds from their docstrings, and re-exports byte-identically; the code it exports for the same
+    /// graph is the fixture.
+    #[test]
+    fn command_routing_and_handoffs_import_back() {
+        let (g, _, _) = crate::model::command_sample();
+        assert_eq!(export::langgraph_python(&g, "Command routing and handoffs"), COMMAND_AUTHORING, "the fixture is what Relay exports");
+        let i = imp(COMMAND_AUTHORING);
+        assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+        let id = |s: &str| i.graph.nodes.iter().find(|n| n.ident == s).unwrap();
+        assert_eq!((id("planner").kind, id("writer").kind), (Kind::UpdateState, Kind::Agent));
+        let dynamic: Vec<(String, String)> = i
+            .graph
+            .edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Dynamic)
+            .map(|e| (i.graph.node(e.from).unwrap().ident.clone(), i.graph.node(e.to).unwrap().ident.clone()))
+            .collect();
+        for (a, b) in [("planner", "reviewer"), ("planner", "worker"), ("writer", "editor")] {
+            assert!(dynamic.contains(&(a.into(), b.into())), "{a} -> {b}: {dynamic:?}");
+        }
+        assert!(i.graph.issues().is_empty(), "{:?}", i.graph.issues());
+    }
+
     #[test]
     fn the_fan_out_fixture_imports_with_both_destinations_on_one_branch() {
         let i = imp(BRANCH_FAN_OUT);
@@ -1816,7 +1841,7 @@ mod tests {
 
     #[test]
     fn untouched_graph_exports_identically() {
-        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE] {
+        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING] {
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);
@@ -1825,7 +1850,7 @@ mod tests {
 
     #[test]
     fn exported_files_import_back_to_the_same_graph() {
-        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT, MAP_REDUCE] {
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING] {
             let a = imp(src);
             let plan = export::plan(&a.graph, &a.name, Path::new("."));
             let b = imp(&plan.code);

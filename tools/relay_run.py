@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 13  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 14  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -93,6 +93,7 @@ CFG_DEFAULTS = {
     "router_prompt": "Pick the best route for this input:\n{state.input}",
     "map_over": "",
     "map_as": "item",
+    "handoffs": [],
     "question": "Please review and reply.",
     "answer_key": "",
     "retry": 0,
@@ -117,7 +118,9 @@ class Node:
         return 0 if self.kind == "start" else 2 if self.kind == "merge" else 1
 
     def outputs(self):
-        return 0 if self.kind == "end" else len(self.rules) if self.kind == "conditional" else 1
+        if self.kind == "end":
+            return 0
+        return len(self.rules) if self.kind == "conditional" or commands(self) else 1
 
 
 class Edge:
@@ -270,7 +273,7 @@ def load_definition(arg):
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
             elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after"):
                 cfg[k] = x is True
-            elif k in ("tools", "context_keys"):
+            elif k in ("tools", "context_keys", "handoffs"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
             elif k == "updates":
                 cfg[k] = [(str(u.get("key", "")), str(u.get("expr", ""))) for u in x if isinstance(u, dict)] if isinstance(x, list) else []
@@ -600,9 +603,22 @@ def router_unit(n):
     return Unit(s, f"router {n.ident}")
 
 
-def update_unit(n):
+def update_unit(n, gotos=None):
+    """An Update-state node; with `gotos` (one list of destinations per branch: nodegen::node_def_in) it picks its next
+    node by its branch rules and returns Command(update=.., goto=..)."""
     items = [f"{json.dumps(k.strip())}: {py_expr(e) if e.strip() else 'None'}" for k, e in n.cfg["updates"] if k.strip()]
-    return Unit(f"def {n.ident}(state) -> dict:\n    \"\"\".\"\"\"\n    return {{{', '.join(items)}}}\n", f"node {n.ident}")
+    if not commands(n):
+        return Unit(f"def {n.ident}(state) -> dict:\n    \"\"\".\"\"\"\n    return {{{', '.join(items)}}}\n", f"node {n.ident}")
+    gotos = gotos or [[] for _ in n.rules]
+    s = f"def {n.ident}(state):\n    \"\"\".\"\"\"\n    from langgraph.types import Command\n\n    update = {{{', '.join(items)}}}\n"
+    last = len(n.rules) - 1
+    for i, (_, expr) in enumerate(n.rules):
+        goto = json.dumps(gotos[i][0] if len(gotos[i]) == 1 else gotos[i])
+        if expr is not None and i != last:
+            s += f"    if {py_expr(expr)}:\n        return Command(update=update, goto={goto})\n"
+        else:
+            s += f"    return Command(update=update, goto={goto})\n"
+    return Unit(s, f"node {n.ident}")
 
 
 def units(d):
@@ -863,6 +879,7 @@ def build_app(d, ignore_breakpoints=False):
         c = n.cfg
         spec = d.model_of(c["model"])
         agent_tools = tools_of(c["tools"], f"agent “{n.name}”")
+        agent_tools += [_handoff(h.strip(), c["output_key"].strip()) for h in c["handoffs"] if h.strip()]
 
         @lru_cache(maxsize=None)
         def runner():
@@ -957,7 +974,8 @@ def build_app(d, ignore_breakpoints=False):
         elif n.kind == "tool":
             funcs[n.ident] = user_function(tool_node_unit(n, d.base), n.ident)
         elif n.kind == "update_state":
-            funcs[n.ident] = user_function(update_unit(n), n.ident)
+            gotos = [[("__end__" if t.kind == "end" else t.ident) for t in targets(d, n, i)] for i in range(len(n.rules))]
+            funcs[n.ident] = user_function(update_unit(n, gotos), n.ident)
         elif n.kind == "human":
             funcs[n.ident] = human_node(n)
         elif n.kind == "conditional":
@@ -972,6 +990,15 @@ def build_app(d, ignore_breakpoints=False):
     for n in d.nodes:
         if n.kind not in ("start", "end", "conditional"):
             kw = {"retry_policy": RetryPolicy(max_attempts=n.cfg["retry"])} if n.cfg["retry"] > 0 else {}
+            # where the node may send the run besides its edges: Command routing, agent handoffs (export::add_node_args)
+            dests = []
+            if commands(n):
+                for i in range(len(n.rules)):
+                    dests += [END if t.kind == "end" else t.ident for t in targets(d, n, i) if (END if t.kind == "end" else t.ident) not in dests]
+            elif n.kind == "agent":
+                dests = [h.strip() for h in n.cfg["handoffs"] if h.strip()]
+            if dests:
+                kw["destinations"] = tuple(dests)
             graph.add_node(n.ident, funcs[n.ident], **kw)
 
     def ref(n):
@@ -979,8 +1006,8 @@ def build_app(d, ignore_breakpoints=False):
 
     joined = set()
     for e in d.edges:
-        if e.kind == "dynamic" or e.src.kind == "conditional":
-            continue
+        if e.kind == "dynamic" or e.src.kind == "conditional" or commands(e.src):
+            continue  # a routing Update-state node's Command(goto=..) routes it
         if e.dst.kind == "conditional":
             keys = branch_keys(d, e.dst)
             mapping = {key: ref(t) for _, ks in keys for key, t in ks}
@@ -1101,6 +1128,41 @@ def _send_each(state, key, item_key, nodes):
     return [Send(node, {**state, item_key: item}) for item in items for node in nodes]
 
 
+def _handoff(node, key):
+    """The tool `transfer_to_<node>`: ends this agent and continues the run at `node`, the task in state key `key`."""
+    from langchain_core.tools import tool
+    from langgraph.types import Command
+
+    @tool(f"transfer_to_{node}", description=f"Hand the work over to {node}: say in `task` what it should do. You stop here; {node} continues.")
+    def transfer(task: str):
+        return Command(goto=node, graph=Command.PARENT, update={key: task} if key else {})
+
+    return transfer
+
+
+def commands(n):
+    """model::Node::commands: an Update-state node with branches picks its next node itself (Command)."""
+    return n.kind == "update_state" and bool(n.rules)
+
+
+def handoff_problems(d, n):
+    """model::Graph::handoff_issues: an agent hands off to other nodes that do work, each once."""
+    out, seen = [], []
+    for h in n.cfg["handoffs"]:
+        h = h.strip()
+        t = next((x for x in d.nodes if x.ident == h), None)
+        if h in seen:
+            out.append(f"{n.name}: hands off to “{h}” twice")
+        elif t is None:
+            out.append(f"{n.name}: hands off to “{h}”, which is not a node of this workflow")
+        elif t is n:
+            out.append(f"{n.name}: cannot hand off to itself")
+        elif t.kind in ("start", "end", "conditional"):
+            out.append(f"{n.name}: hands off to “{h}”, which is a {KIND_LABELS[t.kind]} (hand off to a node that does work)")
+        seen.append(h)
+    return out
+
+
 def maps(n):
     """model::Node::maps: a rule router in "for each item" mode."""
     return n.kind == "conditional" and not n.cfg["llm_router"] and bool(n.cfg["map_over"].strip())
@@ -1210,12 +1272,12 @@ def node_key_and_rule_problems(n):
     elif n.kind == "update_state":
         for k, _ in c["updates"]:
             key("update key", k)
-    if n.kind == "conditional":
+    if n.kind == "conditional" or commands(n):
         if not n.rules:
             out.append(f"{n.name} has no branches")
         elif maps(n):
             pass  # map_problems (it needs the graph)
-        elif not c["llm_router"]:
+        elif not c["llm_router"] or commands(n):
             last = len(n.rules) - 1
             for i, (name, expr) in enumerate(n.rules):
                 if expr is None and i != last:
@@ -1234,7 +1296,8 @@ def problems_of(d, check_env=True):
     if not any(n.kind == "end" for n in d.nodes):
         out.append("No End node")
     for n in d.nodes:
-        if n.inputs() > 0 and not any(e.dst is n for e in d.edges):
+        handed = any(a.kind == "agent" and n.ident in (h.strip() for h in a.cfg["handoffs"]) for a in d.nodes)  # a handoff is a way in
+        if n.inputs() > 0 and not any(e.dst is n for e in d.edges) and not handed:
             out.append(f"{n.name} has no incoming edge")
         for p in range(n.outputs()):
             if not any(e.src is n and e.port == p for e in d.edges):
@@ -1268,6 +1331,10 @@ def problems_of(d, check_env=True):
         out.extend(node_key_and_rule_problems(n))
         if maps(n) and n.rules:
             out.extend(map_problems(d, n))
+        if n.kind == "agent":
+            out.extend(handoff_problems(d, n))
+        if commands(n) and any(e.src is n and e.kind == "join" for e in d.edges):
+            out.append(f"{n.name}: a node that picks its next node cannot be one of the sources of a join")
     out.extend(parallel_write_problems(d))
     declared = []
     for k, _ in d.state:
@@ -1544,8 +1611,11 @@ def make_tracer():
             try:
                 was_node = self.kind.get(run_id) == "node"
                 owner, name, ms = self._end(run_id)
-                # A pause (interrupt) is not a failure; the runner reports it on its own.
-                if was_node and "Interrupt" not in type(error).__name__:
+                # A pause (interrupt) is not a failure; the runner reports it on its own. Neither is a handoff: an agent's
+                # transfer_to_* tool ends the node with LangGraph's ParentCommand, and the run goes on at its target.
+                if was_node and type(error).__name__ == "ParentCommand":
+                    emit(event="node_end", node=name, ms=ms)
+                elif was_node and "Interrupt" not in type(error).__name__:
                     emit(event="node_error", node=name, ms=ms, message=f"{type(error).__name__}: {error}")
             except Exception:  # noqa: BLE001
                 pass
@@ -1660,19 +1730,26 @@ def install_mock_llm():
 
     class MockChat(BaseChatModel):
         label: str = "mock"
+        handoffs: list = []  # names of the bound transfer_to_* tools
 
         @property
         def _llm_type(self) -> str:
             return "relay-mock"
 
         def bind_tools(self, tools, **kwargs):
-            return self
+            names = [getattr(t, "name", "") for t in tools]
+            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")]})
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             last = messages[-1].content if messages else ""
             if isinstance(last, list):
                 last = " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in last)
             marker = "Answer with exactly one of:"
+            # an agent whose prompt names one of its handoff tools hands off to the first one named (deterministic)
+            named = sorted((last.find(h), h) for h in self.handoffs if h in last)
+            if named and messages[-1].type == "human":
+                call = {"name": named[0][1], "args": {"task": f"[mock handoff] {last.strip()[:120]}"}, "id": "mock-handoff", "type": "tool_call"}
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
             if marker in last:  # an LLM router: pick the first route
                 text = last.split(marker, 1)[1].split(",")[0].strip()
             else:

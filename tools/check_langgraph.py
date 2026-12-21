@@ -28,7 +28,10 @@ def load(path: pathlib.Path):
     spec.loader.exec_module(mod)
     obj = getattr(mod, "relay_app", None) or getattr(mod, "app", None) or getattr(mod, "graph")
     g = obj.get_graph()
-    return {(e.source, e.target) for e in g.edges}
+    # get_graph() leaves out a node's static edges once the node declares `destinations=` (a drawing choice: the edge
+    # still runs), so the builder's own static edges are part of the real graph too
+    static = getattr(getattr(obj, "builder", None), "edges", None) or set()
+    return {(e.source, e.target) for e in g.edges} | {(a, b) for a, b in static}
 
 
 def main() -> int:

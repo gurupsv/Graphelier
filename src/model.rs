@@ -188,6 +188,10 @@ pub struct NodeCfg {
     pub map_over: String,
     /// The key each run of a map branch finds its item under (the rest of the state comes along).
     pub map_as: String,
+    // --- Agent handoffs ---------------------------------------------------------------------
+    /// Idents of nodes this agent may hand the run over to: one `transfer_to_<ident>(task)` tool each, which ends the
+    /// agent and continues at that node (`Command(goto=.., graph=Command.PARENT)`), the task in the agent's output key.
+    pub handoffs: Vec<String>,
     // --- Human input ------------------------------------------------------------------------
     pub question: String,
     pub answer_key: String,
@@ -227,6 +231,7 @@ impl Default for NodeCfg {
             router_prompt: "Pick the best route for this input:\n{state.input}".into(),
             map_over: String::new(),
             map_as: "item".into(),
+            handoffs: vec![],
             question: "Please review and reply.".into(),
             answer_key: String::new(),
             retry: 0,
@@ -328,6 +333,12 @@ pub struct Node {
 }
 
 impl Node {
+    /// An Update-state node with branches: it sets its keys and picks the next node in one step (`Command(update=..,
+    /// goto=..)`), one output port per branch, the last branch the default.
+    pub fn commands(&self) -> bool {
+        self.kind == Kind::UpdateState && !self.rules.is_empty()
+    }
+
     /// A rule router in "for each item" mode: its first branch runs once per item of `cfg.map_over` (LangGraph `Send`).
     pub fn maps(&self) -> bool {
         self.kind == Kind::Conditional && !self.cfg.llm_router && !self.cfg.map_over.trim().is_empty()
@@ -614,6 +625,7 @@ impl Graph {
         match n.kind {
             Kind::End => 0,
             Kind::Conditional => n.rules.len(),
+            Kind::UpdateState if n.commands() => n.rules.len(),
             _ => 1,
         }
     }
@@ -769,7 +781,7 @@ impl Graph {
     /// Insert a rule just before the default branch.
     pub fn add_rule(&mut self, id: NodeId) {
         let Some(n) = self.node_mut(id) else { return };
-        if n.kind != Kind::Conditional {
+        if n.kind != Kind::Conditional && !n.commands() {
             return;
         }
         let at = n.rules.len().saturating_sub(1);
@@ -845,7 +857,9 @@ impl Graph {
             out.push("No End node".to_string());
         }
         for n in &self.nodes {
-            if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) {
+            // an agent's handoff is a way in too
+            let handed = self.nodes.iter().any(|a| a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident));
+            if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed {
                 out.push(format!("{} has no incoming edge", n.name));
             }
             for p in 0..self.output_count(n) {
@@ -1123,7 +1137,23 @@ impl Graph {
             }
             Kind::Conditional if n.rules.is_empty() => out.push(format!("{} has no branches", n.name)),
             Kind::Conditional if n.maps() => self.map_issues(n, out),
-            Kind::Conditional if !c.llm_router => {
+            Kind::Conditional if !c.llm_router => Self::branch_rule_issues(n, out),
+            Kind::Agent => self.handoff_issues(n, out),
+            _ => {}
+        }
+        if n.commands() {
+            Self::branch_rule_issues(n, out);
+            if self.edges.iter().any(|e| e.from == n.id && e.kind == EdgeKind::Join) {
+                out.push(format!("{}: a node that picks its next node cannot be one of the sources of a join", n.name));
+            }
+        }
+    }
+
+    /// The branch rules of a rule router or a routing Update-state node: conditions on every branch but the last (the
+    /// default, returned unconditionally), and conditions that look like Python.
+    fn branch_rule_issues(n: &Node, out: &mut Vec<String>) {
+        {
+            {
                 let last = n.rules.len() - 1;
                 for (i, r) in n.rules.iter().enumerate() {
                     match &r.expr {
@@ -1144,7 +1174,47 @@ impl Graph {
                     }
                 }
             }
-            _ => {}
+        }
+    }
+
+    /// An agent's handoffs name other nodes built in Relay (not Start or End, not itself), each once.
+    /// `tools/relay_run.py` `handoff_problems` has the same rules and texts.
+    fn handoff_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let mut seen: Vec<&str> = vec![];
+        for h in &n.cfg.handoffs {
+            let h = h.trim();
+            match self.nodes.iter().find(|t| t.ident == h) {
+                _ if seen.contains(&h) => out.push(format!("{}: hands off to “{h}” twice", n.name)),
+                None => out.push(format!("{}: hands off to “{h}”, which is not a node of this workflow", n.name)),
+                Some(t) if t.id == n.id => out.push(format!("{}: cannot hand off to itself", n.name)),
+                Some(t) if matches!(t.kind, Kind::Start | Kind::End | Kind::Conditional) => {
+                    out.push(format!("{}: hands off to “{h}”, which is a {} (hand off to a node that does work)", n.name, t.kind.label()))
+                }
+                Some(_) => {}
+            }
+            seen.push(h);
+        }
+    }
+
+    /// Turn an Update-state node into one that picks its next node (`on`: one default branch, keeping its edges) or back
+    /// (the default branch's edges stay, the others go).
+    pub fn set_commands(&mut self, id: NodeId, on: bool) {
+        let Some(n) = self.node_mut(id) else { return };
+        if n.kind != Kind::UpdateState || n.commands() == on {
+            return;
+        }
+        if on {
+            n.rules = vec![Rule { name: "next".into(), expr: None }];
+            for e in self.edges.iter_mut().filter(|e| e.from == id) {
+                e.port = 0;
+            }
+            return;
+        }
+        let last = n.rules.len() - 1;
+        n.rules.clear();
+        self.edges.retain(|e| e.from != id || e.port == last);
+        for e in self.edges.iter_mut().filter(|e| e.from == id) {
+            e.port = 0;
         }
     }
 
@@ -1601,6 +1671,52 @@ pub fn map_sample() -> (Graph, NodeId, NodeId) {
     (g, split, shout)
 }
 
+/// For tests: a loop routed by `Command`. “Planner” (Update state) counts `n` up and picks the next node itself:
+/// `review` when `state.n >= 3` (before its own update) -> “Reviewer” (sets `done`) -> End, else `work` -> “Worker” ->
+/// back to the planner. And an agent handoff: “Writer” (agent, output `draft`) may hand off to “Editor” (agent, output
+/// `edited`), which is reached only that way; both lead to End. Returns (graph, planner, writer).
+#[cfg(test)]
+pub fn command_sample() -> (Graph, NodeId, NodeId) {
+    let mut g = Graph::default();
+    let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+    let end = g.add_node(Kind::End, pos2(0.0, 500.0));
+    let mut make = |kind: Kind, name: &str| {
+        let id = g.add_node(kind, pos2(0.0, 100.0));
+        let n = g.node_mut(id).unwrap();
+        n.name = name.into();
+        n.ident = name.to_lowercase();
+        id
+    };
+    let planner = make(Kind::UpdateState, "Planner");
+    let worker = make(Kind::UpdateState, "Worker");
+    let reviewer = make(Kind::UpdateState, "Reviewer");
+    let writer = make(Kind::Agent, "Writer");
+    let editor = make(Kind::Agent, "Editor");
+    g.node_mut(planner).unwrap().cfg.updates = vec![("n".into(), "state.n + 1".into())];
+    g.node_mut(worker).unwrap().cfg.updates = vec![("log".into(), "state.log + \"w\"".into())];
+    g.node_mut(reviewer).unwrap().cfg.updates = vec![("done".into(), "True".into())];
+    g.set_commands(planner, true);
+    g.add_rule(planner);
+    {
+        let n = g.node_mut(planner).unwrap();
+        n.rules[0] = Rule { name: "review".into(), expr: Some("state.n >= 3".into()) };
+        n.rules[1].name = "work".into();
+    }
+    for (id, key, prompt) in [(writer, "draft", "Write a line about {state.topic}. Then call transfer_to_editor."), (editor, "edited", "Polish: {state.draft}")] {
+        let c = &mut g.node_mut(id).unwrap().cfg;
+        c.output_key = key.into();
+        c.prompt = prompt.into();
+        c.model = "openai:gpt-4o-mini".into();
+    }
+    g.node_mut(writer).unwrap().cfg.handoffs = vec!["editor".into()];
+    let (s2, ..) = (start, 0);
+    assert!(g.connect(s2, 0, planner, 0) && g.connect(planner, 0, reviewer, 0) && g.connect(planner, 1, worker, 0));
+    assert!(g.connect(worker, 0, planner, 0) && g.connect(reviewer, 0, writer, 0));
+    assert!(g.connect(writer, 0, end, 0) && g.connect(editor, 0, end, 0));
+    g.state_fields = vec![("n".into(), "int".into()), ("log".into(), "str".into()), ("done".into(), "bool".into())];
+    (g, planner, writer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1763,6 +1879,35 @@ mod tests {
         assert!(n.maps() && n.rules.len() == 2 && n.cfg.map_over == "items" && n.cfg.map_as == "item");
         assert_eq!((g.targets(route, 0), g.targets(route, 1)), (first, default));
         assert!(g.edges.iter().all(|e| e.from != route || e.port < 2));
+    }
+
+    #[test]
+    fn a_routing_update_node_and_agent_handoffs_are_checked() {
+        let (mut g, planner, writer) = command_sample();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert_eq!(g.output_count(g.node(planner).unwrap()), 2);
+        // the default branch is last and only last, as for routers
+        g.node_mut(planner).unwrap().rules[0].expr = None;
+        assert!(has(&g, "Planner: branch “review” has no condition"), "{:?}", g.issues());
+        g.node_mut(planner).unwrap().rules[0].expr = Some("state.n >= 3".into());
+        // handoffs name working nodes, once, never the agent itself
+        for (h, why) in [("nope", "which is not a node of this workflow"), ("writer", "cannot hand off to itself"), ("planner", "")] {
+            g.node_mut(writer).unwrap().cfg.handoffs = vec!["editor".into(), h.into()];
+            if why.is_empty() {
+                assert!(g.issues().is_empty(), "{:?}", g.issues());
+            } else {
+                assert!(has(&g, why), "{h}: {:?}", g.issues());
+            }
+        }
+        g.node_mut(writer).unwrap().cfg.handoffs = vec!["editor".into(), "editor".into()];
+        assert!(has(&g, "hands off to “editor” twice"));
+        // without the handoff the editor is unreachable
+        g.node_mut(writer).unwrap().cfg.handoffs.clear();
+        assert!(has(&g, "Editor has no incoming edge"));
+        // switching routing off keeps the default branch's edges
+        let worker = g.targets(planner, 1);
+        g.set_commands(planner, false);
+        assert!(g.node(planner).unwrap().rules.is_empty() && g.targets(planner, 0) == worker);
     }
 
     /// Start fans out to two Update-state nodes that each set `key`, both lead to End.

@@ -97,7 +97,7 @@
         "name": { "type": "string", "description": "Display name on the canvas." },
         "rules": {
           "type": "array",
-          "description": "Conditional nodes: one branch per rule, the last one without an expression is the default.",
+          "description": "Conditional nodes: one branch per rule, the last one without an expression is the default. Update-state nodes with rules pick their next node themselves (Command(update=.., goto=..)), one output per rule.",
           "items": {
             "type": "object",
             "required": ["name"],
@@ -142,6 +142,7 @@
         "router_model": { "type": "string" },
         "router_prompt": { "$ref": "#/$defs/text" },
         "map_over": { "type": "string", "description": "Rule routers: a state key holding a list. Set = the first branch's nodes run once per item, in parallel (LangGraph Send); the default branch is taken for an empty list." },
+        "handoffs": { "type": "array", "items": { "type": "string" }, "description": "Agents: nodes (by ident) this agent may hand the run over to, one transfer_to_<ident>(task) tool each (Command with graph=Command.PARENT); the task goes into the agent's output key." },
         "map_as": { "type": "string", "description": "The key each run of a map branch finds its item under (default item)." },
         "question": { "$ref": "#/$defs/text" },
         "answer_key": { "type": "string" },

@@ -366,6 +366,14 @@ impl App {
         let nid = self.graph.nodes[idx].id;
         let default_model = self.graph.settings.default_model.clone();
         let candidates = self.graph.context_candidates(nid);
+        // nodes this agent may hand the run over to: ones that do work, not itself
+        let targets: Vec<(String, String)> = self
+            .graph
+            .nodes
+            .iter()
+            .filter(|t| t.id != nid && !matches!(t.kind, Kind::Start | Kind::End | Kind::Conditional))
+            .map(|t| (t.ident.clone(), t.name.clone()))
+            .collect();
         let c = &mut self.graph.nodes[idx].cfg;
         changed |= Self::model_picker(ui, ("model", nid), &mut c.model, &default_model);
         ui.add_space(4.0);
@@ -452,6 +460,25 @@ impl App {
                 }
             }
         });
+        ui.add_space(4.0);
+        let handing = c.handoffs.len();
+        egui::CollapsingHeader::new(RichText::new(format!("Can hand off to ({handing})")).size(11.5).strong().color(INK)).id_salt(("agent_handoffs", nid)).default_open(handing > 0).show(ui, |ui| {
+            for (ident, name) in &targets {
+                let mut on = c.handoffs.iter().any(|h| h.trim() == ident);
+                if kit::check(ui, &mut on, &format!("{name}  (transfer_to_{ident})")) {
+                    if on {
+                        c.handoffs.push(ident.clone());
+                    } else {
+                        c.handoffs.retain(|h| h.trim() != ident);
+                    }
+                    changed = true;
+                }
+            }
+            kit::hint(
+                ui,
+                "Each one is a tool transfer_to_<node>(task): calling it ends this agent and the run continues at that node (LangGraph Command), with the task in this agent's output key. Say in the prompt when to hand off; mock runs follow the first handoff tool the prompt names.",
+            );
+        });
         changed
     }
 
@@ -491,6 +518,74 @@ impl App {
         }
         if kit::button(ui, "+ Add field", false, false) {
             c.updates.push((format!("key_{}", c.updates.len() + 1), "\"\"".into()));
+            changed = true;
+        }
+        changed |= self.command_branches(ui, idx);
+        changed
+    }
+
+    /// An Update-state node that picks its next node itself (`Node::commands`): the switch and its branches.
+    fn command_branches(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let mut changed = false;
+        let id = self.graph.nodes[idx].id;
+        kit::separator(ui);
+        let mut on = self.graph.nodes[idx].commands();
+        if kit::check(ui, &mut on, "Pick the next node here (Command)") {
+            self.graph.set_commands(id, on);
+            changed = true;
+        }
+        if !self.graph.nodes[idx].commands() {
+            kit::hint(ui, "On: the node sets its keys and chooses where the run goes, in one step, with one output per branch.");
+            return changed;
+        }
+        kit::hint(ui, "Branches are checked top to bottom on the state before this node's update; the last one is the default. Each branch's output goes where you connect it.");
+        let dests: Vec<Vec<String>> = (0..self.graph.nodes[idx].rules.len())
+            .map(|i| self.graph.targets(id, i).into_iter().filter_map(|t| self.graph.node(t)).map(|n| n.ident.clone()).collect())
+            .collect();
+        let (mut remove, mut add) = (None, false);
+        let node = &mut self.graph.nodes[idx];
+        let last = node.rules.len() - 1;
+        for (i, rule) in node.rules.iter_mut().enumerate() {
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("name").size(10.5).color(MUTED));
+                    changed |= kit::line(ui, &mut rule.name, true);
+                });
+                match rule.expr.as_mut() {
+                    Some(expr) => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("if").size(10.5).color(MUTED));
+                            changed |= kit::line(ui, expr, true);
+                        });
+                    }
+                    None => {
+                        ui.label(RichText::new("Otherwise").size(11.0).color(INK));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if dests[i].is_empty() {
+                        ui.label(RichText::new("→ not connected").size(11.0).color(DANGER));
+                    } else {
+                        ui.label(RichText::new("→").color(MUTED));
+                        for d in &dests[i] {
+                            kit::chip(ui, d, MUTED, WHITE);
+                        }
+                    }
+                    if i != last && kit::small_button(ui, "Remove", "Remove this branch") {
+                        remove = Some(i);
+                    }
+                });
+            });
+        }
+        if node.rules.len() < MAX_RULES && kit::button(ui, "+ Add branch", false, false) {
+            add = true;
+        }
+        if let Some(i) = remove {
+            self.graph.remove_rule(id, i);
+            changed = true;
+        }
+        if add {
+            self.graph.add_rule(id);
             changed = true;
         }
         changed

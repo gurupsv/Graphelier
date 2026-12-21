@@ -40,7 +40,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
 | Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (runs from Relay only) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |
-| `Command(goto=…, update=…)` | A node decides the next node and updates state at once | Dashed (dynamic) edges when imported | **Partial** (read, never written) |
+| `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
 | Subgraphs (a compiled graph as a node) | Reuse and nest workflows | A "Subgraph" block pointing to another project file | **Not yet** |
 | `response_format` / structured output | Typed model replies | Schema editor on the agent block | **Not yet** |
@@ -77,11 +77,10 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 
 ## 3. Suggested next steps (in order of value)
 
-1. `Command` authoring (`Send` map-reduce is done: a Conditional in "for each item" mode) (completes the control-flow vocabulary).
-2. Structured output + agent middleware (guardrails, summarisation, tool-call approval).
-3. Subgraph block and project templates (supervisor, RAG, reflection loop).
-4. Durable checkpointers and run history with time travel.
-5. Undo/redo, auto-layout button for authored graphs, left-to-right orientation.
+1. Structured output + agent middleware (guardrails, summarisation, tool-call approval).
+2. Subgraph block and project templates (supervisor, RAG, reflection loop).
+3. Time travel over saved runs (durable checkpointers are done: `CHECKPOINT_URL`).
+4. Auto-layout button for authored graphs, left-to-right orientation.
 
 ## 4. Known limits of the current implementation
 
