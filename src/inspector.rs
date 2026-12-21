@@ -275,6 +275,14 @@ impl App {
         if !imported && !matches!(kind, Kind::Start | Kind::End | Kind::Conditional) {
             kit::separator(ui);
             kit::section(ui, "Reliability & debugging");
+            // nodes a failure may go on at: ones that do work, and End
+            let targets: Vec<(String, String)> = self
+                .graph
+                .nodes
+                .iter()
+                .filter(|t| t.id != id && !matches!(t.kind, Kind::Start | Kind::Conditional))
+                .map(|t| (t.ident.clone(), if t.kind == Kind::End { "End".to_string() } else { t.name.clone() }))
+                .collect();
             let c = &mut self.graph.nodes[idx].cfg;
             ui.horizontal(|ui| {
                 kit::label(ui, "Retry attempts");
@@ -285,6 +293,66 @@ impl App {
                 }
                 kit::hint(ui, "0 = off");
             });
+            if c.retry > 0 {
+                let secs = |ui: &mut Ui, caption: &str, v: &mut f64, max: f64, hint: &str| {
+                    let mut ch = false;
+                    ui.horizontal(|ui| {
+                        kit::label(ui, caption);
+                        ch = ui.add(egui::DragValue::new(v).range(0.0..=max).speed(0.1).max_decimals(2)).changed();
+                        kit::hint(ui, hint);
+                    });
+                    ch
+                };
+                changed |= secs(ui, "First wait (s)", &mut c.retry_initial, 3600.0, "0 = 0.5 s");
+                changed |= secs(ui, "Backoff ×", &mut c.retry_backoff, 100.0, "0 = 2");
+                changed |= secs(ui, "Longest wait (s)", &mut c.retry_max_interval, 86400.0, "0 = 128 s");
+                changed |= kit::check(ui, &mut c.retry_no_jitter, "Exact waits (no random jitter)");
+                let mut on = c.retry_on.join(", ");
+                if kit::field(ui, "Retry only on (exception names, comma separated)", &mut on, true) {
+                    c.retry_on = on.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect();
+                    changed = true;
+                }
+                kit::hint(ui, "Empty = LangGraph's default (network and server errors). E.g. TimeoutError, httpx.HTTPError.");
+            }
+            changed |= kit::check(ui, &mut c.cache, "Cache results for the same input");
+            if c.cache {
+                ui.horizontal(|ui| {
+                    kit::label(ui, "Keep for (s)");
+                    changed |= ui.add(egui::DragValue::new(&mut c.cache_ttl).range(0..=31_536_000).speed(1.0)).changed();
+                    kit::hint(ui, "0 = for the whole run process");
+                });
+            }
+            changed |= kit::check(ui, &mut c.defer, "Run last (wait for every other branch)");
+            if kind != Kind::Human {
+                ui.horizontal(|ui| {
+                    kit::label(ui, "Timeout (s)");
+                    changed |= ui.add(egui::DragValue::new(&mut c.timeout).range(0.0..=86400.0).speed(0.5).max_decimals(1)).changed();
+                    kit::hint(ui, "0 = no limit");
+                });
+                if c.timeout > 0.0 {
+                    kit::hint(ui, "A slower call fails with TimeoutError (retries and On failure apply). Async code is cancelled; other code finishes in the background, its result unused.");
+                }
+            }
+            if kind == Kind::Tool {
+                changed |= kit::check(ui, &mut c.code_async, "Async code (async def, may await)");
+            }
+            ui.horizontal(|ui| {
+                kit::label(ui, "On failure go to");
+                let shown = targets.iter().find(|(i, _)| *i == c.on_error.trim()).map_or_else(
+                    || if c.on_error.trim().is_empty() { "Fail the run".to_string() } else { format!("{} (missing)", c.on_error.trim()) },
+                    |(_, name)| name.clone(),
+                );
+                egui::ComboBox::from_id_salt(("on_error", id)).selected_text(shown).show_ui(ui, |ui| {
+                    changed |= ui.selectable_value(&mut c.on_error, String::new(), "Fail the run").changed();
+                    for (ident, name) in &targets {
+                        changed |= ui.selectable_value(&mut c.on_error, ident.clone(), name).changed();
+                    }
+                });
+            });
+            if !c.on_error.trim().is_empty() {
+                changed |= kit::field(ui, "Error goes into state key (empty = error)", &mut c.error_key, true);
+                kit::hint(ui, "After its retries, the node's error is written as \"node: ErrorType: message\" and the run goes on there instead of this node's edges.");
+            }
             changed |= kit::check(ui, &mut c.pause_before, "Pause before this node (breakpoint)");
             changed |= kit::check(ui, &mut c.pause_after, "Pause after this node (breakpoint)");
         }

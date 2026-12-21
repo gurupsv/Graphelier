@@ -216,7 +216,10 @@ def run_once(app, cmd, config, ctl, controls, info):
     """Run (or continue) the graph until it ends. Emits `done` or `error`; returns "ended", or "eof" when stdin closed."""
     from langgraph.types import Command
 
-    modes = ["updates", "values"] + (["checkpoints"] if controls else [])
+    # `messages` makes models stream, so the tracer can send their replies as they arrive (`llm_token`);
+    # RELAY_STREAM_TOKENS=0 turns it off (OpenAI-compatible servers on a custom base URL then report no token usage).
+    stream = os.environ.get("RELAY_STREAM_TOKENS", "") != "0"
+    modes = ["updates", "values"] + (["checkpoints"] if controls else []) + (["messages"] if stream else []) + ["custom"]
     info.failed = False
     # State lookups ask for the thread's newest checkpoint; `config` may name an older one to fork from.
     latest = {**config, "configurable": {"thread_id": config["configurable"]["thread_id"]}}
@@ -224,6 +227,11 @@ def run_once(app, cmd, config, ctl, controls, info):
         while True:
             pending, asked = None, []  # "interrupt" | "breakpoint"; the interrupt values
             for mode, chunk in app.stream(cmd, config, stream_mode=modes):
+                if mode == "custom":
+                    relay_run.custom_event(chunk)  # what a node published with get_stream_writer()
+                    continue
+                if mode == "messages":
+                    continue  # the tracer reports streamed text with the node it belongs to
                 if mode == "values":
                     info.last = chunk
                     continue

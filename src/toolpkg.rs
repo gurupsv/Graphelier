@@ -37,7 +37,8 @@ pub fn usable_id(id: &str) -> bool {
 /// Does this tool of a workflow come from the package in Package mode? The same rule is in `relay_run.py`.
 pub fn from_package(g: &Graph, t: &ToolDef) -> bool {
     // a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
-    g.settings.package_tools && !t.reads_state && t.origin.as_ref().is_some_and(|o| o.library == t.name && usable_id(&o.library))
+    // an async tool too: its sync wrapper (`_sync_also`) is part of the module that defines it, not of the package
+    g.settings.package_tools && !t.reads_state && !t.is_async && t.origin.as_ref().is_some_and(|o| o.library == t.name && usable_id(&o.library))
 }
 
 /// The tools of a workflow that come from the package.

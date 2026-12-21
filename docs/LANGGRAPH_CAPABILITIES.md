@@ -33,11 +33,14 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
 | Checkpointer (`InMemorySaver`) + `thread_id` | Saves progress; required for the two rows above | Workflow setting (forced on when needed) | **Done** (in memory) |
-| `RetryPolicy(max_attempts=…)` | Retry a node on error | "Retry attempts" in the inspector | **Done** (attempts only) |
+| `RetryPolicy`, `CachePolicy`, `defer`, `error_handler` | Retry with backoff, reuse results, run last, recover from a failure | Inspector "Reliability & debugging": attempts, waits, backoff, jitter, retry-on exceptions; cache + lifetime; run last; on failure go to a node with the error in a state key | **Done** (timeouts are Relay's own `_bounded`, not `TimeoutPolicy`: graphs stay synchronous) |
+| Async nodes (`async def`) | Steps that await async clients | Python step option "Async code" | **Done** (run through a synchronous entry, so `app.invoke()` still works) |
 | `init_chat_model(.., timeout=, max_retries=)` | Request timeout and provider-level retries of every model call | `LLM_TIMEOUT` / `LLM_MAX_RETRIES` in the Environment table | **Done** (workflow wide) |
 | `recursion_limit` | Stops runaway loops | Workflow setting; passed to every run | **Done** |
 | Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
 | Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |
+| Async tools (`async def` + `@tool`) | Tools that await async clients | Tool option "Async body" | **Done** (agents call them through a synchronous entry) |
+| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `RELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; async nodes and custom stream events still to do) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
 | Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (runs from Relay only) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |

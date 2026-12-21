@@ -287,7 +287,7 @@ pub fn ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, params: &mu
 pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: &mut crate::model::ToolDef) -> bool {
     let mut changed = false;
     let described = t.arg_docs.iter().filter(|(_, d)| !d.trim().is_empty()).count();
-    let set = described + usize::from(t.reads_state) + usize::from(t.errors_to_model);
+    let set = described + usize::from(t.reads_state) + usize::from(t.errors_to_model) + usize::from(t.is_async);
     let title = if set == 0 { "Options".to_string() } else { format!("Options ({set} set)") };
     egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
         match parse(&t.params) {
@@ -318,6 +318,10 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
         changed |= kit::check(ui, &mut t.errors_to_model, "Return errors to the model");
         if t.errors_to_model {
             kit::hint(ui, "An exception in the body becomes the answer “error: Type: message” and the model can try again; without this an exception fails the run.");
+        }
+        changed |= kit::check(ui, &mut t.is_async, "Async body (async def, may await)");
+        if t.is_async {
+            kit::hint(ui, "The body is a coroutine: `await` an async client (httpx.AsyncClient, an async SDK). Agents still call it like any tool.");
         }
         for p in t.option_problems() {
             ui.label(RichText::new(p).size(11.0).color(DANGER));

@@ -242,6 +242,29 @@ pub struct NodeCfg {
     // --- Any node ---------------------------------------------------------------------------
     /// Total attempts before the error propagates (`RetryPolicy(max_attempts=..)`); 0 = off.
     pub retry: u32,
+    /// The rest of the retry policy, used only when `retry` is set; 0 = LangGraph's default
+    /// (`initial_interval` 0.5 s, `backoff_factor` 2, `max_interval` 128 s).
+    pub retry_initial: f64,
+    pub retry_backoff: f64,
+    pub retry_max_interval: f64,
+    /// Waits exactly the computed interval (`jitter=False`); off = LangGraph's random jitter.
+    pub retry_no_jitter: bool,
+    /// Exception classes that are retried, by name (`ValueError`, `httpx.HTTPError`); none = LangGraph's default.
+    pub retry_on: Vec<String>,
+    /// Reuse the node's result for the same input (`CachePolicy`); the graph then compiles with an in-memory cache.
+    pub cache: bool,
+    /// Seconds a cached result stays valid; 0 = for the whole process.
+    pub cache_ttl: u32,
+    /// Run the node only when the run is about to end (`defer=True`): it waits for every other branch.
+    pub defer: bool,
+    /// Tool nodes: the code is a coroutine (`async def`, may `await`); it still runs in a synchronous graph (`_bounded`).
+    pub code_async: bool,
+    /// Seconds a call of the node may take before it fails with TimeoutError; 0 = no limit. Not for human input.
+    pub timeout: f64,
+    /// When the node fails (after its retries): go on at this node (ident; End allowed) instead of failing the run.
+    pub on_error: String,
+    /// The state key that gets "<node>: <ErrorType>: <message>"; empty = `error`.
+    pub error_key: String,
     /// Static breakpoints (`interrupt_before` / `interrupt_after`).
     pub pause_before: bool,
     pub pause_after: bool,
@@ -299,6 +322,18 @@ impl Default for NodeCfg {
             subgraph_inputs: vec![],
             subgraph_outputs: vec![],
             retry: 0,
+            retry_initial: 0.0,
+            retry_backoff: 0.0,
+            retry_max_interval: 0.0,
+            retry_no_jitter: false,
+            retry_on: vec![],
+            cache: false,
+            cache_ttl: 0,
+            defer: false,
+            code_async: false,
+            timeout: 0.0,
+            on_error: String::new(),
+            error_key: String::new(),
             pause_before: false,
             pause_after: false,
             notes: String::new(),
@@ -342,6 +377,8 @@ pub struct ToolDef {
     pub reads_state: bool,
     /// An exception in the body is returned to the model as `error: Type: message` instead of failing the run.
     pub errors_to_model: bool,
+    /// The body is a coroutine (`async def`: it may `await`); it still runs in synchronous agents (`_sync_also`).
+    pub is_async: bool,
 }
 
 impl ToolDef {
@@ -990,7 +1027,9 @@ impl Graph {
         }
         for n in &self.nodes {
             // an agent's handoff is a way in too
-            let handed = self.nodes.iter().any(|a| a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident));
+            let handed = self.nodes.iter().any(|a| {
+                (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)) || (!self.is_imported(a.id) && a.cfg.on_error.trim() == n.ident)
+            });
             if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed {
                 out.push(format!("{} has no incoming edge", n.name));
             }
@@ -1130,6 +1169,9 @@ impl Graph {
             Kind::UpdateState => c.updates.iter().map(|(k, _)| k.trim().to_string()).collect(),
             _ => vec![],
         };
+        if !c.on_error.trim().is_empty() {
+            out.push(error_key_of(c));
+        }
         out.retain(|k| !k.is_empty());
         out.dedup();
         out
@@ -1323,6 +1365,9 @@ impl Graph {
             Kind::Agent => self.handoff_issues(n, out),
             _ => {}
         }
+        if !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional) {
+            self.reliability_issues(n, out);
+        }
         if n.commands() {
             Self::branch_rule_issues(n, out);
             if self.edges.iter().any(|e| e.from == n.id && e.kind == EdgeKind::Join) {
@@ -1361,6 +1406,54 @@ impl Graph {
 
     /// An agent's handoffs name other nodes built in Relay (not Start or End, not itself), each once.
     /// `tools/relay_run.py` `handoff_problems` has the same rules and texts.
+    /// Retry, cache and error-handler settings; `relay_run.py` `reliability_problems` has the same texts.
+    fn reliability_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let c = &n.cfg;
+        let details = c.retry_initial > 0.0 || c.retry_backoff > 0.0 || c.retry_max_interval > 0.0 || c.retry_no_jitter || !c.retry_on.is_empty();
+        if details && c.retry == 0 {
+            out.push(format!("{}: retry settings are set but retry attempts is 0", n.name));
+        }
+        if c.retry_backoff > 0.0 && c.retry_backoff < 1.0 {
+            out.push(format!("{}: retry backoff must be at least 1", n.name));
+        }
+        if c.retry_initial > 0.0 && c.retry_max_interval > 0.0 && c.retry_max_interval < c.retry_initial {
+            out.push(format!("{}: the longest retry wait is shorter than the first one", n.name));
+        }
+        for e in c.retry_on.iter().map(|e| e.trim()) {
+            if e.is_empty() || !e.split('.').all(is_py_ident) {
+                out.push(format!("{}: retry on “{e}” is not an exception name (ValueError, module.ErrorClass)", n.name));
+            }
+        }
+        if !c.cache && c.cache_ttl > 0 {
+            out.push(format!("{}: a cache lifetime is set but caching is off", n.name));
+        }
+        if c.timeout > 0.0 && n.kind == Kind::Human {
+            out.push(format!("{}: a timeout does not apply to a human input node", n.name));
+        }
+        if c.code_async && n.kind != Kind::Tool {
+            out.push(format!("{}: only a Python step can have async code", n.name));
+        }
+        let target = c.on_error.trim();
+        if target.is_empty() {
+            if !c.error_key.trim().is_empty() {
+                out.push(format!("{}: an error key is set but no node to go on at when it fails", n.name));
+            }
+            return;
+        }
+        match self.nodes.iter().find(|t| t.ident == target) {
+            None => out.push(format!("{}: on failure goes on at “{target}”, which is not a node of this workflow", n.name)),
+            Some(t) if t.id == n.id => out.push(format!("{}: on failure cannot go on at itself", n.name)),
+            Some(t) if matches!(t.kind, Kind::Start | Kind::Conditional) => {
+                out.push(format!("{}: on failure goes on at “{target}”, which is a {} (pick a node that does work, or End)", n.name, t.kind.label()))
+            }
+            Some(_) => {}
+        }
+        let k = c.error_key.trim();
+        if !k.is_empty() && !is_py_ident(k) {
+            out.push(format!("{}: error key “{k}” is not a valid Python name", n.name));
+        }
+    }
+
     fn handoff_issues(&self, n: &Node, out: &mut Vec<String>) {
         let mut seen: Vec<&str> = vec![];
         for h in &n.cfg.handoffs {
@@ -1542,6 +1635,9 @@ impl Graph {
                     }
                 }
                 _ => {}
+            }
+            if !c.on_error.trim().is_empty() && !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional) {
+                add(&error_key_of(c), "str");
             }
         }
         fields
@@ -1922,6 +2018,14 @@ pub fn command_sample() -> (Graph, NodeId, NodeId) {
 
 
 /// The folder a subgraph path names: absolute as is, else relative to the workflow's folder (or the working folder).
+/// The state key a node's error handler writes (`NodeCfg::error_key`, else `error`).
+pub fn error_key_of(c: &NodeCfg) -> String {
+    match c.error_key.trim() {
+        "" => "error".into(),
+        k => k.into(),
+    }
+}
+
 pub fn subgraph_dir(base: Option<&std::path::Path>, path: &str) -> std::path::PathBuf {
     let p = std::path::Path::new(path.trim());
     if p.is_absolute() {

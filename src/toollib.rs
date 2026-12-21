@@ -60,6 +60,9 @@ pub fn hash(t: &ToolDef) -> String {
     if t.errors_to_model {
         extra.push_str("errors_to_model\n");
     }
+    if t.is_async {
+        extra.push_str("async\n");
+    }
     let parts: Vec<&String> = if extra.is_empty() { vec![&t.description, &t.params, &t.returns, &t.code] } else { vec![&t.description, &t.params, &t.returns, &t.code, &extra] };
     for part in parts {
         for b in part.trim_end().bytes().chain(std::iter::once(0)) {
@@ -88,6 +91,9 @@ pub fn options_to_json(t: &ToolDef) -> Vec<(&'static str, Value)> {
     if t.errors_to_model {
         e.push(("errors_to_model", Value::Bool(true)));
     }
+    if t.is_async {
+        e.push(("async", Value::Bool(true)));
+    }
     e
 }
 
@@ -96,6 +102,7 @@ pub fn options_from_json(v: &Value, t: &mut ToolDef) {
     t.arg_docs = v.get("arg_docs").map_or(&[][..], Value::arr).iter().map(|a| (a.s("name"), a.s("description"))).filter(|(n, _)| !n.is_empty()).collect();
     t.reads_state = v.get("reads_state").and_then(Value::bool) == Some(true);
     t.errors_to_model = v.get("errors_to_model").and_then(Value::bool) == Some(true);
+    t.is_async = v.get("async").and_then(Value::bool) == Some(true);
 }
 
 /// The `origin` entry of a tool in a project file.
@@ -382,8 +389,11 @@ mod tests {
         rich.arg_docs = vec![("a".into(), "how many".into())];
         rich.reads_state = true;
         rich.errors_to_model = true;
+        rich.is_async = true;
         assert!(options_to_json(&plain).is_empty(), "a tool without options is written as before");
         assert_ne!(hash(&plain), hash(&rich));
+        let only_async = ToolDef { is_async: true, ..plain.clone() };
+        assert_ne!(hash(&plain), hash(&only_async), "turning a tool async is a change of the tool");
         // the old hash of a tool without options (the shipped-template table relies on it) is unchanged by the options code
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for part in [&plain.description, &plain.params, &plain.returns, &plain.code] {

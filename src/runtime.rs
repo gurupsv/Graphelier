@@ -220,6 +220,47 @@ mod tests {
         assert!(drift.stderr.contains("revision 2") && drift.stderr.contains("revision 1"), "{}", drift.stderr);
     }
 
+    /// A Python step publishes progress with `get_stream_writer()` (LangGraph's `custom` stream mode): the runtime's
+    /// `run` logs it and `--events` keeps the value; the generated module imports the writer and streams the same data.
+    #[test]
+    fn a_node_can_publish_custom_events_in_the_runtime_and_the_generated_module() {
+        if python().is_none() {
+            return;
+        }
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let t = g.add_node(Kind::Tool, pos2(0.0, 100.0));
+        let e = g.add_node(Kind::End, pos2(0.0, 200.0));
+        if let Some(n) = g.node_mut(t) {
+            n.ident = "crawl".into();
+            n.name = "Crawl".into();
+            n.cfg.code = "write = get_stream_writer()\nwrite({\"page\": 1, \"of\": 2})\nwrite(\"half way\")\nreturn {}".into();
+        }
+        assert!(g.connect(s, 0, t, 0) && g.connect(t, 0, e, 0));
+        let dir = folder(&g, "custom-events");
+        let r = run(&dir, &["run", "--mock", "--events", "events.jsonl"], &[]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(r.stderr.contains("event {\"page\": 1, \"of\": 2}") && r.stderr.contains("event \"half way\""), "{}", r.stderr);
+        let events: Vec<Value> = std::fs::read_to_string(dir.join("events.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap()).collect();
+        let custom: Vec<&Value> = events.iter().filter(|v| v.s("event") == "custom").collect();
+        assert_eq!(custom.len(), 2, "{events:?}");
+        assert_eq!(custom[0].get("data").map(|d| d.f("page", 0.0)), Some(1.0));
+        assert_eq!(custom[1].get("data").and_then(Value::str), Some("half way"));
+        // the generated module: the writer is imported, and `stream_mode="custom"` carries the same values
+        let module = crate::export::langgraph_python(&g, "Crawler");
+        assert!(module.contains("from langgraph.config import get_stream_writer"), "{module}");
+        let file = dir.join("crawler_mod.py");
+        std::fs::write(&file, &module).unwrap();
+        let o = Command::new("python3")
+            .args(["-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import crawler_mod as m; print(json.dumps([c for c in m.app.stream({}, {'configurable': {'thread_id': 't'}}, stream_mode='custom')]))"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "[{\"page\": 1, \"of\": 2}, \"half way\"]");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_runtime_reads_report_status_lines_like_generated_code() {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
@@ -234,6 +275,9 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/relay_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ASK_ROUTE_HELPER), "tools/relay_run.py _ask_route drifted from nodegen::ASK_ROUTE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::MCP_HELPER), "tools/relay_run.py _mcp_tools drifted from nodegen::MCP_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::RELIABILITY_HELPER), "tools/relay_run.py _exceptions / _on_error drifted from nodegen::RELIABILITY_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::BOUNDED_HELPER), "tools/relay_run.py _bounded drifted from nodegen::BOUNDED_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::SYNC_ALSO_HELPER), "tools/relay_run.py _sync_also drifted from nodegen::SYNC_ALSO_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SUBGRAPH_HELPER), "tools/relay_run.py _subgraph_call drifted from nodegen::SUBGRAPH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
@@ -391,6 +435,23 @@ mod tests {
             n.name = "Sub".into();
             n.cfg.subgraph_inputs = vec![("bad key".into(), "topic".into())];
         }
+        let rel = g.add_node(Kind::UpdateState, egui::pos2(300.0, 200.0));
+        if let Some(n) = g.node_mut(rel) {
+            n.ident = "rel".into();
+            n.name = "Rel".into();
+            n.cfg.retry_backoff = 0.5;
+            n.cfg.retry_on = vec!["9bad".into()];
+            n.cfg.cache_ttl = 5;
+            n.cfg.on_error = "nowhere".into();
+            n.cfg.error_key = "bad key".into();
+            n.cfg.code_async = true;
+        }
+        let ask = g.add_node(Kind::Human, egui::pos2(300.0, 300.0));
+        if let Some(n) = g.node_mut(ask) {
+            n.ident = "ask".into();
+            n.name = "Ask".into();
+            n.cfg.timeout = 5.0;
+        }
         g.mcp_servers.push(crate::mcp::McpServer { name: "my server".into(), transport: "stdio".into(), env: vec!["1X".into()], ..Default::default() });
         g.mcp_servers.push(crate::mcp::McpServer { name: "web".into(), transport: "http".into(), headers: vec![("Bad:x".into(), "1".into())], ..Default::default() });
         g.mcp_servers.push(crate::mcp::McpServer { name: "web".into(), transport: "carrier pigeon".into(), ..Default::default() });
@@ -425,6 +486,14 @@ mod tests {
             "Judge uses the unknown MCP server “nowhere”",
             "Sub has no subgraph project",
             "Sub: subgraph key “bad key” is not a valid Python name",
+            "Rel: retry settings are set but retry attempts is 0",
+            "Rel: retry backoff must be at least 1",
+            "Rel: retry on “9bad” is not an exception name (ValueError, module.ErrorClass)",
+            "Rel: a cache lifetime is set but caching is off",
+            "Rel: on failure goes on at “nowhere”, which is not a node of this workflow",
+            "Rel: error key “bad key” is not a valid Python name",
+            "Rel: only a Python step can have async code",
+            "Ask: a timeout does not apply to a human input node",
             "Tool “peek”: describes “nope”, which is not one of its parameters",
             "Tool “peek”: reads the workflow state, so a parameter cannot be named “state”",
         ];

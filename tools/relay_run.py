@@ -47,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 23  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 28  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -116,6 +116,18 @@ CFG_DEFAULTS = {
     "subgraph_inputs": [],  # [(its key, this workflow's key)]
     "subgraph_outputs": [],  # [(this workflow's key, its key)]
     "retry": 0,
+    "retry_initial": 0.0,
+    "retry_backoff": 0.0,
+    "retry_max_interval": 0.0,
+    "retry_no_jitter": False,
+    "retry_on": [],
+    "cache": False,
+    "cache_ttl": 0,
+    "defer": False,
+    "code_async": False,
+    "timeout": 0.0,
+    "on_error": "",
+    "error_key": "",
     "pause_before": False,
     "pause_after": False,
     "notes": "",
@@ -148,12 +160,13 @@ class Edge:
 
 
 class Tool:
-    def __init__(self, name, description, params, returns, code, origin, library=None, arg_docs=(), reads_state=False, errors_to_model=False):
+    def __init__(self, name, description, params, returns, code, origin, library=None, arg_docs=(), reads_state=False, errors_to_model=False, is_async=False):
         self.name, self.description, self.params, self.returns, self.code, self.origin = name, description, params, returns, code, origin
         self.library = library  # {"library": id, "version": n, "hash": ..} when the tool came from a Relay tool library
         self.arg_docs = [(n, doc) for n, doc in arg_docs if n.strip() and doc.strip()]  # what the model is told per parameter
         self.reads_state = reads_state  # the body gets `state`, a copy of the workflow state (model::ToolDef)
         self.errors_to_model = errors_to_model  # an exception is returned to the model as text
+        self.is_async = is_async  # the body is a coroutine (async def); _sync_also gives it a synchronous entry
 
 
 class Defn:
@@ -284,7 +297,7 @@ def load_definition(arg):
         d.tools.append(
             Tool(
                 name, text(t.get("description"), f"tool “{name}” description"), str(t.get("params", "")), str(t.get("returns", "")), code, code.origin, lib,
-                docs, t.get("reads_state") is True, t.get("errors_to_model") is True,
+                docs, t.get("reads_state") is True, t.get("errors_to_model") is True, t.get("async") is True,
             )
         )
 
@@ -328,9 +341,14 @@ def load_definition(arg):
                     "max_tokens": (0, 10000000),
                 }[k]
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
-            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured"):
+            elif k in ("retry_initial", "retry_backoff", "retry_max_interval", "timeout"):
+                hi = {"retry_initial": 3600.0, "retry_backoff": 100.0, "retry_max_interval": 86400.0, "timeout": 86400.0}[k]
+                cfg[k] = max(0.0, min(hi, float(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
+            elif k == "cache_ttl":
+                cfg[k] = max(0, min(31536000, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
+            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured", "retry_no_jitter", "cache", "defer", "code_async"):
                 cfg[k] = x is True
-            elif k in ("tools", "context_keys", "handoffs", "fallback_models", "approve_tools"):
+            elif k in ("tools", "context_keys", "handoffs", "fallback_models", "approve_tools", "retry_on"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
             elif k == "answer_fields":
                 cfg[k] = [(str(f.get("name", "")), str(f.get("type", "")), str(f.get("description", ""))) for f in x if isinstance(f, dict)] if isinstance(x, list) else []
@@ -448,6 +466,8 @@ def all_state_fields(d):
                 add(k, "str")
             for k, _ in c["subgraph_outputs"]:
                 add(k, "str")
+        if c["on_error"].strip() and n.kind not in ("start", "end", "conditional"):
+            add(error_key_of(c), "str")
     return fields
 
 
@@ -649,7 +669,7 @@ class Unit:
 def tool_unit(t, base=None):
     # the docstring is replaced by the real description after exec (no quoting problems); a tool that reads the state
     # starts with `state = _state()` (nodegen::tool_def), one line more before the user's first line
-    head = f"def {t.name}({t.params.strip()}) -> {t.returns.strip() or 'str'}:\n    \"\"\".\"\"\"\n"
+    head = f"{'async ' if t.is_async else ''}def {t.name}({t.params.strip()}) -> {t.returns.strip() or 'str'}:\n    \"\"\".\"\"\"\n"
     if t.reads_state:
         head += "    state = _state()  # a copy of the workflow state\n"
     first = 4 if t.reads_state else 3
@@ -687,7 +707,7 @@ def tool_option_problems(t):
 
 
 def tool_node_unit(n, base=None):
-    head = f"def {n.ident}(state) -> dict:\n    \"\"\".\"\"\"\n"
+    head = f"{'async ' if n.cfg['code_async'] else ''}def {n.ident}(state) -> dict:\n    \"\"\".\"\"\"\n"
     return Unit(head + body_text(n.cfg["code"], "return {}"), f"node {n.ident}", n.origins.get("code"), 3 if n.origins.get("code") else None, base)
 
 
@@ -942,10 +962,11 @@ def exec_namespace():
     from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
     from langchain_core.tools import tool
     from langgraph.graph.message import add_messages
+    from langgraph.config import get_stream_writer
     from langgraph.types import interrupt
 
     return {"os": os, "re": re, "operator": operator, "lru_cache": lru_cache, "AIMessage": AIMessage, "AnyMessage": AnyMessage, "HumanMessage": HumanMessage,
-            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "_status": _status, "_state": _state}
+            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "get_stream_writer": get_stream_writer, "_status": _status, "_state": _state}
 
 
 PACKAGE_MODULE = "relay_tools"
@@ -955,7 +976,7 @@ def from_package(d, t):
     """Package mode: a tool that came from the library and still has its library name is imported from `relay_tools`
     (the rule of toolpkg::from_package in Relay)."""
     # a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
-    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name and not t.reads_state
+    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name and not t.reads_state and not t.is_async
 
 
 def package_tool(t):
@@ -1001,14 +1022,25 @@ def build_tool(t, ns, base=None, d=None):
 
         inner = fn
 
-        @functools.wraps(inner)
-        def fn(*args, **kwargs):
-            try:
-                return inner(*args, **kwargs)
-            except Exception as e:  # errors go back to the model
-                return f"error: {type(e).__name__}: {e}"
+        if t.is_async:
 
-    return tool(fn)
+            @functools.wraps(inner)
+            async def fn(*args, **kwargs):
+                try:
+                    return await inner(*args, **kwargs)
+                except Exception as e:  # errors go back to the model
+                    return f"error: {type(e).__name__}: {e}"
+
+        else:
+
+            @functools.wraps(inner)
+            def fn(*args, **kwargs):
+                try:
+                    return inner(*args, **kwargs)
+                except Exception as e:  # errors go back to the model
+                    return f"error: {type(e).__name__}: {e}"
+
+    return _sync_also(tool(fn)) if t.is_async else tool(fn)
 
 
 def build_app(d, ignore_breakpoints=False, nested=()):
@@ -1018,7 +1050,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
     global Send  # the module-level _send_each (nodegen::SEND_EACH_HELPER) uses it, as the generated module does
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import END, START, StateGraph
-    from langgraph.types import RetryPolicy, Send, interrupt
+    from langgraph.types import CachePolicy, RetryPolicy, Send, interrupt
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
     ns = exec_namespace()
@@ -1209,7 +1241,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             funcs[n.ident] = fn
     for n in d.nodes:
         if n.kind not in ("start", "end", "conditional"):
-            kw = {"retry_policy": RetryPolicy(max_attempts=n.cfg["retry"])} if n.cfg["retry"] > 0 else {}
+            kw = reliability_options(d, n, CachePolicy, RetryPolicy)
             # where the node may send the run besides its edges: Command routing, agent handoffs (export::add_node_args)
             dests = []
             if commands(n):
@@ -1219,7 +1251,11 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 dests = [h.strip() for h in n.cfg["handoffs"] if h.strip()]
             if dests:
                 kw["destinations"] = tuple(dests)
-            graph.add_node(n.ident, funcs[n.ident], **kw)
+            fn = funcs[n.ident]
+            timed = n.cfg["timeout"] if n.kind != "human" else 0
+            if timed > 0 or (n.kind == "tool" and n.cfg["code_async"]):
+                fn = _bounded(fn, timed)  # export::add_node_args: the same wrapper
+            graph.add_node(n.ident, fn, **kw)
 
     def ref(n):
         return START if n.kind == "start" else END if n.kind == "end" else n.ident
@@ -1244,9 +1280,14 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         else:
             graph.add_edge(ref(e.src), ref(e.dst))
 
+    cache = {}
+    if any(n.cfg["cache"] and n.kind not in ("start", "end", "conditional") for n in d.nodes):
+        from langgraph.cache.memory import InMemoryCache
+
+        cache["cache"] = InMemoryCache()
     if nested:
-        return graph.compile()
-    opts = {}
+        return graph.compile(**cache)
+    opts = dict(cache)
     saver = _checkpointer(needs_checkpointer(d))  # CHECKPOINT_URL, else in memory when needed (nodegen::CHECKPOINTER_HELPER)
     if saver is not None:
         opts["checkpointer"] = saver
@@ -1522,6 +1563,102 @@ def _mcp_tools(name, server):
     ]
 
 
+def _exceptions(names):
+    """The exception classes a retry policy retries on, by name: built-in (`ValueError`) or `module.Class`."""
+    import builtins
+    import importlib
+
+    found = []
+    for name in names:
+        module, _, cls = name.rpartition(".")
+        try:
+            e = getattr(importlib.import_module(module), cls, None) if module else getattr(builtins, name, None)
+        except ImportError:
+            e = None
+        if not (isinstance(e, type) and issubclass(e, BaseException)):
+            raise ValueError(f"retry on: “{name}” is not an exception class that can be imported")
+        found.append(e)
+    return tuple(found)
+
+
+def _on_error(key, target):
+    """A node's error handler: writes "<node>: <ErrorType>: <message>" into the state key and goes on at `target`."""
+    from langgraph.errors import NodeError
+    from langgraph.types import Command
+
+    def handler(state, error: NodeError):
+        return Command(update={key: f"{error.node}: {type(error.error).__name__}: {error.error}"}, goto=target)
+
+    return handler
+
+
+def _sync_also(t):
+    """Lets an async tool (`async def`) run in a synchronous agent too: a call without a running event loop runs the
+    coroutine to its end there, a call from inside one runs it in a worker thread."""
+    import asyncio
+    import concurrent.futures
+
+    def call(**kwargs):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(t.coroutine(**kwargs))
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            return pool.submit(asyncio.run, t.coroutine(**kwargs)).result()
+
+    t.func = call
+    return t
+
+
+def _bounded(fn, seconds=0.0):
+    """A node function that LangGraph can run synchronously: an `async def` one runs its coroutine to the end, and
+    with `seconds` a call gives up after that many seconds with TimeoutError (retries and "on failure" then apply).
+    Async code is cancelled; synchronous code cannot be stopped, so it finishes in a background thread, unused."""
+    import asyncio
+    import contextvars
+    import functools
+    import inspect
+    import threading
+
+    def late():
+        return TimeoutError(f"node {fn.__name__} took longer than {seconds:g} s")
+
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        def node(state):
+            try:
+                return asyncio.run(asyncio.wait_for(fn(state), seconds) if seconds else fn(state))
+            except asyncio.TimeoutError:
+                raise late() from None
+
+        return node
+    if not seconds:
+        return fn
+
+    @functools.wraps(fn)
+    def node(state):
+        box, ctx = {}, contextvars.copy_context()
+
+        def work():
+            try:
+                box["value"] = ctx.run(fn, state)
+            except BaseException as e:  # noqa: BLE001 - raised again in the caller
+                box["error"] = e
+
+        # a daemon thread: an abandoned call never keeps the process alive at exit
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(seconds)
+        if t.is_alive():
+            raise late()
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
+    return node
+
+
 def _subgraph_call(graph, state, inputs, outputs, start):
     """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
     workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
@@ -1581,6 +1718,73 @@ def approval_answer(value, reply):
 def commands(n):
     """model::Node::commands: an Update-state node with branches picks its next node itself (Command)."""
     return n.kind == "update_state" and bool(n.rules)
+
+
+def reliability_options(d, n, CachePolicy, RetryPolicy):
+    """export::reliability_args: the add_node options of a node's retry, cache, defer and error-handler settings."""
+    c, kw = n.cfg, {}
+    if c["retry"] > 0:
+        p = {"max_attempts": c["retry"]}
+        for k, arg in (("retry_initial", "initial_interval"), ("retry_backoff", "backoff_factor"), ("retry_max_interval", "max_interval")):
+            if c[k] > 0:
+                p[arg] = c[k]
+        if c["retry_no_jitter"]:
+            p["jitter"] = False
+        on = [e.strip() for e in c["retry_on"] if e.strip()]
+        if on:
+            p["retry_on"] = _exceptions(on)
+        kw["retry_policy"] = RetryPolicy(**p)
+    if c["cache"]:
+        kw["cache_policy"] = CachePolicy(ttl=c["cache_ttl"]) if c["cache_ttl"] > 0 else CachePolicy()
+    if c["defer"]:
+        kw["defer"] = True
+    target = c["on_error"].strip()
+    if target:
+        t = d.node(target)
+        kw["error_handler"] = _on_error(error_key_of(c), "__end__" if t is not None and t.kind == "end" else target)
+    return kw
+
+
+def error_key_of(c):
+    """model::error_key_of: the state key a node's error handler writes."""
+    return c["error_key"].strip() or "error"
+
+
+def reliability_problems(d, n):
+    """model::Graph::reliability_issues: retry, cache and error-handler settings, the same texts."""
+    c, out = n.cfg, []
+    details = c["retry_initial"] > 0 or c["retry_backoff"] > 0 or c["retry_max_interval"] > 0 or c["retry_no_jitter"] or c["retry_on"]
+    if details and c["retry"] == 0:
+        out.append(f"{n.name}: retry settings are set but retry attempts is 0")
+    if 0 < c["retry_backoff"] < 1:
+        out.append(f"{n.name}: retry backoff must be at least 1")
+    if c["retry_initial"] > 0 and 0 < c["retry_max_interval"] < c["retry_initial"]:
+        out.append(f"{n.name}: the longest retry wait is shorter than the first one")
+    for e in (x.strip() for x in c["retry_on"]):
+        if not e or not all(is_py_ident(p) for p in e.split(".")):
+            out.append(f"{n.name}: retry on “{e}” is not an exception name (ValueError, module.ErrorClass)")
+    if not c["cache"] and c["cache_ttl"] > 0:
+        out.append(f"{n.name}: a cache lifetime is set but caching is off")
+    if c["timeout"] > 0 and n.kind == "human":
+        out.append(f"{n.name}: a timeout does not apply to a human input node")
+    if c["code_async"] and n.kind != "tool":
+        out.append(f"{n.name}: only a Python step can have async code")
+    target = c["on_error"].strip()
+    if not target:
+        if c["error_key"].strip():
+            out.append(f"{n.name}: an error key is set but no node to go on at when it fails")
+        return out
+    t = next((x for x in d.nodes if x.ident == target), None)
+    if t is None:
+        out.append(f"{n.name}: on failure goes on at “{target}”, which is not a node of this workflow")
+    elif t is n:
+        out.append(f"{n.name}: on failure cannot go on at itself")
+    elif t.kind in ("start", "conditional"):
+        out.append(f"{n.name}: on failure goes on at “{target}”, which is a {KIND_LABELS[t.kind]} (pick a node that does work, or End)")
+    k = c["error_key"].strip()
+    if k and not is_py_ident(k):
+        out.append(f"{n.name}: error key “{k}” is not a valid Python name")
+    return out
 
 
 def handoff_problems(d, n):
@@ -1647,6 +1851,8 @@ def node_writes(n):
         out = [k.strip() for k, _ in c["subgraph_outputs"]]
     else:
         out = []
+    if c["on_error"].strip():
+        out.append(error_key_of(c))
     return [k for i, k in enumerate(out) if k and (i == 0 or out[i - 1] != k)]
 
 
@@ -1748,7 +1954,8 @@ def problems_of(d, check_env=True):
     if not any(n.kind == "end" for n in d.nodes):
         out.append("No End node")
     for n in d.nodes:
-        handed = any(a.kind == "agent" and n.ident in (h.strip() for h in a.cfg["handoffs"]) for a in d.nodes)  # a handoff is a way in
+        # a handoff, or another node's "on failure, go on at", is a way in
+        handed = any((a.kind == "agent" and n.ident in (h.strip() for h in a.cfg["handoffs"])) or a.cfg["on_error"].strip() == n.ident for a in d.nodes)
         if n.inputs() > 0 and not any(e.dst is n for e in d.edges) and not handed:
             out.append(f"{n.name} has no incoming edge")
         for p in range(n.outputs()):
@@ -1798,6 +2005,8 @@ def problems_of(d, check_env=True):
             out.extend(map_problems(d, n))
         if n.kind == "agent":
             out.extend(handoff_problems(d, n))
+        if n.kind not in ("start", "end", "conditional"):
+            out.extend(reliability_problems(d, n))
         if commands(n) and any(e.src is n and e.kind == "join" for e in d.edges):
             out.append(f"{n.name}: a node that picks its next node cannot be one of the sources of a join")
     out.extend(parallel_write_problems(d))
@@ -2020,6 +2229,8 @@ class Reporter:
             self.say(f"    {kind.replace('_', ' ')} in {node}: {event.get('message')}", always=True)
         elif kind == "interrupt":
             self.say("? waiting for a human answer")
+        elif kind == "custom":
+            self.say(f"    event {_clip(json.dumps(event.get('data'), default=_plain, ensure_ascii=False), 300)}")
 
     def tokens(self):
         return sum(s["tin"] for s in self.nodes.values()), sum(s["tout"] for s in self.nodes.values())
@@ -2035,6 +2246,12 @@ _reporter = None
 def emit(**event):
     if _reporter is not None:
         _reporter.emit(**event)
+
+
+def custom_event(data):
+    """What a node published with `get_stream_writer()(..)` (LangGraph's `custom` stream mode), as an event. The Run tab
+    attributes it to the node that is running; in a CI log it is one line, and `--events` has the whole value."""
+    emit(event="custom", data=data)
 
 
 def make_tracer():
@@ -2054,6 +2271,7 @@ def make_tracer():
             self.names = {}  # run_id -> model / tool name
             self.prompted = set()  # nodes whose current execution already reported its system / user prompts
             self.cleared = {}  # run_id of a model call -> tool results the context editing replaced in what it was sent
+            self.streamed = {}  # run_id of a model call -> text that arrived and was not sent yet (llm_token)
 
         def _begin(self, run_id, parent_run_id, kind, name=""):
             owner = self.owner.get(parent_run_id)
@@ -2140,8 +2358,24 @@ def make_tracer():
             except Exception:  # noqa: BLE001
                 pass
 
+        def on_llm_new_token(self, token, *, run_id, **kwargs):
+            """A streamed piece of a reply (only when the model streams: the in-app run asks LangGraph for its
+            `messages` mode). Sent in small batches as `llm_token`; the whole answer still comes with `llm_end`."""
+            try:
+                text = token if isinstance(token, str) else ""
+                if not text or run_id not in self.started:
+                    return
+                buf = self.streamed.get(run_id, "") + text
+                if len(buf) >= 12 or "\n" in text:
+                    emit(event="llm_token", node=self.owner.get(run_id), text=buf)
+                    buf = ""
+                self.streamed[run_id] = buf
+            except Exception:  # noqa: BLE001
+                pass
+
         def on_llm_end(self, response, *, run_id, **kwargs):
             try:
+                self.streamed.pop(run_id, None)
                 owner, model, ms = self._end(run_id)
                 info = {}
                 cleared = self.cleared.pop(run_id, 0)
@@ -2172,6 +2406,7 @@ def make_tracer():
         def on_llm_error(self, error, *, run_id, **kwargs):
             try:
                 self.cleared.pop(run_id, None)
+                self.streamed.pop(run_id, None)
                 owner, model, ms = self._end(run_id)
                 emit(event="llm_error", node=owner, model=model, ms=ms, message=f"{type(error).__name__}: {error}")
             except Exception:  # noqa: BLE001
@@ -2269,6 +2504,24 @@ def install_mock_llm():
             else:
                 text = f"[mock {self.label}] {last.strip()[:120]}"
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
+
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            """Streams the same answer in pieces of 4 characters, about a token each (used when the caller streams, as the
+            in-app run does)."""
+            from langchain_core.messages import AIMessageChunk
+            from langchain_core.outputs import ChatGenerationChunk
+
+            msg = self._generate(messages, stop, run_manager, **kwargs).generations[0].message
+            if msg.tool_calls:
+                calls = [{"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i, "type": "tool_call_chunk"} for i, c in enumerate(msg.tool_calls)]
+                yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=calls))
+                return
+            words = re.findall(r".{1,4}", msg.content, re.S)
+            for w in words:
+                chunk = ChatGenerationChunk(message=AIMessageChunk(content=w))
+                if run_manager:
+                    run_manager.on_llm_new_token(w, chunk=chunk)
+                yield chunk
 
     chat_models.init_chat_model = lambda model=None, *a, **k: MockChat(label=str(model))
 
@@ -2542,9 +2795,12 @@ def cmd_run(args):
             found = []
             if cmd is RESUME_ASK:  # resuming a run that stopped at a question: answer it first
                 found, cmd = [None], None
-            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=["updates", "values"])):
+            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=["updates", "values", "custom"])):
                 if mode == "values":
                     last = chunk
+                    continue
+                if mode == "custom":
+                    custom_event(chunk)
                     continue
                 for node, update in chunk.items():
                     if node == "__interrupt__":

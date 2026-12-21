@@ -144,6 +144,14 @@ pub struct Alert {
     pub loop_hint: bool,
 }
 
+/// The reply of a model call that is still arriving (`llm_token` events), under its node's turns.
+fn live_reply(ui: &mut egui::Ui, text: &str, indent: f32) {
+    egui::Frame::NONE.inner_margin(egui::Margin { left: indent as i8, right: 8, top: 2, bottom: 6 }).show(ui, |ui| {
+        ui.label(egui::RichText::new("model is writing…").small().color(MUTED));
+        ui.add(egui::Label::new(egui::RichText::new(text).monospace().size(11.5)).wrap());
+    });
+}
+
 pub fn alert(run: &RunState, now: f64) -> Option<Alert> {
     if !run.active() {
         return None;
@@ -988,6 +996,11 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                                     }
                                 }
                             }
+                        }
+                    }
+                    if g.state == GroupState::Running {
+                        if let Some(text) = run.streaming.get(&g.node).filter(|t| !t.is_empty()) {
+                            live_reply(ui, text, 26.0);
                         }
                     }
                 }

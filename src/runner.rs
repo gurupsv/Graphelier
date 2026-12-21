@@ -252,6 +252,65 @@ mod tests {
         assert!(!starts.is_empty());
         assert!(!starts[0].s("user").is_empty(), "the user prompt is reported: {:?}", starts[0]);
         assert!(starts.iter().skip(1).all(|e| e.s("user").is_empty() && e.s("system").is_empty()), "later calls of one execution do not repeat them");
+        // the reply streams: several pieces arrive before the call ends, and together they start the final answer
+        let tokens: Vec<usize> = (0..events.len()).filter(|&i| events[i].s("event") == "llm_token" && events[i].s("node") == "answerer").collect();
+        assert!(tokens.len() >= 2, "the reply arrives in pieces: {:?}", events.iter().filter(|e| e.s("node") == "answerer").map(crate::json::to_string).collect::<Vec<_>>());
+        assert!(tokens.iter().all(|&i| i < llm.unwrap()), "all pieces before llm_end");
+        let streamed: String = tokens.iter().map(|&i| events[i].s("text")).collect();
+        assert!(events[llm.unwrap()].s("text").starts_with(&streamed), "{streamed:?} vs {:?}", events[llm.unwrap()].s("text"));
+
+        // RELAY_STREAM_TOKENS=0 turns streaming off; the run is the same
+        let env = [("RELAY_STREAM_TOKENS".to_string(), "0".to_string())];
+        let mut h = Handle::spawn(&py, &module, &input, 25, true, &env).unwrap();
+        let mut quiet: Vec<Value> = vec![];
+        let t = Instant::now();
+        let mut replied = false;
+        while h.running() && t.elapsed() < Duration::from_secs(60) {
+            for m in h.poll() {
+                if let Msg::Event(v) = m {
+                    if v.s("event") == "interrupt" && !replied {
+                        h.reply("approved");
+                        replied = true;
+                    }
+                    quiet.push(v);
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(quiet.iter().any(|e| e.s("event") == "done"), "the run finishes");
+        assert!(!quiet.iter().any(|e| e.s("event") == "llm_token"), "no pieces when streaming is off");
+    }
+
+    /// What a node publishes with `get_stream_writer()` reaches the in-app runner as `custom` events, in order, before
+    /// the node's result.
+    #[test]
+    fn custom_events_of_a_node_reach_the_in_app_runner() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let mut g = crate::model::Graph::default();
+        let s = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let t = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+        let e = g.add_node(Kind::End, egui::pos2(0.0, 200.0));
+        {
+            let n = g.node_mut(t).unwrap();
+            n.ident = "crawl".into();
+            n.name = "Crawl".into();
+            n.cfg.code = "w = get_stream_writer()\nw({\"page\": 1})\nw({\"page\": 2})\nreturn {}".into();
+        }
+        assert!(g.connect(s, 0, t, 0) && g.connect(t, 0, e, 0));
+        let dir = std::env::temp_dir().join(format!("relay-test-custom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("crawl_mod.py");
+        std::fs::write(&module, crate::export::langgraph_python(&g, "Crawl")).unwrap();
+        let mut h = Handle::spawn(&py, &module, "{}", 25, true, &[]).unwrap();
+        let events: Vec<Value> = collect(&mut h).into_iter().filter_map(|m| if let Msg::Event(v) = m { Some(v) } else { None }).collect();
+        let kinds: Vec<String> = events.iter().map(|e| e.s("event")).collect();
+        let at = |ev: &str| kinds.iter().position(|k| k == ev);
+        let pages: Vec<f64> = events.iter().filter(|e| e.s("event") == "custom").map(|e| e.get("data").map_or(0.0, |d| d.f("page", 0.0))).collect();
+        assert_eq!(pages, [1.0, 2.0], "{kinds:?}");
+        // LangGraph hands custom chunks over with the step's results, so they may follow the node's own end event
+        assert!(at("node_start") < at("custom") && at("custom") < at("update"), "{kinds:?}");
+        assert!(at("done").is_some(), "{kinds:?}");
     }
 
     #[test]
@@ -1270,6 +1329,184 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Reliability settings, in the generated module and the runtime: a node that always fails is tried 3 times (only
+    /// on `ValueError`, exact short waits), then its error goes into `problem` and the run goes on at `recover` instead
+    /// of its own edge; a cached node runs once for two runs with the same input.
+    #[test]
+    fn a_failing_node_is_retried_then_handled_and_a_cached_node_runs_once() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-reliability-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = crate::model::Graph::default();
+        let s = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let costly = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+        let flaky = g.add_node(Kind::Tool, egui::pos2(0.0, 200.0));
+        let recover = g.add_node(Kind::UpdateState, egui::pos2(200.0, 300.0));
+        let e = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+        g.state_fields = vec![("topic".into(), "str".into())];
+        let set = |g: &mut crate::model::Graph, id, ident: &str, f: &dyn Fn(&mut crate::model::NodeCfg)| {
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.into();
+            n.name = ident.into();
+            f(&mut n.cfg);
+        };
+        set(&mut g, costly, "costly", &|c| {
+            c.code = "open(os.environ[\"RELAY_TEST_LOG\"], \"a\").write(\"costly\\n\")\nreturn {}".into();
+            c.cache = true;
+        });
+        set(&mut g, flaky, "flaky", &|c| {
+            c.code = "open(os.environ[\"RELAY_TEST_LOG\"], \"a\").write(\"flaky\\n\")\nraise ValueError(\"no luck\")".into();
+            c.retry = 3;
+            c.retry_initial = 0.01;
+            c.retry_backoff = 1.0;
+            c.retry_no_jitter = true;
+            c.retry_on = vec!["ValueError".into()];
+            c.on_error = "recover".into();
+            c.error_key = "problem".into();
+        });
+        set(&mut g, recover, "recover", &|c| {
+            c.updates = vec![("done".into(), "\"recovered\"".into())];
+            c.defer = true;
+        });
+        assert!(g.connect(s, 0, costly, 0) && g.connect(costly, 0, flaky, 0) && g.connect(flaky, 0, e, 0) && g.connect(recover, 0, e, 0));
+        assert!(g.issues().is_empty(), "the error handler is a way into recover: {:?}", g.issues());
+        let module = crate::export::langgraph_python(&g, "Reliable");
+        for want in [
+            "retry_policy=RetryPolicy(max_attempts=3, initial_interval=0.01, backoff_factor=1.0, jitter=False, retry_on=_exceptions([\"ValueError\"])), error_handler=_on_error(\"problem\", \"recover\")",
+            "graph.add_node(\"costly\", costly, cache_policy=CachePolicy())",
+            "graph.add_node(\"recover\", recover, defer=True)",
+            "cache=InMemoryCache()",
+        ] {
+            assert!(module.contains(want), "{want}\n{module}");
+        }
+        std::fs::write(dir.join("reliable_mod.py"), &module).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Reliable", "").unwrap() {
+            let p = dir.join("project").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+def twice(app, log):
+    os.environ["RELAY_TEST_LOG"] = os.path.join(sys.argv[1], log)
+    cfg = {"configurable": {"thread_id": "t"}}
+    first = app.invoke({"topic": "x"}, cfg)
+    app.invoke({"topic": "x"}, cfg)
+    return {"state": first, "log": open(os.environ["RELAY_TEST_LOG"]).read().split()}
+import reliable_mod
+out = {"gen": twice(reliable_mod.app, "gen.log")}
+out["rt"] = twice(relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project"))), "rt.log")
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        let v = json::parse(&text).unwrap();
+        for path in ["gen", "rt"] {
+            let r = v.get(path).unwrap();
+            let state = r.get("state").unwrap();
+            assert_eq!(state.s("problem"), "flaky: ValueError: no luck", "{path}: {text}");
+            assert_eq!(state.s("done"), "recovered", "{path}: {text}");
+            let log: Vec<String> = r.get("log").map_or(&[][..], crate::json::Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect();
+            assert_eq!(log.iter().filter(|l| *l == "costly").count(), 1, "cached for the second run, {path}: {text}");
+            assert_eq!(log.iter().filter(|l| *l == "flaky").count(), 6, "3 attempts in each of two runs, {path}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Async node code and timeouts, in the generated module and the runtime (both run the graph synchronously): an
+    /// async Python step awaits and returns; an async step past its timeout is cancelled and a synchronous one gives up
+    /// waiting, each with a TimeoutError that "on failure" routes on, and the run ends long before the slow code would.
+    #[test]
+    fn async_python_steps_run_and_slow_nodes_time_out() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-timeouts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = crate::model::Graph::default();
+        let s = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let fetch = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+        let slow = g.add_node(Kind::Tool, egui::pos2(0.0, 200.0));
+        let sync_slow = g.add_node(Kind::Tool, egui::pos2(200.0, 300.0));
+        let rescue = g.add_node(Kind::UpdateState, egui::pos2(200.0, 400.0));
+        let e = g.add_node(Kind::End, egui::pos2(0.0, 500.0));
+        g.state_fields = vec![("topic".into(), "str".into()), ("got".into(), "str".into())];
+        let set = |g: &mut crate::model::Graph, id, ident: &str, f: &dyn Fn(&mut crate::model::NodeCfg)| {
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.into();
+            n.name = ident.into();
+            f(&mut n.cfg);
+        };
+        set(&mut g, fetch, "fetch", &|c| {
+            c.code = "await __import__(\"asyncio\").sleep(0)\nreturn {\"got\": state[\"topic\"] + \" async\"}".into();
+            c.code_async = true;
+        });
+        set(&mut g, slow, "slow", &|c| {
+            c.code = "await __import__(\"asyncio\").sleep(30)\nreturn {}".into();
+            c.code_async = true;
+            c.timeout = 0.3;
+            c.on_error = "sync_slow".into();
+            c.error_key = "late1".into();
+        });
+        set(&mut g, sync_slow, "sync_slow", &|c| {
+            c.code = "__import__(\"time\").sleep(20)\nreturn {}".into();
+            c.timeout = 0.3;
+            c.on_error = "rescue".into();
+            c.error_key = "late2".into();
+        });
+        set(&mut g, rescue, "rescue", &|c| c.updates = vec![("done".into(), "\"rescued\"".into())]);
+        assert!(g.connect(s, 0, fetch, 0) && g.connect(fetch, 0, slow, 0) && g.connect(slow, 0, e, 0) && g.connect(sync_slow, 0, e, 0) && g.connect(rescue, 0, e, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let module = crate::export::langgraph_python(&g, "Timeouts");
+        for want in ["async def fetch(state: State) -> dict:", "graph.add_node(\"fetch\", _bounded(fetch))", "graph.add_node(\"slow\", _bounded(slow, 0.3), error_handler=", "graph.add_node(\"sync_slow\", _bounded(sync_slow, 0.3), error_handler="] {
+            assert!(module.contains(want), "{want}\n{module}");
+        }
+        std::fs::write(dir.join("timeouts_mod.py"), &module).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Timeouts", "").unwrap() {
+            let p = dir.join("project").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+def timed(app):
+    t = time.monotonic()
+    state = app.invoke({"topic": "news"}, {"configurable": {"thread_id": "t"}})
+    return {"state": state, "secs": time.monotonic() - t}
+import timeouts_mod
+out = {"gen": timed(timeouts_mod.app)}
+out["rt"] = timed(relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project"))))
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let began = Instant::now();
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert!(began.elapsed() < Duration::from_secs(12), "an abandoned 20 s call does not hold the process at exit: {:?}", began.elapsed());
+        let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        let v = json::parse(&text).unwrap();
+        for path in ["gen", "rt"] {
+            let r = v.get(path).unwrap();
+            let state = r.get("state").unwrap();
+            assert_eq!(state.s("got"), "news async", "{path}: {text}");
+            assert_eq!(state.s("late1"), "slow: TimeoutError: node slow took longer than 0.3 s", "{path}: {text}");
+            assert_eq!(state.s("late2"), "sync_slow: TimeoutError: node sync_slow took longer than 0.3 s", "{path}: {text}");
+            assert_eq!(state.s("done"), "rescued", "{path}: {text}");
+            assert!(r.f("secs", 99.0) < 3.0, "the timeouts cut the run short, {path}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A subgraph node runs another project folder, in the generated module (the child module embedded) and the runtime
     /// (the child definition loaded): `topic` is passed in because both workflows have it, `notes` is taken back from
     /// the child's `summary`. A project that runs itself is refused with the same text by both.
@@ -1530,7 +1767,8 @@ print(json.dumps(out))
 
     /// Tool options, in the generated module and the runtime: a described parameter reaches the model's tool schema,
     /// a tool that reads the state sees the workflow's `city`, and a tool whose errors go to the model answers
-    /// "error: ValueError: nope" instead of failing the run. A scripted model calls both tools in its first turn.
+    /// "error: ValueError: nope" instead of failing the run (an async tool here), and an async tool awaits and reads the
+    /// state although the agent runs synchronously. A scripted model calls the three tools in its first turn.
     #[test]
     fn tools_describe_their_parameters_read_the_state_and_return_errors_to_the_model() {
         use crate::model::{Kind, ToolDef};
@@ -1556,6 +1794,16 @@ print(json.dumps(out))
             returns: "str".into(),
             code: "raise ValueError(\"nope\")".into(),
             errors_to_model: true,
+            is_async: true,
+            ..Default::default()
+        });
+        g.tools.push(ToolDef {
+            name: "later".into(),
+            description: "Answers after waiting (an async tool that reads the state)".into(),
+            returns: "str".into(),
+            code: "await __import__(\"asyncio\").sleep(0)\nreturn f\"{state.get('city')} later\"".into(),
+            reads_state: true,
+            is_async: true,
             ..Default::default()
         });
         {
@@ -1565,7 +1813,7 @@ print(json.dumps(out))
             n.cfg.output_key = "reply".into();
             n.cfg.prompt = "Go".into();
             n.cfg.model = "openai:gpt-4o-mini".into();
-            n.cfg.tools = vec!["where_am_i".into(), "boom".into()];
+            n.cfg.tools = vec!["where_am_i".into(), "boom".into(), "later".into()];
         }
         assert!(g.connect(start, 0, asker, 0) && g.connect(asker, 0, end, 0));
         assert!(g.issues().is_empty(), "{:?}", g.issues());
@@ -1578,6 +1826,7 @@ print(json.dumps(out))
         assert!(module.contains("    state = _state()  # a copy of the workflow state\n"), "{module}");
         assert!(module.contains("    with _tools_see(state):\n        result = _asker_agent().invoke("), "{module}");
         assert!(module.contains("    except Exception as e:  # errors go back to the model\n        return f\"error: {type(e).__name__}: {e}\""), "{module}");
+        assert!(module.contains("@tool\nasync def later() -> str:") && module.contains("\nlater = _sync_also(later)\n"), "{module}");
         std::fs::write(dir.join("opt_mod.py"), &module).unwrap();
         for (path, text) in crate::projectdir::to_files(&g, "Tool options", "").unwrap() {
             let p = dir.join("project").join(path);
@@ -1605,7 +1854,7 @@ class Scripted(BaseChatModel):
         return self
     def _generate(self, messages, stop=None, run_manager=None, **kw):
         if messages[-1].type == "human":
-            calls = [{"name": "where_am_i", "args": {"units": "c"}, "id": "a", "type": "tool_call"}, {"name": "boom", "args": {}, "id": "b", "type": "tool_call"}]
+            calls = [{"name": "where_am_i", "args": {"units": "c"}, "id": "a", "type": "tool_call"}, {"name": "boom", "args": {}, "id": "b", "type": "tool_call"}, {"name": "later", "args": {}, "id": "c", "type": "tool_call"}]
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=calls))])
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=" | ".join(m.content for m in messages if m.type == "tool")))])
 chat_models.init_chat_model = lambda *a, **k: Scripted()
@@ -1622,7 +1871,7 @@ print(json.dumps(out))
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
         for path in ["gen", "rt"] {
-            assert_eq!(v.s(path), "Oslo in c | error: ValueError: nope", "{path}: {v:?}");
+            assert_eq!(v.s(path), "Oslo in c | error: ValueError: nope | Oslo later", "{path}: {v:?}");
         }
         let units = v.get("schema").and_then(|s| s.get("properties")).and_then(|p| p.get("units")).unwrap();
         assert_eq!(units.s("description"), "c or f", "{v:?}");

@@ -75,7 +75,26 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      the subgraph's generated module, so the file stays standalone. The runtime loads the folder when the run starts,
      and refuses a missing folder or a subgraph that leads back to the workflow (a cycle). Ship the subgraph's folder
      with the project, and add the model packages it needs to `requirements.txt` yourself.
-   * Any block – retry attempts and pause-before/after breakpoints.
+   * Any block – *Reliability & debugging*:
+     * retry attempts; with them, the first wait, the backoff, the longest wait, exact waits (no jitter), and which
+       exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default);
+     * **Cache results for the same input**, kept for N seconds (0 = for the whole process; an in-memory cache, never
+       on disk);
+     * **Run last**: the node waits for every other branch (`defer=True`);
+     * **Timeout (s)** (not for human input): a slower call fails with `TimeoutError`, which retries and *On
+       failure go to* handle like any error. Async code is cancelled. Synchronous code (an agent, a plain Python
+       step) cannot be stopped: Relay stops waiting and the call finishes in the background, its result unused. It
+       never keeps the process alive at exit;
+     * **Async code** (Python steps): the step is an `async def` and may `await`. The graph still runs
+       synchronously, so `app.invoke()` keeps working on exported modules;
+     * **On failure go to** another node or End: after its retries, the error is written as
+       `node: ErrorType: message` into a state key (`error` by default) and the run goes on there instead of failing.
+       The node's own edges are skipped;
+     * pause-before / pause-after breakpoints.
+
+     Unset values mean LangGraph's own defaults. They are per node, not environment variables, because they describe
+     the graph, not the place it runs in. The timeout is Relay's own (`_bounded`), not LangGraph's `TimeoutPolicy`,
+     which works only when a whole graph runs with `ainvoke` / `astream`.
 5. **State & tools** tab: the state schema (with reducers such as chat messages, lists that each node appends to, dicts that
    merge, numbers that add up: any `Annotated[type, reducer]` type works; nodes that run in parallel and write one key need one, and
    validation names them), the tools agents may
@@ -92,7 +111,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      called (`state.get("ticket_id")`). The model never sees it; changing it changes nothing.
    * *Return errors to the model*: an exception in the body becomes the answer `error: Type: message`, so the model
      can try again instead of the run failing.
-   A tool that reads the state is always written inline, also in Package mode.
+   * *Async body*: the tool is an `async def`, so its body can `await` an async client (`httpx.AsyncClient`, an
+     async SDK). Agents call it like any other tool: a synchronous entry runs the coroutine to its end.
+   A tool that reads the state, or has an async body, is always written inline, also in Package mode.
    **MCP servers** (State & tools, below the tools) are a second tool source: a `stdio` server is a command Relay
    starts (arguments one per line), an `http` server a streamable-HTTP URL. An agent enables a server in the inspector
    and gets every tool it offers, or only the ones listed under *Only these tools*. Needs
@@ -152,7 +173,24 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    it), output tokens (with the reasoning part), where the time went and how fast the prompt grows. Under the
    header a row of node chips filters the log to one node. When one node keeps making similar tool calls, or a
    model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Settings > Run) can end the run
-   after 5, 8, 12 or 20 repeats. *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
+   after 5, 8, 12 or 20 repeats.
+
+   **A node can publish its own progress:** a Python step (or tool) calls `get_stream_writer()` and writes any value,
+   e.g. `write = get_stream_writer(); write({"page": 1, "of": 20})`. It shows in the Run tab as an `event · …` line under
+   the running node (outside any node when none or several run), is saved with the run, and is scrubbed like all
+   output. `relay_run.py run` prints one line per event and `--events` keeps the whole value. LangGraph does not say
+   which node wrote it, so with parallel nodes the line stays outside every node.
+
+   **A model's reply appears while it is being written:** under the running node, *model is writing…* shows the text
+   as it arrives, and the finished answer replaces it.
+   * The live text is cleaned of secrets like the rest of the log.
+   * It is not saved in run history; the finished answer is.
+   * Streaming happens only in Relay's own runs. `relay_run.py` and the exported module call models normally.
+   * Set `RELAY_STREAM_TOKENS=0` in the environment Relay starts in to turn it off. Do this, for example, for an
+     OpenAI-compatible server on a custom base URL: LangChain does not ask such servers for token usage while
+     streaming, so the token figures would read 0.
+
+   *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
    common key formats, `password=…` and private keys are replaced by `••••••` before they reach the log.
    **History, timeline and compare.** Every run is saved (after the scrubber) in a hidden `.relay/runs` folder next to
    the project (the last 30; the folder ignores itself in git). *History* on the left lists them with outcome, time,

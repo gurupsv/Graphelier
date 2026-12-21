@@ -48,12 +48,62 @@ fn node_ref(g: &Graph, id: NodeId, consts: Consts) -> String {
     }
 }
 
-/// `add_node` arguments for a node written by Relay: `"ident", ident[, retry_policy=..]`.
-fn add_node_args(n: &Node, func: &str) -> String {
-    let retry = if n.cfg.retry > 0 {
-        format!(", retry_policy=RetryPolicy(max_attempts={})", n.cfg.retry)
-    } else {
-        String::new()
+/// A float for Python: `0.5`, `2.0`.
+fn py_float(x: f64) -> String {
+    if x.fract() == 0.0 { format!("{x:.1}") } else { format!("{x}") }
+}
+
+/// `retry_policy=..`, `cache_policy=..`, `defer=True`, `error_handler=..` of a node written by Relay (`NodeCfg`
+/// reliability settings); `relay_run.py` `build_app` passes the same options.
+fn reliability_args(g: &Graph, n: &Node) -> String {
+    let c = &n.cfg;
+    let mut out = String::new();
+    if c.retry > 0 {
+        let mut p = vec![format!("max_attempts={}", c.retry)];
+        if c.retry_initial > 0.0 {
+            p.push(format!("initial_interval={}", py_float(c.retry_initial)));
+        }
+        if c.retry_backoff > 0.0 {
+            p.push(format!("backoff_factor={}", py_float(c.retry_backoff)));
+        }
+        if c.retry_max_interval > 0.0 {
+            p.push(format!("max_interval={}", py_float(c.retry_max_interval)));
+        }
+        if c.retry_no_jitter {
+            p.push("jitter=False".into());
+        }
+        let on: Vec<String> = c.retry_on.iter().map(|e| e.trim()).filter(|e| !e.is_empty()).map(py_str).collect();
+        if !on.is_empty() {
+            p.push(format!("retry_on=_exceptions([{}])", on.join(", ")));
+        }
+        out.push_str(&format!(", retry_policy=RetryPolicy({})", p.join(", ")));
+    }
+    if c.cache {
+        out.push_str(&if c.cache_ttl > 0 { format!(", cache_policy=CachePolicy(ttl={})", c.cache_ttl) } else { ", cache_policy=CachePolicy()".into() });
+    }
+    if c.defer {
+        out.push_str(", defer=True");
+    }
+    let target = c.on_error.trim();
+    if !target.is_empty() {
+        let to = match g.nodes.iter().find(|t| t.ident == target) {
+            Some(t) if t.kind == Kind::End => py_str("__end__"),
+            _ => py_str(target),
+        };
+        out.push_str(&format!(", error_handler=_on_error({}, {to})", py_str(&crate::model::error_key_of(c))));
+    }
+    out
+}
+
+/// `add_node` arguments for a node written by Relay: `"ident", ident[, retry_policy=..][, destinations=..]`.
+fn add_node_args(g: &Graph, n: &Node, func: &str) -> String {
+    let retry = reliability_args(g, n);
+    // async code and a timeout run through `_bounded` (the graph stays synchronous)
+    let asy = n.kind == Kind::Tool && n.cfg.code_async;
+    let func = match (asy, n.cfg.timeout > 0.0 && n.kind != Kind::Human) {
+        (_, true) => format!("_bounded({func}, {})", py_float(n.cfg.timeout)),
+        (true, false) => format!("_bounded({func})"),
+        _ => func.to_string(),
     };
     // where a node may send the run besides its edges (agent handoffs): LangGraph draws them, Relay's importer reads them
     let handoffs: Vec<String> = n.cfg.handoffs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()).map(py_str).collect();
@@ -166,6 +216,11 @@ pub fn needs_checkpointer(g: &Graph) -> bool {
     g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || (n.kind == Kind::Agent && !n.cfg.approve_tools.is_empty()))
 }
 
+/// Does a node written by Relay cache its results (`NodeCfg::cache`)? Then the graph compiles with `cache=InMemoryCache()`.
+pub fn uses_cache(g: &Graph) -> bool {
+    g.nodes.iter().any(|n| n.cfg.cache && !g.is_imported(n.id) && !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional))
+}
+
 fn name_list(g: &Graph, pred: impl Fn(&Node) -> bool) -> String {
     let v: Vec<String> = g
         .nodes
@@ -208,7 +263,7 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     }
 
     let mut wiring = String::from("graph = StateGraph(State)\n");
-    for l in wiring_lines(g, "graph", (true, true), &|n| n.ident.clone(), &|n| add_node_args(n, &n.ident), &|_| true) {
+    for l in wiring_lines(g, "graph", (true, true), &|n| n.ident.clone(), &|n| add_node_args(g, n, &n.ident), &|_| true) {
         wiring.push_str(&l);
         wiring.push('\n');
     }
@@ -221,6 +276,9 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     let after = name_list(g, |n| n.cfg.pause_after);
     if after != "[]" {
         opts.push(format!("interrupt_after={after}"));
+    }
+    if uses_cache(g) {
+        opts.push("cache=InMemoryCache()".into());
     }
     wiring.push_str(&format!("\napp = graph.compile({})\n", opts.join(", ")));
 
@@ -386,12 +444,12 @@ fn prepare(g: &Graph, p: &Provenance, allow_delete: bool) -> Prepared {
     out
 }
 
-fn node_args(p: &Provenance, prep: &Prepared, n: &Node) -> String {
+fn node_args(g: &Graph, p: &Provenance, prep: &Prepared, n: &Node) -> String {
     match p.nodes.get(&n.id) {
         Some(src) => src.args.clone(),
         None => {
             let f = prep.new_node_names.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone());
-            add_node_args(n, &f)
+            add_node_args(g, n, &f)
         }
     }
 }
@@ -408,7 +466,7 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
         &p.builder,
         (p.uses_start, p.uses_end),
         &|n| prep.router_name.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone()),
-        &|n| node_args(p, &prep, n),
+        &|n| node_args(g, p, &prep, n),
         &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
     );
     let mut wiring_text = String::new();
@@ -470,7 +528,7 @@ pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
         "relay_graph",
         (false, false),
         &|n| prep.router_name.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone()),
-        &|n| node_args(p, &prep, n),
+        &|n| node_args(g, p, &prep, n),
         &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
     )
     .join("\n");
@@ -483,7 +541,7 @@ pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
         "relay_graph",
         (false, false),
         &|n| prep.router_name.get(&n.id).cloned().unwrap_or_else(|| n.ident.clone()),
-        &|n| node_args(p, &prep, n),
+        &|n| node_args(g, p, &prep, n),
         &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
     );
     for l in lines {

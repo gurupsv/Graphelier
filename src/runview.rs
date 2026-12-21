@@ -41,6 +41,8 @@ pub struct NodeStats {
 
 /// How many recent model calls of a node `RunState::cache_collapse` looks at.
 const CACHE_WINDOW: usize = 8;
+/// The end of a streamed reply that the Run tab keeps (characters); the whole answer comes with `llm_end`.
+const STREAM_KEEP: usize = 4000;
 /// Calls in a row that must miss the cache before `cache_collapse` reports it.
 const CACHE_MISSES: usize = 3;
 /// A call reads at least this many input tokens before its cache misses matter.
@@ -294,6 +296,9 @@ pub enum RunView {
 }
 
 pub struct RunState {
+    /// The reply of the model call each node is waiting for, as far as it has arrived (`llm_token`); the finished
+    /// answer is the `llm_end` line. Not saved: a saved run shows the answers.
+    pub streaming: HashMap<String, String>,
     /// Initial graph state as JSON text.
     pub input: String,
     /// While true the input follows the state schema; typing in it turns this off.
@@ -412,6 +417,7 @@ pub struct RunState {
 impl RunState {
     pub fn new() -> Self {
         Self {
+            streaming: HashMap::new(),
             input: String::new(),
             input_auto: true,
             python: String::new(), // empty = auto (`interp::resolve`)
@@ -480,6 +486,7 @@ impl RunState {
 
     /// Forget everything about the previous run (not the settings).
     pub fn reset(&mut self) {
+        self.streaming.clear();
         self.clock_offset = None;
         self.lines.clear();
         self.groups.clear();
@@ -817,6 +824,23 @@ impl RunState {
                 r.controls = e.b("controls");
                 r.push_intro("Running", format!("graph `{}`", e.s("graph")));
             }
+            "custom" => {
+                // what a node published with get_stream_writer(); LangGraph does not say which node, so it is the one
+                // that is running (none or several: the line stays outside any node)
+                let data = e.get("data").cloned().unwrap_or(Value::Null);
+                let owner = match (node.is_empty(), r.activity.len()) {
+                    (false, _) => node.clone(),
+                    (true, 1) => r.activity.keys().next().cloned().unwrap_or_default(),
+                    _ => String::new(),
+                };
+                let text = match &data {
+                    Value::Str(s) => s.clone(),
+                    other => json::to_string_readable(other),
+                };
+                let first = text.lines().next().unwrap_or("").trim().to_string();
+                let title = if first.chars().count() > 90 { format!("event · {}…", first.chars().take(90).collect::<String>()) } else { format!("event · {first}") };
+                r.push_in_node(&owner, LineKind::Info, title, shorten(&text, 6000), String::new(), at);
+            }
             "checkpoint" => {
                 let id = e.s("id");
                 if !id.is_empty() {
@@ -866,7 +890,21 @@ impl RunState {
                 r.end_group(&node, GroupState::Failed, at);
                 r.node_stats.entry(node).or_default().last_ms = ms;
             }
+            "llm_token" => {
+                // cleaned again as a whole: a secret split over two pieces is hidden once both have arrived
+                let joined = format!("{}{}", r.streaming.get(&node).map_or("", String::as_str), e.s("text"));
+                let cleaned = r.scrub.clean(&joined);
+                let s = r.streaming.entry(node.clone()).or_default();
+                *s = cleaned;
+                if s.len() > STREAM_KEEP {
+                    let cut = s.len() - STREAM_KEEP;
+                    let cut = (cut..s.len()).find(|&i| s.is_char_boundary(i)).unwrap_or(s.len());
+                    s.replace_range(..cut, "…");
+                }
+                r.set_what(&node, "model is writing".into(), now);
+            }
             "llm_start" => {
+                r.streaming.remove(&node);
                 let model = e.s("model");
                 let what = if model.is_empty() { "calling the model".to_string() } else { format!("calling {model}") };
                 r.set_what(&node, what, now);
@@ -877,6 +915,7 @@ impl RunState {
                 }
             }
             "llm_end" => {
+                r.streaming.remove(&node);
                 let model = e.s("model");
                 let (tin, tout) = (e.f("input_tokens", 0.0) as u64, e.f("output_tokens", 0.0) as u64);
                 let (cached, reasoning) = (e.f("cached_tokens", 0.0) as u64, e.f("reasoning_tokens", 0.0) as u64);
@@ -948,6 +987,9 @@ impl RunState {
                 r.push_call(&node, LineKind::Tool, format!("{tool}{took}{size}"), e.s("output"), input, at, call);
             }
             ev @ ("llm_error" | "tool_error") => {
+                if ev == "llm_error" {
+                    r.streaming.remove(&node);
+                }
                 r.set_what(&node, "running".into(), now);
                 let what = if ev == "llm_error" {
                     r.take_pending(&format!("{node}\u{0}llm"));
@@ -1123,7 +1165,10 @@ impl RunState {
         let now = self.event_time(e, now);
         let clean = self.scrub.event(e);
         let t = self.t_of(now);
-        self.log_rec(history::rec_event(t, &clean));
+        // streamed text is transient: the finished answer is in `llm_end`, so saved runs stay small
+        if clean.s("event") != "llm_token" {
+            self.log_rec(history::rec_event(t, &clean));
+        }
         self.apply_event(&clean, now);
     }
 
@@ -1793,6 +1838,56 @@ mod tests {
         // A clock that runs ahead of the UI's is never believed.
         ingest(&mut r, 10_101.0, r#"{"event":"node_start","node":"later","t":99999.0}"#);
         assert!(r.groups.iter().find(|g| g.node == "later").unwrap().start <= 10_101.0 - 100.0);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn custom_events_show_under_the_running_node_and_replay_from_a_saved_run() {
+        let (mut r, base) = recording_run("custom", &["hunter2-hunter2"]);
+        ingest(&mut r, 101.0, r#"{"event":"start","graph":"app"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"node_start","node":"crawl"}"#);
+        ingest(&mut r, 102.5, r#"{"event":"custom","data":{"page":1,"of":2}}"#);
+        ingest(&mut r, 102.6, r#"{"event":"custom","data":"half way, key hunter2-hunter2"}"#);
+        ingest(&mut r, 103.0, r#"{"event":"node_end","node":"crawl","ms":900}"#);
+        ingest(&mut r, 103.0, r#"{"event":"update","node":"crawl","update":{}}"#);
+        ingest(&mut r, 104.0, r#"{"event":"custom","data":"after"}"#);
+        ingest(&mut r, 105.0, r#"{"event":"done","state":{}}"#);
+        r.seal();
+        let events: Vec<&RunLine> = r.lines.iter().filter(|l| l.title.contains("event ·")).collect();
+        assert_eq!(events.len(), 3);
+        assert_eq!((events[0].node.as_str(), events[0].group.is_some()), ("crawl", true), "attributed to the running node");
+        assert!(events[0].body.contains("\"page\": 1"), "{:?}", events[0].body);
+        assert!(events[1].body.contains("••••••") && !events[1].body.contains("hunter2"), "{:?}", events[1].body);
+        assert_eq!(events[2].node, "", "no node is running: the line stays outside every node");
+        let past = history::list(&base.join(".relay").join("runs"));
+        let text = history::read_run(&past[0].dir).unwrap();
+        assert!(!text.contains("hunter2"), "secrets never reach the file");
+        let back = RunState::replay(&text).unwrap();
+        assert_eq!(back.lines.iter().filter(|l| l.title.contains("event ·")).count(), 3, "saved with the run");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_streamed_reply_shows_while_it_arrives_and_is_not_saved() {
+        let (mut r, base) = recording_run("stream", &["hunter2-hunter2"]);
+        ingest(&mut r, 101.0, r#"{"event":"start","graph":"app"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"node_start","node":"writer"}"#);
+        ingest(&mut r, 102.1, r#"{"event":"llm_start","node":"writer","model":"gpt-x"}"#);
+        ingest(&mut r, 102.2, r#"{"event":"llm_token","node":"writer","text":"Roses are red, "}"#);
+        ingest(&mut r, 102.3, r#"{"event":"llm_token","node":"writer","text":"my key is hunter2-hunter2"}"#);
+        assert_eq!(r.streaming.get("writer").map(String::as_str), Some("Roses are red, my key is ••••••"), "{:?}", r.streaming);
+        assert_eq!(r.activity_label("writer", 102.3).as_deref().map(|l| l.starts_with("model is writing")), Some(true));
+        let lines = r.lines.len();
+        ingest(&mut r, 103.0, r#"{"event":"llm_end","node":"writer","model":"gpt-x","ms":900,"text":"Roses are red, my key is hunter2-hunter2"}"#);
+        assert!(!r.streaming.contains_key("writer"), "the finished answer replaces the live text");
+        assert_eq!(r.lines.len(), lines + 1, "pieces add no log lines");
+        // a very long reply keeps only its end
+        ingest(&mut r, 103.1, r#"{"event":"llm_start","node":"writer","model":"gpt-x"}"#);
+        for _ in 0..300 {
+            ingest(&mut r, 103.2, r#"{"event":"llm_token","node":"writer","text":"ééééééééééééééééééééé "}"#);
+        }
+        assert!(r.streaming["writer"].chars().count() <= STREAM_KEEP && r.streaming["writer"].starts_with('…'));
+        assert!(!saved(&r).contains("llm_token"), "pieces are not saved");
         let _ = std::fs::remove_dir_all(base);
     }
 

@@ -333,7 +333,8 @@ pub fn node_def(n: &Node, state: &str) -> String {
 /// `mcp`: the workflow's MCP servers, for the agent's `mcp:<server>` entries.
 fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer]) -> String {
     let c = &n.cfg;
-    let head = format!("def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
+    let asy = if n.kind == Kind::Tool && c.code_async { "async " } else { "" };
+    let head = format!("{asy}def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
     match n.kind {
         Kind::Agent => {
             let mut listed: Vec<String> = c.tools.iter().filter(|t| crate::mcp::server_of(t).is_none()).cloned().collect();
@@ -444,6 +445,107 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
         _ => format!("{head}    return {{}}\n"),
     }
 }
+
+/// Retry-on exception names and the "on failure, go on at" handler (`NodeCfg::retry_on`, `on_error`). Same text in
+/// `tools/relay_run.py` (a `runtime` test compares them).
+pub const RELIABILITY_HELPER: &str = r#"def _exceptions(names):
+    """The exception classes a retry policy retries on, by name: built-in (`ValueError`) or `module.Class`."""
+    import builtins
+    import importlib
+
+    found = []
+    for name in names:
+        module, _, cls = name.rpartition(".")
+        try:
+            e = getattr(importlib.import_module(module), cls, None) if module else getattr(builtins, name, None)
+        except ImportError:
+            e = None
+        if not (isinstance(e, type) and issubclass(e, BaseException)):
+            raise ValueError(f"retry on: “{name}” is not an exception class that can be imported")
+        found.append(e)
+    return tuple(found)
+
+
+def _on_error(key, target):
+    """A node's error handler: writes "<node>: <ErrorType>: <message>" into the state key and goes on at `target`."""
+    from langgraph.errors import NodeError
+    from langgraph.types import Command
+
+    def handler(state, error: NodeError):
+        return Command(update={key: f"{error.node}: {type(error.error).__name__}: {error.error}"}, goto=target)
+
+    return handler
+"#;
+
+/// The synchronous entry of an async tool (`ToolDef::is_async`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+pub const SYNC_ALSO_HELPER: &str = r#"def _sync_also(t):
+    """Lets an async tool (`async def`) run in a synchronous agent too: a call without a running event loop runs the
+    coroutine to its end there, a call from inside one runs it in a worker thread."""
+    import asyncio
+    import concurrent.futures
+
+    def call(**kwargs):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(t.coroutine(**kwargs))
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            return pool.submit(asyncio.run, t.coroutine(**kwargs)).result()
+
+    t.func = call
+    return t
+"#;
+
+/// Async node code and node timeouts in a synchronous graph (`NodeCfg::code_async`, `timeout`). Same text in
+/// `tools/relay_run.py` (a `runtime` test compares them).
+pub const BOUNDED_HELPER: &str = r#"def _bounded(fn, seconds=0.0):
+    """A node function that LangGraph can run synchronously: an `async def` one runs its coroutine to the end, and
+    with `seconds` a call gives up after that many seconds with TimeoutError (retries and "on failure" then apply).
+    Async code is cancelled; synchronous code cannot be stopped, so it finishes in a background thread, unused."""
+    import asyncio
+    import contextvars
+    import functools
+    import inspect
+    import threading
+
+    def late():
+        return TimeoutError(f"node {fn.__name__} took longer than {seconds:g} s")
+
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        def node(state):
+            try:
+                return asyncio.run(asyncio.wait_for(fn(state), seconds) if seconds else fn(state))
+            except asyncio.TimeoutError:
+                raise late() from None
+
+        return node
+    if not seconds:
+        return fn
+
+    @functools.wraps(fn)
+    def node(state):
+        box, ctx = {}, contextvars.copy_context()
+
+        def work():
+            try:
+                box["value"] = ctx.run(fn, state)
+            except BaseException as e:  # noqa: BLE001 - raised again in the caller
+                box["error"] = e
+
+        # a daemon thread: an abandoned call never keeps the process alive at exit
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(seconds)
+        if t.is_alive():
+            raise late()
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
+    return node
+"#;
 
 /// Runs a subgraph as one step (`Kind::Subgraph`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
 pub const SUBGRAPH_HELPER: &str = r#"def _subgraph_call(graph, state, inputs, outputs, start):
@@ -629,14 +731,17 @@ pub fn tool_def(t: &ToolDef) -> String {
     if t.reads_state {
         code = format!("    state = _state()  # a copy of the workflow state\n{code}");
     }
-    format!(
-        "@tool\ndef {}({}) -> {}:\n    \"\"\"{}\"\"\"\n{}\n",
+    let def = format!(
+        "@tool\n{}def {}({}) -> {}:\n    \"\"\"{}\"\"\"\n{}\n",
+        if t.is_async { "async " } else { "" },
         t.name,
         params,
         if t.returns.trim().is_empty() { "str" } else { t.returns.trim() },
         doc_escape(&t.description),
         code.trim_end_matches('\n')
-    )
+    );
+    // agents call tools synchronously: an async tool gets a synchronous entry too
+    if t.is_async { format!("{def}\n\n{} = _sync_also({})\n", t.name, t.name) } else { def }
 }
 
 const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"\"Fill {state.key} placeholders from the graph state.\"\"\"\n    return re.sub(r\"\\{state\\.(\\w+)\\}\", lambda m: str(state.get(m.group(1), \"\")), template)\n";
@@ -973,7 +1078,7 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 27] = [
+const IMPORTS: [(&str, &str); 30] = [
     ("os.environ", "import os"),
     ("contextvars.", "import contextvars"),
     ("contextlib.", "import contextlib"),
@@ -1001,6 +1106,9 @@ const IMPORTS: [(&str, &str); 27] = [
     ("Command[", "from langgraph.types import Command"),
     ("Literal[", "from typing import Literal"),
     ("RetryPolicy(", "from langgraph.types import RetryPolicy"),
+    ("get_stream_writer(", "from langgraph.config import get_stream_writer"),
+    ("CachePolicy(", "from langgraph.types import CachePolicy"),
+    ("InMemoryCache()", "from langgraph.cache.memory import InMemoryCache"),
 ];
 
 /// Import lines that `code` needs and `existing` does not already have (sorted, `import x` first).
@@ -1054,6 +1162,18 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if (code.contains("_state()") || code.contains("_tools_see(")) && !existing.contains("def _state(") {
         out.push_str(STATE_HELPER);
+        out.push_str("\n\n");
+    }
+    if (code.contains("_exceptions([") || code.contains("_on_error(")) && !existing.contains("def _on_error(") {
+        out.push_str(RELIABILITY_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains(", _bounded(") && !existing.contains("def _bounded(") {
+        out.push_str(BOUNDED_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("= _sync_also(") && !existing.contains("def _sync_also(") {
+        out.push_str(SYNC_ALSO_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_subgraph_call(") && !existing.contains("def _subgraph_call(") {
