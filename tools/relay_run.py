@@ -20,7 +20,7 @@ tests/check_authoring.py runs both and compares them.
 Environment (no value is hard coded here): every variable the workflow needs comes from the environment of the
 process that starts this runner (in CI: `env:` / secrets of the job) and is handed to the workflow (its tools and
 nodes read os.environ). That covers the variables listed in the definition's `env` table, the ones that name a
-model ($LLM_MODEL ...), the API key of each provider in use, LLM_TIMEOUT / LLM_MAX_RETRIES, LANGFUSE_*,
+model ($LLM_MODEL ...), the API key of each provider in use, LLM_TIMEOUT / LLM_MAX_RETRIES / LLM_REASONING_EFFORT, LANGFUSE_*,
 RELAY_PROJECT_DIR (the folder the file tools work in; the current folder when unset), RELAY_MOCK_LLM=1,
 RELAY_OPENAI_RESPONSES=1, RELAY_LANGFUSE=0. The process environment wins; a non-secret value written in the
 definition's `env` table is only a default for a variable that is not set. A listed secret that is not set, or a
@@ -44,7 +44,7 @@ import traceback
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 4  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 7  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -76,12 +76,14 @@ CFG_DEFAULTS = {
     "system_prompt": "",
     "prompt": "{state.input}",
     "temperature": None,
+    "reasoning": "",
     "tools": [],
     "output_key": "",
     "use_history": False,
+    "resume": False,
     "context_keys": [],
     "keep_tool_results": 0,
-    "clear_after": 20000,
+    "clear_after": 0,
     "code": "",
     "updates": [],
     "llm_router": False,
@@ -95,6 +97,7 @@ CFG_DEFAULTS = {
     "notes": "",
 }
 SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed"}
+REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")  # model.rs REASONING_LEVELS
 TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
 KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human")
 KIND_LABELS = {"start": "Start", "conditional": "Conditional", "merge": "Merge", "end": "End", "agent": "AI agent", "tool": "Tool", "update_state": "Update state", "human": "Human input"}
@@ -253,10 +256,15 @@ def load_definition(arg):
                 cfg[k], origins[k] = str(t), t.origin
             elif k == "temperature":
                 cfg[k] = float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+            elif k == "reasoning":
+                if x in REASONING_LEVELS or x == "":
+                    cfg[k] = x
+                else:
+                    d.warnings.append(f"node “{ident}”: reasoning effort “{x}” is not one of {', '.join(REASONING_LEVELS)}; the environment's is used")
             elif k in ("keep_tool_results", "clear_after", "retry"):
-                lo, hi = {"keep_tool_results": (0, 200), "clear_after": (1000, 1000000), "retry": (0, 50)}[k]
+                lo, hi = {"keep_tool_results": (0, 200), "clear_after": (0, 1000000), "retry": (0, 50)}[k]
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
-            elif k in ("use_history", "llm_router", "pause_before", "pause_after"):
+            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after"):
                 cfg[k] = x is True
             elif k in ("tools", "context_keys"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
@@ -347,6 +355,8 @@ def all_state_fields(d):
                 add(k, "str")
             if c["use_history"]:
                 add("messages", MESSAGES_TYPE)
+            if c["resume"]:
+                add(conversation_key(n.ident), "list")
         elif n.kind == "human":
             add(c["answer_key"], "str")
             for k in state_refs(c["question"]):
@@ -384,9 +394,31 @@ def default_input(d):
 # ================================================================================================
 
 
+def conversation_key(ident):
+    """State key that holds an agent's own conversation when `resume` is on (model::conversation_key)."""
+    return f"{ident}_conversation"
+
+
 def py_expr(expr):
-    """`state.priority == "high"` -> `state["priority"] == "high"`"""
-    return _STATE_REF.sub(lambda m: f'state["{m.group(1)}"]', expr)
+    """`state.priority == "high"` -> `state["priority"] == "high"`; `status(..)` -> `_status(..)`"""
+    return _STATUS_CALL.sub("_status(", _STATE_REF.sub(lambda m: f'state["{m.group(1)}"]', expr))
+
+
+_STATUS_CALL = re.compile(r"(?<![\w.])status\(")
+
+
+def _status(text) -> str:
+    """The value of the first `STATUS: x` or `VERDICT: x` line of a report, in lower case ("" when there is none).
+
+    Lets a router rule compare exactly (`status(state.test_report) == "pass"` never matches `pass_needs_seam`)
+    instead of asking a model. Markdown around the label (`**STATUS:** pass`, `# Verdict: approve`) is ignored.
+    """
+    for line in str(text or "").splitlines():
+        m = re.match(r"[\s#>*`]*(?:status|verdict)[\s*`]*:[\s*`]*([\w-]+)", line, re.I)
+        if m:
+            return m.group(1).lower()
+    return ""
+
 
 
 def model_var(spec):
@@ -500,8 +532,68 @@ def _sections(state, items):
     return out
 
 
-def _llm_options():
-    """Request timeout (seconds) and retry count of every model call, from LLM_TIMEOUT and LLM_MAX_RETRIES."""
+
+@lru_cache(maxsize=None)
+def chunked_clear_edit():
+    """The tool-result clearing edit of agents (same text as nodegen::CHUNKED_CLEAR_HELPER in Relay)."""
+    from langchain.agents.middleware import ClearToolUsesEdit
+
+    class _ChunkedClearToolUses(ClearToolUsesEdit):
+        """ClearToolUsesEdit that clears older tool results in chunks of `keep`, not one per call.
+
+        The plain edit clears everything but the latest `keep` results on every call once past
+        `trigger`, so each new result changes the conversation in the middle and the provider's
+        prompt cache stops matching (every call re-reads the whole history). Here the number of
+        cleared results only moves in steps of `keep`: the text sent stays the same for `keep`
+        tool results in a row, and between `keep` and 2 * `keep` recent results stay readable.
+        """
+
+        def apply(self, messages, *, count_tokens):
+            from dataclasses import replace
+
+            from langchain_core.messages import ToolMessage
+
+            total = sum(isinstance(m, ToolMessage) for m in messages)
+            step = max(self.keep, 1)
+            cleared = max(0, (total - self.keep) // step * step)
+            return ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
+
+    return _ChunkedClearToolUses
+
+
+def _env_count(name, own):
+    """A whole number setting: the node's own value when set (non-zero), else the environment variable, else 0."""
+    if own:
+        return own
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return 0
+    try:
+        number = int(value)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+    if number < 0:
+        raise ValueError(f"{name} must not be negative, got {value!r}")
+    return number
+
+
+def _context_edits(keep=0, trigger=0):
+    """Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens. Each number
+    comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER; no `keep` = off, no `trigger` = LangChain's
+    default. Same rules as the generated `_context_edits`."""
+    keep = _env_count("LLM_KEEP_TOOL_RESULTS", keep)
+    if not keep:
+        return []
+    from langchain.agents.middleware import ContextEditingMiddleware
+
+    trigger = _env_count("LLM_CLEAR_AFTER", trigger)
+    edit = chunked_clear_edit()(keep=keep, placeholder=CLEARED_PLACEHOLDER, **({"trigger": trigger} if trigger else {}))
+    return [ContextEditingMiddleware(edits=[edit])]
+
+
+def _llm_options(reasoning=""):
+    """Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES
+    and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Same rules as the generated helper."""
     options = {}
     for name, key, cast in (("LLM_TIMEOUT", "timeout", float), ("LLM_MAX_RETRIES", "max_retries", int)):
         value = os.environ.get(name, "").strip()
@@ -510,6 +602,11 @@ def _llm_options():
                 options[key] = cast(value)
             except ValueError:
                 raise ValueError(f"{name} must be a number, got {value!r}") from None
+    effort = reasoning or os.environ.get("LLM_REASONING_EFFORT", "").strip().lower()
+    if effort:
+        if effort not in REASONING_LEVELS:
+            raise ValueError(f"LLM_REASONING_EFFORT must be one of {', '.join(REASONING_LEVELS)}, got {effort!r}")
+        options["reasoning_effort"] = effort
     return options
 
 
@@ -525,11 +622,11 @@ def context_label(key, own):
     return f"Your previous {words.lower()}" if own else (words[:1].upper() + words[1:])
 
 
-def new_chat_model(spec, temperature=None):
+def new_chat_model(spec, temperature=None, reasoning=""):
     import langchain.chat_models as chat_models  # looked up at call time so the offline mock can replace it
 
     kwargs = {} if temperature is None else {"temperature": temperature}
-    return chat_models.init_chat_model(resolve_model(spec), **kwargs, **_llm_options())
+    return chat_models.init_chat_model(resolve_model(spec), **kwargs, **_llm_options(reasoning))
 
 
 # ================================================================================================
@@ -575,7 +672,7 @@ def exec_namespace():
     from langgraph.types import interrupt
 
     return {"os": os, "re": re, "operator": operator, "lru_cache": lru_cache, "AIMessage": AIMessage, "AnyMessage": AnyMessage, "HumanMessage": HumanMessage,
-            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt}
+            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "_status": _status}
 
 
 PACKAGE_MODULE = "relay_tools"
@@ -670,11 +767,10 @@ def build_app(d, ignore_breakpoints=False):
             kwargs = {}
             if agent_tools:
                 kwargs["tools"] = agent_tools
-            if c["keep_tool_results"] > 0:
-                from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
-
-                kwargs["middleware"] = [ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=c["clear_after"], keep=c["keep_tool_results"], placeholder=CLEARED_PLACEHOLDER)])]
-            return create_agent(new_chat_model(spec, c["temperature"]), **kwargs)
+            middleware = _context_edits(c["keep_tool_results"], c["clear_after"])
+            if middleware:
+                kwargs["middleware"] = middleware
+            return create_agent(new_chat_model(spec, c["temperature"], c["reasoning"]), **kwargs)
 
         mentioned = state_refs(c["prompt"]) + state_refs(c["system_prompt"])
         sections = [(context_label(k.strip(), k.strip() == c["output_key"].strip()), k.strip()) for k in c["context_keys"] if k.strip() and k.strip() not in mentioned]
@@ -688,12 +784,17 @@ def build_app(d, ignore_breakpoints=False):
                 msgs.append(SystemMessage(_fmt(c["system_prompt"], state)))
             if c["use_history"]:
                 msgs.extend(state.get("messages", []))
+            if c["resume"]:
+                msgs.extend(state.get(conversation_key(n.ident)) or [])
             msgs.append(HumanMessage(prompt))
             result = runner().invoke({"messages": msgs})
             reply = _text(result["messages"][-1].content)
+            out = {c["output_key"]: reply}
             if c["use_history"]:
-                return {c["output_key"]: reply, "messages": [HumanMessage(prompt), AIMessage(reply)]}
-            return {c["output_key"]: reply}
+                out["messages"] = [HumanMessage(prompt), AIMessage(reply)]
+            if c["resume"]:
+                out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
+            return out
 
         node.__name__ = n.ident
         node.__doc__ = f"{n.name} ({KIND_LABELS['agent']})"
@@ -706,7 +807,7 @@ def build_app(d, ignore_breakpoints=False):
 
         @lru_cache(maxsize=None)
         def llm():
-            return new_chat_model(spec, 0.0)
+            return new_chat_model(spec, 0.0, c["reasoning"])
 
         def route(state):
             prompt = _fmt(c["router_prompt"], state) + "\n\nRoutes:\n" + "\n".join(f"- {a}: {b}" for a, b in routes)
@@ -1116,6 +1217,7 @@ def make_tracer():
             self.kind = {}  # run_id -> "node" | "llm" | "tool"
             self.names = {}  # run_id -> model / tool name
             self.prompted = set()  # nodes whose current execution already reported its system / user prompts
+            self.cleared = {}  # run_id of a model call -> tool results the context editing replaced in what it was sent
 
         def _begin(self, run_id, parent_run_id, kind, name=""):
             owner = self.owner.get(parent_run_id)
@@ -1186,6 +1288,9 @@ def make_tracer():
                     if kind in ("system", "human"):
                         given["system" if kind == "system" else "user"].append(_content_text(m.content))
                 given = {k: "\n\n".join(v) for k, v in given.items()}
+                cleared = sum(1 for m in (messages[0] if messages else []) if getattr(m, "type", "") == "tool" and m.content == CLEARED_PLACEHOLDER)
+                if cleared:
+                    self.cleared[run_id] = cleared
                 self._llm_start(serialized, run_id, parent_run_id, metadata, _content_text(last), kwargs, given)
             except Exception:  # noqa: BLE001
                 pass
@@ -1200,6 +1305,9 @@ def make_tracer():
             try:
                 owner, model, ms = self._end(run_id)
                 info = {}
+                cleared = self.cleared.pop(run_id, 0)
+                if cleared:
+                    info["cleared"] = cleared
                 gen = response.generations[0][0] if response.generations and response.generations[0] else None
                 msg = getattr(gen, "message", None)
                 text = _content_text(msg.content) if msg is not None else (getattr(gen, "text", "") or "")
@@ -1210,8 +1318,8 @@ def make_tracer():
                     info["output_tokens"] = usage.get("output_tokens")
                 # Optional details (LangChain's standard usage metadata); providers report what they have.
                 cached = (usage.get("input_token_details") or {}).get("cache_read")
-                if isinstance(cached, int) and cached > 0:
-                    info["cached_tokens"] = cached
+                if isinstance(cached, int) and cached >= 0:
+                    info["cached_tokens"] = cached  # 0 is reported too: a cache that stopped matching is worth seeing
                 reasoning = (usage.get("output_token_details") or {}).get("reasoning")
                 if isinstance(reasoning, int) and reasoning > 0:
                     info["reasoning_tokens"] = reasoning
@@ -1224,6 +1332,7 @@ def make_tracer():
 
         def on_llm_error(self, error, *, run_id, **kwargs):
             try:
+                self.cleared.pop(run_id, None)
                 owner, model, ms = self._end(run_id)
                 emit(event="llm_error", node=owner, model=model, ms=ms, message=f"{type(error).__name__}: {error}")
             except Exception:  # noqa: BLE001
@@ -1242,7 +1351,10 @@ def make_tracer():
             try:
                 owner, name, ms = self._end(run_id)
                 out = getattr(output, "content", output)
-                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(_content_text(out) if isinstance(out, list) else out))
+                out = _content_text(out) if isinstance(out, list) else out
+                full = out if isinstance(out, str) else _clip(out, 10**9)
+                # `chars`: the size of the whole result the model reads (the event carries only its start)
+                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(out), chars=len(full.strip()), truncated=len(full.strip()) > 600)
             except Exception:  # noqa: BLE001
                 pass
 

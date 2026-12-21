@@ -75,6 +75,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("write_file", 1, "b1ce35338a6b4e84"),
     ("run_shell", 1, "f95dfcdf11f8ba54"),
     ("run_shell", 2, "2a7d3766cb75da53"),
+    ("run_shell", 3, "88c4882a28055007"),
     ("code_explore", 1, "96909c0c3592573e"),
     ("code_explore", 2, "9dda79f86fd87625"),
     ("code_search", 1, "d59369ef540efd79"),
@@ -84,6 +85,18 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_calls", 2, "3fcf26ed5e762040"),
     ("code_tests", 1, "3cff839a98f844f7"),
     ("code_tests", 2, "b631de55d6921eba"),
+    ("list_dir", 2, "f08a849d49ae71e8"),
+    ("read_file", 2, "c739b52c7daf9cc3"),
+    ("grep", 2, "c6f7fb479550bf37"),
+    ("git_diff", 2, "bd8c9a75a41d4695"),
+    ("edit_file", 2, "3cbffe81d967750d"),
+    ("write_file", 2, "28d54a04f16275fd"),
+    ("run_shell", 4, "41cd690675559a75"),
+    ("code_explore", 3, "44b27ccf25f925dc"),
+    ("code_search", 3, "b8c51d57d153701b"),
+    ("code_node", 2, "b68eebd5371cb80a"),
+    ("code_calls", 3, "499d6ff3f4c9f25f"),
+    ("code_tests", 3, "efc59ca369207055"),
 ];
 
 /// A template as it is in this version of Relay.

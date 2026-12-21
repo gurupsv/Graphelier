@@ -7,8 +7,9 @@ def run():
     if os.path.getsize(target) > 20_000_000:
         return f"error: {path} is larger than 20 MB; search it with a grep tool instead"
     first = max(start_line, 1)
-    stop = first + 299 if end_line == 0 else end_line if end_line > 0 else first + 399
-    stop = min(stop, first + 399)
+    window, most = env_limit("RELAY_READ_FILE_LINES", 300), env_limit("RELAY_READ_FILE_MAX_LINES", 400)
+    stop = first + window - 1 if end_line == 0 else end_line if end_line > 0 else first + most - 1
+    stop = min(stop, first + most - 1)
     if stop < first:
         return f"error: end_line ({end_line}) is before start_line ({first})"
     rows, used, shown_to, total, full = [], 0, first - 1, 0, False
@@ -24,7 +25,7 @@ def run():
             if len(line) > 2000:
                 line = line[:2000] + f"...[+{len(line) - 2000} characters on this line]"
             row = f"{number:>5}→{line}"
-            if rows and used + len(row) + 1 > 19000:  # stop on a line boundary and say where to go on
+            if rows and used + len(row) + 1 > env_limit("RELAY_READ_FILE_CHARS", 19000):  # stop on a line boundary and say where to go on
                 full = True
                 continue
             rows.append(row)

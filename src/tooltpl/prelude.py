@@ -40,5 +40,12 @@ def resolve(rel):
     return full
 
 
+def env_limit(name, fallback):
+    """A size limit: the environment variable `name` (the workflow's Environment table) when it is a positive whole number,
+    else this template's fallback. Every output budget of these tools goes through here, so none is fixed."""
+    raw = os.environ.get(name, "").strip().replace("_", "")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else fallback
+
+
 def clip(text, cap=8000):
     return text if len(text) <= cap else text[:cap] + f"\n...[truncated {len(text) - cap} characters]"

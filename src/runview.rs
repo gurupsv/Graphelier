@@ -35,7 +35,16 @@ pub struct NodeStats {
     pub tool_calls: u32,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// (input, cached) tokens of the node's latest model calls, newest last (at most `CACHE_WINDOW`).
+    pub recent_cache: Vec<(u64, u64)>,
 }
+
+/// How many recent model calls of a node `RunState::cache_collapse` looks at.
+const CACHE_WINDOW: usize = 8;
+/// Calls in a row that must miss the cache before `cache_collapse` reports it.
+const CACHE_MISSES: usize = 3;
+/// A call reads at least this many input tokens before its cache misses matter.
+const CACHE_MIN_INPUT: u64 = 20_000;
 
 /// A node that is executing: since when, and what it is doing at the moment.
 #[derive(Clone, Debug)]
@@ -881,6 +890,10 @@ impl RunState {
                 st.llm_calls += 1;
                 st.tokens_in += tin;
                 st.tokens_out += tout;
+                st.recent_cache.push((tin, cached.min(tin)));
+                if st.recent_cache.len() > CACHE_WINDOW {
+                    st.recent_cache.remove(0);
+                }
                 if let Some(g) = r.group_of(&node) {
                     g.llm += 1;
                     g.tokens_in += tin;
@@ -892,6 +905,13 @@ impl RunState {
                 title.push_str(&took);
                 if tin + tout > 0 {
                     title.push_str(&format!(" · {} in / {} out tokens", crate::runlog::tokens(tin), crate::runlog::tokens(tout)));
+                }
+                if tin > 0 && e.get("cached_tokens").is_some() {
+                    title.push_str(&format!(" · {}% cached", cached.min(tin) * 100 / tin));
+                }
+                let cleared = e.f("cleared", 0.0) as u64;
+                if cleared > 0 {
+                    title.push_str(&format!(" · {cleared} old tool result{} cleared", if cleared == 1 { "" } else { "s" }));
                 }
                 let calls: Vec<String> = e.get("tool_calls").map_or(&[][..], Value::arr).iter().filter_map(|v| v.str().map(str::to_string)).collect();
                 let mut body = e.s("text");
@@ -922,7 +942,10 @@ impl RunState {
                 r.record(CallPoint { llm: false, ms: ms.unwrap_or(0), tokens_in: 0 });
                 let repeat = r.note_call(&node, &tool, &input);
                 let call = CallInfo { ms, name: tool.clone(), repeat, ..CallInfo::default() };
-                r.push_call(&node, LineKind::Tool, format!("{tool}{took}"), e.s("output"), input, at, call);
+                // `chars` is the size of the whole result (what the model read); the event text is only its start.
+                let chars = e.f("chars", 0.0) as u64;
+                let size = if e.b("truncated") { format!(" · {} chars, start shown", crate::runlog::tokens(chars)) } else { String::new() };
+                r.push_call(&node, LineKind::Tool, format!("{tool}{took}{size}"), e.s("output"), input, at, call);
             }
             ev @ ("llm_error" | "tool_error") => {
                 r.set_what(&node, "running".into(), now);
@@ -1072,6 +1095,24 @@ impl RunState {
         (now - a.what_since > (avg * 3.0).max(30.0)).then_some(avg)
     }
 
+    /// A node whose prompt cache stopped matching: its latest `CACHE_MISSES` model calls each read at least
+    /// `CACHE_MIN_INPUT` tokens with under a fifth of them cached, while an earlier call of the same node in the
+    /// window had at least half cached. Returns the node and the average uncached input of those calls.
+    pub fn cache_collapse(&self) -> Option<(String, u64)> {
+        let mut nodes: Vec<&String> = self.node_stats.keys().collect();
+        nodes.sort();
+        nodes.into_iter().find_map(|n| {
+            let r = &self.node_stats[n].recent_cache;
+            if r.len() <= CACHE_MISSES {
+                return None;
+            }
+            let (before, last) = r.split_at(r.len() - CACHE_MISSES);
+            let missing = last.iter().all(|&(tin, c)| tin >= CACHE_MIN_INPUT && c * 5 < tin);
+            let was_hit = before.iter().any(|&(tin, c)| tin >= CACHE_MIN_INPUT && c * 2 >= tin);
+            (missing && was_hit).then(|| (n.clone(), last.iter().map(|&(tin, c)| tin - c).sum::<u64>() / CACHE_MISSES as u64))
+        })
+    }
+
     /// Hide the loop hint for this repeat (it comes back if a different call starts repeating).
     pub fn dismiss_loop_alert(&mut self) {
         self.loop_dismissed = self.loop_alert.take().map(|a| a.sig);
@@ -1214,7 +1255,7 @@ impl RunState {
             _ => history::Outcome::Failed,
         };
         let seconds = self.finished.zip(self.started).map_or(0.0, |(f, s)| (f - s).max(0.0));
-        rec.write_meta(&history::Meta { id: rec.id.clone(), workflow: rec.workflow.clone(), mock: rec.mock, unix: rec.unix, outcome, seconds, llm_calls, tool_calls, tokens_in, tokens_out, profile: rec.profile.clone() });
+        rec.write_meta(&history::Meta { id: rec.id.clone(), workflow: rec.workflow.clone(), mock: rec.mock, unix: rec.unix, outcome, seconds, llm_calls, tool_calls, tokens_in, tokens_out, tokens_cached: self.tok.cached, profile: rec.profile.clone() });
         self.past_stale = true;
     }
 
@@ -1839,6 +1880,36 @@ mod tests {
     }
 
     #[test]
+    fn a_node_whose_prompt_cache_stops_matching_is_reported_and_call_titles_show_cache_size_and_clearing() {
+        let mut r = RunState::new();
+        let call = |r: &mut RunState, t: f64, tin: u64, cached: u64, cleared: u64| {
+            feed(r, t, &format!(r#"{{"event":"llm_end","node":"dev","model":"m","ms":1000,"text":"","input_tokens":{tin},"output_tokens":10,"cached_tokens":{cached},"cleared":{cleared}}}"#));
+        };
+        call(&mut r, 1.0, 30_000, 28_000, 0);
+        call(&mut r, 2.0, 40_000, 39_000, 0);
+        assert_eq!(r.cache_collapse(), None);
+        call(&mut r, 3.0, 60_000, 5_000, 20);
+        call(&mut r, 4.0, 58_000, 5_000, 21);
+        assert_eq!(r.cache_collapse(), None, "two misses are not yet a pattern");
+        call(&mut r, 5.0, 61_000, 5_000, 22);
+        assert_eq!(r.cache_collapse(), Some(("dev".to_string(), 54_666)));
+        let last = r.lines.iter().rev().find(|l| l.kind == LineKind::Llm).unwrap();
+        assert!(last.title.contains("8% cached") && last.title.contains("22 old tool results cleared"), "{}", last.title);
+        call(&mut r, 6.0, 62_000, 60_000, 0);
+        assert_eq!(r.cache_collapse(), None, "a hit again ends it");
+        // a small prompt that is never cached (a router, a first call) is not a collapse
+        let mut s = RunState::new();
+        for t in 0..6 {
+            feed(&mut s, t as f64, r#"{"event":"llm_end","node":"r","model":"m","ms":10,"text":"","input_tokens":1500,"output_tokens":5,"cached_tokens":0}"#);
+        }
+        assert_eq!(s.cache_collapse(), None);
+        // the size of a tool result is shown when the event carries only its start
+        feed(&mut s, 9.0, r#"{"event":"tool_end","node":"r","tool":"read_file","ms":5,"output":"abc","chars":12345,"truncated":true}"#);
+        let tool = s.lines.iter().rev().find(|l| l.kind == LineKind::Tool).unwrap();
+        assert!(tool.title.contains("12.3k chars, start shown"), "{}", tool.title);
+    }
+
+    #[test]
     fn token_totals_keep_the_cached_and_reasoning_parts_apart() {
         let mut r = RunState::new();
         r.started = Some(0.0);
@@ -1964,7 +2035,7 @@ mod tests {
         feed(&mut r, 15.0, r#"{"event":"update","node":"writer","update":{"poem":"old pond"}}"#);
         assert_eq!(r.node_run.get("writer"), Some(&NodeRun::Done));
         assert!(r.activity.is_empty());
-        assert_eq!(r.node_stats["writer"], NodeStats { last_ms: Some(4000), llm_calls: 1, tool_calls: 1, tokens_in: 12, tokens_out: 5 });
+        assert_eq!(r.node_stats["writer"], NodeStats { last_ms: Some(4000), llm_calls: 1, tool_calls: 1, tokens_in: 12, tokens_out: 5, recent_cache: vec![(12, 0)] });
         assert_eq!(r.totals(), (1, 1, 12, 5));
         let kinds: Vec<LineKind> = r.lines.iter().map(|l| l.kind).collect();
         assert_eq!(kinds, [LineKind::Node, LineKind::Llm, LineKind::Tool, LineKind::Update]);
@@ -2098,7 +2169,7 @@ mod tests {
         r.prompt = "Approve the draft?".into();
         r.activity.insert("busy".into(), Activity { node_since: 1.0, what: "calling gpt-x".into(), what_since: 2.0 });
         r.node_err.insert("broken".into(), "ValueError: boom".into());
-        r.node_stats.insert("developer".into(), NodeStats { last_ms: Some(1200), llm_calls: 2, tool_calls: 1, tokens_in: 100, tokens_out: 40 });
+        r.node_stats.insert("developer".into(), NodeStats { last_ms: Some(1200), llm_calls: 2, tool_calls: 1, tokens_in: 100, tokens_out: 40, ..NodeStats::default() });
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))), ..Default::default() }, |ui| {
             r.badge_tooltip(ui, "Developer", "developer", NodeRun::Done, 5.0);

@@ -110,7 +110,7 @@ pub fn kpis(run: &RunState) -> Vec<Kpi> {
     let in_sub = if t.input == 0 {
         "not reported".to_string()
     } else if t.cached > 0 {
-        format!("{} cached · {} new", tokens(t.cached), tokens(t.fresh()))
+        format!("{} cached ({}%) · {} new", tokens(t.cached), t.cached * 100 / t.input, tokens(t.fresh()))
     } else {
         format!("{} new · no cache hits reported", tokens(t.fresh()))
     };
@@ -160,6 +160,12 @@ pub fn alert(run: &RunState, now: f64) -> Option<Alert> {
                 let waited = now - run.activity[n].what_since;
                 return Some(Alert { text: format!("{n} has waited {} for a model reply (a call takes {} on average). The provider may be slow or rate limiting.", secs(waited), secs_short(avg * 1000.0)), loop_hint: false });
             }
+        }
+        if let Some((n, fresh)) = run.cache_collapse() {
+            return Some(Alert {
+                text: format!("{n}: the prompt cache stopped matching, so each model call re-reads about {} tokens (slower and dearer). Usually a prompt that changes between calls; check the node's clearing of old tool results.", tokens(fresh)),
+                loop_hint: false,
+            });
         }
     }
     None
@@ -405,15 +411,13 @@ impl RunState {
             self.turn_open.clear();
         }
         self.line_open.clear();
-        if !open {
-            let foldable: Vec<usize> = (0..self.lines.len()).filter(|&i| foldable(self.lines[i].kind)).collect();
-            self.line_open.extend(foldable.into_iter().map(|i| (i, false)));
-        }
+        let foldable: Vec<usize> = (0..self.lines.len()).filter(|&i| foldable(self.lines[i].kind)).collect();
+        self.line_open.extend(foldable.into_iter().map(|i| (i, open)));
     }
 
-    /// Whether the prompt / result line `li` shows its text (they start open).
+    /// Whether the prompt / result line `li` shows its text (they start folded; a click unfolds one).
     pub fn line_is_open(&self, li: usize) -> bool {
-        self.line_open.get(&li).copied().unwrap_or(true)
+        self.line_open.get(&li).copied().unwrap_or(false)
     }
 }
 
@@ -1596,6 +1600,7 @@ mod tests {
     }
 
     /// The prompt a node was given and the result it returned fold under their title, like the steps around them.
+    /// They start folded for every node; a click unfolds one, and "Expand all" / "Collapse all" open or fold them all.
     #[test]
     fn prompt_and_result_lines_fold_under_their_title() {
         let mut run = RunState::new();
@@ -1604,11 +1609,12 @@ mod tests {
         for (t, ev) in [
             (1.0, r#"{"event":"node_start","node":"writer"}"#),
             (1.1, r#"{"event":"llm_start","node":"writer","model":"gpt-x","prompt":"p","system":"SYSTEM-MARKER rules","user":"USER-MARKER question"}"#),
-            (2.0, r#"{"event":"update","node":"writer","update":{"verdict":"RESULT-MARKER"}}"#),
+            (2.0, r#"{"event":"update","node":"writer","update":{"verdict":"RESULT-MARKER","detail":"HIDDEN-DETAIL"}}"#),
         ] {
             feed(&mut run, t, ev);
         }
-        run.fold_all(true);
+        // keep the node's group open so its lines are on screen; the lines themselves stay at their default
+        run.groups[0].open = Some(true);
         // render the tab with this run and take the run back, so the test can go on changing it
         fn shown(run: &mut RunState) -> Vec<String> {
             let moved = std::mem::replace(run, RunState::new());
@@ -1630,25 +1636,89 @@ mod tests {
             found
         }
         let has = |t: &[String], what: &str| t.iter().any(|x| x.contains(what));
-        let t = shown(&mut run);
-        for what in ["SYSTEM-MARKER", "USER-MARKER", "RESULT-MARKER"] {
-            assert!(has(&t, what), "{what} shows by default: {t:?}");
-        }
-        // folding one line hides its text and leaves its title and a one-line preview
         let li = run.lines.iter().position(|l| l.kind == LineKind::Update).unwrap();
-        run.line_open.insert(li, false);
-        let t = shown(&mut run);
-        assert!(has(&t, "USER-MARKER"), "the other line stays open");
         let pi = run.lines.iter().position(|l| l.kind == LineKind::Prompt).unwrap();
-        run.line_open.insert(pi, false);
+        assert!(!run.line_is_open(li) && !run.line_is_open(pi), "prompt and result lines start folded");
         let t = shown(&mut run);
         assert!(!has(&t, "SYSTEM-MARKER"), "a folded prompt hides the system text: {t:?}");
-        assert!(has(&t, "USER-MARKER"), "…and shows its first line as a preview");
-        // "Collapse all" folds them, "Expand all" opens them again
-        run.fold_all(false);
-        assert!(!run.line_is_open(li) && !run.line_is_open(pi));
+        assert!(!has(&t, "HIDDEN-DETAIL") && !has(&t, "RESULT-MARKER"), "a folded result hides its text: {t:?}");
+        assert!(has(&t, "USER-MARKER"), "a folded prompt shows its first line as a preview: {t:?}");
+        assert!(has(&t, "prompts given to the model") && has(&t, "result"), "their titles stay visible");
+        // unfolding one shows its text and leaves the other folded
+        run.line_open.insert(li, true);
+        let t = shown(&mut run);
+        assert!(has(&t, "HIDDEN-DETAIL") && has(&t, "RESULT-MARKER"), "an unfolded result shows its text: {t:?}");
+        assert!(!has(&t, "SYSTEM-MARKER"), "the prompt stays folded");
+        run.line_open.insert(pi, true);
+        let t = shown(&mut run);
+        for what in ["SYSTEM-MARKER", "USER-MARKER", "RESULT-MARKER", "HIDDEN-DETAIL"] {
+            assert!(has(&t, what), "{what} shows once unfolded: {t:?}");
+        }
+        // "Expand all" opens them, "Collapse all" folds them again
         run.fold_all(true);
         assert!(run.line_is_open(li) && run.line_is_open(pi));
+        run.fold_all(false);
+        assert!(!run.line_is_open(li) && !run.line_is_open(pi));
+    }
+
+    /// Every node's prompt and result lines start folded, not just the first node's.
+    #[test]
+    fn every_nodes_prompt_and_result_lines_start_folded() {
+        let mut run = RunState::new();
+        run.started = Some(0.0);
+        run.status = RunStatus::Running;
+        for (t, ev) in [
+            (1.0, r#"{"event":"node_start","node":"writer"}"#),
+            (1.1, r#"{"event":"llm_start","node":"writer","model":"gpt-x","prompt":"p","system":"WRITER-SYSTEM rules","user":"WRITER-USER question"}"#),
+            (2.0, r#"{"event":"update","node":"writer","update":{"verdict":"WRITER-RESULT","detail":"WRITER-DETAIL"}}"#),
+            (3.0, r#"{"event":"node_start","node":"checker"}"#),
+            (3.1, r#"{"event":"llm_start","node":"checker","model":"gpt-x","prompt":"p","system":"CHECKER-SYSTEM rules","user":"CHECKER-USER question"}"#),
+            (4.0, r#"{"event":"update","node":"checker","update":{"verdict":"CHECKER-RESULT","detail":"CHECKER-DETAIL"}}"#),
+        ] {
+            feed(&mut run, t, ev);
+        }
+        // show both nodes' groups so their lines are on screen; the lines themselves stay at their default
+        for g in &mut run.groups {
+            g.open = Some(true);
+        }
+        fn shown(run: &mut RunState) -> Vec<String> {
+            let moved = std::mem::replace(run, RunState::new());
+            let mut app = crate::app::App::new();
+            app.config.set_default_vars(&[]);
+            app.run = moved;
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+            let mut found = vec![];
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    let r = ui.max_rect();
+                    app.run_view(ui, Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 118.0), pos2(r.right() - 20.0, r.bottom() - 20.0)));
+                });
+                found = texts(&out).into_iter().map(|(t, _, _)| t).collect();
+                out.textures_delta.clear();
+            }
+            *run = std::mem::replace(&mut app.run, RunState::new());
+            found
+        }
+        let has = |t: &[String], what: &str| t.iter().any(|x| x.contains(what));
+        let t = shown(&mut run);
+        assert!(has(&t, "WRITER-USER") && has(&t, "CHECKER-USER"), "both prompts show their preview: {t:?}");
+        for hidden in ["WRITER-SYSTEM", "CHECKER-SYSTEM", "WRITER-RESULT", "WRITER-DETAIL", "CHECKER-RESULT", "CHECKER-DETAIL"] {
+            assert!(!has(&t, hidden), "{hidden} is folded away for its node: {t:?}");
+        }
+        // unfold the second node's prompt and result; the first node's stay folded
+        let checker: Vec<usize> = run.lines.iter().enumerate().filter(|(_, l)| l.node == "checker" && matches!(l.kind, LineKind::Prompt | LineKind::Update)).map(|(i, _)| i).collect();
+        assert_eq!(checker.len(), 2, "checker has a prompt and a result line");
+        for &i in &checker {
+            run.line_open.insert(i, true);
+        }
+        let t = shown(&mut run);
+        for shown in ["CHECKER-SYSTEM", "CHECKER-USER", "CHECKER-RESULT", "CHECKER-DETAIL"] {
+            assert!(has(&t, shown), "{shown} shows once checker's lines are unfolded: {t:?}");
+        }
+        for hidden in ["WRITER-SYSTEM", "WRITER-RESULT", "WRITER-DETAIL"] {
+            assert!(!has(&t, hidden), "{hidden} stays folded for writer: {t:?}");
+        }
     }
 
     /// A model call and its tool call are one line: number, model, tokens, tool, input, outcome and time
@@ -1701,6 +1771,8 @@ mod tests {
         let build = || {
             let mut run = two_node_run();
             feed(&mut run, 1.2, r#"{"event":"llm_start","node":"writer","model":"gpt-x","prompt":"p","system":"You are a careful poet.","user":"Write about roses"}"#);
+            let pi = run.lines.iter().position(|l| l.kind == LineKind::Prompt).unwrap();
+            run.line_open.insert(pi, true);
             run
         };
         let t = render_texts(build());
@@ -1860,7 +1932,7 @@ mod tests {
         let by = |l: &str| k.iter().find(|k| k.label == l).unwrap().clone();
         assert_eq!((by("Model calls").value.as_str(), by("Model calls").sub.as_str()), ("3", "avg 2.0 s"));
         assert_eq!(by("Tool calls").value, "1");
-        assert_eq!((by("Input tokens").value.as_str(), by("Input tokens").sub.as_str()), ("36.0k", "8.0k cached · 28.0k new"));
+        assert_eq!((by("Input tokens").value.as_str(), by("Input tokens").sub.as_str()), ("36.0k", "8.0k cached (22%) · 28.0k new"));
         assert_eq!((by("Output tokens").value.as_str(), by("Output tokens").sub.as_str()), ("1.0k", "100 reasoning · 900 answer"));
         assert_eq!(by("Time").value, "75% model");
         assert_eq!((by("Context size").value.as_str(), by("Context size").sub.as_str()), ("14.0k", "+2.0k per call"));
@@ -2002,8 +2074,8 @@ mod tests {
         let mut run = RunState::new();
         let now = crate::history::unix_now();
         run.past = vec![
-            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, profile: String::new() } },
-            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, profile: String::new() } },
+            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, tokens_cached: 0, profile: String::new() } },
+            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() } },
         ];
         run.past_key = Some((None, false));
         run.past_stale = false;

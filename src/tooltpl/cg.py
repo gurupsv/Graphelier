@@ -31,6 +31,7 @@ def cli(*args, cap=9000, timeout=60):
     """Answer of a read-only codegraph query over the project's index. An existing index is brought up to date first (an
     incremental sync, well under a second for a few changed files): edits made by other tools would otherwise give wrong
     answers. The index is never built here: that is the user's decision."""
+    cap = env_limit("RELAY_CODEGRAPH_CHARS", cap)
     exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
     if not exe:
         return "error: the codegraph command is not installed on this computer. Use grep and read_file instead."

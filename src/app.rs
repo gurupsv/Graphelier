@@ -1285,7 +1285,7 @@ mod smoke_tests {
         let mut ids = vec![];
         for i in 0..3u64 {
             let r = Recorder::start(&runs, "Demo", true, "{}").unwrap();
-            r.write_meta(&Meta { id: r.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000 + i, outcome: Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 10, tokens_out: 5, profile: String::new() });
+            r.write_meta(&Meta { id: r.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000 + i, outcome: Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 10, tokens_out: 5, tokens_cached: 0, profile: String::new() });
             ids.push(r.id.clone());
         }
         let mut app = App::new();

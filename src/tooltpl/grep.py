@@ -113,7 +113,7 @@ def run():
                 break
         return out, hits, stop, seen, kept, secret, skipped
 
-    out, hits, stop, seen, kept, secret, skipped = search(start, 7700, wide)
+    out, hits, stop, seen, kept, secret, skipped = search(start, env_limit("RELAY_GREP_CHARS", 7700), wide)
     left_out = []
     if skipped:
         left_out.append(f"({skipped} lock, minified or oversized files not searched; grep one by its path to include it)")

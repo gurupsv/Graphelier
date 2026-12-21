@@ -105,6 +105,16 @@ ok(top[:3] == ["emptydir/", "linkout/", "manyfiles/"] and ".git" not in top and 
 ok("src/" in top and "notes.txt" in top and top.index("src/") < top.index("README.md"), "list_dir root", top)
 ok(call("list_dir", path="src") == "deep/\napp.py\nutil.py", "list_dir src", call("list_dir", path="src"))
 ok(call("list_dir", path="emptydir") == "(empty folder)", "list_dir empty folder")
+os.environ["RELAY_LIST_DIR_ENTRIES"] = "1"
+r = call("list_dir", path="src")
+ok(r.startswith("deep/\n...[2 more entries"), "RELAY_LIST_DIR_ENTRIES limits the listing", r)
+os.environ["RELAY_LIST_DIR_ENTRIES"] = "lots"
+ok(call("list_dir", path="src") == "deep/\napp.py\nutil.py", "a limit that is not a number falls back to the template's")
+del os.environ["RELAY_LIST_DIR_ENTRIES"]
+os.environ["RELAY_READ_FILE_LINES"] = "1"
+r = call("read_file", path="src/app.py")
+ok(r.count("→") == 1, "RELAY_READ_FILE_LINES sets the default window", r)
+del os.environ["RELAY_READ_FILE_LINES"]
 ok(call("list_dir", path='"src"') == "deep/\napp.py\nutil.py", "list_dir: a quoted path is accepted")
 r = call("list_dir", path="sr")
 ok(r.startswith("error: folder not found: sr.") and "Did you mean: src" in r, "list_dir did-you-mean", r)
@@ -524,6 +534,16 @@ t0 = time_module.monotonic()
 r = call("run_shell", command="cat")
 ok(r == "(no output)\n[exit code 0]" and time_module.monotonic() - t0 < 5, "run_shell has no stdin: a command that reads it ends at once", r)
 ok("`command` is empty" in call("run_shell", command="  "), "run_shell needs a command")
+# read-only commands get a pointer to the dedicated tool; builds, tests and filters after a pipe do not
+r = call("run_shell", command="git diff --stat")
+ok("use it instead of run_shell: git_diff" in r and r.endswith("[exit code 0]"), "git diff in the shell points to git_diff", r)
+ok("git_diff" in call("run_shell", command="git -C . show"), "git show of the working change points to git_diff")
+ok("[note:" not in call("run_shell", command="git show HEAD:sh/data.txt | grep -c a"), "git show of an old file version is fine")
+ok("read_file" in call("run_shell", command="head -n 2 sh/data.txt"), "head of a file points to read_file")
+ok("[note:" not in call("run_shell", command="echo a | grep a"), "grep after a pipe only filters")
+ok("grep (pattern" in call("run_shell", command="grep -rn a sh"), "a shell grep points to grep")
+ok("list_dir" in call("run_shell", command="ls sh"), "ls points to list_dir")
+ok("[note:" not in call("run_shell", command="git status --short") and "[note:" not in call("run_shell", command="git log --oneline -1"), "git status / log get no note")
 ok(call("run_shell", command="cat sh/data.txt | grep -c a").startswith("2\n"), "run_shell understands pipes", call("run_shell", command="cat sh/data.txt | grep -c a"))
 r = call("run_shell", command="git status --short")
 ok(r.endswith("[exit code 0]"), "run_shell can read git state", r)

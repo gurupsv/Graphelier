@@ -9,7 +9,8 @@ def run():
     rows = [n + "/" if os.path.isdir(os.path.join(target, n)) else n for n in names]
     if not rows:
         return "(empty folder)"
-    shown = "\n".join(rows[:300])
-    if len(rows) > 300:
-        shown += f"\n...[{len(rows) - 300} more entries: list a narrower folder]"
+    most = env_limit("RELAY_LIST_DIR_ENTRIES", 300)
+    shown = "\n".join(rows[:most])
+    if len(rows) > most:
+        shown += f"\n...[{len(rows) - most} more entries: list a narrower folder]"
     return clip(shown)

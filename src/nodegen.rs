@@ -51,6 +51,20 @@ pub fn py_expr(expr: &str) -> String {
         }
     }
     out.push_str(rest);
+    status_calls(&out)
+}
+
+/// `status(..)` in a rule or update expression calls the generated `_status` helper.
+fn status_calls(expr: &str) -> String {
+    let mut out = String::new();
+    let mut rest = expr;
+    while let Some(i) = rest.find("status(") {
+        let boundary_ok = i == 0 || !rest[..i].chars().last().is_some_and(|c| c == '_' || c.is_alphanumeric() || c == '.');
+        out.push_str(&rest[..i]);
+        out.push_str(if boundary_ok { "_status(" } else { "status(" });
+        rest = &rest[i + 7..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -74,11 +88,13 @@ fn model_expr(spec: &str) -> String {
     }
 }
 
-fn model_call(model: &str, temperature: Option<f32>) -> String {
-    // `**_llm_options()`: request timeout and retries from LLM_TIMEOUT / LLM_MAX_RETRIES (nothing when unset).
+fn model_call(model: &str, temperature: Option<f32>, reasoning: &str) -> String {
+    // `**_llm_options()`: request timeout, retries and reasoning effort from LLM_TIMEOUT / LLM_MAX_RETRIES /
+    // LLM_REASONING_EFFORT (nothing when unset); a node's own reasoning effort is passed in and wins.
+    let opts = if reasoning.is_empty() { "**_llm_options()".to_string() } else { format!("**_llm_options({})", py_str(reasoning)) };
     match temperature {
-        Some(t) => format!("init_chat_model({}, temperature={}, **_llm_options())", model_expr(model), fmt_f(t)),
-        None => format!("init_chat_model({}, **_llm_options())", model_expr(model)),
+        Some(t) => format!("init_chat_model({}, temperature={}, {opts})", model_expr(model), fmt_f(t)),
+        None => format!("init_chat_model({}, {opts})", model_expr(model)),
     }
 }
 
@@ -131,7 +147,7 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
          for label, _ in routes:\n        if reply == label.lower():\n            return label\n    \
          for label, _ in routes:\n        if label.lower() in reply:\n            return label\n    \
          return routes[-1][0]  # fall back to the last (default) route\n",
-        model = model_call(&c.router_model, Some(0.0)),
+        model = model_call(&c.router_model, Some(0.0), &c.reasoning),
         doc = doc_escape(&n.name),
         routes = routes.join(", "),
         prompt = py_str(&c.router_prompt),
@@ -150,19 +166,10 @@ pub fn node_def(n: &Node, state: &str) -> String {
                 format!("        tools=[{}],\n", c.tools.join(", "))
             };
             let runner = format!("_{}_agent", n.ident);
-            let middleware = if c.keep_tool_results == 0 {
-                String::new()
-            } else {
-                format!(
-                    "        middleware=[\n            ContextEditingMiddleware(\n                edits=[ClearToolUsesEdit(trigger={}, keep={}, placeholder={})]\n            )\n        ],\n",
-                    c.clear_after,
-                    c.keep_tool_results,
-                    py_str(CLEARED_PLACEHOLDER)
-                )
-            };
+            let middleware = format!("        middleware=_context_edits({}, {}),\n", c.keep_tool_results, c.clear_after);
             let mut s = format!(
                 "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}{middleware}    )\n\n\n",
-                model_call(&c.model, c.temperature)
+                model_call(&c.model, c.temperature, &c.reasoning)
             );
             s.push_str(&head);
             s.push_str(&format!("    prompt = _fmt({}, state)\n", py_str(&c.prompt)));
@@ -184,14 +191,19 @@ pub fn node_def(n: &Node, state: &str) -> String {
             if c.use_history {
                 msgs.push("*state.get(\"messages\", [])".into());
             }
+            let conversation = py_str(&crate::model::conversation_key(&n.ident));
+            if c.resume {
+                msgs.push(format!("*(state.get({conversation}) or [])"));
+            }
             msgs.push("HumanMessage(prompt)".into());
             s.push_str(&format!("    result = {runner}().invoke({{\"messages\": [{}]}})\n", msgs.join(", ")));
             s.push_str("    reply = _text(result[\"messages\"][-1].content)\n");
             let key = py_str(&c.output_key);
+            let own = if c.resume { format!(", {conversation}: [m for m in result[\"messages\"] if m.type != \"system\"]") } else { String::new() };
             if c.use_history {
-                s.push_str(&format!("    return {{{key}: reply, \"messages\": [HumanMessage(prompt), AIMessage(reply)]}}\n"));
+                s.push_str(&format!("    return {{{key}: reply, \"messages\": [HumanMessage(prompt), AIMessage(reply)]{own}}}\n"));
             } else {
-                s.push_str(&format!("    return {{{key}: reply}}\n"));
+                s.push_str(&format!("    return {{{key}: reply{own}}}\n"));
             }
             s
         }
@@ -230,7 +242,16 @@ const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"
 
 const SECTIONS_HELPER: &str = "def _sections(state: dict, items) -> str:\n    \"\"\"Labelled blocks for the outputs of earlier steps; empty values are left out.\"\"\"\n    out = \"\"\n    for label, key in items:\n        value = state.get(key)\n        if value not in (None, \"\", [], {}):\n            out += f\"\\n\\n## {label}\\n{value}\"\n    return out\n";
 
-const LLM_OPTIONS_HELPER: &str = "def _llm_options() -> dict:\n    \"\"\"Request timeout (seconds) and retry count of every model call, from LLM_TIMEOUT and LLM_MAX_RETRIES. Unset: the provider's default.\"\"\"\n    options = {}\n    for name, key, cast in ((\"LLM_TIMEOUT\", \"timeout\", float), (\"LLM_MAX_RETRIES\", \"max_retries\", int)):\n        value = os.environ.get(name, \"\").strip()\n        if value:\n            try:\n                options[key] = cast(value)\n            except ValueError:\n                raise ValueError(f\"{name} must be a number, got {value!r}\") from None\n    return options\n";
+/// Tool-result clearing in chunks of `keep`, so the prompt cache keeps matching (same text as `relay_run.chunked_clear_edit`).
+pub const CHUNKED_CLEAR_HELPER: &str = "class _ChunkedClearToolUses(ClearToolUsesEdit):\n    \"\"\"ClearToolUsesEdit that clears older tool results in chunks of `keep`, not one per call.\n\n    The plain edit clears everything but the latest `keep` results on every call once past\n    `trigger`, so each new result changes the conversation in the middle and the provider's\n    prompt cache stops matching (every call re-reads the whole history). Here the number of\n    cleared results only moves in steps of `keep`: the text sent stays the same for `keep`\n    tool results in a row, and between `keep` and 2 * `keep` recent results stay readable.\n    \"\"\"\n\n    def apply(self, messages, *, count_tokens):\n        from dataclasses import replace\n\n        from langchain_core.messages import ToolMessage\n\n        total = sum(isinstance(m, ToolMessage) for m in messages)\n        step = max(self.keep, 1)\n        cleared = max(0, (total - self.keep) // step * step)\n        return ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)\n";
+
+/// Context editing of an agent; the node's numbers win, 0 = from the environment (design rule: no built-in values).
+const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: int = 0) -> list:\n    \"\"\"Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens.\n\n    Each number comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER. No `keep` = off,\n    no `trigger` = LangChain's own default.\n    \"\"\"\n\n    def setting(name, own):\n        if own:\n            return own\n        value = os.environ.get(name, \"\").strip()\n        if not value:\n            return 0\n        try:\n            number = int(value)\n        except ValueError:\n            raise ValueError(f\"{name} must be a whole number, got {value!r}\") from None\n        if number < 0:\n            raise ValueError(f\"{name} must not be negative, got {value!r}\")\n        return number\n\n    keep = setting(\"LLM_KEEP_TOOL_RESULTS\", keep)\n    if not keep:\n        return []\n    trigger = setting(\"LLM_CLEAR_AFTER\", trigger)\n    edit = _ChunkedClearToolUses(keep=keep, placeholder=CLEARED_PLACEHOLDER, **({\"trigger\": trigger} if trigger else {}))\n    return [ContextEditingMiddleware(edits=[edit])]\n";
+
+/// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
+pub const STATUS_HELPER: &str = "def _status(text) -> str:\n    \"\"\"The value of the first `STATUS: x` or `VERDICT: x` line of a report, in lower case (\"\" when there is none).\n\n    Lets a router rule compare exactly (`status(state.test_report) == \"pass\"` never matches `pass_needs_seam`)\n    instead of asking a model. Markdown around the label (`**STATUS:** pass`, `# Verdict: approve`) is ignored.\n    \"\"\"\n    for line in str(text or \"\").splitlines():\n        m = re.match(r\"[\\s#>*`]*(?:status|verdict)[\\s*`]*:[\\s*`]*([\\w-]+)\", line, re.I)\n        if m:\n            return m.group(1).lower()\n    return \"\"\n";
+
+const LLM_OPTIONS_HELPER: &str = "def _llm_options(reasoning: str = \"\") -> dict:\n    \"\"\"Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Unset: the provider's default.\"\"\"\n    options = {}\n    for name, key, cast in ((\"LLM_TIMEOUT\", \"timeout\", float), (\"LLM_MAX_RETRIES\", \"max_retries\", int)):\n        value = os.environ.get(name, \"\").strip()\n        if value:\n            try:\n                options[key] = cast(value)\n            except ValueError:\n                raise ValueError(f\"{name} must be a number, got {value!r}\") from None\n    effort = reasoning or os.environ.get(\"LLM_REASONING_EFFORT\", \"\").strip().lower()\n    if effort:\n        if effort not in (\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"):\n            raise ValueError(f\"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}\")\n        options[\"reasoning_effort\"] = effort\n    return options\n";
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
 /// Tools the given agents use, in registry order.
@@ -263,9 +284,10 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 17] = [
+const IMPORTS: [(&str, &str); 18] = [
     ("os.environ", "import os"),
     ("re.sub(", "import re"),
+    ("re.match(", "import re"),
     ("operator.", "import operator"),
     ("lru_cache", "from functools import lru_cache"),
     ("Annotated[", "from typing import Annotated"),
@@ -303,6 +325,21 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("_sections(") && !existing.contains("def _sections(") {
         out.push_str(SECTIONS_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_context_edits(") && !existing.contains("def _context_edits(") {
+        if !existing.contains("CLEARED_PLACEHOLDER =") {
+            out.push_str(&format!("CLEARED_PLACEHOLDER = {}\n\n\n", py_str(CLEARED_PLACEHOLDER)));
+        }
+        out.push_str(CONTEXT_EDITS_HELPER);
+        out.push_str("\n\n");
+    }
+    if (code.contains("_ChunkedClearToolUses(") || out.contains("_ChunkedClearToolUses(")) && !existing.contains("class _ChunkedClearToolUses(") {
+        out.push_str(CHUNKED_CLEAR_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_status(") && !existing.contains("def _status(") {
+        out.push_str(STATUS_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_llm_options(") && !existing.contains("def _llm_options(") {
@@ -366,22 +403,30 @@ mod tests {
     }
 
     #[test]
-    fn agents_clear_old_tool_results_only_when_asked() {
+    fn agents_take_their_clearing_settings_from_the_node_or_the_environment() {
         let (mut g, id) = agent();
         g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
         let off = node_def(g.node(id).unwrap(), "State");
-        assert!(!off.contains("middleware"), "{off}");
+        assert!(off.contains("tools=[lookup],\n        middleware=_context_edits(0, 0),"), "{off}");
         {
             let c = &mut g.node_mut(id).unwrap().cfg;
             c.keep_tool_results = 6;
             c.clear_after = 15000;
         }
         let on = node_def(g.node(id).unwrap(), "State");
-        assert!(on.contains("tools=[lookup],\n        middleware=["), "{on}");
-        assert!(on.contains("ClearToolUsesEdit(trigger=15000, keep=6, placeholder=\"[earlier tool output cleared"), "{on}");
-        let imports = imports_for(&on, "");
-        assert!(imports.iter().any(|(_, l)| l == "from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"));
-        assert!(!imports_for(&off, "").iter().any(|(_, l)| l.contains("middleware")));
+        assert!(on.contains("middleware=_context_edits(6, 15000),"), "{on}");
+        let support = support_for(&on, "");
+        assert!(support.contains("def _context_edits(") && support.contains("class _ChunkedClearToolUses(") && support.contains("CLEARED_PLACEHOLDER = \"[earlier tool output cleared"), "{support}");
+        assert!(support.contains("from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"), "{support}");
+        assert!(support.contains("LLM_KEEP_TOOL_RESULTS") && support.contains("LLM_CLEAR_AFTER"), "{support}");
+    }
+
+    #[test]
+    fn status_in_a_rule_calls_the_status_helper() {
+        assert_eq!(py_expr("status(state.test_report) == \"pass\""), "_status(state[\"test_report\"]) == \"pass\"");
+        assert_eq!(py_expr("x.status(state.a) or my_status(1)"), "x.status(state[\"a\"]) or my_status(1)");
+        let support = support_for("    if _status(state[\"r\"]) == \"pass\":\n", "");
+        assert!(support.contains("import re\n") && support.contains("def _status(text) -> str:"), "{support}");
     }
 
     #[test]
@@ -406,9 +451,9 @@ mod tests {
 
     #[test]
     fn model_references_read_environment_variables() {
-        assert_eq!(model_call("$LLM_MODEL", None), "init_chat_model(os.environ[\"LLM_MODEL\"], **_llm_options())");
+        assert_eq!(model_call("$LLM_MODEL", None, ""), "init_chat_model(os.environ[\"LLM_MODEL\"], **_llm_options())");
         assert_eq!(
-            model_call("$LLM_MODEL|openai:gpt-4o", Some(0.0)),
+            model_call("$LLM_MODEL|openai:gpt-4o", Some(0.0), ""),
             "init_chat_model(os.environ.get(\"LLM_MODEL\", \"openai:gpt-4o\"), temperature=0, **_llm_options())"
         );
         assert!(support_for("x = os.environ[\"A\"]", "").contains("import os\n"));
@@ -416,9 +461,10 @@ mod tests {
 
     #[test]
     fn temperature_is_omitted_unless_set() {
-        assert_eq!(model_call("m", None), "init_chat_model(\"m\", **_llm_options())");
-        assert_eq!(model_call("m", Some(0.0)), "init_chat_model(\"m\", temperature=0, **_llm_options())");
-        assert_eq!(model_call("m", Some(0.75)), "init_chat_model(\"m\", temperature=0.75, **_llm_options())");
+        assert_eq!(model_call("m", None, ""), "init_chat_model(\"m\", **_llm_options())");
+        assert_eq!(model_call("m", Some(0.0), ""), "init_chat_model(\"m\", temperature=0, **_llm_options())");
+        assert_eq!(model_call("m", Some(0.75), ""), "init_chat_model(\"m\", temperature=0.75, **_llm_options())");
+        assert_eq!(model_call("m", None, "low"), "init_chat_model(\"m\", **_llm_options(\"low\"))");
     }
 
     #[test]

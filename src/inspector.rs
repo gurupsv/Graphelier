@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
 use crate::app::{border_line, button, App, Sel};
 use crate::icons::{self, Icon};
 use crate::library::draw_tile;
-use crate::model::{slug_ident, EdgeKind, Kind, NodeId, MODEL_SUGGESTIONS};
+use crate::model::{slug_ident, EdgeKind, Kind, NodeId, MODEL_SUGGESTIONS, REASONING_LEVELS};
 use crate::theme::*;
 use crate::ui_kit as kit;
 
@@ -321,6 +321,23 @@ impl App {
         changed
     }
 
+    /// Reasoning effort of a node's model calls: "From environment" (empty) or one of `REASONING_LEVELS`.
+    fn reasoning_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut String) -> bool {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            kit::label(ui, "Reasoning effort");
+            let shown = if value.is_empty() { "From environment".to_string() } else { value.clone() };
+            egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+                changed |= ui.selectable_value(value, String::new(), "From environment").changed();
+                for l in REASONING_LEVELS {
+                    changed |= ui.selectable_value(value, l.to_string(), l).changed();
+                }
+            });
+        });
+        kit::hint(ui, "From environment uses LLM_REASONING_EFFORT, else the provider default. Lower effort answers faster and with fewer output tokens.");
+        changed
+    }
+
     fn agent_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let mut changed = false;
         let tool_names: Vec<String> = self.graph.available_tools();
@@ -338,6 +355,7 @@ impl App {
         if let Some(t) = c.temperature.as_mut() {
             changed |= ui.add(egui::Slider::new(t, 0.0..=1.0)).changed();
         }
+        changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
             changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
@@ -380,26 +398,29 @@ impl App {
         ui.add_space(4.0);
         changed |= kit::field(ui, "Write answer to state key", &mut c.output_key, true);
         changed |= kit::check(ui, &mut c.use_history, "Keep conversation history (state.messages)");
+        changed |= kit::check(ui, &mut c.resume, "Continue its own conversation when a loop comes back");
+        if c.resume {
+            kit::hint(ui, "A later visit picks up where this agent left off (its reads, edits and results), so nothing is read again and the prompt cache matches. Kept in state.<ident>_conversation; pair with \"Keep last tool results\".");
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             kit::label(ui, "Keep last tool results");
             let mut n = c.keep_tool_results;
-            if ui.add(egui::DragValue::new(&mut n).range(0..=50).speed(0.2)).changed() {
+            if ui.add(egui::DragValue::new(&mut n).range(0..=200).speed(0.2)).changed() {
                 c.keep_tool_results = n;
                 changed = true;
             }
-            kit::hint(ui, "0 = keep all");
+            kit::hint(ui, "0 = LLM_KEEP_TOOL_RESULTS (unset: keep all)");
         });
-        if c.keep_tool_results > 0 {
-            ui.horizontal(|ui| {
-                kit::label(ui, "once context passes");
-                let mut t = c.clear_after;
-                if ui.add(egui::DragValue::new(&mut t).range(1_000..=1_000_000).speed(100.0).suffix(" tokens")).changed() {
-                    c.clear_after = t;
-                    changed = true;
-                }
-            });
-        }
+        ui.horizontal(|ui| {
+            kit::label(ui, "once context passes");
+            let mut t = c.clear_after;
+            if ui.add(egui::DragValue::new(&mut t).range(0..=1_000_000).speed(100.0).suffix(" tokens")).changed() {
+                c.clear_after = t;
+                changed = true;
+            }
+            kit::hint(ui, "0 = LLM_CLEAR_AFTER");
+        });
         kit::hint(ui, "Older tool results are replaced by a short note before each model call, so a long tool-using run stops re-sending every file it read.");
         ui.add_space(4.0);
         let enabled = tool_names.iter().filter(|t| c.tools.contains(t)).count();
@@ -503,6 +524,7 @@ impl App {
             ui.add_space(4.0);
             if node.cfg.llm_router {
                 changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model, &default_model);
+                changed |= Self::reasoning_picker(ui, ("router_reasoning", id), &mut node.cfg.reasoning);
                 changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
                 kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is the fallback.");
             }
@@ -562,6 +584,7 @@ impl App {
         });
         if !llm {
             kit::hint(ui, "Write conditions in Python using state.key, e.g. state.priority == \"high\" or len(state.items) > 3.");
+            kit::hint(ui, "status(state.report) == \"pass\" reads a report's STATUS: / VERDICT: line, exactly (no model call).");
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Reads").size(11.5).color(MUTED));

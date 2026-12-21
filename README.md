@@ -30,7 +30,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      `state.key` or by a model that reads each branch's description.
    * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask.
    * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
-   * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default).
+   * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins.
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages), the tools agents may
    call (`@tool` functions, with one editable row per parameter: name, type, default; a parameter without a default is required; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
@@ -174,12 +174,25 @@ missing for the providers in use.
 the provider's own defaults. The generated Python reads them with a small `_llm_options()` helper, so exported code behaves the same
 outside Relay. This is the model-call level; a node's *Retry attempts* in the inspector re-runs the whole node.
 
+**Routing on a status line:** a conditional rule can read `status(state.test_report) == "pass"`: it matches the report's `STATUS:` (or `VERDICT:`) line exactly, with no model call. Use it instead of an LLM router when the agent is told to start its answer with such a line.
+
+**Looping agents:** tick *Continue its own conversation when a loop comes back* on an agent that a loop sends back (a developer after a failed test): the next visit continues where it left off instead of re-reading the same files. Its conversation is kept in `state.<ident>_conversation`.
+
+**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_CODEGRAPH_CHARS` (per tool), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
+
+**Reasoning effort:** `LLM_REASONING_EFFORT` (Add variable → *Reasoning effort*: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`
+or `max`) is passed to every model call as `reasoning_effort=`; an agent or LLM router can set its own in the inspector (*Reasoning
+effort*), which wins. Unset keeps the provider's default. Reasoning tokens are most of a coding agent's output and output is the slow
+part of a call, so a lower effort for routers and summary steps saves real time. A provider rejects a level it does not know (OpenAI:
+`none` .. `xhigh`, Anthropic: `low` .. `max`).
+
 **Watching a run:** while a workflow runs, the node being worked on pulses on the canvas with a spinner, and a
 pill under it says what it is doing ("calling claude-sonnet-5-5 · 3.2s", "tool bash · 0.4s"). Finished nodes get a
 green dot (hover for time, model and tool calls, tokens, output), a failed node a red one. The Run tab
 groups its log by node: one row per node run (status, name, time, model and tool calls, tokens) that folds
 first the system and user prompts the node's model was given (once per run of the node, secrets removed; also in saved
-runs), then its model calls (reply, tokens; "prompt" shows what was sent), tool calls (input and output) and result. Running
+runs), then its model calls (reply, tokens; "prompt" shows what was sent), tool calls (input and output) and result. Prompt
+and result entries start folded for every node (click their title to unfold one). Running
 and failed nodes are open, finished ones folded (click a row, or "Expand all" / "Collapse all"). Code-like text scrolls sideways in its own block
 (or wraps with "Wrap"); long output is cut with "Show more lines"; "copy" appears when you hover an entry.
 Filter chips (All, Nodes, Model, Tools, Errors), a search box, "Follow" (stay at the newest line, with "Jump to

@@ -131,10 +131,12 @@ pub const MODEL_SUGGESTIONS: [&str; 4] = [
     "openai:gpt-4o",
 ];
 
-/// Default for `NodeCfg::clear_after`, in (approximate) tokens.
-pub const DEFAULT_CLEAR_AFTER: u32 = 20_000;
-
 /// Everything a user can configure on a node. One flat struct (instead of an enum per kind) keeps
+/// State key that holds an agent's own conversation when `NodeCfg::resume` is on.
+pub fn conversation_key(ident: &str) -> String {
+    format!("{ident}_conversation")
+}
+
 /// the fields when the kind-specific form is not shown and makes the project file simple.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeCfg {
@@ -147,19 +149,27 @@ pub struct NodeCfg {
     pub prompt: String,
     /// `None` leaves the provider default (some newer models reject an explicit temperature).
     pub temperature: Option<f32>,
+    /// Reasoning effort of this node's model calls (agent and LLM router), one of `REASONING_LEVELS`
+    /// (`reasoning_effort=` of `init_chat_model`). Empty uses `LLM_REASONING_EFFORT` from the environment,
+    /// and the provider's default when that is unset too.
+    pub reasoning: String,
     /// Names of tools from `Graph::tools` the agent may call.
     pub tools: Vec<String>,
     /// State key that receives the agent's final answer.
     pub output_key: String,
     /// Read `state["messages"]` as conversation history and append this turn to it.
     pub use_history: bool,
+    /// On a later visit (a loop sends the run back), continue the agent's own earlier conversation (its prompts,
+    /// tool calls and results, kept in `<ident>_conversation`) instead of starting from scratch: nothing is re-read
+    /// and the provider's prompt cache matches the whole earlier part.
+    pub resume: bool,
     /// Once the conversation passes `clear_after` tokens, tool results older than the latest `keep_tool_results`
     /// are replaced by a short placeholder before each model call (LangChain's `ClearToolUsesEdit`). 0 = off.
     pub keep_tool_results: u32,
     /// State keys whose values are appended to the user message as labelled sections (empty ones are left out),
     /// e.g. the preflight's report for the developer. Keys the message already mentions as `{state.key}` are skipped.
     pub context_keys: Vec<String>,
-    /// Token count (approximate) from which old tool results are cleared.
+    /// Token count (approximate) from which old tool results are cleared. 0 = `LLM_CLEAR_AFTER`, else LangChain's default.
     pub clear_after: u32,
     // --- Tool (Python step) -----------------------------------------------------------------
     /// Function body. `state` is the graph state; return a dict of state updates.
@@ -186,6 +196,10 @@ pub struct NodeCfg {
     pub notes: String,
 }
 
+/// Values of `NodeCfg::reasoning` and `LLM_REASONING_EFFORT` (passed to the provider as `reasoning_effort`;
+/// OpenAI knows none .. xhigh, Anthropic low .. max: a provider rejects a level it does not know).
+pub const REASONING_LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 impl Default for NodeCfg {
     fn default() -> Self {
         Self {
@@ -193,12 +207,14 @@ impl Default for NodeCfg {
             system_prompt: String::new(),
             prompt: "{state.input}".into(),
             temperature: None,
+            reasoning: String::new(),
             tools: vec![],
             output_key: String::new(),
             use_history: false,
+            resume: false,
             keep_tool_results: 0,
             context_keys: vec![],
-            clear_after: DEFAULT_CLEAR_AFTER,
+            clear_after: 0,
             code: String::new(),
             updates: vec![],
             llm_router: false,
@@ -615,6 +631,11 @@ impl Graph {
     /// Human-readable problems that make the graph invalid.
     pub fn issues(&self) -> Vec<String> {
         let mut out = vec![];
+        for n in &self.nodes {
+            if !n.cfg.reasoning.is_empty() && !REASONING_LEVELS.contains(&n.cfg.reasoning.as_str()) {
+                out.push(format!("{}: reasoning effort “{}” is not one of {}", n.name, n.cfg.reasoning, REASONING_LEVELS.join(", ")));
+            }
+        }
         if !self.nodes.iter().any(|n| n.kind == Kind::Start) {
             out.push("No Start node".to_string());
         }
@@ -804,6 +825,9 @@ impl Graph {
                     }
                     if c.use_history {
                         add("messages", MESSAGES_TYPE);
+                    }
+                    if c.resume {
+                        add(&conversation_key(&n.ident), "list");
                     }
                 }
                 Kind::Human => {

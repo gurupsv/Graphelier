@@ -391,6 +391,63 @@ print(json.dumps({
         assert_eq!(v.s("py"), "42\n\n[exit code 0]");
     }
 
+    /// The reasoning effort comes from LLM_REASONING_EFFORT, a node's own setting wins, and the runtime follows the same rule.
+    #[test]
+    fn reasoning_effort_comes_from_the_environment_unless_the_node_sets_it() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("import langchain.chat_models, langgraph").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let dir = std::env::temp_dir().join(format!("relay-test-reasoning-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("from_env.py"), crate::export::langgraph_python(&g, "From env")).unwrap();
+        let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
+        g.node_mut(id).unwrap().cfg.reasoning = "low".into();
+        std::fs::write(dir.join("own.py"), crate::export::langgraph_python(&g, "Own")).unwrap();
+        let script = r##"
+import importlib, json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+
+def made(name):
+    m = importlib.import_module(name)
+    seen = []
+    m.init_chat_model = lambda *a, **k: seen.append(k) or (_ for _ in ()).throw(RuntimeError("stop"))
+    m._shell_helper_agent.cache_clear()
+    try:
+        m._shell_helper_agent()
+    except RuntimeError:
+        pass
+    return seen[0].get("reasoning_effort")
+
+out = {"unset": made("from_env")}
+os.environ["LLM_REASONING_EFFORT"] = " High "
+out["env"] = made("from_env")
+out["own"] = made("own")
+out["runtime_env"] = relay_run._llm_options().get("reasoning_effort")
+out["runtime_own"] = relay_run._llm_options("low").get("reasoning_effort")
+os.environ["LLM_REASONING_EFFORT"] = "turbo"
+try:
+    made("from_env")
+    out["bad"] = "no error"
+except ValueError as e:
+    out["bad"] = str(e)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("LLM_REASONING_EFFORT").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert!(v.get("unset").is_some_and(|x| x.str().is_none()), "unset adds nothing: {v:?}");
+        assert_eq!(v.s("env"), "high");
+        assert_eq!(v.s("own"), "low", "the node's own setting wins over the environment");
+        assert_eq!(v.s("runtime_env"), "high");
+        assert_eq!(v.s("runtime_own"), "low");
+        assert!(v.s("bad").contains("LLM_REASONING_EFFORT must be one of"), "{}", v.s("bad"));
+    }
+
     /// LLM_TIMEOUT and LLM_MAX_RETRIES reach every model the generated code creates (agents and LLM routers); unset adds nothing.
     #[test]
     fn model_timeout_and_retries_come_from_the_environment() {
@@ -475,7 +532,7 @@ calls = [AIMessage(content="", tool_calls=[{"name": "bash", "args": {"command": 
 calls.append(AIMessage(content="done"))
 m.init_chat_model = lambda *a, **k: Fake(messages=iter(calls))
 out = m.shell_helper({"input": "go"})
-print(json.dumps({"answer": out["answer"], "last": seen[-1], "calls": len(seen)}))
+print(json.dumps({"answer": out["answer"], "last": seen[-1], "before": seen[-2], "calls": len(seen)}))
 "##;
         let out = Command::new(&py).arg("-c").arg(script).arg(&dir).stdin(Stdio::null()).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -483,8 +540,181 @@ print(json.dumps({"answer": out["answer"], "last": seen[-1], "calls": len(seen)}
         assert_eq!(v.s("answer"), "done");
         let last: Vec<String> = v.get("last").map_or(&[][..], Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect();
         assert_eq!(last.len(), 5, "{last:?}");
-        assert!(last[..3].iter().all(|t| t.contains("cleared to save context")), "{last:?}");
-        assert!(last[3].contains("out3") && last[4].contains("out4"), "the latest two stay: {last:?}");
+        // Cleared in chunks of `keep` (2): 5 results -> the oldest 2 cleared, the latest 3 stay.
+        assert!(last[..2].iter().all(|t| t.contains("cleared to save context")), "{last:?}");
+        assert!(last[2].contains("out2") && last[3].contains("out3") && last[4].contains("out4"), "the latest three stay: {last:?}");
+        // The call before (4 results) sent the same text for those 4, so the provider's prompt cache keeps matching.
+        let before: Vec<String> = v.get("before").map_or(&[][..], Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect();
+        assert_eq!(before[..], last[..4], "a new tool result must not change the earlier ones");
+    }
+
+    /// Keep / trigger of context clearing come from the node when set, else from LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER;
+    /// the generated module and the runtime agree. Unset = off; nothing is built in.
+    #[test]
+    fn clearing_settings_come_from_the_environment_unless_the_node_sets_them() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("from langchain.agents.middleware import ContextEditingMiddleware").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let dir = std::env::temp_dir().join(format!("relay-test-clear-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("clear_env.py"), crate::export::langgraph_python(&g, "Clear env")).unwrap();
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import clear_env as m
+import relay_run
+
+def shape(edits):
+    if not edits:
+        return None
+    e = edits[0].edits[0]
+    return [e.keep, e.trigger]
+
+out = {}
+for who, fn in (("gen", m._context_edits), ("rt", relay_run._context_edits)):
+    os.environ.pop("LLM_KEEP_TOOL_RESULTS", None); os.environ.pop("LLM_CLEAR_AFTER", None)
+    out[who + "_unset"] = shape(fn(0, 0))
+    os.environ["LLM_KEEP_TOOL_RESULTS"] = "4"; os.environ["LLM_CLEAR_AFTER"] = "12345"
+    out[who + "_env"] = shape(fn(0, 0))
+    out[who + "_own"] = shape(fn(6, 30000))
+    os.environ["LLM_CLEAR_AFTER"] = "lots"
+    try:
+        fn(0, 0); out[who + "_bad"] = "no error"
+    except ValueError as e:
+        out[who + "_bad"] = str(e)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let pair = |k: &str| v.get(k).map(|x| x.arr().iter().filter_map(Value::num).collect::<Vec<f64>>());
+        for who in ["gen", "rt"] {
+            assert_eq!(pair(&format!("{who}_unset")), Some(vec![]), "{who}: unset = off: {v:?}");
+            assert_eq!(pair(&format!("{who}_env")), Some(vec![4.0, 12345.0]), "{who}: {v:?}");
+            assert_eq!(pair(&format!("{who}_own")), Some(vec![6.0, 30000.0]), "{who}: the node wins: {v:?}");
+            assert!(v.s(&format!("{who}_bad")).contains("LLM_CLEAR_AFTER must be a whole number"), "{who}: {v:?}");
+        }
+    }
+
+    /// A rule `status(state.report) == "pass"` routes on the report's STATUS / VERDICT line, exactly, in the generated
+    /// module and in the runtime; `pass_needs_seam` is not `pass`.
+    #[test]
+    fn status_rules_route_on_the_reports_status_line() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("import langgraph, langchain_core").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let r = g.add_node(crate::model::Kind::Conditional, egui::pos2(0.0, 0.0));
+        {
+            let n = g.node_mut(r).unwrap();
+            n.ident = "verdict".into();
+            n.rules = vec![
+                crate::model::Rule { name: "clean".into(), expr: Some("status(state.report) == \"pass\"".into()) },
+                crate::model::Rule { name: "again".into(), expr: None },
+            ];
+        }
+        let dir = std::env::temp_dir().join(format!("relay-test-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = crate::export::langgraph_python(&g, "Status");
+        assert!(code.contains("if _status(state[\"report\"]) == \"pass\":"), "{code}");
+        std::fs::write(dir.join("status_mod.py"), code).unwrap();
+        let script = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import status_mod as m
+import relay_run
+cases = ["STATUS: pass\nall good", "**STATUS:** pass_needs_seam", "intro\n## Verdict: Approve", "status - pass", "", None]
+fn = relay_run.exec_namespace()["_status"]
+print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in cases],
+                  "route": [m.verdict({"report": "STATUS: pass"}), m.verdict({"report": "STATUS: pass_needs_seam"}), m.verdict({"report": ""})]}))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let list = |k: &str| v.get(k).map_or(&[][..], Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect::<Vec<_>>();
+        let want = ["pass", "pass_needs_seam", "approve", "", "", ""];
+        assert_eq!(list("gen"), want);
+        assert_eq!(list("rt"), want);
+        assert_eq!(list("route"), ["clean", "again", "again"]);
+    }
+
+    /// With "continue its own conversation", a second visit sends the model the first visit's prompt, tool calls and
+    /// results before the new prompt (generated module and runtime alike); without it, each visit starts fresh.
+    #[test]
+    fn an_agent_that_resumes_gets_its_own_earlier_conversation_on_the_next_visit() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("import langchain.agents, langgraph").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
+        let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
+        g.node_mut(id).unwrap().cfg.resume = true;
+        assert!(g.all_state_fields().iter().any(|(k, t)| k == "shell_helper_conversation" && t == "list"));
+        let dir = std::env::temp_dir().join(format!("relay-test-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("resume_mod.py"), crate::export::langgraph_python(&g, "Resume")).unwrap();
+        let def = crate::projectdir::to_files(&g, "Resume", "").unwrap();
+        let rt = dir.join("resume_rt");
+        for (path, text) in &def {
+            let p = rt.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+def visits(node, patch):
+    seen = []
+    class Fake(GenericFakeChatModel):
+        def bind_tools(self, tools, **kw):
+            return self
+        def _generate(self, messages, *a, **k):
+            seen.append([f"{x.type}:{x.content}"[:40] for x in messages if x.type != "system"])
+            return super()._generate(messages, *a, **k)
+    calls = iter([AIMessage(content="", tool_calls=[{"name": "bash", "args": {"command": "echo first"}, "id": "c1"}]),
+                  AIMessage(content="one"), AIMessage(content="two")])
+    patch(lambda *a, **k: Fake(messages=calls))
+    state = {"input": "go"}
+    state.update(node(state))
+    state["input"] = "again"
+    state.update(node(state))
+    return seen[-1]
+
+import resume_mod as m
+def gen_patch(f):
+    m.init_chat_model = f
+out = {"gen": visits(m.shell_helper, gen_patch)}
+import relay_run
+d = relay_run.load_definition(sys.argv[3])
+def rt_patch(f):
+    relay_run.new_chat_model = lambda *a, **k: f()
+app = relay_run.build_app(d, ignore_breakpoints=True)
+node = app.builder.nodes["shell_helper"].runnable
+out["rt"] = visits(lambda s: node.invoke(s), rt_patch)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).arg(&rt).stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for who in ["gen", "rt"] {
+            let last: Vec<String> = v.get(who).map_or(&[][..], Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect();
+            assert!(last.first().is_some_and(|t| t.starts_with("human:") && t.contains("go")), "{who}: starts with the first visit's prompt: {last:?}");
+            assert!(last.iter().any(|t| t.starts_with("tool:") && t.contains("first")), "{who}: keeps its tool result: {last:?}");
+            assert!(last.iter().any(|t| t == "ai:one"), "{who}: keeps its answer: {last:?}");
+            assert!(last.last().is_some_and(|t| t.starts_with("human:") && t.contains("again")), "{who}: ends with the new prompt: {last:?}");
+        }
     }
 
     /// A downstream agent receives the upstream output as a labelled section; empty values are left out.

@@ -163,6 +163,8 @@ pub struct Meta {
     pub tool_calls: u32,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// The part of `tokens_in` the provider read from its prompt cache (0 for runs saved before it was recorded).
+    pub tokens_cached: u64,
     /// The name of the profile the run used (a name only: never a value). Empty for runs saved before profiles.
     pub profile: String,
 }
@@ -180,6 +182,7 @@ impl Meta {
             ("tool_calls", num(self.tool_calls)),
             ("tokens_in", num(self.tokens_in as f64)),
             ("tokens_out", num(self.tokens_out as f64)),
+            ("tokens_cached", num(self.tokens_cached as f64)),
             ("profile", string(&self.profile)),
         ])
     }
@@ -196,6 +199,7 @@ impl Meta {
             tool_calls: v.f("tool_calls", 0.0) as u32,
             tokens_in: v.f("tokens_in", 0.0) as u64,
             tokens_out: v.f("tokens_out", 0.0) as u64,
+            tokens_cached: v.f("tokens_cached", 0.0) as u64,
             profile: v.s("profile"),
         }
     }
@@ -217,7 +221,7 @@ pub fn list(runs: &Path) -> Vec<Past> {
             let id = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
             let meta = fs::read_to_string(dir.join(META_FILE)).ok().and_then(|t| json::parse(&t).ok()).map(|v| Meta::from_value(&v, &id)).unwrap_or_else(|| {
                 let head = fs::read_to_string(dir.join(RUN_FILE)).ok().and_then(|t| t.lines().next().and_then(|l| json::parse(l).ok())).unwrap_or(Value::Null);
-                Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, profile: String::new() }
+                Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() }
             });
             Past { dir, meta }
         })
@@ -355,7 +359,7 @@ pub mod tests {
         let runs = base.join(".relay").join("runs");
         let mut a = Recorder::start(&runs, "Demo", true, "{}").unwrap();
         a.write(&rec_event(0.5, &json::parse(r#"{"event":"start","graph":"app"}"#).unwrap()));
-        a.write_meta(&Meta { id: a.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 900, tokens_out: 100, profile: "Work".into() });
+        a.write_meta(&Meta { id: a.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 900, tokens_out: 100, tokens_cached: 0, profile: "Work".into() });
         let b = Recorder::start(&runs, "Demo", false, "{}").unwrap();
         assert!(base.join(".relay").join(".gitignore").is_file(), "the hidden folder ignores itself");
         assert_ne!(a.id, b.id, "two runs in one second get different folders");

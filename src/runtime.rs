@@ -216,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn the_runtime_reads_report_status_lines_like_generated_code() {
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
+    }
+
+    #[test]
+    fn the_runtime_clears_tool_results_with_the_same_class_as_generated_code() {
+        let indented: String = crate::nodegen::CHUNKED_CLEAR_HELPER
+            .lines()
+            .map(|l| if l.is_empty() { "\n".to_string() } else { format!("    {l}\n") })
+            .collect();
+        assert!(RELAY_RUN_PY.contains(&indented), "tools/relay_run.py chunked_clear_edit drifted from nodegen::CHUNKED_CLEAR_HELPER");
+    }
+
+    #[test]
     fn the_embedded_runtime_has_the_version_the_definitions_ask_for() {
         assert_eq!(embedded_version(), Some(projectdir::RUNTIME), "bump RUNTIME_VERSION in tools/relay_run.py and projectdir::RUNTIME together");
     }

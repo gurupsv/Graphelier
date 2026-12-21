@@ -48,9 +48,10 @@ def run():
         if done.returncode != 0:
             return f"error: git diff failed (exit code {done.returncode}): {(done.stderr or done.stdout).strip()[:500]}"
         out = done.stdout or "(no changes)"
-        if len(out) > 8000 and not stat:
+        budget = env_limit("RELAY_GIT_DIFF_CHARS", 8000)
+        if len(out) > budget and not stat:
             summary = git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:1500]
-            keep = max(0, 8000 - len(summary) - 200)
+            keep = max(0, budget - len(summary) - 200)
             cut = out.rfind("\n", 0, keep)
             keep = cut if cut > keep // 2 else keep  # end on a line boundary when one is near
             return out[:keep] + f"\n...[diff truncated: {len(out) - keep} more characters. Call again with paths=[...] for specific files, or stat=True. Changed files:\n{summary}]"

@@ -33,7 +33,7 @@ pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 4;
+pub const RUNTIME: u32 = 7;
 pub const MANIFEST: &str = "relay.workflow.json";
 pub const LAYOUT: &str = "relay.layout.json";
 pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
@@ -642,7 +642,7 @@ mod tests {
         .contains("no relay.workflow.json"));
         assert!(err(&|f| m(f, "\"relay-project\"", "\"other\"")).contains("not a Relay project"));
         assert!(err(&|f| m(f, "\"version\": 2", "\"version\": 9")).contains("unsupported project version 9"));
-        assert!(err(&|f| m(f, &format!("\"runtime\": {RUNTIME}"), "\"runtime\": 7")).contains("needs runtime 7"));
+        assert!(err(&|f| m(f, &format!("\"runtime\": {RUNTIME}"), "\"runtime\": 99")).contains("needs runtime 99"));
         assert!(err(&|f| m(f, "\"kind\": \"agent\"", "\"kind\": \"banana\"")).contains("banana"));
         assert!(err(&|f| m(f, "\"to\": \"priority_agent\"", "\"to\": \"nope\"")).contains("no node named “nope”"));
         assert!(err(&|f| m(f, "\"tools/lookup.py\"", "\"tools/missing.py\"")).contains("tools/missing.py does not exist"));

@@ -34,9 +34,11 @@ pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
         ("system_prompt", string(&c.system_prompt)),
         ("prompt", string(&c.prompt)),
         ("temperature", c.temperature.map_or(Value::Null, |t| num(t as f64))),
+        ("reasoning", string(&c.reasoning)),
         ("tools", Value::Arr(c.tools.iter().map(|t| string(t)).collect())),
         ("output_key", string(&c.output_key)),
         ("use_history", Value::Bool(c.use_history)),
+        ("resume", Value::Bool(c.resume)),
         ("context_keys", Value::Arr(c.context_keys.iter().map(|k| string(k)).collect())),
         ("keep_tool_results", num(c.keep_tool_results)),
         ("clear_after", num(c.clear_after)),
@@ -65,12 +67,14 @@ pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
         system_prompt: s("system_prompt", ""),
         prompt: s("prompt", &d.prompt),
         temperature: v.get("temperature").and_then(Value::num).map(|t| t as f32),
+        reasoning: s("reasoning", ""),
         tools: v.get("tools").map_or(&[][..], Value::arr).iter().filter_map(|t| t.str().map(str::to_string)).collect(),
         output_key: s("output_key", ""),
         use_history: v.b("use_history"),
+        resume: v.b("resume"),
         context_keys: v.get("context_keys").map_or(&[][..], Value::arr).iter().filter_map(|k| k.str().map(str::to_string)).collect(),
         keep_tool_results: v.f("keep_tool_results", 0.0).clamp(0.0, 200.0) as u32,
-        clear_after: v.f("clear_after", d.clear_after as f64).clamp(1_000.0, 1_000_000.0) as u32,
+        clear_after: v.f("clear_after", 0.0).clamp(0.0, 1_000_000.0) as u32,
         code: s("code", ""),
         updates: v.get("updates").map_or(&[][..], Value::arr).iter().map(|u| (u.s("key"), u.s("expr"))).collect(),
         llm_router: v.b("llm_router"),
@@ -393,8 +397,12 @@ mod tests {
             for t in ["run_shell", "edit_file", "write_file"] {
                 assert!(n.cfg.tools.iter().any(|x| x == t) || !p.contains(t), "{}: the prompt names {t}, which the agent does not have", n.name);
             }
+            // independent calls go in one turn: every turn re-sends the conversation
+            assert!(p.contains("Batch: put independent calls in ONE turn"), "{}: the prompt does not ask for batched calls", n.name);
             if n.cfg.tools.iter().any(|t| t == "run_shell") {
                 assert!(p.contains("run_shell") && p.contains("never `cd`"), "{}: run_shell is scoped, and the root is stated", n.name);
+                // a measured run sent 21 of 57 shell calls to `git diff` / `git show` despite git_diff
+                assert!(p.contains("Never run `git diff`") && !p.contains("`git log` / `git show`"), "{}: git diff / show belong to git_diff", n.name);
             }
             if n.cfg.tools.iter().any(|t| t == "edit_file") {
                 assert!(p.contains("edit_file") && p.contains("never through run_shell"), "{}", n.name);

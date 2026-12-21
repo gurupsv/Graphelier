@@ -7,8 +7,9 @@ import time
 
 # Everything here is configured from the environment (the workflow's Environment table), nothing is baked in:
 #   RELAY_SHELL_TIMEOUT (default 180 s), RELAY_SHELL_MAX_TIMEOUT (900 s), RELAY_SHELL_POLICY=off, RELAY_SHELL_DENY_EXTRA (comma separated regexes
-#   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see).
-head_bytes, tail_bytes = 16000, 48000
+#   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
+#   RELAY_SHELL_HEAD_BYTES (16000) / RELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
+head_bytes, tail_bytes = env_limit("RELAY_SHELL_HEAD_BYTES", 16000), env_limit("RELAY_SHELL_TAIL_BYTES", 48000)
 git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
 git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
 git_bad_opts = ("-c", "--config-env", "--exec-path")
@@ -505,6 +506,31 @@ def execute(cmd, limit):
     return ended, proc.returncode, text + last.decode("utf-8", "replace")
 
 
+def better_tool(cmd):
+    """The dedicated tool for a command that only reads (a hint: the command still runs), or None.
+    Only the first command of each pipeline counts: what a pipe feeds into (`| grep`, `| tail`) just filters."""
+    for part in re.split(r"&&|\|\||;|\n", cmd):
+        toks, _ = strip_wrappers(tokens(part.split("|")[0]), 1)
+        if not toks:
+            continue
+        name, args = os.path.basename(toks[0]), toks[1:]
+        files = [a for a in args if not a.startswith("-")]
+        if name == "git":
+            rest = list(args)
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+            sub = rest[0] if rest else ""
+            if sub == "diff" or (sub == "show" and not any(":" in a for a in rest[1:])):
+                return "git_diff (stat=True for the list of files, then paths=[...]): its output is capped and it includes new files"
+        elif files and (name in ("cat", "head", "tail", "less", "more", "nl") or (name == "sed" and "-n" in args)):
+            return "read_file (path, start_line, end_line): numbered lines, capped, with a hint where to continue"
+        elif name in ("grep", "egrep", "rg", "ag", "ack"):
+            return "grep (pattern, path, glob, context): it skips build folders and secrets files"
+        elif name in ("ls", "find", "tree"):
+            return "list_dir"
+    return None
+
+
 def run():
     cmd = command.strip()
     if not cmd:
@@ -528,4 +554,7 @@ def run():
     again = seconds("RELAY_SHELL_REPEAT", 3)
     if again and seen["n"] >= again:
         text += f"\n[note: this exact command has now run {seen['n']} times in a row with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
+    tool = better_tool(cmd)
+    if tool:
+        text += f"\n[note: this command only reads. If you have {tool.split(' ')[0]}, use it instead of run_shell: {tool}. Every character of shell output stays in the conversation.]"
     return f"{text}\n[exit code {code}]"

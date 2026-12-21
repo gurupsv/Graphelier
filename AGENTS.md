@@ -112,7 +112,7 @@ src/
                 (node headers, one-line turn rows, code blocks, filters, search), Result view. Painted headers/tags/times;
                 egui layout only for text blocks. `status_line` / `totals_line` are also used by the status bar
                 **Result tab:** `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier runs folded) with the whole final state folded at the end
-                **Folding:** prompt and result lines (`LineKind::Prompt` / `Update`) fold under their title (`fold_title`, `RunState::line_open`, open by default; Collapse all folds them, Expand all opens them; a search keeps them open)
+                **Folding:** prompt and result lines (`LineKind::Prompt` / `Update`) fold under their title (`fold_title`, `RunState::line_open`, folded by default; Collapse all folds them, Expand all opens them; a search keeps them open)
   scrub.rs      `Scrubber`: removes secrets (exact values of secret variables, key shapes, `password=` assignments, JSON fields with secret-like
                 names, PEM private keys) from every runner event and stderr line before the UI stores it
   history.rs    run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.relay/runs/run-<unix>/`, a `meta.json` once it ended, a `.gitignore`
@@ -215,6 +215,17 @@ Layers (an arrow means "uses"):
   tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
   or the run log's status line) instead of baking it in. The only variables Relay itself sets are its own
   `RELAY_*` plumbing (`RELAY_PROJECT_DIR`, `RELAY_OPENAI_RESPONSES`, ...), which are not user configuration.
+  **Every new knob follows this pattern (framework design language; check it in review):**
+  1. *Each tunable of the framework has an environment variable.* Model-call and agent behaviour use `LLM_*` (`LLM_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_REASONING_EFFORT`,
+     `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER`); tool templates use `RELAY_<TOOL>_*` (`RELAY_SHELL_*`, `RELAY_READ_FILE_*`, `RELAY_GREP_CHARS`, `RELAY_GIT_DIFF_CHARS`,
+     `RELAY_LIST_DIR_ENTRIES`, `RELAY_CODEGRAPH_CHARS`). A number written into the runtime, the generator or a template that changes what a run does is a bug.
+  2. *Precedence: the node's own setting, then the variable, then nothing.* A per-node field (`NodeCfg`) uses an "unset" value (0 / empty) that means "from the
+     environment"; a value set on the node wins. Unset everywhere = the feature is off or the provider / library keeps its own default: never a Relay default.
+  3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a fallback in the template, read through
+     `env_limit("RELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header comment / README. Nothing else gets a fallback.
+  4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/relay_run.py` read the same variables with the same precedence and the same
+     `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern: `clearing_settings_come_from_the_environment_unless_the_node_sets_them`).
+  5. *Make it discoverable:* an `env::PRESETS` entry (Add variable), a hint in the inspector naming the variable ("0 = LLM_…"), the schema `description`, a README line.
 * Model fields (`cfg.model`, `cfg.router_model`) are `provider:model`, `$VAR`, `$VAR|fallback`, or empty = use
   `Settings.default_model` (default `$LLM_MODEL|anthropic:claude-sonnet-5-5`). Always go through
   `Graph::model_of` / `Graph::resolved(node)` before generating code; nodegen turns `$VAR` into
@@ -253,7 +264,7 @@ Layers (an arrow means "uses"):
   once the head is full, ending with `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only, `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and
   `sh -c` / `eval` / `find -exec` payloads checked recursively, `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths and secrets files (`is_secret`) refused;
   `write_reason` refuses commands that change files (heuristic; only a `.log` redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted
-  environment (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` / `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in `sys.__dict__`, per process). Left out: the framework's `repeat`, other rerun
+  environment (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` / `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in `sys.__dict__`, per process); a command that only reads (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n` of a file, a shell `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a note naming the dedicated tool (revision 3). Left out: the framework's `repeat`, other rerun
   detection, build-output condensing, pipe stripping, the run controller's abort. A guard rail, **not a sandbox**: an interpreter that writes through a path the heuristic does not know gets past it.
   **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin wrappers over `codegraph explore | query | node | callers | callees | impact |
   implementations | affected` (flags checked against codegraph 1.6.7). `cli()` runs `codegraph sync` and then the query under a lock on `.codegraph/`
@@ -284,16 +295,21 @@ Layers (an arrow means "uses"):
   `State` class and the run input. `default_input_json()` builds the initial run state.
 * Placeholders in prompts are `{state.key}` and are filled at run time by the generated `_fmt` helper.
   Rule expressions keep the `state.key` -> `state["key"]` rewrite.
+* `NodeCfg.resume` (agents, "Continue its own conversation when a loop comes back"): the agent keeps its own conversation (prompts, tool calls, results, answers; system messages left out) in the state key `model::conversation_key(ident)` = `<ident>_conversation` (type `list`, added by `all_state_fields`) and a later visit sends it before the new prompt, so a looped agent does not re-read what it already read and the provider's cache matches the earlier part. Generated code and `relay_run.agent_node` do the same; test `runner::tests::an_agent_that_resumes_gets_its_own_earlier_conversation_on_the_next_visit`. Pair it with `keep_tool_results` (the conversation grows each round) and drop the agent's own output key from its `context_keys` (it is already in the conversation).
+* **Deterministic status routing**: a rule or update expression may call `status(text)`; `nodegen::py_expr` / `relay_run.py_expr` rewrite it to `_status(..)` (`nodegen::STATUS_HELPER`, the same text in `relay_run.py`, a `runtime` test compares them), which returns the value of the first `STATUS: x` / `VERDICT: x` line in lower case ("" when none; markdown around the label ignored). `status(state.test_report) == "pass"` is an exact match (`pass_needs_seam` is not `pass`) and costs no model call: prefer it over an LLM router when the agent writes a status line. Test: `runner::tests::status_rules_route_on_the_reports_status_line`.
 * `NodeCfg.context_keys` (agents): state keys whose values are appended to the user message as `## <Key in words>` sections by the generated `_sections` helper (empty values left out; a key the
   prompt already inserts as `{state.key}` is skipped; the agent's own answer key is labelled "Your previous ..."). This is how a later agent gets an earlier one's output (preflight -> developer / tester / reviewer).
   The inspector lists `Graph::context_candidates` (keys written by other nodes first, then run inputs) as checkboxes. Tests: `nodegen::tests::agents_take_earlier_outputs_as_labelled_sections`, `runner::tests::context_keys_reach_the_model_and_empty_ones_do_not`.
+* **Reasoning effort**: `NodeCfg.reasoning` (one of `model::REASONING_LEVELS`, empty = environment) and `LLM_REASONING_EFFORT`. `_llm_options(reasoning="")` adds `reasoning_effort=`: the node's value
+  (passed as `**_llm_options("low")` by `nodegen::model_call`, `new_chat_model(.., reasoning)` in the runtime) wins over the variable; unset adds nothing. Same rule in `LLM_OPTIONS_HELPER` and
+  `relay_run._llm_options`; an unknown level is an `issues()` entry and a `ValueError` at run time. Test: `runner::tests::reasoning_effort_comes_from_the_environment_unless_the_node_sets_it`.
 * **Model timeout and retries**: every `init_chat_model(..)` the generator writes (`nodegen::model_call`: agents and LLM routers) ends in `**_llm_options()`, a generated
   helper (`LLM_OPTIONS_HELPER`, added only when missing, like `_fmt`) that reads `LLM_TIMEOUT` (seconds, `timeout=`) and `LLM_MAX_RETRIES` (`max_retries=`) from the environment.
   Unset adds nothing (provider defaults); a non-number raises a `ValueError` naming the variable. Design rule: the values live in the Environment table (Add variable ->
   "Model timeout and retries"), never in the code. Providers whose chat class has no `timeout` / `max_retries` field reject them, which is why they are opt-in. Test:
   `runner::tests::model_timeout_and_retries_come_from_the_environment`.
-* `NodeCfg.keep_tool_results` / `clear_after` (agents only, 0 = off): the generated `create_agent` gets `middleware=[ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=clear_after, keep=keep_tool_results, ..)])]`,
-  so once the conversation passes `clear_after` (approximate) tokens, all but the latest N tool results are replaced by a placeholder before each model call. Every model call re-sends the whole conversation,
+* `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there too = off / LangChain's trigger default): every generated agent gets `middleware=_context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,
+  so once the conversation passes `clear_after` (approximate) tokens, older tool results are replaced by a placeholder before each model call. The edit is `_ChunkedClearToolUses` (`nodegen::CHUNKED_CLEAR_HELPER`, the same class as `relay_run.chunked_clear_edit`; a `runtime` test compares them): it clears **in chunks of N**, so between N and 2N recent results stay and the text sent changes only once every N tool results. The plain `ClearToolUsesEdit` changed the middle of the conversation on every call, which defeated the provider's prompt cache (a measured run: 119 calls re-read ~5.7M tokens uncached). Every model call re-sends the whole conversation,
   so in a tool-heavy run this is the biggest input-token saving (a long run measured 43M input tokens against 0.3M output). The prompts of such agents must tell the model to keep what it needs in its own notes. Test: `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
 * Agents are generated as `create_agent(init_chat_model(..), tools=[..])` wrapped in a node function
   (runner cached with `lru_cache`); the model call is created lazily so importing the module needs no key.
@@ -446,7 +462,9 @@ Run tab figures: `RunState::tok` (`Tokens`: input, of which cached, output, of w
 (no prices: they change too often to keep right). `RunState::note_call` counts similar tool calls per node (same tool and input apart from
 digits and spacing, within the latest 8 calls): a hint at `LOOP_ALERT_AT` (4), and at `loop_stop` (the Auto-stop option, saved in
 `env::Prefs` with the Mock / Live choice) `stop_why` makes `poll` end the run. `runlog::alert` also reports a model call waiting far
-longer than the average (`stalled_model_call`). `RunState::rail` lists the workflow's nodes with their state; `node_filter` limits the
+longer than the average (`stalled_model_call`) and a node whose **prompt cache stopped matching** (`RunState::cache_collapse`: its latest 3 calls each read 20k+ tokens with under 20% cached after an earlier call of it was at least half cached; `NodeStats::recent_cache`).
+Cache and size figures: `llm_end` carries `cached_tokens` also when 0 and `cleared` (old tool results context editing replaced in what was sent, counted by the tracer from the placeholder); a model line's title shows "N% cached" and "N old tool results cleared";
+`tool_end` carries `chars` (size of the whole result) and `truncated`, shown as "12.3k chars, start shown"; `meta.json` has `tokens_cached`; the Input tokens tile shows the cached share. `RunState::rail` lists the workflow's nodes with their state; `node_filter` limits the
 log to one of them. **Responses API option** (Run tab -> Options, `RunState::responses_api`, remembered in `env::Prefs`): `start_run` adds `RELAY_OPENAI_RESPONSES=1`
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list); `relay_runner.py`
 `install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless the code sets it.
