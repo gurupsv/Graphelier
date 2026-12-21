@@ -645,6 +645,131 @@ print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in ca
         assert_eq!(list("route"), ["clean", "again", "again"]);
     }
 
+    /// An LLM router reads its model's reply the same way in the generated module and the runtime: the whole reply or
+    /// its first line, else exactly one route named as a whole word; anything else takes the last route with a note on
+    /// stderr (it used to take the first route whose name appeared anywhere, silently). Its temperature is the node's,
+    /// else LLM_ROUTER_TEMPERATURE, else none (it used to be a fixed 0).
+    #[test]
+    fn an_llm_router_reads_the_reply_strictly_and_takes_its_temperature_from_the_node_or_environment() {
+        use crate::model::{Kind, Rule};
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("import langgraph, langchain.chat_models").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let build = |temperature: Option<f32>| {
+            let mut g = crate::model::Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let pick = g.add_node(Kind::Conditional, egui::pos2(0.0, 100.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+            let routes = [("billing", Some("invoices")), ("pass", Some("it passed")), ("pass_needs_seam", Some("passed, needs a seam")), ("other", None)];
+            {
+                let n = g.node_mut(pick).unwrap();
+                n.ident = "pick".into();
+                n.cfg.llm_router = true;
+                n.cfg.temperature = temperature;
+                n.rules = routes.iter().map(|(name, d)| Rule { name: (*name).into(), expr: d.map(str::to_string) }).collect();
+            }
+            assert!(g.connect(start, 0, pick, 0));
+            for (i, (name, _)) in routes.iter().enumerate() {
+                let u = g.add_node(Kind::UpdateState, egui::pos2(i as f32 * 200.0, 200.0));
+                let n = g.node_mut(u).unwrap();
+                n.ident = format!("to_{name}");
+                n.cfg.updates = vec![("picked".into(), format!("\"{name}\""))];
+                assert!(g.connect(pick, i, u, 0));
+                assert!(g.connect(u, 0, end, 0));
+            }
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            g
+        };
+        let dir = std::env::temp_dir().join(format!("relay-test-llm-router-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (module, temperature) in [("router_env", None), ("router_own", Some(0.1))] {
+            let g = build(temperature);
+            std::fs::write(dir.join(format!("{module}.py")), crate::export::langgraph_python(&g, "Router")).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Router", "").unwrap() {
+                let p = dir.join(format!("{module}_rt")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import contextlib, importlib, io, json, os, sys, types
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+
+class Fake:
+    reply = ""
+    def invoke(self, prompt):
+        return types.SimpleNamespace(content=Fake.reply)
+
+def gen(module):
+    m = importlib.import_module(module)
+    seen = []
+    m.init_chat_model = lambda *a, **k: seen.append(k) or Fake()
+    def run():
+        m._pick_llm.cache_clear()
+        return m.app.invoke({"input": "x"})["picked"], seen[-1].get("temperature")
+    return run
+
+def rt(module):
+    d = relay_run.load_definition(os.path.join(sys.argv[1], module + "_rt"))
+    seen = []
+    relay_run.new_chat_model = lambda spec, temperature=None, reasoning="": seen.append(temperature) or Fake()
+    def run():
+        return relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"], seen[-1]
+    return run
+
+def routed(run, reply):
+    Fake.reply = reply
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        picked, _ = run()
+    return [picked, err.getvalue().strip()]
+
+replies = ["billing", "**Billing**.", "pass_needs_seam", "Pass\nit looks fine", "I would pick billing here",
+           "fail, not a pass and not billing", "no idea"]
+out = {}
+for who, make in (("gen", gen), ("rt", rt)):
+    run = make("router_env")
+    out[who] = [routed(run, r) for r in replies]
+    Fake.reply = "billing"
+    os.environ.pop("LLM_ROUTER_TEMPERATURE", None)
+    out[who + "_unset"] = run()[1]
+    os.environ["LLM_ROUTER_TEMPERATURE"] = " 0.4 "
+    out[who + "_env"] = run()[1]
+    out[who + "_own"] = make("router_own")()[1]
+    os.environ["LLM_ROUTER_TEMPERATURE"] = "warm"
+    try:
+        run()
+        out[who + "_bad"] = "no error"
+    except ValueError as e:
+        out[who + "_bad"] = str(e)
+    os.environ.pop("LLM_ROUTER_TEMPERATURE", None)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("LLM_ROUTER_TEMPERATURE").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let want = ["billing", "billing", "pass_needs_seam", "pass", "billing", "other", "other"];
+        for who in ["gen", "rt"] {
+            let rows = v.get(who).map_or(&[][..], Value::arr);
+            let picked: Vec<&str> = rows.iter().map(|r| r.arr()[0].str().unwrap_or("")).collect();
+            assert_eq!(picked, want, "{who}");
+            let notes: Vec<&str> = rows.iter().map(|r| r.arr()[1].str().unwrap_or("")).collect();
+            assert!(notes[..5].iter().all(|n| n.is_empty()), "{who}: a clear reply leaves no note: {notes:?}");
+            assert!(notes[5].contains("names several routes (billing, pass)") && notes[5].contains("taking the last route 'other'"), "{who}: {}", notes[5]);
+            assert!(notes[6].contains("pick: the model's reply 'no idea' names no route"), "{who}: {}", notes[6]);
+            assert!(v.get(&format!("{who}_unset")).is_some_and(|x| x.num().is_none()), "{who}: no fixed temperature: {v:?}");
+            assert_eq!(v.get(&format!("{who}_env")).and_then(Value::num), Some(0.4), "{who}");
+            assert!(v.get(&format!("{who}_own")).and_then(Value::num).is_some_and(|t| (t - 0.1).abs() < 1e-6), "{who}: the node's value wins: {v:?}");
+            assert!(v.s(&format!("{who}_bad")).contains("LLM_ROUTER_TEMPERATURE must be a number"), "{who}: {}", v.s(&format!("{who}_bad")));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// With "continue its own conversation", a second visit sends the model the first visit's prompt, tool calls and
     /// results before the new prompt (generated module and runtime alike); without it, each visit starts fresh.
     #[test]

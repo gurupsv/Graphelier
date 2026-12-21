@@ -44,11 +44,12 @@ import traceback
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 8  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 9  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
 DEFAULT_MODEL = "$LLM_MODEL|anthropic:claude-sonnet-5-5"
+ROUTER_TEMPERATURE_VAR = "LLM_ROUTER_TEMPERATURE"  # nodegen::ROUTER_TEMPERATURE_VAR
 MESSAGES_TYPE = "Annotated[list[AnyMessage], add_messages]"
 CLEARED_PLACEHOLDER = "[earlier tool output cleared to save context; run the command again if you need it]"
 
@@ -405,6 +406,39 @@ def py_expr(expr):
 
 
 _STATUS_CALL = re.compile(r"(?<![\w.])status\(")
+
+
+def _route(reply, routes, router="") -> str:
+    """The route an LLM router's reply names; the last route, with a note on stderr, when it names none or several."""
+    text = str(reply or "").strip()
+    names = [str(name) for name, _ in routes]
+    lower = [name.lower() for name in names]
+
+    def bare(s):
+        return s.strip().strip("*`'\".:;!,()[]#> ").strip().lower()
+
+    for candidate in (bare(text), bare(text.splitlines()[0]) if text else ""):
+        if candidate in lower:
+            return names[lower.index(candidate)]
+    found = [names[i] for i, name in enumerate(lower) if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text.lower())]
+    if len(found) == 1:
+        return found[0]
+    import sys
+
+    why = "names several routes (" + ", ".join(found) + ")" if found else "names no route"
+    print(f"{router or 'router'}: the model's reply {text[:200]!r} {why}; taking the last route {names[-1]!r}", file=sys.stderr)
+    return names[-1]
+
+
+def _env_temperature(name: str) -> dict:
+    """`temperature=` from the environment variable `name`; nothing when it is unset (the provider's default)."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return {}
+    try:
+        return {"temperature": float(value)}
+    except ValueError:
+        raise ValueError(f"{name} must be a number, got {value!r}") from None
 
 
 def _status(text) -> str:
@@ -807,19 +841,14 @@ def build_app(d, ignore_breakpoints=False):
 
         @lru_cache(maxsize=None)
         def llm():
-            return new_chat_model(spec, 0.0, c["reasoning"])
+            # the node's temperature, else LLM_ROUTER_TEMPERATURE, else the provider's default (nodegen::router_model_call)
+            temperature = c["temperature"] if c["temperature"] is not None else _env_temperature(ROUTER_TEMPERATURE_VAR).get("temperature")
+            return new_chat_model(spec, temperature, c["reasoning"])
 
         def route(state):
             prompt = _fmt(c["router_prompt"], state) + "\n\nRoutes:\n" + "\n".join(f"- {a}: {b}" for a, b in routes)
             prompt += "\n\nAnswer with exactly one of: " + ", ".join(a for a, _ in routes)
-            reply = _text(llm().invoke(prompt).content).strip().lower()
-            for label, _ in routes:
-                if reply == label.lower():
-                    return label
-            for label, _ in routes:
-                if label.lower() in reply:
-                    return label
-            return routes[-1][0]  # fall back to the last (default) route
+            return _route(_text(llm().invoke(prompt).content), routes, n.ident)
 
         route.__name__ = n.ident
         return route

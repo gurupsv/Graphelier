@@ -338,6 +338,23 @@ impl App {
         changed
     }
 
+    /// "Set temperature" and its slider. Unset: `from_env` names the variable used instead (LLM routers), else the
+    /// provider's default.
+    fn temperature_picker(ui: &mut Ui, temperature: &mut Option<f32>, from_env: Option<&str>) -> bool {
+        let mut changed = false;
+        let mut set = temperature.is_some();
+        if kit::check(ui, &mut set, "Set temperature") {
+            *temperature = if set { Some(0.0) } else { None };
+            changed = true;
+        }
+        if let Some(t) = temperature.as_mut() {
+            changed |= ui.add(egui::Slider::new(t, 0.0..=1.0)).changed();
+        } else if let Some(var) = from_env {
+            kit::hint(ui, &format!("Not set: {var} when it is set, else the provider default (0 makes the choice more repeatable; some models reject any temperature)."));
+        }
+        changed
+    }
+
     fn agent_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let mut changed = false;
         let tool_names: Vec<String> = self.graph.available_tools();
@@ -347,14 +364,7 @@ impl App {
         let c = &mut self.graph.nodes[idx].cfg;
         changed |= Self::model_picker(ui, ("model", nid), &mut c.model, &default_model);
         ui.add_space(4.0);
-        let mut set = c.temperature.is_some();
-        if kit::check(ui, &mut set, "Set temperature") {
-            c.temperature = if set { Some(0.0) } else { None };
-            changed = true;
-        }
-        if let Some(t) = c.temperature.as_mut() {
-            changed |= ui.add(egui::Slider::new(t, 0.0..=1.0)).changed();
-        }
+        changed |= Self::temperature_picker(ui, &mut c.temperature, None);
         changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
@@ -524,9 +534,10 @@ impl App {
             ui.add_space(4.0);
             if node.cfg.llm_router {
                 changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model, &default_model);
+                changed |= Self::temperature_picker(ui, &mut node.cfg.temperature, Some(crate::nodegen::ROUTER_TEMPERATURE_VAR));
                 changed |= Self::reasoning_picker(ui, ("router_reasoning", id), &mut node.cfg.reasoning);
                 changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
-                kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is the fallback.");
+                kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is taken when the reply names no branch or several; the run log then shows the reply.");
             }
             kit::separator(ui);
         }

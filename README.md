@@ -186,6 +186,13 @@ effort*), which wins. Unset keeps the provider's default. Reasoning tokens are m
 part of a call, so a lower effort for routers and summary steps saves real time. A provider rejects a level it does not know (OpenAI:
 `none` .. `xhigh`, Anthropic: `low` .. `max`).
 
+**LLM routers:** a router's temperature is its own (inspector → *Set temperature*), else `LLM_ROUTER_TEMPERATURE` (Add variable →
+*LLM router temperature*), else none, so the provider's default applies (it used to be a fixed 0, which models that reject a temperature
+refused). Set `LLM_ROUTER_TEMPERATURE=0` for more repeatable choices. The router takes a branch when the reply, or its first line, is the
+branch name (markdown and quotes around it ignored), or when exactly one branch name appears in it as a whole word. A reply that names no
+branch or several takes the last branch and prints a line naming the reply (run log, or stderr of `runner/relay_run.py`): check the
+router's instruction when you see it. When an agent writes a `STATUS:` line, a rule with `status(..)` routes without a model call.
+
 **Watching a run:** while a workflow runs, the node being worked on pulses on the canvas with a spinner, and a
 pill under it says what it is doing ("calling claude-sonnet-5-5 · 3.2s", "tool bash · 0.4s"). Finished nodes get a
 green dot (hover for time, model and tool calls, tokens, output), a failed node a red one. The Run tab

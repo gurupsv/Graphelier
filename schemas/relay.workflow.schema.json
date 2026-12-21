@@ -119,7 +119,7 @@
         "model": { "type": "string" },
         "system_prompt": { "$ref": "#/$defs/text" },
         "prompt": { "$ref": "#/$defs/text", "description": "User message; {state.key} is filled from the state." },
-        "temperature": { "type": ["number", "null"] },
+        "temperature": { "type": ["number", "null"], "description": "Sampling temperature of an agent or LLM router; null: the provider default (an LLM router then uses LLM_ROUTER_TEMPERATURE when it is set)." },
         "reasoning": { "enum": ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort of the node's model calls; empty: LLM_REASONING_EFFORT, else the provider default." },
         "tools": { "type": "array", "items": { "type": "string" } },
         "output_key": { "type": "string" },

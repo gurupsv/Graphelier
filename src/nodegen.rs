@@ -98,6 +98,19 @@ fn model_call(model: &str, temperature: Option<f32>, reasoning: &str) -> String 
     }
 }
 
+/// The model of an LLM router. Temperature: the node's own, else `LLM_ROUTER_TEMPERATURE`, else none (the provider's
+/// default; some models reject an explicit temperature). It used to be a fixed 0.
+fn router_model_call(model: &str, temperature: Option<f32>, reasoning: &str) -> String {
+    let call = model_call(model, temperature, reasoning);
+    match (temperature, call.strip_suffix(')')) {
+        (None, Some(head)) => format!("{head}, **_env_temperature({}))", py_str(ROUTER_TEMPERATURE_VAR)),
+        _ => call,
+    }
+}
+
+/// The environment variable an LLM router's temperature comes from when the node sets none.
+pub const ROUTER_TEMPERATURE_VAR: &str = "LLM_ROUTER_TEMPERATURE";
+
 fn fmt_f(t: f32) -> String {
     let s = format!("{t:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -143,11 +156,9 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
          routes = [{routes}]\n    \
          prompt = _fmt({prompt}, state) + \"\\n\\nRoutes:\\n\" + \"\\n\".join(f\"- {{n}}: {{d}}\" for n, d in routes)\n    \
          prompt += \"\\n\\nAnswer with exactly one of: \" + \", \".join(n for n, _ in routes)\n    \
-         reply = _text({cache}().invoke(prompt).content).strip().lower()\n    \
-         for label, _ in routes:\n        if reply == label.lower():\n            return label\n    \
-         for label, _ in routes:\n        if label.lower() in reply:\n            return label\n    \
-         return routes[-1][0]  # fall back to the last (default) route\n",
-        model = model_call(&c.router_model, Some(0.0), &c.reasoning),
+         return _route(_text({cache}().invoke(prompt).content), routes, {router})\n",
+        model = router_model_call(&c.router_model, c.temperature, &c.reasoning),
+        router = py_str(name),
         doc = doc_escape(&n.name),
         routes = routes.join(", "),
         prompt = py_str(&c.router_prompt),
@@ -251,6 +262,44 @@ const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: i
 /// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
 pub const STATUS_HELPER: &str = "def _status(text) -> str:\n    \"\"\"The value of the first `STATUS: x` or `VERDICT: x` line of a report, in lower case (\"\" when there is none).\n\n    Lets a router rule compare exactly (`status(state.test_report) == \"pass\"` never matches `pass_needs_seam`)\n    instead of asking a model. Markdown around the label (`**STATUS:** pass`, `# Verdict: approve`) is ignored.\n    \"\"\"\n    for line in str(text or \"\").splitlines():\n        m = re.match(r\"[\\s#>*`]*(?:status|verdict)[\\s*`]*:[\\s*`]*([\\w-]+)\", line, re.I)\n        if m:\n            return m.group(1).lower()\n    return \"\"\n";
 
+/// How an LLM router reads its model's reply. The same text is in `tools/relay_run.py` (a `runtime` test compares them).
+/// A route is taken when the whole reply or its first line is its name (markdown, quotes and punctuation around it
+/// ignored), or when exactly one name appears as a whole word (`pass` is not found in `pass_needs_seam`). Otherwise the
+/// last route is taken, as before, but no longer silently: a line on stderr names the reply (the run log shows it).
+pub const ROUTE_HELPER: &str = r#"def _route(reply, routes, router="") -> str:
+    """The route an LLM router's reply names; the last route, with a note on stderr, when it names none or several."""
+    text = str(reply or "").strip()
+    names = [str(name) for name, _ in routes]
+    lower = [name.lower() for name in names]
+
+    def bare(s):
+        return s.strip().strip("*`'\".:;!,()[]#> ").strip().lower()
+
+    for candidate in (bare(text), bare(text.splitlines()[0]) if text else ""):
+        if candidate in lower:
+            return names[lower.index(candidate)]
+    found = [names[i] for i, name in enumerate(lower) if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text.lower())]
+    if len(found) == 1:
+        return found[0]
+    import sys
+
+    why = "names several routes (" + ", ".join(found) + ")" if found else "names no route"
+    print(f"{router or 'router'}: the model's reply {text[:200]!r} {why}; taking the last route {names[-1]!r}", file=sys.stderr)
+    return names[-1]
+"#;
+
+/// `temperature=` from an environment variable (an LLM router's, when the node sets none). Same text in `tools/relay_run.py`.
+pub const ENV_TEMPERATURE_HELPER: &str = r#"def _env_temperature(name: str) -> dict:
+    """`temperature=` from the environment variable `name`; nothing when it is unset (the provider's default)."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return {}
+    try:
+        return {"temperature": float(value)}
+    except ValueError:
+        raise ValueError(f"{name} must be a number, got {value!r}") from None
+"#;
+
 const LLM_OPTIONS_HELPER: &str = "def _llm_options(reasoning: str = \"\") -> dict:\n    \"\"\"Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Unset: the provider's default.\"\"\"\n    options = {}\n    for name, key, cast in ((\"LLM_TIMEOUT\", \"timeout\", float), (\"LLM_MAX_RETRIES\", \"max_retries\", int)):\n        value = os.environ.get(name, \"\").strip()\n        if value:\n            try:\n                options[key] = cast(value)\n            except ValueError:\n                raise ValueError(f\"{name} must be a number, got {value!r}\") from None\n    effort = reasoning or os.environ.get(\"LLM_REASONING_EFFORT\", \"\").strip().lower()\n    if effort:\n        if effort not in (\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"):\n            raise ValueError(f\"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}\")\n        options[\"reasoning_effort\"] = effort\n    return options\n";
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
@@ -284,10 +333,11 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 18] = [
+const IMPORTS: [(&str, &str); 19] = [
     ("os.environ", "import os"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),
+    ("re.search(", "import re"),
     ("operator.", "import operator"),
     ("lru_cache", "from functools import lru_cache"),
     ("Annotated[", "from typing import Annotated"),
@@ -340,6 +390,14 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("_status(") && !existing.contains("def _status(") {
         out.push_str(STATUS_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("return _route(") && !existing.contains("def _route(") {
+        out.push_str(ROUTE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("**_env_temperature(") && !existing.contains("def _env_temperature(") {
+        out.push_str(ENV_TEMPERATURE_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_llm_options(") && !existing.contains("def _llm_options(") {
@@ -460,6 +518,33 @@ mod tests {
     }
 
     #[test]
+    fn an_llm_router_takes_its_temperature_from_the_node_else_the_environment() {
+        assert_eq!(
+            router_model_call("m", None, ""),
+            "init_chat_model(\"m\", **_llm_options(), **_env_temperature(\"LLM_ROUTER_TEMPERATURE\"))",
+            "no fixed temperature: the variable, else the provider's default"
+        );
+        assert_eq!(router_model_call("m", None, "low"), "init_chat_model(\"m\", **_llm_options(\"low\"), **_env_temperature(\"LLM_ROUTER_TEMPERATURE\"))");
+        assert_eq!(router_model_call("m", Some(0.2), ""), "init_chat_model(\"m\", temperature=0.2, **_llm_options())", "the node's own value wins");
+        let g = crate::project::from_json(include_str!("../fixtures/authoring_demo.relay.json")).unwrap().graph;
+        let py = crate::export::langgraph_python(&g, "Demo");
+        assert!(py.contains("return _route(_text(") && py.contains("def _route(") && py.contains("def _env_temperature("), "{py}");
+        assert!(py.contains("import re\n") && !py.contains("temperature=0,"), "{py}");
+        assert!(!py.contains("label.lower() in reply"), "the substring match is gone");
+    }
+
+    #[test]
+    fn route_helpers_are_added_only_when_called() {
+        let other = "def pick_route(state):\n    return 'a'\n";
+        assert!(!helpers_for(other, "").contains("def _route("), "a node named *_route does not pull the helper in");
+        assert!(!helpers_for("x = 1", "").contains("def _env_temperature("));
+        let code = "    return _route(r, routes, 'x')\nm = init_chat_model('m', **_env_temperature('V'))\n";
+        let h = helpers_for(code, "");
+        assert!(h.contains(ROUTE_HELPER) && h.contains(ENV_TEMPERATURE_HELPER));
+        assert!(!helpers_for(code, h.as_str()).contains("def _route("), "never twice");
+    }
+
+    #[test]
     fn temperature_is_omitted_unless_set() {
         assert_eq!(model_call("m", None, ""), "init_chat_model(\"m\", **_llm_options())");
         assert_eq!(model_call("m", Some(0.0), ""), "init_chat_model(\"m\", temperature=0, **_llm_options())");
@@ -501,7 +586,7 @@ mod tests {
         let py = router_def("route", "State", g.node(c).unwrap());
         assert!(py.contains("(\"billing\", \"invoices and payments\")"), "{py}");
         assert!(py.contains("(\"default\", \"anything else\")"), "{py}");
-        assert!(py.contains("return routes[-1][0]"), "{py}");
+        assert!(py.contains("return _route(_text(_route_llm().invoke(prompt).content), routes, \"route\")"), "the fallback is _route's, with a note: {py}");
     }
 
     #[test]
