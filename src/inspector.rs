@@ -836,6 +836,11 @@ impl App {
                 changed |= Self::reasoning_picker(ui, ("router_reasoning", id), &mut node.cfg.reasoning);
                 changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
                 kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is taken when the reply names no branch or several; the run log then shows the reply.");
+                changed |= kit::field(ui, "How to answer ({routes} = the branch names; empty = \"Answer with exactly one of: {routes}\")", &mut node.cfg.router_instruction, false);
+                changed |= kit::check(ui, &mut node.cfg.router_structured, "Answer through a tool (structured output)");
+                if node.cfg.router_structured {
+                    kit::hint(ui, "The model answers with a route chosen from a fixed list and a one-line reason (with_structured_output), so the reply cannot drift. The model must support tool calling.");
+                }
             }
             kit::separator(ui);
         }

@@ -47,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 20  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 21  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -96,6 +96,8 @@ CFG_DEFAULTS = {
     "llm_router": False,
     "router_model": "",
     "router_prompt": "Pick the best route for this input:\n{state.input}",
+    "router_instruction": "",
+    "router_structured": False,
     "map_over": "",
     "map_as": "item",
     "handoffs": [],
@@ -307,7 +309,7 @@ def load_definition(arg):
                     "max_tokens": (0, 10000000),
                 }[k]
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
-            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after"):
+            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured"):
                 cfg[k] = x is True
             elif k in ("tools", "context_keys", "handoffs", "fallback_models", "approve_tools"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
@@ -1090,9 +1092,7 @@ def build_app(d, ignore_breakpoints=False):
             return new_chat_model(spec, temperature, c["reasoning"], own_options(c))
 
         def route(state):
-            prompt = _fmt(c["router_prompt"], state) + "\n\nRoutes:\n" + "\n".join(f"- {a}: {b}" for a, b in routes)
-            prompt += "\n\nAnswer with exactly one of: " + ", ".join(a for a, _ in routes)
-            return _route(_text(llm().invoke(prompt).content), routes, n.ident)
+            return _ask_route(llm(), _fmt(c["router_prompt"], state), routes, n.ident, c["router_instruction"].strip(), c["router_structured"])
 
         route.__name__ = n.ident
         return route
@@ -1383,6 +1383,26 @@ def _tools_see(state):
         yield
     finally:
         _STATE.reset(token)
+
+
+def _ask_route(llm, prompt, routes, router="", instruction="", structured=False) -> str:
+    """An LLM router's choice. The prompt gets the routes with their descriptions, then the instruction ({routes} = the
+    names; empty = "Answer with exactly one of: {routes}"). `structured`: the model answers through a tool whose `route`
+    must be one of the names (LangChain `with_structured_output`); otherwise its reply is read by `_route`."""
+    names = [n for n, _ in routes]
+    text = (instruction or "Answer with exactly one of: {routes}").replace("{routes}", ", ".join(names))
+    prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
+    if not structured:
+        return _route(_text(llm.invoke(prompt).content), routes, router)
+    schema = {
+        "title": "choose_route",
+        "description": "The route to take.",
+        "type": "object",
+        "properties": {"route": {"type": "string", "enum": names}, "reason": {"type": "string", "description": "One sentence: why this route."}},
+        "required": ["route", "reason"],
+    }
+    answer = llm.with_structured_output(schema).invoke(prompt)
+    return _route((answer or {}).get("route", "") if isinstance(answer, dict) else "", routes, router)
 
 
 def is_approval(value):
@@ -2039,6 +2059,7 @@ def install_mock_llm():
 
         answer: dict = {}  # the bound structured-answer tool: {"name", "properties"}
         approval: dict = {}  # the first bound tool that waits for approval: {"name", "properties"}
+        route_names: list = []  # an LLM router's choose_route tool (structured routing): the allowed route names
 
         def bind_tools(self, tools, **kwargs):
             from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -2048,7 +2069,9 @@ def install_mock_llm():
             answer = next(({"name": f["name"], "properties": (f.get("parameters") or {}).get("properties") or {}} for f in specs if f["name"].endswith("_answer")), {})
             marked = [f for t, f in zip(tools, specs) if (getattr(t, "metadata", None) or {}).get("relay_approval")]
             approval = {"name": marked[0]["name"], "properties": (marked[0].get("parameters") or {}).get("properties") or {}} if marked else {}
-            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")], "answer": answer, "approval": approval})
+            routing = next((f for f in specs if f["name"] == "choose_route"), None)
+            route_names = list(((routing or {}).get("parameters") or {}).get("properties", {}).get("route", {}).get("enum") or [])
+            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")], "answer": answer, "approval": approval, "route_names": route_names})
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             if "unavailable" in self.label:  # a way to try model fallbacks offline
@@ -2071,6 +2094,11 @@ def install_mock_llm():
                 args = {f: fill.get(p.get("type"), lambda f: None)(f) for f, p in self.answer["properties"].items()}
                 call = {"name": self.answer["name"], "args": args, "id": "mock-answer", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+            if self.route_names:  # a structured LLM router: choose the first route through its tool
+                call = {"name": "choose_route", "args": {"route": self.route_names[0], "reason": "[mock] the first route"}, "id": "mock-route", "type": "tool_call"}
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+            if marker not in last and "\n\nRoutes:\n- " in last:  # an LLM router with its own instruction: the first route listed
+                marker, last = "Answer with exactly one of:", "Answer with exactly one of: " + last.split("\n\nRoutes:\n- ", 1)[1].split(":", 1)[0] + ","
             if marker in last:  # an LLM router: pick the first route
                 text = last.split(marker, 1)[1].split(",")[0].strip()
             else:

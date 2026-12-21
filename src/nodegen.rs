@@ -299,14 +299,19 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
         .map(|r| format!("({}, {})", py_str(&r.name), py_str(r.expr.as_deref().unwrap_or("anything else"))))
         .collect();
     let cache = format!("_{name}_llm");
+    let mut extra = String::new();
+    if !c.router_instruction.trim().is_empty() {
+        extra.push_str(&format!(", instruction={}", py_str(c.router_instruction.trim())));
+    }
+    if c.router_structured {
+        extra.push_str(", structured=True");
+    }
     format!(
         "@lru_cache(maxsize=None)\n\
          def {cache}():\n    return {model}\n\n\n\
          def {name}(state: {state}) -> str:\n    \"\"\"{doc}\"\"\"\n    \
          routes = [{routes}]\n    \
-         prompt = _fmt({prompt}, state) + \"\\n\\nRoutes:\\n\" + \"\\n\".join(f\"- {{n}}: {{d}}\" for n, d in routes)\n    \
-         prompt += \"\\n\\nAnswer with exactly one of: \" + \", \".join(n for n, _ in routes)\n    \
-         return _route(_text({cache}().invoke(prompt).content), routes, {router})\n",
+         return _ask_route({cache}(), _fmt({prompt}, state), routes, {router}{extra})\n",
         model = router_node_model_call(c),
         router = py_str(name),
         doc = doc_escape(&n.name),
@@ -586,6 +591,28 @@ pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
     return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
 "#;
 
+/// An LLM router's question and how its answer is read. Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// The default instruction gives the prompt routers always had.
+pub const ASK_ROUTE_HELPER: &str = r#"def _ask_route(llm, prompt, routes, router="", instruction="", structured=False) -> str:
+    """An LLM router's choice. The prompt gets the routes with their descriptions, then the instruction ({routes} = the
+    names; empty = "Answer with exactly one of: {routes}"). `structured`: the model answers through a tool whose `route`
+    must be one of the names (LangChain `with_structured_output`); otherwise its reply is read by `_route`."""
+    names = [n for n, _ in routes]
+    text = (instruction or "Answer with exactly one of: {routes}").replace("{routes}", ", ".join(names))
+    prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
+    if not structured:
+        return _route(_text(llm.invoke(prompt).content), routes, router)
+    schema = {
+        "title": "choose_route",
+        "description": "The route to take.",
+        "type": "object",
+        "properties": {"route": {"type": "string", "enum": names}, "reason": {"type": "string", "description": "One sentence: why this route."}},
+        "required": ["route", "reason"],
+    }
+    answer = llm.with_structured_output(schema).invoke(prompt)
+    return _route((answer or {}).get("route", "") if isinstance(answer, dict) else "", routes, router)
+"#;
+
 /// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
 pub const STATUS_HELPER: &str = "def _status(text) -> str:\n    \"\"\"The value of the first `STATUS: x` or `VERDICT: x` line of a report, in lower case (\"\" when there is none).\n\n    Lets a router rule compare exactly (`status(state.test_report) == \"pass\"` never matches `pass_needs_seam`)\n    instead of asking a model. Markdown around the label (`**STATUS:** pass`, `# Verdict: approve`) is ignored.\n    \"\"\"\n    for line in str(text or \"\").splitlines():\n        m = re.match(r\"[\\s#>*`]*(?:status|verdict)[\\s*`]*:[\\s*`]*([\\w-]+)\", line, re.I)\n        if m:\n            return m.group(1).lower()\n    return \"\"\n";
 
@@ -796,7 +823,7 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(STATUS_HELPER);
         out.push_str("\n\n");
     }
-    if code.contains("return _route(") && !existing.contains("def _route(") {
+    if (code.contains("return _route(") || code.contains("_ask_route(")) && !existing.contains("def _route(") {
         out.push_str(ROUTE_HELPER);
         out.push_str("\n\n");
     }
@@ -810,6 +837,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if (code.contains("_state()") || code.contains("_tools_see(")) && !existing.contains("def _state(") {
         out.push_str(STATE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_ask_route(") && !existing.contains("def _ask_route(") {
+        out.push_str(ASK_ROUTE_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_model_fallback(") && !existing.contains("def _model_fallback(") {
@@ -844,7 +875,7 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(LLM_OPTIONS_HELPER);
         out.push_str("\n\n");
     }
-    if code.contains("_text(") && !existing.contains("def _text(") {
+    if (code.contains("_text(") || code.contains("_ask_route(")) && !existing.contains("def _text(") {
         out.push_str(TEXT_HELPER);
         out.push_str("\n\n");
     }
@@ -995,7 +1026,7 @@ mod tests {
         assert_eq!(router_model_call("m", Some(0.2), ""), "init_chat_model(\"m\", temperature=0.2, **_llm_options())", "the node's own value wins");
         let g = crate::project::from_json(include_str!("../fixtures/authoring_demo.relay.json")).unwrap().graph;
         let py = crate::export::langgraph_python(&g, "Demo");
-        assert!(py.contains("return _route(_text(") && py.contains("def _route(") && py.contains("def _env_temperature("), "{py}");
+        assert!(py.contains("return _ask_route(_") && py.contains("def _ask_route(") && py.contains("def _route(") && py.contains("def _text(") && py.contains("def _env_temperature("), "{py}");
         assert!(py.contains("import re\n") && !py.contains("temperature=0,"), "{py}");
         assert!(!py.contains("label.lower() in reply"), "the substring match is gone");
     }
@@ -1053,7 +1084,12 @@ mod tests {
         let py = router_def("route", "State", g.node(c).unwrap());
         assert!(py.contains("(\"billing\", \"invoices and payments\")"), "{py}");
         assert!(py.contains("(\"default\", \"anything else\")"), "{py}");
-        assert!(py.contains("return _route(_text(_route_llm().invoke(prompt).content), routes, \"route\")"), "the fallback is _route's, with a note: {py}");
+        assert!(py.contains("return _ask_route(_route_llm(), _fmt(\"Pick the best route for this input:\\n{state.input}\", state), routes, \"route\")\n"), "the fallback is _route's, with a note: {py}");
+        let n = g.node_mut(c).unwrap();
+        n.cfg.router_instruction = "Reply with one word from: {routes}".into();
+        n.cfg.router_structured = true;
+        let py = router_def("route", "State", g.node(c).unwrap());
+        assert!(py.contains(", routes, \"route\", instruction=\"Reply with one word from: {routes}\", structured=True)"), "{py}");
     }
 
     #[test]

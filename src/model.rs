@@ -208,6 +208,11 @@ pub struct NodeCfg {
     /// Same forms as `model`; empty uses the workflow default.
     pub router_model: String,
     pub router_prompt: String,
+    /// What the router's model is told after the routes; `{routes}` = the route names. Empty = "Answer with exactly one
+    /// of: {routes}".
+    pub router_instruction: String,
+    /// The model answers through a tool whose `route` must be one of the names (`with_structured_output`) instead of text.
+    pub router_structured: bool,
     /// Map mode (rule routers): the state key holding a list. Non-empty = the first branch's nodes run once per item, in
     /// parallel (LangGraph `Send`), the second (default) branch is taken when the list is empty.
     pub map_over: String,
@@ -269,6 +274,8 @@ impl Default for NodeCfg {
             llm_router: false,
             router_model: String::new(),
             router_prompt: "Pick the best route for this input:\n{state.input}".into(),
+            router_instruction: String::new(),
+            router_structured: false,
             map_over: String::new(),
             map_as: "item".into(),
             handoffs: vec![],

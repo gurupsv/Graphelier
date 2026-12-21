@@ -1270,6 +1270,88 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An LLM router with its own instruction and structured (tool-call) answers, in the generated module and the runtime:
+    /// the prompt ends with the instruction ({routes} filled in), the route comes from `with_structured_output`, and the
+    /// offline mock model answers through the same tool (its first route).
+    #[test]
+    fn an_llm_router_answers_through_a_tool_after_its_own_instruction() {
+        use crate::model::{Kind, Rule};
+        let Some(py) = python() else { return };
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let pick = g.add_node(Kind::Conditional, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+        let routes = [("billing", Some("invoices")), ("tech", Some("bugs")), ("other", None)];
+        {
+            let n = g.node_mut(pick).unwrap();
+            n.ident = "pick".into();
+            n.cfg.llm_router = true;
+            n.cfg.router_model = "openai:gpt-4o-mini".into();
+            n.cfg.router_instruction = "Pick one of {routes}.".into();
+            n.cfg.router_structured = true;
+            n.rules = routes.iter().map(|(name, d)| Rule { name: (*name).into(), expr: d.map(str::to_string) }).collect();
+        }
+        assert!(g.connect(start, 0, pick, 0));
+        for (i, (name, _)) in routes.iter().enumerate() {
+            let u = g.add_node(Kind::UpdateState, egui::pos2(i as f32 * 200.0, 200.0));
+            let n = g.node_mut(u).unwrap();
+            n.ident = format!("to_{name}");
+            n.cfg.updates = vec![("picked".into(), format!("\"{name}\""))];
+            assert!(g.connect(pick, i, u, 0));
+            assert!(g.connect(u, 0, end, 0));
+        }
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let dir = std::env::temp_dir().join(format!("relay-test-llm-router-tool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("route_mod.py"), crate::export::langgraph_python(&g, "Router")).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Router", "").unwrap() {
+            let p = dir.join("project").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+prompts, schemas = [], []
+class Structured:
+    def __init__(self, schema):
+        schemas.append(schema)
+    def invoke(self, prompt):
+        prompts.append(prompt)
+        return {"route": "tech", "reason": "a bug"}
+class Fake:
+    def with_structured_output(self, schema):
+        return Structured(schema)
+    def invoke(self, prompt):
+        raise AssertionError("a structured router does not read text")
+import route_mod
+route_mod.init_chat_model = lambda *a, **k: Fake()
+out = {"gen": route_mod.app.invoke({"input": "x"})["picked"]}
+d = relay_run.load_definition(os.path.join(sys.argv[1], "project"))
+real = relay_run.new_chat_model
+relay_run.new_chat_model = lambda *a, **k: Fake()
+out["rt"] = relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"]
+relay_run.new_chat_model = real
+relay_run.install_mock_llm()
+out["mock"] = relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"]
+out["prompts"] = prompts
+out["enum"] = schemas[0]["properties"]["route"]["enum"]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        let v = json::parse(&text).unwrap();
+        assert_eq!([v.s("gen"), v.s("rt"), v.s("mock")], ["tech", "tech", "billing"], "{text}");
+        assert!(text.contains(r#""enum": ["billing", "tech", "other"]"#) || text.contains(r#""enum":["billing","tech","other"]"#), "{text}");
+        assert_eq!(text.matches("- other: anything else\\n\\nPick one of billing, tech, other.").count(), 2, "both prompts end with the instruction: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Tool options, in the generated module and the runtime: a described parameter reaches the model's tool schema,
     /// a tool that reads the state sees the workflow's `city`, and a tool whose errors go to the model answers
     /// "error: ValueError: nope" instead of failing the run. A scripted model calls both tools in its first turn.

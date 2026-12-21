@@ -229,6 +229,7 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::LLM_OPTIONS_HELPER), "tools/relay_run.py _llm_options drifted from nodegen::LLM_OPTIONS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATE_HELPER), "tools/relay_run.py _state drifted from nodegen::STATE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/relay_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::ASK_ROUTE_HELPER), "tools/relay_run.py _ask_route drifted from nodegen::ASK_ROUTE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");

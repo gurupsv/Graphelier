@@ -247,6 +247,9 @@ refused). Set `LLM_ROUTER_TEMPERATURE=0` for more repeatable choices. The router
 branch name (markdown and quotes around it ignored), or when exactly one branch name appears in it as a whole word. A reply that names no
 branch or several takes the last branch and prints a line naming the reply (run log, or stderr of `runner/relay_run.py`): check the
 router's instruction when you see it. When an agent writes a `STATUS:` line, a rule with `status(..)` routes without a model call.
+*How to answer* replaces the closing line `Answer with exactly one of: {routes}` (`{routes}` = the branch names). *Answer through a tool*
+makes the model choose with a tool call whose `route` must be one of the names, plus a one-line reason (LangChain
+`with_structured_output`), so the reply cannot drift; the model must support tool calling.
 
 **Watching a run:** while a workflow runs, the node being worked on pulses on the canvas with a spinner, and a
 pill under it says what it is doing ("calling claude-sonnet-5-5 · 3.2s", "tool bash · 0.4s"). Finished nodes get a
