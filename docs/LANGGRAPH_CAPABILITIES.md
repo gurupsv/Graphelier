@@ -50,7 +50,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `cache_policy`, `TimeoutPolicy`, `error_handler`, `defer=True` | Per-node caching, time limits, fallbacks, deferred execution | Extra rows in "Reliability" | **Not yet** |
 | `input_schema` / output schema / `context_schema` | Narrow what a node sees; runtime context | State tab sections | **Not yet** |
 | `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | Agent "expanded" view | **Not yet** (agents embed the loop via `create_agent`) |
-| MCP servers as tools | Tools from external servers | Tool source "MCP server" | **Not yet** |
+| MCP servers as tools | Tools from external servers | MCP servers (stdio / streamable HTTP) in State & tools, enabled per agent; `langchain-mcp-adapters` | **Done** (tools only: no MCP resources, prompts or sampling; no server-side OAuth flow) |
 | Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Templates built from the blocks above | **Not yet** (the blocks already express a supervisor: LLM router → agents → back) |
 | Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Run history with checkpoints | **Not yet** |
 | Tracing (LangSmith), deployment (LangGraph Server) | Operations | Settings + export targets | **Not yet** |

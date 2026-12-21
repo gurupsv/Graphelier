@@ -164,7 +164,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
             ])
         })
         .collect();
-    let v = obj(vec![
+    let mut v = obj(vec![
         ("format", string(FORMAT)),
         ("version", num(VERSION)),
         ("name", string(name)),
@@ -209,6 +209,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
         ("nodes", Value::Arr(nodes)),
         ("edges", Value::Arr(edges)),
     ]);
+    crate::mcp::put(&mut v, &g.mcp_servers);
     json::to_string_pretty(&v)
 }
 
@@ -234,6 +235,7 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
         };
     }
     g.env = env::from_json(v.get("env"));
+    g.mcp_servers = crate::mcp::list_from_json(v.get("mcp_servers"));
     g.state_fields = v.get("state").map_or(&[][..], Value::arr).iter().map(|f| (f.s("name"), f.s("type"))).filter(|(k, _)| !k.is_empty()).collect();
     g.tools = v
         .get("tools")

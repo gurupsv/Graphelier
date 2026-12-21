@@ -477,6 +477,8 @@ pub struct Graph {
     pub settings: Settings,
     /// Environment variables for this workflow's runs (override the global ones).
     pub env: Vec<EnvVar>,
+    /// MCP servers agents may take tools from (`mcp:<name>` in an agent's tools).
+    pub mcp_servers: Vec<crate::mcp::McpServer>,
     /// Set when the graph was imported from Python; lets Export patch the original source.
     pub provenance: Option<Box<Provenance>>,
 }
@@ -492,6 +494,7 @@ pub struct Snapshot {
     tools: Vec<ToolDef>,
     settings: Settings,
     env: Vec<EnvVar>,
+    mcp_servers: Vec<crate::mcp::McpServer>,
 }
 
 impl Graph {
@@ -504,6 +507,7 @@ impl Graph {
             tools: self.tools.clone(),
             settings: self.settings.clone(),
             env: self.env.clone(),
+            mcp_servers: self.mcp_servers.clone(),
         }
     }
 
@@ -515,6 +519,7 @@ impl Graph {
             && self.tools == s.tools
             && self.settings == s.settings
             && self.env == s.env
+            && self.mcp_servers == s.mcp_servers
     }
 
     /// Puts the graph back to `s`; the provenance stays. `next_id` never goes down, so a node added after an undo gets
@@ -527,6 +532,7 @@ impl Graph {
         self.tools = s.tools;
         self.settings = s.settings;
         self.env = s.env;
+        self.mcp_servers = s.mcp_servers;
     }
 }
 
@@ -985,7 +991,11 @@ impl Graph {
                         out.push(format!("{} has no output key", n.name));
                     }
                     for t in &n.cfg.tools {
-                        if self.find_tool(t).is_none() {
+                        if let Some(s) = crate::mcp::server_of(t) {
+                            if !self.mcp_servers.iter().any(|m| m.name == s) {
+                                out.push(format!("{} uses the unknown MCP server “{s}”", n.name));
+                            }
+                        } else if self.find_tool(t).is_none() {
                             out.push(format!("{} uses the unknown tool “{t}”", n.name));
                         }
                     }
@@ -1040,6 +1050,14 @@ impl Graph {
                 out.push(format!("Tool “{}” needs a description (the model reads it)", t.name));
             }
             out.extend(t.option_problems());
+        }
+        let mut servers: Vec<&str> = vec![];
+        for m in &self.mcp_servers {
+            if servers.contains(&m.name.as_str()) {
+                out.push(format!("Two MCP servers are named “{}”", m.name));
+            }
+            servers.push(&m.name);
+            out.extend(m.problems());
         }
         // Everything should be reachable from Start, otherwise it can never run.
         if let Some(start) = self.nodes.iter().find(|n| n.kind == Kind::Start) {

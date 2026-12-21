@@ -33,7 +33,7 @@ pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 21;
+pub const RUNTIME: u32 = 22;
 pub const MANIFEST: &str = "relay.workflow.json";
 pub const LAYOUT: &str = "relay.layout.json";
 pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
@@ -191,7 +191,7 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
         tools.push(tool_value(t, &mut files)?);
     }
     let description = if needs_file(&g.settings.description) { put(&mut files, "description.md".into(), &g.settings.description)? } else { string(&g.settings.description) };
-    let manifest = obj(vec![
+    let mut manifest = obj(vec![
         ("$schema", string(&format!("./{SCHEMA_FILE}"))),
         ("format", string(FORMAT)),
         ("version", num(VERSION)),
@@ -216,6 +216,7 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
         ("nodes", Value::Arr(nodes)),
         ("edges", Value::Arr(edges)),
     ]);
+    crate::mcp::put(&mut manifest, &g.mcp_servers);
     let layout = obj(vec![
         ("format", string(LAYOUT_FORMAT)),
         ("version", num(1)),
@@ -305,6 +306,7 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
         };
     }
     g.env = env::from_json(v.get("env"));
+    g.mcp_servers = crate::mcp::list_from_json(v.get("mcp_servers"));
     g.state_fields = match v.get("state") {
         Some(Value::Obj(kv)) => kv.iter().map(|(k, t)| (k.clone(), t.str().unwrap_or("").to_string())).filter(|(k, _)| !k.is_empty()).collect(),
         Some(a @ Value::Arr(_)) => a.arr().iter().map(|f| (f.s("name"), f.s("type"))).filter(|(k, _)| !k.is_empty()).collect(),

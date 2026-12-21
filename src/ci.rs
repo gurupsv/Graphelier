@@ -71,6 +71,8 @@ pub enum Origin {
     ModelKey,
     /// A variable that names a model (`$LLM_MODEL`) with no fallback.
     ModelName,
+    /// Passed on to, or named in a header of, an MCP server an agent uses (treated as a secret: it is usually a token).
+    Mcp,
 }
 
 /// One variable the workflow needs from production: the declared ones, then the ones its models imply that nobody
@@ -101,6 +103,14 @@ pub fn contract(g: &Graph) -> Vec<Used> {
         for name in list {
             if !out.iter().any(|u| &u.name == name) {
                 out.push(Used { name: name.clone(), secret, origin, description: why.to_string(), optional: false, default: String::new() });
+            }
+        }
+    }
+    let used: Vec<&str> = g.nodes.iter().flat_map(|n| n.cfg.tools.iter()).filter_map(|t| crate::mcp::server_of(t)).collect();
+    for m in g.mcp_servers.iter().filter(|m| used.contains(&m.name.as_str())) {
+        for name in m.vars() {
+            if !out.iter().any(|u| u.name == name) {
+                out.push(Used { name, secret: true, origin: Origin::Mcp, description: format!("read by the MCP server {}", m.name), optional: false, default: String::new() });
             }
         }
     }

@@ -3,6 +3,7 @@
 mod app;
 mod canvas;
 mod chrome;
+mod mcp;
 mod ci;
 mod config;
 mod docs;

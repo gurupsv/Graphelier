@@ -52,6 +52,9 @@ pub fn requirements(g: &Graph) -> String {
             _ => {}
         }
     }
+    if g.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| crate::mcp::server_of(t).is_some())) {
+        packages.push("langchain-mcp-adapters");
+    }
     for spec in specs {
         let model = match crate::env::model_var(spec) {
             Some((_, Some(fallback))) => fallback,
@@ -230,6 +233,7 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATE_HELPER), "tools/relay_run.py _state drifted from nodegen::STATE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/relay_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ASK_ROUTE_HELPER), "tools/relay_run.py _ask_route drifted from nodegen::ASK_ROUTE_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::MCP_HELPER), "tools/relay_run.py _mcp_tools drifted from nodegen::MCP_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
@@ -380,6 +384,12 @@ mod tests {
         for (x, y) in [(s, a), (a, e)] {
             g.edges.push(Edge { from: x, port: 0, to: y, to_port: 0, kind: EdgeKind::Static });
         }
+        g.mcp_servers.push(crate::mcp::McpServer { name: "my server".into(), transport: "stdio".into(), env: vec!["1X".into()], ..Default::default() });
+        g.mcp_servers.push(crate::mcp::McpServer { name: "web".into(), transport: "http".into(), headers: vec![("Bad:x".into(), "1".into())], ..Default::default() });
+        g.mcp_servers.push(crate::mcp::McpServer { name: "web".into(), transport: "carrier pigeon".into(), ..Default::default() });
+        if let Some(n) = g.nodes.iter_mut().find(|n| n.kind == Kind::Agent) {
+            n.cfg.tools.push("mcp:nowhere".into());
+        }
         g.tools.push(crate::model::ToolDef {
             name: "peek".into(),
             description: "Looks".into(),
@@ -398,6 +408,14 @@ mod tests {
             "Judge: asks for approval of “run_shell”, a tool it does not use",
             "Judge: fallback model “gpt-4o” is not provider:model or $VARIABLE",
             "Judge: top_p must be between 0 and 1",
+            "MCP server “my server” is not a valid name (letters, digits and _)",
+            "MCP server “my server”: a stdio server needs a command",
+            "MCP server “my server”: “1X” is not an environment variable name",
+            "MCP server “web”: an http server needs a URL",
+            "MCP server “web”: header “Bad:x” is not a header name",
+            "Two MCP servers are named “web”",
+            "MCP server “web”: transport “carrier pigeon” is not stdio or http",
+            "Judge uses the unknown MCP server “nowhere”",
             "Tool “peek”: describes “nope”, which is not one of its parameters",
             "Tool “peek”: reads the workflow state, so a parameter cannot be named “state”",
         ];

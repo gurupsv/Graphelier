@@ -1270,6 +1270,101 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An agent takes its tools from an MCP server (`fixtures/mcp/echo_server.py`, stdio) in the generated module and
+    /// the runtime: the server's `tools` list keeps only `shout`, a variable named in `env` reaches the server, and the
+    /// tool's text comes back to the model. Skipped without langchain-mcp-adapters.
+    #[test]
+    fn an_agent_calls_the_tools_of_an_mcp_server() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        if !Command::new(&py).arg("-c").arg("import langchain_mcp_adapters, mcp").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let server = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/mcp/echo_server.py");
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let agent = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 200.0));
+        let mut m = crate::mcp::McpServer::new("echo");
+        m.command = py.clone();
+        m.args = vec![server.display().to_string()];
+        m.env = vec!["RELAY_TEST_MCP".into()];
+        m.tools = vec!["shout".into()];
+        g.mcp_servers.push(m);
+        {
+            let n = g.node_mut(agent).unwrap();
+            n.ident = "asker".into();
+            n.cfg.output_key = "reply".into();
+            n.cfg.prompt = "Go".into();
+            n.cfg.model = "openai:gpt-4o-mini".into();
+            n.cfg.tools = vec!["mcp:echo".into()];
+        }
+        assert!(g.connect(start, 0, agent, 0) && g.connect(agent, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(crate::runtime::requirements(&g).contains("langchain-mcp-adapters"));
+        assert!(crate::ci::contract(&g).iter().any(|u| u.name == "RELAY_TEST_MCP" && u.secret), "the server's variable is part of the contract");
+
+        let dir = std::env::temp_dir().join(format!("relay-test-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = crate::export::langgraph_python(&g, "MCP");
+        assert!(module.contains("        tools=_mcp_tools(\"echo\", {\"transport\": \"stdio\", \"command\": "), "{module}");
+        std::fs::write(dir.join("mcp_mod.py"), &module).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "MCP", "").unwrap() {
+            let p = dir.join("project").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+import langchain.chat_models as chat_models
+bound = []
+class Scripted(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return "scripted"
+    def bind_tools(self, tools, **k):
+        bound.append(sorted(t.name for t in tools))
+        return self
+    def _generate(self, messages, stop=None, run_manager=None, **kw):
+        if messages[-1].type == "human":
+            call = {"name": "shout", "args": {"text": "hi"}, "id": "a", "type": "tool_call"}
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=messages[-1].content))])
+chat_models.init_chat_model = lambda *a, **k: Scripted()
+import relay_run
+import mcp_mod
+out = {"gen": mcp_mod.app.invoke({}, {"configurable": {"thread_id": "g"}})["reply"]}
+relay_run._MCP_LISTED.clear()
+app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
+out["rt"] = app.invoke({})["reply"]
+out["bound"] = bound
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py)
+            .arg("-c")
+            .arg(script)
+            .arg(&dir)
+            .arg(&tools)
+            .env("RELAY_TEST_MCP", "passed")
+            .env_remove("CHECKPOINT_URL")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        let v = json::parse(&text).unwrap();
+        assert_eq!([v.s("gen"), v.s("rt")], ["HI! [passed]", "HI! [passed]"], "{text}");
+        assert!(!text.contains("whisper"), "the server's tools list keeps only shout: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An LLM router with its own instruction and structured (tool-call) answers, in the generated module and the runtime:
     /// the prompt ends with the instruction ({routes} filled in), the route comes from `with_structured_output`, and the
     /// offline mock model answers through the same tool (its first route).

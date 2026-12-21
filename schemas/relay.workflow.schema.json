@@ -83,6 +83,33 @@
         }
       }
     },
+    "mcp_servers": {
+      "type": "array",
+      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR.",
+      "items": {
+        "type": "object",
+        "required": ["name", "transport"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "transport": { "enum": ["stdio", "http"] },
+          "command": { "type": "string", "description": "stdio: the program to start." },
+          "args": { "type": "array", "items": { "type": "string" } },
+          "env": { "type": "array", "items": { "type": "string" }, "description": "stdio: names of environment variables passed on to the server." },
+          "url": { "type": "string", "description": "http: the streamable HTTP endpoint." },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "value"],
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" }, "value": { "type": "string", "description": "$VAR / ${VAR} is read from the environment at run time." } }
+            }
+          },
+          "tools": { "type": "array", "items": { "type": "string" }, "description": "Only these tools of the server (empty or missing = all)." }
+        }
+      }
+    },
     "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
     "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
   },

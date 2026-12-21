@@ -231,7 +231,7 @@ fn goto(targets: &[String]) -> String {
 pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
     if !n.commands() {
         let sees = n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state));
-        return node_def_with(n, state, sees);
+        return node_def_with(n, state, sees, &g.mcp_servers);
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -323,23 +323,34 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
 /// The function for a non-router node.
 #[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
-    node_def_with(n, state, false)
+    node_def_with(n, state, false, &[])
 }
 
 /// `tools_see_state`: one of the agent's tools reads the workflow state, so the agent runs inside `_tools_see(state)`.
-fn node_def_with(n: &Node, state: &str, tools_see_state: bool) -> String {
+/// `mcp`: the workflow's MCP servers, for the agent's `mcp:<server>` entries.
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer]) -> String {
     let c = &n.cfg;
     let head = format!("def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
     match n.kind {
         Kind::Agent => {
-            let mut listed: Vec<String> = c.tools.clone();
+            let mut listed: Vec<String> = c.tools.iter().filter(|t| crate::mcp::server_of(t).is_none()).cloned().collect();
             for h in c.handoffs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()) {
                 listed.push(format!("_handoff({}, {})", py_str(h), py_str(c.output_key.trim())));
             }
-            let tools = if listed.is_empty() {
+            // MCP servers: `[a, b] + _mcp_tools("server", {..})`
+            let servers: Vec<String> = c
+                .tools
+                .iter()
+                .filter_map(|t| crate::mcp::server_of(t))
+                .filter_map(|s| mcp.iter().find(|m| m.name == s))
+                .map(|m| format!("_mcp_tools({}, {})", py_str(&m.name), m.py()))
+                .collect();
+            let mut parts = if listed.is_empty() { vec![] } else { vec![format!("[{}]", listed.join(", "))] };
+            parts.extend(servers);
+            let tools = if parts.is_empty() {
                 String::new()
             } else {
-                format!("        tools=[{}],\n", listed.join(", "))
+                format!("        tools={},\n", parts.join(" + "))
             };
             let runner = format!("_{}_agent", n.ident);
             // middleware, in order: summarising (rewrites the conversation), model fallback, clearing of old tool
@@ -591,6 +602,59 @@ pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
     return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
 "#;
 
+/// MCP tools for an agent (`mcp.rs`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+pub const MCP_HELPER: &str = r#"_MCP_LISTED = {}
+
+
+def _mcp_tools(name, server):
+    """The tools of MCP server `name` (LangChain's MCP adapters), listed once per process and made callable from
+    synchronous nodes: each call opens a session, runs the tool and returns its text. `server`: {"transport": "stdio",
+    "command", "args", "env": [names of variables passed on]} or {"transport": "http", "url", "headers": {header: value,
+    $VAR read from the environment}}, and "tools": the ones to keep (empty = all)."""
+    import asyncio
+    import concurrent.futures
+
+    try:
+        from langchain_mcp_adapters.client import MultiServerMCPClient
+    except ImportError as e:
+        raise ImportError("MCP servers need the package langchain-mcp-adapters (pip install langchain-mcp-adapters)") from e
+    from langchain_core.tools import StructuredTool
+
+    def run(coro):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:  # called from inside an event loop
+            return pool.submit(asyncio.run, coro).result()
+
+    def need(k):
+        if k not in os.environ:
+            raise ValueError(f"MCP server {name}: {k} is not set")
+        return os.environ[k]
+
+    def text(out):
+        out = out[0] if isinstance(out, tuple) else out
+        if isinstance(out, list):
+            return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in out)
+        return str(out)
+
+    if name not in _MCP_LISTED:
+        if server["transport"] == "http":
+            headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
+            conn = {"transport": "streamable_http", "url": server["url"], "headers": headers}
+        else:
+            env = {k: need(k) for k in server.get("env", [])}
+            conn = {"transport": "stdio", "command": server["command"], "args": list(server.get("args", [])), "env": env}
+        _MCP_LISTED[name] = run(MultiServerMCPClient({name: conn}).get_tools(server_name=name))
+    keep = set(server.get("tools") or [])
+    return [
+        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw))))(t))
+        for t in _MCP_LISTED[name]
+        if not keep or t.name in keep
+    ]
+"#;
+
 /// An LLM router's question and how its answer is read. Same text in `tools/relay_run.py` (a `runtime` test compares them).
 /// The default instruction gives the prompt routers always had.
 pub const ASK_ROUTE_HELPER: &str = r#"def _ask_route(llm, prompt, routes, router="", instruction="", structured=False) -> str:
@@ -837,6 +901,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if (code.contains("_state()") || code.contains("_tools_see(")) && !existing.contains("def _state(") {
         out.push_str(STATE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_mcp_tools(") && !existing.contains("def _mcp_tools(") {
+        out.push_str(MCP_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_ask_route(") && !existing.contains("def _ask_route(") {

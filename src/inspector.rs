@@ -362,7 +362,9 @@ impl App {
 
     fn agent_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let mut changed = false;
-        let tool_names: Vec<String> = self.graph.available_tools();
+        let mut tool_names: Vec<String> = self.graph.available_tools();
+        // MCP servers: one entry each, every tool the server offers (or the ones its `tools` list keeps)
+        tool_names.extend(self.graph.mcp_servers.iter().map(|m| format!("{}{}", crate::mcp::PREFIX, m.name)));
         let nid = self.graph.nodes[idx].id;
         let default_model = self.graph.settings.default_model.clone();
         let candidates = self.graph.context_candidates(nid);
@@ -473,8 +475,10 @@ impl App {
         egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(INK)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
             for t in &tool_names {
                 let mut on = c.tools.contains(t);
+                let server = crate::mcp::server_of(t);
+                let label = server.map_or_else(|| t.clone(), |s| format!("{s}  (MCP server: its tools)"));
                 ui.horizontal(|ui| {
-                    if kit::check(ui, &mut on, t) {
+                    if kit::check(ui, &mut on, &label) {
                         if on {
                             c.tools.push(t.clone());
                         } else {
@@ -483,7 +487,7 @@ impl App {
                         }
                         changed = true;
                     }
-                    if on {
+                    if on && server.is_none() {
                         let mut ask = c.approve_tools.iter().any(|x| x.trim() == t);
                         if kit::check(ui, &mut ask, "ask first") {
                             if ask {

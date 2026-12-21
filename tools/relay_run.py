@@ -47,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 21  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 22  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -160,6 +160,7 @@ class Defn:
         self.runtime = 1
         self.settings = dict(SETTINGS_DEFAULTS)
         self.env = []  # [{"name", "value", "secret"}]
+        self.mcp_servers = []  # mcp.rs: [{"name", "transport", "command", "args", "env", "url", "headers": {..}, "tools"}]
         self.state = []  # [(name, type)]
         self.tools = []
         self.nodes = []
@@ -248,6 +249,21 @@ def load_definition(arg):
     if s.get("tool_source") in ("embed", "package"):
         d.settings["tool_source"] = s["tool_source"]
     d.env = [{"name": str(e.get("name", "")), "value": str(e.get("value", "")), "secret": e.get("secret") is True} for e in v.get("env") or [] if isinstance(e, dict)]
+    strs = lambda x: [str(s) for s in x or [] if isinstance(s, str)]  # noqa: E731
+    d.mcp_servers = [
+        {
+            "name": str(m.get("name", "")),
+            "transport": str(m.get("transport") or "stdio"),
+            "command": str(m.get("command", "")),
+            "args": strs(m.get("args")),
+            "env": strs(m.get("env")),
+            "url": str(m.get("url", "")),
+            "headers": {str(h.get("name", "")): str(h.get("value", "")) for h in m.get("headers") or [] if isinstance(h, dict)},
+            "tools": strs(m.get("tools")),
+        }
+        for m in v.get("mcp_servers") or []
+        if isinstance(m, dict)
+    ]
     st = v.get("state")
     if isinstance(st, dict):
         d.state = [(k, t if isinstance(t, str) else "") for k, t in st.items() if k]
@@ -1000,6 +1016,14 @@ def build_app(d, ignore_breakpoints=False):
     def tools_of(names, who):
         out = []
         for name in names:
+            if name.startswith("mcp:"):  # every tool of an MCP server (mcp.rs, nodegen: `_mcp_tools("name", {..})`)
+                m = next((x for x in d.mcp_servers if x["name"] == name[4:].strip()), None)
+                if m is None:
+                    raise DefinitionError(f"{who} uses the unknown MCP server “{name[4:].strip()}”")
+                server = {"transport": "http", "url": m["url"].strip(), "headers": {k.strip(): v for k, v in m["headers"].items()}} if m["transport"] == "http" else {
+                    "transport": "stdio", "command": m["command"].strip(), "args": [a for a in m["args"] if a.strip()], "env": [e.strip() for e in m["env"] if e.strip()]}
+                out += _mcp_tools(m["name"], {**server, "tools": [t.strip() for t in m["tools"] if t.strip()]})
+                continue
             t = next((x for x in d.tools if x.name == name), None)
             if t is None:
                 raise DefinitionError(f"{who} uses the unknown tool “{name}” (a built-in tool must be present in the definition's tools: open and save the project in Relay)")
@@ -1405,6 +1429,58 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False)
     return _route((answer or {}).get("route", "") if isinstance(answer, dict) else "", routes, router)
 
 
+_MCP_LISTED = {}
+
+
+def _mcp_tools(name, server):
+    """The tools of MCP server `name` (LangChain's MCP adapters), listed once per process and made callable from
+    synchronous nodes: each call opens a session, runs the tool and returns its text. `server`: {"transport": "stdio",
+    "command", "args", "env": [names of variables passed on]} or {"transport": "http", "url", "headers": {header: value,
+    $VAR read from the environment}}, and "tools": the ones to keep (empty = all)."""
+    import asyncio
+    import concurrent.futures
+
+    try:
+        from langchain_mcp_adapters.client import MultiServerMCPClient
+    except ImportError as e:
+        raise ImportError("MCP servers need the package langchain-mcp-adapters (pip install langchain-mcp-adapters)") from e
+    from langchain_core.tools import StructuredTool
+
+    def run(coro):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:  # called from inside an event loop
+            return pool.submit(asyncio.run, coro).result()
+
+    def need(k):
+        if k not in os.environ:
+            raise ValueError(f"MCP server {name}: {k} is not set")
+        return os.environ[k]
+
+    def text(out):
+        out = out[0] if isinstance(out, tuple) else out
+        if isinstance(out, list):
+            return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in out)
+        return str(out)
+
+    if name not in _MCP_LISTED:
+        if server["transport"] == "http":
+            headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
+            conn = {"transport": "streamable_http", "url": server["url"], "headers": headers}
+        else:
+            env = {k: need(k) for k in server.get("env", [])}
+            conn = {"transport": "stdio", "command": server["command"], "args": list(server.get("args", [])), "env": env}
+        _MCP_LISTED[name] = run(MultiServerMCPClient({name: conn}).get_tools(server_name=name))
+    keep = set(server.get("tools") or [])
+    return [
+        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw))))(t))
+        for t in _MCP_LISTED[name]
+        if not keep or t.name in keep
+    ]
+
+
 def is_approval(value):
     """An interrupt of `_tool_approval` (LangChain's HITL request) rather than a question of a Human node."""
     return isinstance(value, dict) and isinstance(value.get("action_requests"), list)
@@ -1626,7 +1702,10 @@ def problems_of(d, check_env=True):
             if not c["output_key"].strip():
                 out.append(f"{n.name} has no output key")
             for t in c["tools"]:
-                if not any(x.name == t for x in d.tools):
+                if t.startswith("mcp:"):
+                    if not any(m["name"] == t[4:].strip() for m in d.mcp_servers):
+                        out.append(f"{n.name} uses the unknown MCP server “{t[4:].strip()}”")
+                elif not any(x.name == t for x in d.tools):
                     out.append(f"{n.name} uses the unknown tool “{t}”")
             if c["top_p"] is not None and not 0 <= c["top_p"] <= 1:  # model.rs, same texts
                 out.append(f"{n.name}: top_p must be between 0 and 1")
@@ -1674,6 +1753,26 @@ def problems_of(d, check_env=True):
         if not t.description.strip():
             out.append(f"Tool “{t.name}” needs a description (the model reads it)")
         out.extend(tool_option_problems(t))
+    servers = []
+    for m in d.mcp_servers:  # mcp.rs McpServer::problems, same texts
+        nm = m["name"]
+        if nm in servers:
+            out.append(f"Two MCP servers are named “{nm}”")
+        servers.append(nm)
+        if not is_py_ident(nm):
+            out.append(f"MCP server “{nm}” is not a valid name (letters, digits and _)")
+        if m["transport"] == "stdio" and not m["command"].strip():
+            out.append(f"MCP server “{nm}”: a stdio server needs a command")
+        elif m["transport"] == "http" and not m["url"].strip():
+            out.append(f"MCP server “{nm}”: an http server needs a URL")
+        elif m["transport"] not in ("stdio", "http"):
+            out.append(f"MCP server “{nm}”: transport “{m['transport']}” is not stdio or http")
+        for v in m["env"]:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v.strip()):
+                out.append(f"MCP server “{nm}”: “{v}” is not an environment variable name")
+        for h in m["headers"]:
+            if not h.strip() or ":" in h:
+                out.append(f"MCP server “{nm}”: header “{h}” is not a header name")
     names = []
     for v in d.env:
         nm = v["name"].strip()

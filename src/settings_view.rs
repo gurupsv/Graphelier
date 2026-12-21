@@ -44,6 +44,7 @@ impl App {
             self.observability_section(ui);
             changed |= self.state_section(ui);
             changed |= self.tools_section(ui, now);
+            changed |= self.mcp_section(ui);
             self.code_preview(ui);
             ui.add_space(30.0);
         });
@@ -146,7 +147,7 @@ impl App {
                             });
                         }
                     }
-                    Origin::ModelKey | Origin::ModelName => {
+                    Origin::ModelKey | Origin::ModelName | Origin::Mcp => {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&u.description).size(11.0).color(MUTED));
                             if kit::small_button(ui, "Declare", "Add it to the Environment table so it can have a description and be marked optional") {
@@ -329,6 +330,77 @@ impl App {
         });
         if r.header_response.clicked() {
             self.tools_open = !shown;
+        }
+        changed
+    }
+
+    /// MCP servers (`mcp.rs`): agents enable one in the inspector and get its tools.
+    fn mcp_section(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        kit::separator(ui);
+        kit::section(ui, &format!("MCP servers ({})", self.graph.mcp_servers.len()));
+        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here.");
+        let mut remove: Option<usize> = None;
+        for (i, m) in self.graph.mcp_servers.iter_mut().enumerate() {
+            kit::card(ui, |ui| {
+                changed |= kit::field(ui, "Name (agents use it)", &mut m.name, true);
+                ui.horizontal(|ui| {
+                    kit::label(ui, "Transport");
+                    for t in crate::mcp::TRANSPORTS {
+                        if ui.selectable_label(m.transport == *t, *t).clicked() && m.transport != *t {
+                            m.transport = (*t).to_string();
+                            changed = true;
+                        }
+                    }
+                });
+                if m.transport == "http" {
+                    changed |= kit::field(ui, "URL (streamable HTTP)", &mut m.url, true);
+                    let text: Vec<String> = m.headers.iter().map(|(h, v)| format!("{h}: {v}")).collect();
+                    if let Some(lines) = text_list(ui, ("mcp_headers", i), "Headers, one per line (Authorization: Bearer $TOKEN; $VAR is read from the environment)", &text, |l| {
+                        let (h, v) = l.split_once(':').unwrap_or((l, ""));
+                        format!("{}: {}", h.trim(), v.trim())
+                    }) {
+                        m.headers = lines.iter().map(|l| l.split_once(':').map_or((l.trim().to_string(), String::new()), |(h, v)| (h.trim().to_string(), v.trim().to_string()))).collect();
+                        changed = true;
+                    }
+                } else {
+                    changed |= kit::field(ui, "Command", &mut m.command, true);
+                    if let Some(v) = text_list(ui, ("mcp_args", i), "Arguments, one per line", &m.args, |l| l.to_string()) {
+                        m.args = v;
+                        changed = true;
+                    }
+                    if let Some(v) = text_list(ui, ("mcp_env", i), "Environment variables passed on, one name per line (PATH and HOME always are)", &m.env, |l| l.trim().to_string()) {
+                        m.env = v;
+                        changed = true;
+                    }
+                }
+                if let Some(v) = text_list(ui, ("mcp_tools", i), "Only these tools, one per line (empty = all)", &m.tools, |l| l.trim().to_string()) {
+                    m.tools = v;
+                    changed = true;
+                }
+                for p in m.problems() {
+                    ui.label(RichText::new(p).size(11.0).color(DANGER));
+                }
+                if kit::small_button(ui, "Remove server", "Delete this MCP server") {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            let name = format!("{}{}", crate::mcp::PREFIX, self.graph.mcp_servers[i].name);
+            self.graph.mcp_servers.remove(i);
+            for n in &mut self.graph.nodes {
+                n.cfg.tools.retain(|t| *t != name);
+            }
+            changed = true;
+        }
+        if kit::small_button(ui, "+ Add MCP server", "A server agents can take tools from") {
+            let mut k = self.graph.mcp_servers.len() + 1;
+            while self.graph.mcp_servers.iter().any(|m| m.name == format!("server{k}")) {
+                k += 1;
+            }
+            self.graph.mcp_servers.push(crate::mcp::McpServer::new(&format!("server{k}")));
+            changed = true;
         }
         changed
     }
@@ -596,4 +668,20 @@ fn env_table(ui: &mut Ui, id: &str, vars: &mut Vec<EnvVar>) -> bool {
         }
     });
     changed
+}
+
+/// A list edited as lines of text. The text is kept in egui memory while it reads back as the same list, so typing a
+/// trailing newline or a half-written line is not undone; `norm` is how one line is stored. `Some` = the list changed.
+fn text_list(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, caption: &str, value: &[String], norm: impl Fn(&str) -> String) -> Option<Vec<String>> {
+    let id = ui.scope_id().with(("text_list", id));
+    let parse = |t: &str| t.lines().filter(|l| !l.trim().is_empty()).map(&norm).collect::<Vec<String>>();
+    let kept: Option<String> = ui.data(|d| d.get_temp(id));
+    let mut text = kept.filter(|t| parse(t) == value).unwrap_or_else(|| value.join("\n"));
+    let rows = value.len().clamp(1, 6);
+    if kit::area(ui, caption, &mut text, rows, true) {
+        let list = parse(&text);
+        ui.data_mut(|d| d.insert_temp(id, text));
+        return (list != value).then_some(list);
+    }
+    None
 }
