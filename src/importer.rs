@@ -423,7 +423,7 @@ pub fn humanize(key: &str) -> String {
     out
 }
 
-const ALL_KINDS: [Kind; 8] = [
+const ALL_KINDS: [Kind; 9] = [
     Kind::Start,
     Kind::Conditional,
     Kind::Merge,
@@ -432,6 +432,7 @@ const ALL_KINDS: [Kind; 8] = [
     Kind::Tool,
     Kind::UpdateState,
     Kind::Human,
+    Kind::Subgraph,
 ];
 
 /// `Priority agent (AI agent)` -> ("Priority agent", Kind::Agent). This is the docstring the
@@ -797,6 +798,20 @@ impl<'a, 'b> B<'a, 'b> {
         }
     }
 
+    /// Whether a node's callable is a compiled graph: `other.compile()` itself, or a name assigned from one
+    /// (`research = research_builder.compile()`). Such a node is a subgraph; what it runs stays in the source.
+    fn compiled_graph(&self, callable: &Expr) -> bool {
+        let compiles = |e: &str| e.trim_end().ends_with(')') && e.contains(".compile(");
+        match callable {
+            Expr::Call { func, .. } => func.dotted().is_some_and(|f| f.ends_with(".compile")),
+            Expr::Name(n) => self.cx.src.lines().any(|l| {
+                let l = l.trim_start();
+                l.strip_prefix(n.as_str()).and_then(|r| r.trim_start().strip_prefix('=')).is_some_and(|r| !r.starts_with('=') && compiles(r))
+            }),
+            _ => false,
+        }
+    }
+
     fn register(&mut self, key: &str, callable: Option<&Expr>, args_text: String, extra_dest: Vec<String>, line: usize) {
         if key == START_KEY || key == END_KEY {
             return;
@@ -814,6 +829,7 @@ impl<'a, 'b> B<'a, 'b> {
         let marker = def.as_ref().and_then(|d| d.docstring.as_deref()).and_then(parse_marker);
         let (name, kind) = match marker {
             Some((n, k)) => (n, k),
+            None if callable.is_some_and(|c| self.compiled_graph(c)) => (humanize(key), Kind::Subgraph),
             None => (humanize(key), infer_kind(key, &hint, &body)),
         };
         let ident = self.unique_ident(key);
@@ -1601,6 +1617,7 @@ mod tests {
     const BRANCH_FAN_OUT: &str = include_str!("../fixtures/branch_fan_out.py");
     const MAP_REDUCE: &str = include_str!("../fixtures/map_reduce.py");
     const COMMAND_AUTHORING: &str = include_str!("../fixtures/command_authoring.py");
+    const SUBGRAPH: &str = include_str!("../fixtures/subgraph_compiled.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
@@ -1840,8 +1857,18 @@ mod tests {
     }
 
     #[test]
+    fn a_compiled_graph_added_as_a_node_imports_as_a_subgraph() {
+        let i = imp(SUBGRAPH);
+        let kind = |id: &str| i.graph.nodes.iter().find(|n| n.ident == id).map(|n| n.kind);
+        assert_eq!(kind("research_team"), Some(Kind::Subgraph), "a name assigned from .compile()");
+        assert_eq!(kind("summarise"), Some(Kind::Subgraph), "a .compile() call in add_node");
+        assert_ne!(kind("write_report"), Some(Kind::Subgraph));
+        assert!(i.graph.issues().is_empty(), "an imported subgraph keeps its code: {:?}", i.graph.issues());
+    }
+
+    #[test]
     fn untouched_graph_exports_identically() {
-        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING] {
+        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING, SUBGRAPH] {
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);

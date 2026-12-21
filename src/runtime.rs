@@ -234,6 +234,7 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/relay_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ASK_ROUTE_HELPER), "tools/relay_run.py _ask_route drifted from nodegen::ASK_ROUTE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::MCP_HELPER), "tools/relay_run.py _mcp_tools drifted from nodegen::MCP_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::SUBGRAPH_HELPER), "tools/relay_run.py _subgraph_call drifted from nodegen::SUBGRAPH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
@@ -384,6 +385,12 @@ mod tests {
         for (x, y) in [(s, a), (a, e)] {
             g.edges.push(Edge { from: x, port: 0, to: y, to_port: 0, kind: EdgeKind::Static });
         }
+        let sub = g.add_node(Kind::Subgraph, egui::pos2(300.0, 100.0));
+        if let Some(n) = g.node_mut(sub) {
+            n.ident = "sub".into();
+            n.name = "Sub".into();
+            n.cfg.subgraph_inputs = vec![("bad key".into(), "topic".into())];
+        }
         g.mcp_servers.push(crate::mcp::McpServer { name: "my server".into(), transport: "stdio".into(), env: vec!["1X".into()], ..Default::default() });
         g.mcp_servers.push(crate::mcp::McpServer { name: "web".into(), transport: "http".into(), headers: vec![("Bad:x".into(), "1".into())], ..Default::default() });
         g.mcp_servers.push(crate::mcp::McpServer { name: "web".into(), transport: "carrier pigeon".into(), ..Default::default() });
@@ -416,6 +423,8 @@ mod tests {
             "Two MCP servers are named “web”",
             "MCP server “web”: transport “carrier pigeon” is not stdio or http",
             "Judge uses the unknown MCP server “nowhere”",
+            "Sub has no subgraph project",
+            "Sub: subgraph key “bad key” is not a valid Python name",
             "Tool “peek”: describes “nope”, which is not one of its parameters",
             "Tool “peek”: reads the workflow state, so a parameter cannot be named “state”",
         ];

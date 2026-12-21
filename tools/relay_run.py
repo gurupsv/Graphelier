@@ -47,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 22  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 23  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -112,6 +112,9 @@ CFG_DEFAULTS = {
     "seed": None,
     "question": "Please review and reply.",
     "answer_key": "",
+    "subgraph": "",  # a project folder, relative to this one (model::NodeCfg::subgraph)
+    "subgraph_inputs": [],  # [(its key, this workflow's key)]
+    "subgraph_outputs": [],  # [(this workflow's key, its key)]
     "retry": 0,
     "pause_before": False,
     "pause_after": False,
@@ -120,8 +123,8 @@ CFG_DEFAULTS = {
 SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed"}
 REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")  # model.rs REASONING_LEVELS
 TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
-KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human")
-KIND_LABELS = {"start": "Start", "conditional": "Conditional", "merge": "Merge", "end": "End", "agent": "AI agent", "tool": "Tool", "update_state": "Update state", "human": "Human input"}
+KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph")
+KIND_LABELS = {"start": "Start", "conditional": "Conditional", "merge": "Merge", "end": "End", "agent": "AI agent", "tool": "Tool", "update_state": "Update state", "human": "Human input", "subgraph": "Subgraph"}
 PY_RESERVED = {"state", "print", "tool", "app", "graph"}
 SECRET_ENV_WORDS = ("password", "passwd", "secret", "token", "apikey", "privatekey", "credential", "authorization", "accesskey", "cookie")
 
@@ -333,6 +336,9 @@ def load_definition(arg):
                 cfg[k] = [(str(f.get("name", "")), str(f.get("type", "")), str(f.get("description", ""))) for f in x if isinstance(f, dict)] if isinstance(x, list) else []
             elif k == "updates":
                 cfg[k] = [(str(u.get("key", "")), str(u.get("expr", ""))) for u in x if isinstance(u, dict)] if isinstance(x, list) else []
+            elif k in ("subgraph_inputs", "subgraph_outputs"):  # project.rs pairs: {"subgraph", "from"} / {"into", "subgraph"}
+                a, b = ("subgraph", "from") if k == "subgraph_inputs" else ("into", "subgraph")
+                cfg[k] = [(str(u.get(a, "")), str(u.get(b, ""))) for u in x if isinstance(u, dict)] if isinstance(x, list) else []
             else:
                 cfg[k] = x if isinstance(x, str) else CFG_DEFAULTS[k]
         d.nodes.append(Node(ident, kind, n.get("name") or ident, rules, cfg, origins))
@@ -436,6 +442,11 @@ def all_state_fields(d):
                 add(k, infer_type(e))
         elif n.kind == "conditional" and c["llm_router"]:
             for k in state_refs(c["router_prompt"]):
+                add(k, "str")
+        elif n.kind == "subgraph":
+            for _, k in c["subgraph_inputs"]:
+                add(k, "str")
+            for k, _ in c["subgraph_outputs"]:
                 add(k, "str")
     return fields
 
@@ -1000,8 +1011,10 @@ def build_tool(t, ns, base=None, d=None):
     return tool(fn)
 
 
-def build_app(d, ignore_breakpoints=False):
-    """The compiled LangGraph of a definition (the same graph Relay's generated module builds)."""
+def build_app(d, ignore_breakpoints=False, nested=()):
+    """The compiled LangGraph of a definition (the same graph Relay's generated module builds). `nested`: the project
+    folders of the workflows this one runs inside, outermost first; a subgraph is compiled without a checkpointer or
+    breakpoints of its own (it uses the run's, as the generated module's `graph.compile()` does)."""
     global Send  # the module-level _send_each (nodegen::SEND_EACH_HELPER) uses it, as the generated module does
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import END, START, StateGraph
@@ -1142,6 +1155,30 @@ def build_app(d, ignore_breakpoints=False):
         node.__name__ = n.ident
         return node
 
+    def subgraph_node(n):
+        # nodegen::subgraph_def: the child definition, built now (a missing folder or a cycle is a DefinitionError)
+        c = n.cfg
+        rel = c["subgraph"].strip()
+        path = Path(rel) if Path(rel).is_absolute() else d.base / rel
+        if not rel or not (path / MANIFEST).is_file():
+            raise DefinitionError(f"{n.name}: the subgraph project “{rel}” does not exist")
+        path = path.resolve()
+        if path == d.base or path in nested:
+            raise DefinitionError(f"{n.name}: the subgraph project “{rel}” runs this workflow again (a cycle)")
+        try:
+            child = load_definition(path)
+        except DefinitionError as e:
+            raise DefinitionError(f"{n.name}: the subgraph project “{rel}” does not load: {e}") from None
+        app = build_app(child, True, nested + (d.base,))
+        ins, outs = subgraph_keys(n, all_state_fields(d), all_state_fields(child))
+        start = default_input(child)
+
+        def node(state):
+            return _subgraph_call(app, state, ins, outs, start)
+
+        node.__name__ = n.ident
+        return node
+
     def pass_through(state):
         return {}
 
@@ -1159,6 +1196,8 @@ def build_app(d, ignore_breakpoints=False):
             funcs[n.ident] = user_function(update_unit(n, gotos), n.ident)
         elif n.kind == "human":
             funcs[n.ident] = human_node(n)
+        elif n.kind == "subgraph":
+            funcs[n.ident] = subgraph_node(n)
         elif n.kind == "conditional":
             if maps(n):
                 funcs[n.ident] = map_router(n)
@@ -1205,6 +1244,8 @@ def build_app(d, ignore_breakpoints=False):
         else:
             graph.add_edge(ref(e.src), ref(e.dst))
 
+    if nested:
+        return graph.compile()
     opts = {}
     saver = _checkpointer(needs_checkpointer(d))  # CHECKPOINT_URL, else in memory when needed (nodegen::CHECKPOINTER_HELPER)
     if saver is not None:
@@ -1481,6 +1522,23 @@ def _mcp_tools(name, server):
     ]
 
 
+def _subgraph_call(graph, state, inputs, outputs, start):
+    """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
+    workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
+    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}})
+    return {here: result[key] for here, key in outputs if key in result}
+
+
+def subgraph_keys(n, parent, child):
+    """nodegen::subgraph_keys: the node's key pairs, else every key both workflows have (in the subgraph's field order)."""
+    trimmed = lambda v: [(a.strip(), b.strip()) for a, b in v if a.strip() and b.strip()]  # noqa: E731
+    shared = [k for k, _ in child if any(p == k for p, _ in parent)]
+    ins, outs = trimmed(n.cfg["subgraph_inputs"]), trimmed(n.cfg["subgraph_outputs"])
+    ins = ins if ins or n.cfg["subgraph_inputs"] else [(k, k) for k in shared]
+    outs = outs if outs or n.cfg["subgraph_outputs"] else [(k, k) for k in shared]
+    return ins, outs
+
+
 def is_approval(value):
     """An interrupt of `_tool_approval` (LangChain's HITL request) rather than a question of a Human node."""
     return isinstance(value, dict) and isinstance(value.get("action_requests"), list)
@@ -1585,6 +1643,8 @@ def node_writes(n):
         out = [c["answer_key"].strip()]
     elif n.kind == "update_state":
         out = [k.strip() for k, _ in c["updates"]]
+    elif n.kind == "subgraph":
+        out = [k.strip() for k, _ in c["subgraph_outputs"]]
     else:
         out = []
     return [k for i, k in enumerate(out) if k and (i == 0 or out[i - 1] != k)]
@@ -1660,6 +1720,10 @@ def node_key_and_rule_problems(n):
     elif n.kind == "update_state":
         for k, _ in c["updates"]:
             key("update key", k)
+    elif n.kind == "subgraph":
+        for a, b in c["subgraph_inputs"] + c["subgraph_outputs"]:
+            key("subgraph key", a)
+            key("subgraph key", b)
     if n.kind == "conditional" or commands(n):
         if not n.rules:
             out.append(f"{n.name} has no branches")
@@ -1717,6 +1781,8 @@ def problems_of(d, check_env=True):
                     out.append(f"{n.name}: fallback model “{m}” is not provider:model or $VARIABLE")
         elif n.kind == "human" and not c["answer_key"].strip():
             out.append(f"{n.name} has no answer key")
+        elif n.kind == "subgraph" and not c["subgraph"].strip():
+            out.append(f"{n.name} has no subgraph project")
         elif n.kind == "conditional":
             names = []
             for name, _ in n.rules:

@@ -68,6 +68,13 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      by a summary the agent's own model writes (LangChain `SummarizationMiddleware`, one extra model call each time).
      0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins.
+   * Subgraph – runs another Relay project **folder** as one step. Its path is relative to this workflow's folder
+     (*Choose folder…*; *Open in a tab* edits it). *Passed in* fills the subgraph's keys from this workflow's,
+     *Taken back* copies its results into this workflow's keys; with no rows, every key both workflows have goes both
+     ways. The subgraph starts from its own initial values and shares the run's checkpointer. Exported Python embeds
+     the subgraph's generated module, so the file stays standalone. The runtime loads the folder when the run starts,
+     and refuses a missing folder or a subgraph that leads back to the workflow (a cycle). Ship the subgraph's folder
+     with the project, and add the model packages it needs to `requirements.txt` yourself.
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages, lists that each node appends to, dicts that
    merge, numbers that add up: any `Annotated[type, reducer]` type works; nodes that run in parallel and write one key need one, and

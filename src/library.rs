@@ -9,7 +9,7 @@ use crate::theme::*;
 
 const SECTIONS: [(&str, &[Kind]); 3] = [
     ("FLOW CONTROL", &[Kind::Start, Kind::Conditional, Kind::Merge, Kind::End]),
-    ("AGENTS & TOOLS", &[Kind::Agent, Kind::Tool, Kind::Human]),
+    ("AGENTS & TOOLS", &[Kind::Agent, Kind::Tool, Kind::Human, Kind::Subgraph]),
     ("STATE", &[Kind::UpdateState]),
 ];
 

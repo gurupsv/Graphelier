@@ -280,8 +280,9 @@ impl App {
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
         let loaded = std::fs::read_to_string(path).map_err(|e| format!("Couldn't read {}:\n{e}", path.display())).and_then(|t| crate::project::from_json(&t).map_err(|e| format!("Couldn't open {file}:\n{e}")));
         match loaded {
-            Ok(l) => {
+            Ok(mut l) => {
                 let (nodes, edges) = (l.graph.nodes.len(), l.graph.edges.len());
+                l.graph.base_dir = path.parent().map(Path::to_path_buf);
                 self.open_graph(l.graph, l.name, true);
                 if let Some(w) = l.workspace {
                     self.workspace = w;

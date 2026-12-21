@@ -19,6 +19,8 @@ enum Act {
     DeleteEdge(usize),
     DeleteNode(NodeId),
     SetEdgeKind(usize, EdgeKind),
+    /// Open a subgraph's project folder in a tab of its own.
+    OpenFolder(std::path::PathBuf),
 }
 
 const MAX_RULES: usize = 8;
@@ -96,6 +98,7 @@ impl App {
                 }
                 self.mark_dirty(now);
             }
+            Some(Act::OpenFolder(dir)) => self.open_folder(&dir, now),
             None => {}
         }
     }
@@ -248,6 +251,7 @@ impl App {
                 Kind::Tool => self.tool_form(ui, idx),
                 Kind::UpdateState => self.update_form(ui, idx),
                 Kind::Human => self.human_form(ui, idx),
+                Kind::Subgraph => self.subgraph_form(ui, idx, act),
                 Kind::Conditional => false,
                 Kind::Merge => {
                     kit::hint(ui, "Joins alternative paths. Add more edges into it; use “after all” on an edge to wait for parallel branches.");
@@ -794,6 +798,65 @@ impl App {
         ui.add_space(4.0);
         changed |= kit::field(ui, "Write the reply to state key", &mut c.answer_key, true);
         kit::hint(ui, "Uses LangGraph's interrupt(): the run pauses here, saves its state in the checkpointer, and resumes with the reply.");
+        changed
+    }
+
+    fn subgraph_form(&mut self, ui: &mut Ui, idx: usize, act: &mut Option<Act>) -> bool {
+        let mut changed = false;
+        let base = self.graph.base_dir.clone();
+        let c = &mut self.graph.nodes[idx].cfg;
+        changed |= kit::field(ui, "Project folder it runs (relative to this workflow's folder)", &mut c.subgraph, true);
+        let dir = crate::model::subgraph_dir(base.as_deref(), &c.subgraph);
+        let found = !c.subgraph.trim().is_empty() && dir.join(crate::projectdir::MANIFEST).is_file();
+        ui.horizontal(|ui| {
+            if kit::small_button(ui, "Choose folder…", "Pick a Relay project folder") {
+                let start = base.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+                if let Some(picked) = rfd::FileDialog::new().set_title("The Relay project this step runs").set_directory(&start).pick_folder() {
+                    c.subgraph = crate::model::relative_to(base.as_deref(), &picked);
+                    changed = true;
+                }
+            }
+            if found && kit::small_button(ui, "Open in a tab", "Edit the subgraph's workflow") {
+                *act = Some(Act::OpenFolder(dir.clone()));
+            }
+        });
+        if !c.subgraph.trim().is_empty() && !found {
+            ui.label(RichText::new(format!("No Relay project in {}", dir.display())).size(11.0).color(DANGER));
+        }
+        if base.is_none() && !c.subgraph.trim().is_empty() && !std::path::Path::new(c.subgraph.trim()).is_absolute() {
+            kit::hint(ui, "This workflow has no folder yet: the path is read from the folder Relay started in until you save it.");
+        }
+        ui.add_space(4.0);
+        changed |= Self::key_pairs(ui, ("sub_in", idx), "Passed in: subgraph key ← this workflow's key", &mut c.subgraph_inputs);
+        changed |= Self::key_pairs(ui, ("sub_out", idx), "Taken back: this workflow's key ← subgraph key", &mut c.subgraph_outputs);
+        kit::hint(ui, "With no rows, every key both workflows have is passed in and taken back. The subgraph starts from its own initial values, runs to its end, and shares this run's checkpointer (human input inside it pauses this run).");
+        changed
+    }
+
+    /// Rows of `(left, right)` state keys with remove buttons and an add button.
+    fn key_pairs(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug + Copy, title: &str, rows: &mut Vec<(String, String)>) -> bool {
+        let mut changed = false;
+        kit::label(ui, title);
+        let mut remove = None;
+        for (i, (a, b)) in rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let w = ((ui.available_width() - 40.0) / 2.0).max(60.0);
+                changed |= ui.add(egui::TextEdit::singleline(a).id_salt((salt, i, 0)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
+                ui.label(RichText::new("←").color(MUTED));
+                changed |= ui.add(egui::TextEdit::singleline(b).id_salt((salt, i, 1)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
+                if ui.small_button("✕").on_hover_text("Remove this row").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            rows.remove(i);
+            changed = true;
+        }
+        if kit::small_button(ui, "+ Add key", "Map one more key") {
+            rows.push((String::new(), String::new()));
+            changed = true;
+        }
         changed
     }
 

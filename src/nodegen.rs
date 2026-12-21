@@ -229,6 +229,9 @@ fn goto(targets: &[String]) -> String {
 /// The function of a node in `g`: a routing Update-state node (`Node::commands`) returns `Command(update=.., goto=..)`
 /// per branch (it needs its destinations), anything else is `node_def`.
 pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
+    if n.kind == Kind::Subgraph {
+        return subgraph_def(g, n, state);
+    }
     if !n.commands() {
         let sees = n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state));
         return node_def_with(n, state, sees, &g.mcp_servers);
@@ -439,6 +442,155 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
         ),
         // Merge (and anything else without behaviour of its own) just passes through.
         _ => format!("{head}    return {{}}\n"),
+    }
+}
+
+/// Runs a subgraph as one step (`Kind::Subgraph`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+pub const SUBGRAPH_HELPER: &str = r#"def _subgraph_call(graph, state, inputs, outputs, start):
+    """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
+    workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
+    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}})
+    return {here: result[key] for here, key in outputs if key in result}
+"#;
+
+/// A subgraph's generated module, run from its source text kept in the parent module (so that stays one file).
+const SUBGRAPH_MODULE_HELPER: &str = r#"def _subgraph_module(name, source):
+    """A subgraph's generated module, run from its source text (kept in this file so it stays standalone)."""
+    import types
+
+    module = types.ModuleType(f"relay_subgraph_{name}")
+    exec(compile(source, f"<subgraph {name}>", "exec"), module.__dict__)
+    return module
+"#;
+
+thread_local! {
+    /// The project folders being generated, outermost first (a subgraph that leads back to one of them is a cycle).
+    static SUBGRAPH_STACK: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(vec![]) };
+    /// Generated child modules by folder, with a fingerprint of the folder's files (the code preview asks every frame).
+    static SUBGRAPH_CACHE: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, (u64, Subgraph)>> = std::cell::RefCell::new(Default::default());
+}
+
+/// What a subgraph node needs from the project it runs.
+#[derive(Clone)]
+pub struct Subgraph {
+    pub name: String,
+    pub module: String,
+    pub fields: Vec<(String, String)>,
+    pub start: String,
+}
+
+/// Sizes and modification times of the files of a project folder (not `.relay`, `runner`, `.git`).
+fn fingerprint(dir: &std::path::Path) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name();
+            if [".relay", "runner", ".git"].iter().any(|x| name == *x) {
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                stack.push(e.path());
+                continue;
+            }
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+            for v in [m.len(), t] {
+                h ^= v;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            for b in e.path().to_string_lossy().bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    h
+}
+
+/// The project a subgraph node runs, generated as a module, or why it cannot be (the texts the runtime uses).
+pub fn subgraph_of(g: &crate::model::Graph, n: &Node) -> Result<Subgraph, String> {
+    let rel = n.cfg.subgraph.trim();
+    let dir = crate::model::subgraph_dir(g.base_dir.as_deref(), rel);
+    let missing = || format!("{}: the subgraph project “{rel}” does not exist", n.name);
+    if rel.is_empty() || !dir.join(crate::projectdir::MANIFEST).is_file() {
+        return Err(missing());
+    }
+    let canon = dir.canonicalize().map_err(|_| missing())?;
+    let own = g.base_dir.as_ref().and_then(|b| b.canonicalize().ok());
+    if own.as_ref() == Some(&canon) || SUBGRAPH_STACK.with(|s| s.borrow().contains(&canon)) {
+        return Err(format!("{}: the subgraph project “{rel}” runs this workflow again (a cycle)", n.name));
+    }
+    let print = fingerprint(&canon);
+    if let Some((p, s)) = SUBGRAPH_CACHE.with(|c| c.borrow().get(&canon).cloned()) {
+        if p == print && SUBGRAPH_STACK.with(|s| s.borrow().is_empty()) {
+            return Ok(s);
+        }
+    }
+    let opened = crate::projectdir::read_dir(&canon).map_err(|e| format!("{}: the subgraph project “{rel}” does not load: {e}", n.name))?;
+    let child = opened.loaded.graph;
+    let name = opened.loaded.name;
+    SUBGRAPH_STACK.with(|s| s.borrow_mut().extend(own.clone().into_iter().chain([canon.clone()])));
+    let module = crate::export::langgraph_python(&child, &name);
+    SUBGRAPH_STACK.with(|s| {
+        let mut s = s.borrow_mut();
+        let keep = s.len() - 1 - usize::from(own.is_some());
+        s.truncate(keep);
+    });
+    let out = Subgraph { name, module, fields: child.all_state_fields(), start: child.default_input_json() };
+    SUBGRAPH_CACHE.with(|c| c.borrow_mut().insert(canon, (print, out.clone())));
+    Ok(out)
+}
+
+/// State key pairs of a subgraph node: (subgraph key, this workflow's key) in, (this workflow's key, subgraph key) out.
+pub type KeyPairs = Vec<(String, String)>;
+
+/// The key pairs a subgraph node passes in and takes back: the node's own, else every key both workflows have (in the
+/// subgraph's field order). `relay_run.subgraph_keys` is the same rule.
+pub fn subgraph_keys(n: &Node, parent: &[(String, String)], child: &[(String, String)]) -> (KeyPairs, KeyPairs) {
+    let trimmed = |v: &[(String, String)]| -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).filter(|(a, b)| !a.is_empty() && !b.is_empty()).collect()
+    };
+    let shared: Vec<String> = child.iter().map(|(k, _)| k.clone()).filter(|k| parent.iter().any(|(p, _)| p == k)).collect();
+    let ins = trimmed(&n.cfg.subgraph_inputs);
+    let outs = trimmed(&n.cfg.subgraph_outputs);
+    let ins = if ins.is_empty() && n.cfg.subgraph_inputs.is_empty() { shared.iter().map(|k| (k.clone(), k.clone())).collect() } else { ins };
+    let outs = if outs.is_empty() && n.cfg.subgraph_outputs.is_empty() { shared.iter().map(|k| (k.clone(), k.clone())).collect() } else { outs };
+    (ins, outs)
+}
+
+/// The definitions of a subgraph node: the child module as a string, its graph (compiled without a checkpointer of its
+/// own, so it uses this run's) and the node function.
+pub fn subgraph_def(g: &crate::model::Graph, n: &Node, state: &str) -> String {
+    let head = format!("def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
+    let graph = format!("_{}_graph", n.ident);
+    let pairs = |v: &[(String, String)]| v.iter().map(|(a, b)| format!("({}, {})", py_str(a), py_str(b))).collect::<Vec<_>>().join(", ");
+    match subgraph_of(g, n) {
+        Ok(s) => {
+            let constant = format!("_{}_MODULE", n.ident.to_uppercase());
+            let (ins, outs) = subgraph_keys(n, &g.all_state_fields(), &s.fields);
+            format!(
+                "{constant} = {source}\n\n\n\
+                 @lru_cache(maxsize=None)\n\
+                 def {graph}():\n    \"\"\"The workflow “{doc}” ({path}), from its generated module above.\"\"\"\n    \
+                 return _subgraph_module({ident}, {constant}).graph.compile()\n\n\n\
+                 {head}    return _subgraph_call({graph}(), state, [{ins}], [{outs}], json.loads({start}))\n",
+                source = py_str(&s.module),
+                doc = doc_escape(&s.name),
+                path = doc_escape(n.cfg.subgraph.trim()),
+                ident = py_str(&n.ident),
+                ins = pairs(&ins),
+                outs = pairs(&outs),
+                start = py_str(&s.start),
+            )
+        }
+        Err(e) => format!(
+            "def {graph}():\n    raise FileNotFoundError({})\n\n\n{head}    return _subgraph_call({graph}(), state, [], [], {{}})\n",
+            py_str(&e)
+        ),
     }
 }
 
@@ -821,12 +973,13 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 26] = [
+const IMPORTS: [(&str, &str); 27] = [
     ("os.environ", "import os"),
     ("contextvars.", "import contextvars"),
     ("contextlib.", "import contextlib"),
     ("Annotated[Any,", "from typing import Any"),
     ("json.dumps(reply", "import json"),
+    ("], json.loads(", "import json"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),
     ("re.search(", "import re"),
@@ -901,6 +1054,14 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if (code.contains("_state()") || code.contains("_tools_see(")) && !existing.contains("def _state(") {
         out.push_str(STATE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_subgraph_call(") && !existing.contains("def _subgraph_call(") {
+        out.push_str(SUBGRAPH_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("_subgraph_module(") && !existing.contains("def _subgraph_module(") {
+        out.push_str(SUBGRAPH_MODULE_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_mcp_tools(") && !existing.contains("def _mcp_tools(") {

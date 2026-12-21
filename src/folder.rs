@@ -341,6 +341,9 @@ impl App {
     /// Write the project (and the runner when `runner`) into `dir` and bind this workflow to it.
     pub fn write_folder(&mut self, dir: &Path, runner: bool, now: f64) -> bool {
         let same = self.folder.as_ref().is_some_and(|f| f.dir == dir);
+        if !same {
+            self.graph.base_dir = Some(dir.to_path_buf()); // subgraph paths now read from here
+        }
         if same {
             // Someone may have edited the files since the last look: never write over that without asking.
             self.watch_folder(now, true);
@@ -536,7 +539,10 @@ impl App {
             return self.show_toast("The files changed on disk again while you were choosing: the comparison is up to date, check it once more", now);
         }
         let merged = match projectdir::from_files(&mut |p| Ok(result.get(p).cloned())) {
-            Ok(o) => o,
+            Ok(mut o) => {
+                o.loaded.graph.base_dir = Some(dir.clone());
+                o
+            }
             Err(e) => {
                 if let Some(m) = self.folder.as_mut().and_then(|f| f.merge.as_mut()) {
                     m.error = Some(format!("The combined files do not load: {e}. Choose differently."));

@@ -132,7 +132,7 @@
       "additionalProperties": false,
       "properties": {
         "ident": { "type": "string", "minLength": 1, "description": "Unique name; edges refer to it. For nodes with code it is the Python function name." },
-        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human"] },
+        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph"] },
         "name": { "type": "string", "description": "Display name on the canvas." },
         "rules": {
           "type": "array",
@@ -193,6 +193,17 @@
         "seed": { "type": ["integer", "null"], "minimum": 0, "description": "Sampling seed; null = LLM_SEED" },
         "summarize_keep": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "0 = LLM_SUMMARIZE_KEEP, else LangChain's default" },
         "code": { "$ref": "#/$defs/text", "description": "Tool nodes: the function body." },
+        "subgraph": { "type": "string", "description": "Subgraph nodes: the project folder it runs, relative to this workflow's folder or absolute." },
+        "subgraph_inputs": {
+          "type": "array",
+          "description": "Subgraph nodes: the subgraph's key filled from this workflow's key. None = every key both workflows have.",
+          "items": { "type": "object", "required": ["subgraph", "from"], "additionalProperties": false, "properties": { "subgraph": { "type": "string" }, "from": { "type": "string" } } }
+        },
+        "subgraph_outputs": {
+          "type": "array",
+          "description": "Subgraph nodes: this workflow's key taken from the subgraph's key. None = every key both workflows have.",
+          "items": { "type": "object", "required": ["into", "subgraph"], "additionalProperties": false, "properties": { "into": { "type": "string" }, "subgraph": { "type": "string" } } }
+        },
         "updates": {
           "type": "array",
           "items": {

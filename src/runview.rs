@@ -1420,7 +1420,12 @@ impl App {
 
     /// Write the current workflow as a project folder into `dir` and a module beside it that builds its graph.
     fn write_definition(&self, dir: &Path) -> Result<PathBuf, String> {
-        let files = crate::projectdir::to_files(&self.graph, &self.workflow_name, &self.workspace)?;
+        // the copy runs from a temporary folder: subgraph paths become absolute so they still lead to the same projects
+        let mut g = self.graph.clone_for_run();
+        for n in g.nodes.iter_mut().filter(|n| n.kind == crate::model::Kind::Subgraph && !n.cfg.subgraph.trim().is_empty()) {
+            n.cfg.subgraph = crate::model::subgraph_dir(self.graph.base_dir.as_deref(), &n.cfg.subgraph).display().to_string();
+        }
+        let files = crate::projectdir::to_files(&g, &self.workflow_name, &self.workspace)?;
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
         crate::projectdir::write_dir(dir, &files, &Default::default())?;
         let py = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");

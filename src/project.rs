@@ -72,6 +72,9 @@ pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
         ("handoffs", Value::Arr(c.handoffs.iter().map(|h| string(h)).collect())),
         ("question", string(&c.question)),
         ("answer_key", string(&c.answer_key)),
+        ("subgraph", string(&c.subgraph)),
+        ("subgraph_inputs", pairs(&c.subgraph_inputs, "subgraph", "from")),
+        ("subgraph_outputs", pairs(&c.subgraph_outputs, "into", "subgraph")),
         ("retry", num(c.retry)),
         ("pause_before", Value::Bool(c.pause_before)),
         ("pause_after", Value::Bool(c.pause_after)),
@@ -119,6 +122,9 @@ pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
         handoffs: v.get("handoffs").map_or(&[][..], Value::arr).iter().filter_map(|h| h.str().map(str::to_string)).collect(),
         question: s("question", &d.question),
         answer_key: s("answer_key", ""),
+        subgraph: s("subgraph", ""),
+        subgraph_inputs: pairs_from(v.get("subgraph_inputs"), "subgraph", "from"),
+        subgraph_outputs: pairs_from(v.get("subgraph_outputs"), "into", "subgraph"),
         retry: v.f("retry", 0.0).clamp(0.0, 50.0) as u32,
         pause_before: v.b("pause_before"),
         pause_after: v.b("pause_after"),
@@ -303,6 +309,17 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
     let workspace = Some(v.s("workspace")).filter(|w| !w.is_empty());
     let name = Some(v.s("name")).filter(|w| !w.is_empty()).unwrap_or_else(|| "Untitled workflow".into());
     Ok(Loaded { graph: g, name, workspace, warnings })
+}
+
+
+/// A subgraph mapping as `[{first: key, second: key}]`: inputs are `{"subgraph", "from"}` (the subgraph's key, filled
+/// from this workflow's key), outputs `{"into", "subgraph"}` (this workflow's key, taken from the subgraph's key).
+fn pairs(v: &[(String, String)], first: &str, second: &str) -> Value {
+    Value::Arr(v.iter().map(|(a, b)| obj(vec![(first, string(a)), (second, string(b))])).collect())
+}
+
+fn pairs_from(v: Option<&Value>, first: &str, second: &str) -> Vec<(String, String)> {
+    v.map_or(&[][..], Value::arr).iter().map(|p| (p.s(first), p.s(second))).collect()
 }
 
 #[cfg(test)]

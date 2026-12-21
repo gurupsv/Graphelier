@@ -221,6 +221,21 @@ Layers (an arrow means "uses"):
   update) with `-> Command[Literal[..]]` (`nodegen::node_def_in`; the runtime's `update_unit(n, gotos)` + `destinations=`).
   Its edges are never written as `add_edge` and cannot be join sources. `Graph::set_commands` switches it (inspector:
   *Pick the next node here*); `branch_rule_issues` checks its rules like a rule router's.
+* **Subgraphs** (`Kind::Subgraph`, `NodeCfg::subgraph` = a project folder relative to `Graph::base_dir`, `subgraph_inputs` (its key, ours) /
+  `subgraph_outputs` (ours, its key); none = the keys both workflows have, `nodegen::subgraph_keys` = `relay_run.subgraph_keys`):
+  * `base_dir` is not saved. `projectdir::read_dir`, `App::open_project` (single file: its folder), `write_folder` and merge Apply set it.
+    The in-app run writes absolute subgraph paths into its temp copy (`Graph::clone_for_run` in `runview::write_definition`).
+  * Generated: `_<IDENT>_MODULE = "<the child's generated module>"`, `_<ident>_graph()` =
+    `_subgraph_module(..).graph.compile()` (no checkpointer: it uses the run's), and the node returns
+    `_subgraph_call(graph, state, ins, outs, json.loads(<child initial input>))`. `SUBGRAPH_HELPER` has the same text in
+    `relay_run.py`. `nodegen::subgraph_of` reads the child (cached by a fingerprint of its files, as the code preview asks
+    every frame) and detects cycles with a thread-local stack.
+  * A missing folder or a cycle becomes a `raise` in the generated function, with the same text as the runtime's
+    `DefinitionError` (`build_app(.., nested=..)`, which compiles a nested definition without a checkpointer or
+    breakpoints). `issues()` does no IO: it reports only an empty path and bad keys.
+  * The importer marks `add_node("x", name)` as a subgraph when `name = something.compile()`, and also
+    `add_node("x", b.compile())` (fixture `subgraph_compiled.py`); its code stays in the source.
+  * Test: `runner::tests::a_subgraph_node_runs_another_project_and_a_cycle_is_refused`.
 * **Agent handoffs** (`NodeCfg::handoffs`, idents): one `_handoff(node, output_key)` tool each (`nodegen::HANDOFF_HELPER`, the
   same text in `relay_run.py`), returning `Command(goto=node, graph=Command.PARENT, update={output_key: task})`; this works
   although the agent's graph is invoked inside the node function (LangGraph re-targets the parent command to the outer

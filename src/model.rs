@@ -20,6 +20,8 @@ pub enum Kind {
     UpdateState,
     /// Pauses the run (`interrupt`) and waits for a person's reply.
     Human,
+    /// Runs another Relay project folder as one step (`NodeCfg::subgraph`).
+    Subgraph,
 }
 
 impl Kind {
@@ -33,6 +35,7 @@ impl Kind {
             Kind::Tool => "Tool",
             Kind::UpdateState => "Update state",
             Kind::Human => "Human input",
+            Kind::Subgraph => "Subgraph",
         }
     }
 
@@ -46,6 +49,7 @@ impl Kind {
             Kind::Tool => "Call a function",
             Kind::UpdateState => "Write to graph state",
             Kind::Human => "Pause and ask a person",
+            Kind::Subgraph => "Run another workflow",
         }
     }
 
@@ -55,7 +59,7 @@ impl Kind {
             Kind::Start | Kind::End => vec2(150.0, 54.0),
             Kind::Conditional => vec2(220.0, 70.0),
             Kind::Merge => vec2(220.0, 66.0),
-            Kind::Agent | Kind::Tool | Kind::UpdateState | Kind::Human => vec2(218.0, 74.0),
+            Kind::Agent | Kind::Tool | Kind::UpdateState | Kind::Human | Kind::Subgraph => vec2(218.0, 74.0),
         }
     }
 
@@ -77,6 +81,7 @@ impl Kind {
             Kind::Tool => Icon::Tool,
             Kind::UpdateState => Icon::Database,
             Kind::Human => Icon::Keyboard,
+            Kind::Subgraph => Icon::FrameworkGraph,
         }
     }
 
@@ -87,6 +92,7 @@ impl Kind {
             Kind::Conditional | Kind::Merge | Kind::Human => (TILE_AMBER, GLYPH_AMBER),
             Kind::Agent => (TILE_PURPLE, GLYPH_PURPLE),
             Kind::Tool | Kind::UpdateState => (TILE_BLUE, GLYPH_BLUE),
+            Kind::Subgraph => (TILE_PURPLE, GLYPH_PURPLE),
         }
     }
 
@@ -101,11 +107,12 @@ impl Kind {
             Kind::Tool => "tool",
             Kind::UpdateState => "update_state",
             Kind::Human => "human",
+            Kind::Subgraph => "subgraph",
         }
     }
 
     pub fn from_key(s: &str) -> Option<Kind> {
-        [Kind::Start, Kind::Conditional, Kind::Merge, Kind::End, Kind::Agent, Kind::Tool, Kind::UpdateState, Kind::Human]
+        [Kind::Start, Kind::Conditional, Kind::Merge, Kind::End, Kind::Agent, Kind::Tool, Kind::UpdateState, Kind::Human, Kind::Subgraph]
             .into_iter()
             .find(|k| k.key() == s)
     }
@@ -225,6 +232,13 @@ pub struct NodeCfg {
     // --- Human input ------------------------------------------------------------------------
     pub question: String,
     pub answer_key: String,
+    // --- Subgraph ---------------------------------------------------------------------------
+    /// The project folder it runs: relative to this workflow's folder, or absolute.
+    pub subgraph: String,
+    /// `(subgraph key, this workflow's key)` passed in; none = every key both workflows have.
+    pub subgraph_inputs: Vec<(String, String)>,
+    /// `(this workflow's key, subgraph key)` taken back; none = every key both workflows have.
+    pub subgraph_outputs: Vec<(String, String)>,
     // --- Any node ---------------------------------------------------------------------------
     /// Total attempts before the error propagates (`RetryPolicy(max_attempts=..)`); 0 = off.
     pub retry: u32,
@@ -281,6 +295,9 @@ impl Default for NodeCfg {
             handoffs: vec![],
             question: "Please review and reply.".into(),
             answer_key: String::new(),
+            subgraph: String::new(),
+            subgraph_inputs: vec![],
+            subgraph_outputs: vec![],
             retry: 0,
             pause_before: false,
             pause_after: false,
@@ -479,6 +496,8 @@ pub struct Graph {
     pub env: Vec<EnvVar>,
     /// MCP servers agents may take tools from (`mcp:<name>` in an agent's tools).
     pub mcp_servers: Vec<crate::mcp::McpServer>,
+    /// The folder the workflow was read from or saved to (not saved): subgraph paths are relative to it.
+    pub base_dir: Option<std::path::PathBuf>,
     /// Set when the graph was imported from Python; lets Export patch the original source.
     pub provenance: Option<Box<Provenance>>,
 }
@@ -509,6 +528,14 @@ impl Graph {
             env: self.env.clone(),
             mcp_servers: self.mcp_servers.clone(),
         }
+    }
+
+    /// A copy of what a run needs (nodes, edges, state, tools, settings, environment, MCP servers); no provenance.
+    pub fn clone_for_run(&self) -> Graph {
+        let mut g = Graph::default();
+        g.restore(self.snapshot());
+        g.base_dir = self.base_dir.clone();
+        g
     }
 
     /// Whether the graph still equals `s` (compares in place, no copy).
@@ -1099,6 +1126,7 @@ impl Graph {
                 v
             }
             Kind::Human => vec![c.answer_key.trim().to_string()],
+            Kind::Subgraph => c.subgraph_outputs.iter().map(|(k, _)| k.trim().to_string()).collect(),
             Kind::UpdateState => c.updates.iter().map(|(k, _)| k.trim().to_string()).collect(),
             _ => vec![],
         };
@@ -1221,6 +1249,9 @@ impl Graph {
     /// `tools/relay_run.py` `problems_of` reports the same, with Python's own syntax check for expressions.
     fn node_key_and_rule_issues(&self, n: &Node, out: &mut Vec<String>) {
         let c = &n.cfg;
+        if n.kind == Kind::Subgraph && c.subgraph.trim().is_empty() {
+            out.push(format!("{} has no subgraph project", n.name));
+        }
         let mut key = |what: &str, k: &str| {
             let k = k.trim();
             if !k.is_empty() && !is_py_ident(k) {
@@ -1264,6 +1295,13 @@ impl Graph {
             Kind::UpdateState => {
                 for (k, _) in &c.updates {
                     key("update key", k);
+                }
+            }
+            Kind::Subgraph => {
+                for (a, b) in c.subgraph_inputs.iter().chain(&c.subgraph_outputs) {
+                    for k in [a, b] {
+                        key("subgraph key", k);
+                    }
                 }
             }
             _ => {}
@@ -1479,6 +1517,15 @@ impl Graph {
                         add(&k, "str");
                     }
                 }
+                Kind::Subgraph => {
+                    // the keys it maps in this workflow (a key both workflows share is declared elsewhere)
+                    for (_, k) in &c.subgraph_inputs {
+                        add(k, "str");
+                    }
+                    for (k, _) in &c.subgraph_outputs {
+                        add(k, "str");
+                    }
+                }
                 Kind::UpdateState => {
                     for (k, e) in &c.updates {
                         // `state.n + 1` means `n` is a number; the key being set takes the value's type.
@@ -1575,6 +1622,7 @@ impl Graph {
             .filter(|n| match n.kind {
                 Kind::Agent => n.cfg.output_key.trim() == key,
                 Kind::Human => n.cfg.answer_key.trim() == key,
+                Kind::Subgraph => n.cfg.subgraph_outputs.iter().any(|(k, _)| k.trim() == key),
                 Kind::UpdateState => n.cfg.updates.iter().any(|(k, _)| k.trim() == key),
                 _ => false,
             })
@@ -1872,9 +1920,48 @@ pub fn command_sample() -> (Graph, NodeId, NodeId) {
     (g, planner, writer)
 }
 
+
+/// The folder a subgraph path names: absolute as is, else relative to the workflow's folder (or the working folder).
+pub fn subgraph_dir(base: Option<&std::path::Path>, path: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(path.trim());
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    base.map_or_else(|| std::env::current_dir().unwrap_or_default(), std::path::Path::to_path_buf).join(p)
+}
+
+/// `picked` relative to `base` when it is inside it or next to it (`../shared/flow`), else absolute; `/` separators.
+pub fn relative_to(base: Option<&std::path::Path>, picked: &std::path::Path) -> String {
+    let Some(base) = base else { return picked.display().to_string() };
+    let (a, b): (Vec<_>, Vec<_>) = (base.components().collect(), picked.components().collect());
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    if same == 0 || a.len() - same > 2 {
+        return picked.display().to_string();
+    }
+    let mut parts: Vec<String> = vec!["..".into(); a.len() - same];
+    parts.extend(b[same..].iter().map(|c| c.as_os_str().to_string_lossy().into_owned()));
+    if parts.is_empty() {
+        ".".into()
+    } else {
+        parts.join("/")
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subgraph_paths_are_relative_to_the_workflow_folder() {
+        use std::path::Path;
+        let base = Path::new("/work/flows/parent");
+        assert_eq!(relative_to(Some(base), Path::new("/work/flows/parent/sub/a")), "sub/a");
+        assert_eq!(relative_to(Some(base), Path::new("/work/flows/child")), "../child");
+        assert_eq!(relative_to(Some(base), Path::new("/work/flows/parent")), ".");
+        assert_eq!(relative_to(Some(base), Path::new("/elsewhere/x")), "/elsewhere/x", "far away stays absolute");
+        assert_eq!(relative_to(None, Path::new("/a/b")), "/a/b");
+        assert_eq!(subgraph_dir(Some(base), "../child"), Path::new("/work/flows/parent/../child"));
+        assert_eq!(subgraph_dir(Some(base), "/abs/x"), Path::new("/abs/x"));
+    }
 
     #[test]
     fn the_recursion_limit_bound_is_the_runtimes() {

@@ -1270,6 +1270,87 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A subgraph node runs another project folder, in the generated module (the child module embedded) and the runtime
+    /// (the child definition loaded): `topic` is passed in because both workflows have it, `notes` is taken back from
+    /// the child's `summary`. A project that runs itself is refused with the same text by both.
+    #[test]
+    fn a_subgraph_node_runs_another_project_and_a_cycle_is_refused() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-subgraph-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |g: &crate::model::Graph, name: &str, sub: &str| {
+            for (path, text) in crate::projectdir::to_files(g, name, "").unwrap() {
+                let p = dir.join(sub).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        };
+        // the child: summary = topic + "!"
+        let mut child = crate::model::Graph::default();
+        let (s, u, e) = (child.add_node(Kind::Start, egui::pos2(0.0, 0.0)), child.add_node(Kind::UpdateState, egui::pos2(0.0, 100.0)), child.add_node(Kind::End, egui::pos2(0.0, 200.0)));
+        child.state_fields = vec![("topic".into(), "str".into()), ("summary".into(), "str".into())];
+        {
+            let n = child.node_mut(u).unwrap();
+            n.ident = "shout".into();
+            n.cfg.updates = vec![("summary".into(), "state.topic + \"!\"".into())];
+        }
+        assert!(child.connect(s, 0, u, 0) && child.connect(u, 0, e, 0));
+        write(&child, "Shouter", "child");
+        // the parent runs it
+        let build = |sub: &str, base: &str| {
+            let mut g = crate::model::Graph::default();
+            let (s, r, e) = (g.add_node(Kind::Start, egui::pos2(0.0, 0.0)), g.add_node(Kind::Subgraph, egui::pos2(0.0, 100.0)), g.add_node(Kind::End, egui::pos2(0.0, 200.0)));
+            g.state_fields = vec![("topic".into(), "str".into())];
+            let n = g.node_mut(r).unwrap();
+            n.ident = "research".into();
+            n.name = "Research".into();
+            n.cfg.subgraph = sub.into();
+            n.cfg.subgraph_outputs = vec![("notes".into(), "summary".into())];
+            assert!(g.connect(s, 0, r, 0) && g.connect(r, 0, e, 0));
+            g.base_dir = Some(dir.join(base));
+            g
+        };
+        let parent = build("../child", "parent");
+        assert!(parent.issues().is_empty(), "{:?}", parent.issues());
+        write(&parent, "Parent", "parent");
+        let module = crate::export::langgraph_python(&parent, "Parent");
+        assert!(module.contains("return _subgraph_call(_research_graph(), state, [(\"topic\", \"topic\")], [(\"notes\", \"summary\")], json.loads("), "{module}");
+        assert!(module.contains("def shout(state: State) -> dict:"), "the child module is embedded: {module}");
+        std::fs::write(dir.join("parent_mod.py"), &module).unwrap();
+        let looped = build(".", "loop");
+        write(&looped, "Loop", "loop");
+        let cycle = "Research: the subgraph project “.” runs this workflow again (a cycle)";
+        assert!(crate::export::langgraph_python(&looped, "Loop").contains(&format!("raise FileNotFoundError({})", crate::nodegen::py_str(cycle))));
+
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+import parent_mod
+out = {"gen": parent_mod.app.invoke({"topic": "hi"})}
+out["rt"] = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "parent"))).invoke({"topic": "hi"})
+try:
+    relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "loop")))
+except relay_run.DefinitionError as e:
+    out["cycle"] = str(e)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        let v = json::parse(&text).unwrap();
+        for path in ["gen", "rt"] {
+            let state = v.get(path).unwrap();
+            assert_eq!((state.s("topic"), state.s("notes")), ("hi".to_string(), "hi!".to_string()), "{path}: {text}");
+            assert!(state.get("summary").is_none(), "only the mapped key comes back: {text}");
+        }
+        assert_eq!(v.s("cycle"), cycle, "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An agent takes its tools from an MCP server (`fixtures/mcp/echo_server.py`, stdio) in the generated module and
     /// the runtime: the server's `tools` list keeps only `shout`, a variable named in `env` reaches the server, and the
     /// tool's text comes back to the model. Skipped without langchain-mcp-adapters.
