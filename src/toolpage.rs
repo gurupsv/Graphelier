@@ -664,6 +664,7 @@ impl App {
             crate::toolparams::ui(ui, "draft", &mut d.def.params);
             kit::field(ui, "Returns", &mut d.def.returns, true);
             kit::area(ui, "Body", &mut d.def.code, 8, true);
+            crate::toolparams::options_ui(ui, "draft", &mut d.def);
             kit::field(ui, "Environment variables it reads (comma separated)", &mut d.requires, true);
             ui.horizontal(|ui| {
                 if kit::button(ui, &format!("Save as v{next}"), true, false) {
@@ -695,7 +696,9 @@ mod tests {
 
     fn page_texts(app: &mut App) -> Vec<String> {
         let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 3200.0))), ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 3200.0))),
+        ..Default::default()
+    };
         let mut texts = vec![];
         for _ in 0..3 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
@@ -709,7 +712,9 @@ mod tests {
     }
 
     fn tool(code: &str) -> ToolDef {
-        ToolDef { name: "read_it".into(), description: "Reads it".into(), params: "p: str".into(), returns: "str".into(), code: code.into(), origin: None }
+        ToolDef { name: "read_it".into(), description: "Reads it".into(), params: "p: str".into(), returns: "str".into(), code: code.into(), origin: None,
+        ..Default::default()
+    }
     }
 
     #[test]
@@ -961,7 +966,9 @@ mod tests {
         app.tab = crate::app::Tab::StateSchema;
         app.tools_open = true;
         let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 4000.0))), ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 4000.0))),
+        ..Default::default()
+    };
         let mut texts = vec![];
         for _ in 0..3 {
             let mut out = ctx.run_ui(input.clone(), |ui| {

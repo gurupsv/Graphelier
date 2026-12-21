@@ -159,7 +159,9 @@ mod tests {
     /// Start -> an agent that has the library tool `shout` -> End, with the tool copied in from a library.
     fn packaged_agent(package_mode: bool) -> (Graph, crate::toollib::Library) {
         let mut lib = crate::toollib::Library::load(vec![]);
-        let def = crate::model::ToolDef { name: "shout".into(), description: "Upper-case it".into(), params: "x: str".into(), returns: "str".into(), code: "return x.upper()".into(), origin: None };
+        let def = crate::model::ToolDef { name: "shout".into(), description: "Upper-case it".into(), params: "x: str".into(), returns: "str".into(), code: "return x.upper()".into(), origin: None,
+        ..Default::default()
+    };
         lib.save("shout", &def, &[], 1).unwrap();
         let mut g = Graph::default();
         let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
@@ -225,6 +227,8 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_APPROVAL_HELPER), "tools/relay_run.py _tool_approval drifted from nodegen::TOOL_APPROVAL_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CALL_LIMITS_HELPER), "tools/relay_run.py _call_limits drifted from nodegen::CALL_LIMITS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::LLM_OPTIONS_HELPER), "tools/relay_run.py _llm_options drifted from nodegen::LLM_OPTIONS_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::STATE_HELPER), "tools/relay_run.py _state drifted from nodegen::STATE_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/relay_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
@@ -375,6 +379,16 @@ mod tests {
         for (x, y) in [(s, a), (a, e)] {
             g.edges.push(Edge { from: x, port: 0, to: y, to_port: 0, kind: EdgeKind::Static });
         }
+        g.tools.push(crate::model::ToolDef {
+            name: "peek".into(),
+            description: "Looks".into(),
+            params: "state: str".into(),
+            returns: "str".into(),
+            code: "return state".into(),
+            arg_docs: vec![("nope".into(), "not a parameter".into())],
+            reads_state: true,
+            ..Default::default()
+        });
         let issues = g.issues();
         let expected = [
             "Judge: two answer fields are named “score”",
@@ -383,6 +397,8 @@ mod tests {
             "Judge: asks for approval of “run_shell”, a tool it does not use",
             "Judge: fallback model “gpt-4o” is not provider:model or $VARIABLE",
             "Judge: top_p must be between 0 and 1",
+            "Tool “peek”: describes “nope”, which is not one of its parameters",
+            "Tool “peek”: reads the workflow state, so a parameter cannot be named “state”",
         ];
         assert!(!issues.iter().any(|i| i.contains("BACKUP_MODEL")), "{issues:?}");
         for text in expected {

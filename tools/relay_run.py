@@ -33,6 +33,8 @@ Everything the workflow's own code prints goes to stderr.
 
 import argparse
 import ast
+import contextlib
+import contextvars
 import json
 import keyword
 import os
@@ -45,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 19  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 20  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -141,9 +143,12 @@ class Edge:
 
 
 class Tool:
-    def __init__(self, name, description, params, returns, code, origin, library=None):
+    def __init__(self, name, description, params, returns, code, origin, library=None, arg_docs=(), reads_state=False, errors_to_model=False):
         self.name, self.description, self.params, self.returns, self.code, self.origin = name, description, params, returns, code, origin
         self.library = library  # {"library": id, "version": n, "hash": ..} when the tool came from a Relay tool library
+        self.arg_docs = [(n, doc) for n, doc in arg_docs if n.strip() and doc.strip()]  # what the model is told per parameter
+        self.reads_state = reads_state  # the body gets `state`, a copy of the workflow state (model::ToolDef)
+        self.errors_to_model = errors_to_model  # an exception is returned to the model as text
 
 
 class Defn:
@@ -254,7 +259,13 @@ def load_definition(arg):
         code = text(t.get("code"), f"tool “{name}” code")
         lib = t.get("origin")
         lib = lib if isinstance(lib, dict) and isinstance(lib.get("library"), str) else None
-        d.tools.append(Tool(name, text(t.get("description"), f"tool “{name}” description"), str(t.get("params", "")), str(t.get("returns", "")), code, code.origin, lib))
+        docs = [(str(a.get("name", "")), str(a.get("description", ""))) for a in (t.get("arg_docs") or []) if isinstance(a, dict)]
+        d.tools.append(
+            Tool(
+                name, text(t.get("description"), f"tool “{name}” description"), str(t.get("params", "")), str(t.get("returns", "")), code, code.origin, lib,
+                docs, t.get("reads_state") is True, t.get("errors_to_model") is True,
+            )
+        )
 
     for i, n in enumerate(v.get("nodes") or []):
         ident = str(n.get("ident", ""))
@@ -607,9 +618,43 @@ class Unit:
 
 
 def tool_unit(t, base=None):
-    # the docstring is replaced by the real description after exec (no quoting problems)
+    # the docstring is replaced by the real description after exec (no quoting problems); a tool that reads the state
+    # starts with `state = _state()` (nodegen::tool_def), one line more before the user's first line
     head = f"def {t.name}({t.params.strip()}) -> {t.returns.strip() or 'str'}:\n    \"\"\".\"\"\"\n"
-    return Unit(head + body_text(t.code, 'return ""'), f"tool {t.name}", t.origin, 3 if t.origin else None, base)
+    if t.reads_state:
+        head += "    state = _state()  # a copy of the workflow state\n"
+    first = 4 if t.reads_state else 3
+    return Unit(head + body_text(t.code, 'return ""'), f"tool {t.name}", t.origin, first if t.origin else None, base)
+
+
+def param_names(params):
+    """The names of a plain parameter list (toolparams::parse in Relay), or None for *args, **kwargs, / or *."""
+    try:
+        a = ast.parse(f"def f({params}): pass").body[0].args
+    except SyntaxError:
+        return None
+    if a.vararg or a.kwarg or a.posonlyargs or a.kwonlyargs:
+        return None
+    return [x.arg for x in a.args]
+
+
+def tool_option_problems(t):
+    """model::ToolDef::option_problems, same texts."""
+    out = []
+    names = param_names(t.params)
+    for n, _ in t.arg_docs:
+        n = n.strip()
+        if names is None:
+            msg = f"Tool “{t.name}”: parameter descriptions need a plain parameter list (no *args, **kwargs, / or *)"
+        elif n not in names:
+            msg = f"Tool “{t.name}”: describes “{n}”, which is not one of its parameters"
+        else:
+            continue
+        if not out or out[-1] != msg:
+            out.append(msg)
+    if t.reads_state and names is not None and "state" in names:
+        out.append(f"Tool “{t.name}”: reads the workflow state, so a parameter cannot be named “state”")
+    return out
 
 
 def tool_node_unit(n, base=None):
@@ -871,7 +916,7 @@ def exec_namespace():
     from langgraph.types import interrupt
 
     return {"os": os, "re": re, "operator": operator, "lru_cache": lru_cache, "AIMessage": AIMessage, "AnyMessage": AnyMessage, "HumanMessage": HumanMessage,
-            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "_status": _status}
+            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "_status": _status, "_state": _state}
 
 
 PACKAGE_MODULE = "relay_tools"
@@ -880,7 +925,8 @@ PACKAGE_MODULE = "relay_tools"
 def from_package(d, t):
     """Package mode: a tool that came from the library and still has its library name is imported from `relay_tools`
     (the rule of toolpkg::from_package in Relay)."""
-    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name
+    # a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
+    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name and not t.reads_state
 
 
 def package_tool(t):
@@ -916,6 +962,23 @@ def build_tool(t, ns, base=None, d=None):
         raise DefinitionError(f"tool “{t.name}”: {type(e).__name__}: {e}") from None
     fn = local[t.name]
     fn.__doc__ = re.sub(r"\s*\n\s*", " ", t.description.strip()) if t.description.strip() else None
+    if t.arg_docs:  # `name: Annotated[type, "description"]`, as nodegen::tool_def writes it
+        from typing import Annotated, Any
+
+        for n, doc in t.arg_docs:
+            fn.__annotations__[n.strip()] = Annotated[fn.__annotations__.get(n.strip(), Any), doc.strip()]
+    if t.errors_to_model:
+        import functools
+
+        inner = fn
+
+        @functools.wraps(inner)
+        def fn(*args, **kwargs):
+            try:
+                return inner(*args, **kwargs)
+            except Exception as e:  # errors go back to the model
+                return f"error: {type(e).__name__}: {e}"
+
     return tool(fn)
 
 
@@ -1001,7 +1064,8 @@ def build_app(d, ignore_breakpoints=False):
             if c["resume"]:
                 msgs.extend(state.get(conversation_key(n.ident)) or [])
             msgs.append(HumanMessage(prompt))
-            result = runner().invoke({"messages": msgs})
+            with _tools_see(state):  # tools that read the workflow state see this one (nodegen: only when one does)
+                result = runner().invoke({"messages": msgs})
             reply = result["structured_response"] if c["answer_fields"] else _text(result["messages"][-1].content)
             out = {c["output_key"]: reply}
             if c["use_history"]:
@@ -1303,6 +1367,24 @@ def _tool_approval(names) -> list:
     return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
 
 
+_STATE = contextvars.ContextVar("relay_state", default=None)
+
+
+def _state() -> dict:
+    """The workflow state for a tool that reads it: a copy of the state its agent was called with."""
+    return dict(_STATE.get() or {})
+
+
+@contextlib.contextmanager
+def _tools_see(state):
+    """While an agent runs, its tools that read the state (`_state()`) see this one."""
+    token = _STATE.set(state)
+    try:
+        yield
+    finally:
+        _STATE.reset(token)
+
+
 def is_approval(value):
     """An interrupt of `_tool_approval` (LangChain's HITL request) rather than a question of a Human node."""
     return isinstance(value, dict) and isinstance(value.get("action_requests"), list)
@@ -1571,6 +1653,7 @@ def problems_of(d, check_env=True):
         seen.append(t.name)
         if not t.description.strip():
             out.append(f"Tool “{t.name}” needs a description (the model reads it)")
+        out.extend(tool_option_problems(t))
     names = []
     for v in d.env:
         nm = v["name"].strip()

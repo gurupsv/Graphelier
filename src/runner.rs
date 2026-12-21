@@ -1054,6 +1054,7 @@ print(json.dumps(out))
             returns: "str".into(),
             code: "return f\"found {query}\"".into(),
             origin: None,
+            ..Default::default()
         });
         {
             let n = g.node_mut(worker).unwrap();
@@ -1266,6 +1267,108 @@ print(json.dumps(out))
                 "{v:?}"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tool options, in the generated module and the runtime: a described parameter reaches the model's tool schema,
+    /// a tool that reads the state sees the workflow's `city`, and a tool whose errors go to the model answers
+    /// "error: ValueError: nope" instead of failing the run. A scripted model calls both tools in its first turn.
+    #[test]
+    fn tools_describe_their_parameters_read_the_state_and_return_errors_to_the_model() {
+        use crate::model::{Kind, ToolDef};
+        let Some(py) = python() else { return };
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let asker = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 200.0));
+        g.state_fields.push(("city".into(), "str".into()));
+        g.tools.push(ToolDef {
+            name: "where_am_i".into(),
+            description: "Where the user is".into(),
+            params: "units: str".into(),
+            returns: "str".into(),
+            code: "return f\"{state.get('city')} in {units}\"".into(),
+            arg_docs: vec![("units".into(), "c or f".into())],
+            reads_state: true,
+            ..Default::default()
+        });
+        g.tools.push(ToolDef {
+            name: "boom".into(),
+            description: "Always fails".into(),
+            returns: "str".into(),
+            code: "raise ValueError(\"nope\")".into(),
+            errors_to_model: true,
+            ..Default::default()
+        });
+        {
+            let n = g.node_mut(asker).unwrap();
+            n.ident = "asker".into();
+            n.name = "Asker".into();
+            n.cfg.output_key = "reply".into();
+            n.cfg.prompt = "Go".into();
+            n.cfg.model = "openai:gpt-4o-mini".into();
+            n.cfg.tools = vec!["where_am_i".into(), "boom".into()];
+        }
+        assert!(g.connect(start, 0, asker, 0) && g.connect(asker, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+
+        let dir = std::env::temp_dir().join(format!("relay-test-tool-options-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = crate::export::langgraph_python(&g, "Tool options");
+        assert!(module.contains("def where_am_i(units: Annotated[str, \"c or f\"]) -> str:"), "{module}");
+        assert!(module.contains("    state = _state()  # a copy of the workflow state\n"), "{module}");
+        assert!(module.contains("    with _tools_see(state):\n        result = _asker_agent().invoke("), "{module}");
+        assert!(module.contains("    except Exception as e:  # errors go back to the model\n        return f\"error: {type(e).__name__}: {e}\""), "{module}");
+        std::fs::write(dir.join("opt_mod.py"), &module).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Tool options", "").unwrap() {
+            let p = dir.join("project").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+import langchain.chat_models as chat_models
+schemas = {}
+class Scripted(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return "scripted"
+    def bind_tools(self, tools, **k):
+        for t in tools:
+            f = convert_to_openai_tool(t)["function"]
+            schemas[f["name"]] = f["parameters"]
+        return self
+    def _generate(self, messages, stop=None, run_manager=None, **kw):
+        if messages[-1].type == "human":
+            calls = [{"name": "where_am_i", "args": {"units": "c"}, "id": "a", "type": "tool_call"}, {"name": "boom", "args": {}, "id": "b", "type": "tool_call"}]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=calls))])
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=" | ".join(m.content for m in messages if m.type == "tool")))])
+chat_models.init_chat_model = lambda *a, **k: Scripted()
+import relay_run
+import opt_mod
+out = {"gen": opt_mod.app.invoke({"city": "Oslo"}, {"configurable": {"thread_id": "g"}})["reply"]}
+app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
+out["rt"] = app.invoke({"city": "Oslo"})["reply"]
+out["schema"] = schemas["where_am_i"]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for path in ["gen", "rt"] {
+            assert_eq!(v.s(path), "Oslo in c | error: ValueError: nope", "{path}: {v:?}");
+        }
+        let units = v.get("schema").and_then(|s| s.get("properties")).and_then(|p| p.get("units")).unwrap();
+        assert_eq!(units.s("description"), "c or f", "{v:?}");
+        assert!(v.get("schema").and_then(|s| s.get("properties")).and_then(|p| p.get("state")).is_none(), "state is not shown to the model: {v:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

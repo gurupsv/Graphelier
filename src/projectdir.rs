@@ -33,7 +33,7 @@ pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 19;
+pub const RUNTIME: u32 = 20;
 pub const MANIFEST: &str = "relay.workflow.json";
 pub const LAYOUT: &str = "relay.layout.json";
 pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
@@ -128,6 +128,7 @@ fn tool_value(t: &ToolDef, files: &mut Files) -> Result<Value, String> {
     if let Some(o) = &t.origin {
         e.push(("origin", crate::toollib::origin_to_json(o)));
     }
+    e.extend(crate::toollib::options_to_json(t));
     Ok(obj(e))
 }
 
@@ -315,14 +316,17 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
             return Err(format!("tool #{} has no \"name\"", i + 1));
         }
         let what = |f: &str| format!("tool “{name}” {f}");
-        g.tools.push(ToolDef {
+        let mut def = ToolDef {
             description: r.text(t.get("description"), &what("description"), "")?,
             params: t.s("params"),
             returns: t.s("returns"),
             code: r.text(t.get("code"), &what("code"), "")?,
             origin: crate::toollib::origin_from_json(t.get("origin")),
             name: name.clone(),
-        });
+            ..Default::default()
+        };
+        crate::toollib::options_from_json(t, &mut def);
+        g.tools.push(def);
     }
     crate::tooltpl::adopt(&mut g.tools);
 
@@ -534,7 +538,9 @@ mod tests {
             c.pause_before = true;
             c.notes = "ends with a line break\n".into();
         }
-        g.tools.push(ToolDef { name: "lookup".into(), description: "Find a thing".into(), params: "q: str".into(), returns: "str".into(), code: "return q.upper()".into(), origin: None });
+        g.tools.push(ToolDef { name: "lookup".into(), description: "Find a thing".into(), params: "q: str".into(), returns: "str".into(), code: "return q.upper()".into(), origin: None,
+        ..Default::default()
+    });
         g.state_fields.push(("topic".into(), "str".into()));
         g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo\nin two lines".into(), default_model: "$LLM_MODEL".into(), package_tools: true };
         g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];

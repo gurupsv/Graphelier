@@ -298,7 +298,7 @@ impl NodeCfg {
 }
 
 /// A function an agent may call (`@tool`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct ToolDef {
     pub name: String,
     /// Shown to the model: what the tool does and when to use it.
@@ -311,6 +311,54 @@ pub struct ToolDef {
     pub code: String,
     /// The library tool this is a copy of (`toollib.rs`); `None` for a tool written here.
     pub origin: Option<ToolOrigin>,
+    /// What the model is told about each parameter: `(parameter name, description)`; written as
+    /// `name: Annotated[type, "description"]`, so the model's tool schema carries it.
+    pub arg_docs: Vec<(String, String)>,
+    /// The body gets `state`: a copy of the workflow state as it was when the agent was called (read only).
+    pub reads_state: bool,
+    /// An exception in the body is returned to the model as `error: Type: message` instead of failing the run.
+    pub errors_to_model: bool,
+}
+
+impl ToolDef {
+    /// The parameter list with each described parameter as `Annotated[type, "description"]` (`Any` when it has no
+    /// type); `None` when there is nothing to describe or the list is not a plain one (`toolparams::parse`).
+    pub fn described_params(&self) -> Option<String> {
+        let docs: Vec<&(String, String)> = self.arg_docs.iter().filter(|(n, d)| !n.trim().is_empty() && !d.trim().is_empty()).collect();
+        if docs.is_empty() {
+            return None;
+        }
+        let mut rows = crate::toolparams::parse(&self.params)?;
+        for r in &mut rows {
+            if let Some((_, d)) = docs.iter().find(|(n, _)| n.trim() == r.name.trim()) {
+                let ty = if r.ty.trim().is_empty() { "Any" } else { r.ty.trim() };
+                r.ty = format!("Annotated[{ty}, {}]", crate::nodegen::py_str(d.trim()));
+            }
+        }
+        Some(crate::toolparams::join(&rows))
+    }
+
+    /// Problems of the tool options (same texts as `relay_run.py` `tool_problems`).
+    pub fn option_problems(&self) -> Vec<String> {
+        let mut out = vec![];
+        let names: Option<Vec<String>> = crate::toolparams::parse(&self.params).map(|rows| rows.into_iter().map(|r| r.name.trim().to_string()).collect());
+        for (n, d) in &self.arg_docs {
+            let n = n.trim();
+            if n.is_empty() || d.trim().is_empty() {
+                continue;
+            }
+            match &names {
+                Some(names) if !names.iter().any(|x| x == n) => out.push(format!("Tool “{}”: describes “{n}”, which is not one of its parameters", self.name)),
+                None => out.push(format!("Tool “{}”: parameter descriptions need a plain parameter list (no *args, **kwargs, / or *)", self.name)),
+                _ => {}
+            }
+        }
+        if self.reads_state && names.as_ref().is_some_and(|v| v.iter().any(|x| x == "state")) {
+            out.push(format!("Tool “{}”: reads the workflow state, so a parameter cannot be named “state”", self.name));
+        }
+        out.dedup();
+        out
+    }
 }
 
 /// Where a workflow's copy of a tool came from: the library entry, its revision and the hash of the content as it
@@ -984,6 +1032,7 @@ impl Graph {
             if t.description.trim().is_empty() {
                 out.push(format!("Tool “{}” needs a description (the model reads it)", t.name));
             }
+            out.extend(t.option_problems());
         }
         // Everything should be reachable from Start, otherwise it can never run.
         if let Some(start) = self.nodes.iter().find(|n| n.kind == Kind::Start) {
@@ -1639,6 +1688,7 @@ impl ToolDef {
             returns: "str".into(),
             code: crate::tooltpl::codegraph_code(),
             origin: None,
+            ..Default::default()
         }
     }
 
@@ -1652,6 +1702,7 @@ impl ToolDef {
             returns: "str".into(),
             code: BASH_CODE.into(),
             origin: None,
+            ..Default::default()
         }
     }
 
@@ -1675,6 +1726,7 @@ impl ToolDef {
             returns: "str".into(),
             code: code.into(),
             origin: None,
+            ..Default::default()
         };
         match which {
             "Calculator" => t(

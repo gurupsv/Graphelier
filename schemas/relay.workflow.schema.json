@@ -57,6 +57,18 @@
           "params": { "type": "string", "description": "Python parameter list, for example: path: str, limit: int = 100" },
           "returns": { "type": "string" },
           "code": { "$ref": "#/$defs/text", "description": "The function body (not the def line)." },
+          "arg_docs": {
+            "type": "array",
+            "description": "What the model is told about each parameter (written as Annotated[type, \"description\"]).",
+            "items": {
+              "type": "object",
+              "required": ["name", "description"],
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" }, "description": { "type": "string" } }
+            }
+          },
+          "reads_state": { "type": "boolean", "description": "The body gets `state`, a copy of the workflow state when the agent was called." },
+          "errors_to_model": { "type": "boolean", "description": "An exception in the body is returned to the model as \"error: Type: message\" instead of failing the run." },
           "origin": {
             "type": "object",
             "description": "The tool library entry this tool was copied from (Relay only; the runtime ignores it).",

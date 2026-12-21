@@ -27,7 +27,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Router that asks a model | LLM classifies the input and picks a route | Decision block mode "By asking a model" | **Done** |
 | `init_chat_model("provider:model")` | One entry point for Anthropic, OpenAI, Groq, … | Model field with suggestions; any `provider:model` string | **Done** |
 | `create_agent(model, tools=…)` | Tool-calling agent loop (the successor of `create_react_agent`) | AI agent block: model, system prompt, user message, temperature, tools, history | **Done** |
-| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes; built-in `bash` (shell commands) and `codegraph` (code search) tools, both working in the project directory | **Done** |
+| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes; built-in `bash` (shell commands) and `codegraph` (code search) tools, both working in the project directory; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model | **Done** (no async tools, no artifacts / content blocks) |
 | Prompt templating | Insert state into prompts | `{state.key}` placeholders (resolved by a small generated helper) | **Done** |
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |

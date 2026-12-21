@@ -78,6 +78,14 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
    the code from the project's CodeGraph index (`codegraph init` once in
    the project directory; Relay never builds the index).
+   A tool card's **Options** (also in the tool library editor):
+   * *What the model is told about each parameter*: a description per parameter, written as
+     `name: Annotated[type, "description"]`, so it is part of the tool schema the model sees.
+   * *Reads the workflow state*: the body gets `state`, a copy of the workflow state as it was when the agent was
+     called (`state.get("ticket_id")`). The model never sees it; changing it changes nothing.
+   * *Return errors to the model*: an exception in the body becomes the answer `error: Type: message`, so the model
+     can try again instead of the run failing.
+   A tool that reads the state is always written inline, also in Package mode.
    **+ Add tool…** also offers ready-made *Project files* tools for coding agents: **List directory** (`list_dir`), **Read file**
    (`read_file`, numbered rows, 300-line windows), **Search files (grep)** (`grep`, regex with globs and context),
    **Git diff** (`git_diff`, uncommitted changes including new files) and **Edit file** (`edit_file`: replace text, replace lines you

@@ -49,13 +49,53 @@ impl LibTool {
 /// trailing blanks do not count). FNV-1a, 64 bits: it is for noticing edits, not for security.
 pub fn hash(t: &ToolDef) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in [&t.description, &t.params, &t.returns, &t.code] {
+    // the options count only when set, so the hash of a tool without them is what it always was
+    let mut extra = String::new();
+    for (n, d) in t.arg_docs.iter().filter(|(n, d)| !n.trim().is_empty() && !d.trim().is_empty()) {
+        extra.push_str(&format!("arg {}: {}\n", n.trim(), d.trim()));
+    }
+    if t.reads_state {
+        extra.push_str("reads_state\n");
+    }
+    if t.errors_to_model {
+        extra.push_str("errors_to_model\n");
+    }
+    let parts: Vec<&String> = if extra.is_empty() { vec![&t.description, &t.params, &t.returns, &t.code] } else { vec![&t.description, &t.params, &t.returns, &t.code, &extra] };
+    for part in parts {
         for b in part.trim_end().bytes().chain(std::iter::once(0)) {
             h ^= u64::from(b);
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
     }
     format!("{h:016x}")
+}
+
+/// The tool options of a project or library file, only those that are set (files of tools without them stay as they were).
+pub fn options_to_json(t: &ToolDef) -> Vec<(&'static str, Value)> {
+    let mut e = vec![];
+    let docs: Vec<Value> = t
+        .arg_docs
+        .iter()
+        .filter(|(n, d)| !n.trim().is_empty() && !d.trim().is_empty())
+        .map(|(n, d)| obj(vec![("name", string(n.trim())), ("description", string(d.trim()))]))
+        .collect();
+    if !docs.is_empty() {
+        e.push(("arg_docs", Value::Arr(docs)));
+    }
+    if t.reads_state {
+        e.push(("reads_state", Value::Bool(true)));
+    }
+    if t.errors_to_model {
+        e.push(("errors_to_model", Value::Bool(true)));
+    }
+    e
+}
+
+/// Reads what `options_to_json` wrote.
+pub fn options_from_json(v: &Value, t: &mut ToolDef) {
+    t.arg_docs = v.get("arg_docs").map_or(&[][..], Value::arr).iter().map(|a| (a.s("name"), a.s("description"))).filter(|(n, _)| !n.is_empty()).collect();
+    t.reads_state = v.get("reads_state").and_then(Value::bool) == Some(true);
+    t.errors_to_model = v.get("errors_to_model").and_then(Value::bool) == Some(true);
 }
 
 /// The `origin` entry of a tool in a project file.
@@ -184,7 +224,10 @@ fn to_value(t: &LibTool) -> Value {
         ("params", string(&t.def.params)),
         ("returns", string(&t.def.returns)),
         ("code", string(&t.def.code)),
-    ])
+    ]
+    .into_iter()
+    .chain(options_to_json(&t.def))
+    .collect())
 }
 
 fn read_tool(path: &Path) -> Result<LibTool, String> {
@@ -197,7 +240,10 @@ fn read_tool(path: &Path) -> Result<LibTool, String> {
     if !is_ident(&id) {
         return Err("the file name is not a valid tool name".into());
     }
-    let def = ToolDef { name: id.clone(), description: v.s("description"), params: v.s("params"), returns: v.s("returns"), code: v.s("code"), origin: None };
+    let mut def = ToolDef { name: id.clone(), description: v.s("description"), params: v.s("params"), returns: v.s("returns"), code: v.s("code"),
+    ..Default::default()
+};
+    options_from_json(&v, &mut def);
     Ok(LibTool {
         id,
         revision: v.f("revision", 1.0).max(1.0) as u32,
@@ -310,8 +356,40 @@ pub fn diff(old: &str, new: &str) -> Vec<(char, String)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn tool_options_round_trip_and_leave_the_hash_of_other_tools_alone() {
+        let plain = ToolDef { name: "t".into(), description: "d".into(), params: "a: int".into(), returns: "str".into(), code: "return ''".into(), ..Default::default() };
+        let mut rich = plain.clone();
+        rich.arg_docs = vec![("a".into(), "how many".into())];
+        rich.reads_state = true;
+        rich.errors_to_model = true;
+        assert!(options_to_json(&plain).is_empty(), "a tool without options is written as before");
+        assert_ne!(hash(&plain), hash(&rich));
+        // the old hash of a tool without options (the shipped-template table relies on it) is unchanged by the options code
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for part in [&plain.description, &plain.params, &plain.returns, &plain.code] {
+            for b in part.trim_end().bytes().chain(std::iter::once(0)) {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        assert_eq!(hash(&plain), format!("{h:016x}"));
+        let mut back = plain.clone();
+        options_from_json(&obj(options_to_json(&rich)), &mut back);
+        assert_eq!(back, rich);
+        // project formats: the single file and the folder
+        let mut g = crate::model::Graph::default();
+        g.tools.push(rich.clone());
+        let loaded = crate::project::from_json(&crate::project::to_json(&g, "x", "")).unwrap();
+        assert_eq!(loaded.graph.tools, vec![rich.clone()]);
+        let files = crate::projectdir::to_files(&g, "x", "").unwrap();
+        assert_eq!(crate::projectdir::from_files(&mut |p| Ok(files.get(p).cloned())).unwrap().loaded.graph.tools, vec![rich]);
+    }
+
     fn tool(name: &str, code: &str) -> ToolDef {
-        ToolDef { name: name.into(), description: "Reads a thing".into(), params: "path: str".into(), returns: "str".into(), code: code.into(), origin: None }
+        ToolDef { name: name.into(), description: "Reads a thing".into(), params: "path: str".into(), returns: "str".into(), code: code.into(), origin: None,
+        ..Default::default()
+    }
     }
 
     fn scratch(tag: &str) -> PathBuf {

@@ -282,6 +282,50 @@ pub fn ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, params: &mu
     changed
 }
 
+/// The options of a tool card (State & tools and the library editor): a description per parameter, whether the body
+/// reads the workflow state, whether an error goes back to the model. Problems are shown under it.
+pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: &mut crate::model::ToolDef) -> bool {
+    let mut changed = false;
+    let described = t.arg_docs.iter().filter(|(_, d)| !d.trim().is_empty()).count();
+    let set = described + usize::from(t.reads_state) + usize::from(t.errors_to_model);
+    let title = if set == 0 { "Options".to_string() } else { format!("Options ({set} set)") };
+    egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
+        match parse(&t.params) {
+            Some(rows) if !rows.is_empty() => {
+                kit::label(ui, "What the model is told about each parameter");
+                for r in rows.iter().filter(|r| !r.name.trim().is_empty()) {
+                    let name = r.name.trim().to_string();
+                    let mut text = t.arg_docs.iter().find(|(n, _)| n.trim() == name).map(|(_, d)| d.clone()).unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&name).monospace().size(11.0).color(MUTED));
+                        if kit::line(ui, &mut text, false) {
+                            t.arg_docs.retain(|(n, _)| n.trim() != name);
+                            if !text.trim().is_empty() {
+                                t.arg_docs.push((name.clone(), text.clone()));
+                            }
+                            changed = true;
+                        }
+                    });
+                }
+            }
+            Some(_) => {}
+            None => kit::hint(ui, "Parameter descriptions need a plain parameter list (no *args, **kwargs, / or *)."),
+        }
+        changed |= kit::check(ui, &mut t.reads_state, "Reads the workflow state");
+        if t.reads_state {
+            kit::hint(ui, "The body gets `state`: a copy of the workflow state as it was when the agent was called, e.g. state.get(\"ticket_id\"). Changing it changes nothing; return what the model should know.");
+        }
+        changed |= kit::check(ui, &mut t.errors_to_model, "Return errors to the model");
+        if t.errors_to_model {
+            kit::hint(ui, "An exception in the body becomes the answer “error: Type: message” and the model can try again; without this an exception fails the run.");
+        }
+        for p in t.option_problems() {
+            ui.label(RichText::new(p).size(11.0).color(DANGER));
+        }
+    });
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

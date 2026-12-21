@@ -433,6 +433,7 @@ impl App {
                 changed |= crate::toolparams::ui(ui, i, &mut t.params);
                 changed |= kit::field(ui, "Returns", &mut t.returns, true);
                 changed |= kit::area(ui, "Body", &mut t.code, 6, true);
+                changed |= crate::toolparams::options_ui(ui, i, t);
                 ui.horizontal(|ui| {
                     if kit::small_button(ui, "Remove tool", "Delete this tool") {
                         remove = Some(i);

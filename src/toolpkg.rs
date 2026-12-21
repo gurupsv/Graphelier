@@ -36,7 +36,8 @@ pub fn usable_id(id: &str) -> bool {
 
 /// Does this tool of a workflow come from the package in Package mode? The same rule is in `relay_run.py`.
 pub fn from_package(g: &Graph, t: &ToolDef) -> bool {
-    g.settings.package_tools && t.origin.as_ref().is_some_and(|o| o.library == t.name && usable_id(&o.library))
+    // a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
+    g.settings.package_tools && !t.reads_state && t.origin.as_ref().is_some_and(|o| o.library == t.name && usable_id(&o.library))
 }
 
 /// The tools of a workflow that come from the package.
@@ -115,7 +116,9 @@ mod tests {
     use crate::toollib::Library;
 
     fn def(name: &str, code: &str) -> ToolDef {
-        ToolDef { name: name.into(), description: format!("Does {name}"), params: "x: str".into(), returns: "str".into(), code: code.into(), origin: None }
+        ToolDef { name: name.into(), description: format!("Does {name}"), params: "x: str".into(), returns: "str".into(), code: code.into(), origin: None,
+        ..Default::default()
+    }
     }
 
     fn library() -> Library {

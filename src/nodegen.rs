@@ -230,7 +230,8 @@ fn goto(targets: &[String]) -> String {
 /// per branch (it needs its destinations), anything else is `node_def`.
 pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
     if !n.commands() {
-        return node_def(n, state);
+        let sees = n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state));
+        return node_def_with(n, state, sees);
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -315,7 +316,13 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
 }
 
 /// The function for a non-router node.
+#[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
+    node_def_with(n, state, false)
+}
+
+/// `tools_see_state`: one of the agent's tools reads the workflow state, so the agent runs inside `_tools_see(state)`.
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool) -> String {
     let c = &n.cfg;
     let head = format!("def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
     match n.kind {
@@ -386,7 +393,12 @@ pub fn node_def(n: &Node, state: &str) -> String {
                 msgs.push(format!("*(state.get({conversation}) or [])"));
             }
             msgs.push("HumanMessage(prompt)".into());
-            s.push_str(&format!("    result = {runner}().invoke({{\"messages\": [{}]}})\n", msgs.join(", ")));
+            let call = format!("result = {runner}().invoke({{\"messages\": [{}]}})", msgs.join(", "));
+            if tools_see_state {
+                s.push_str(&format!("    with _tools_see(state):\n        {call}\n"));
+            } else {
+                s.push_str(&format!("    {call}\n"));
+            }
             if c.answer_fields.is_empty() {
                 s.push_str("    reply = _text(result[\"messages\"][-1].content)\n");
             } else {
@@ -414,14 +426,48 @@ pub fn node_def(n: &Node, state: &str) -> String {
     }
 }
 
+/// The workflow state for tools that read it (`ToolDef::reads_state`): the agent node sets it while its agent runs, the
+/// tool body starts with `state = _state()`. A context variable, because the agent runs a graph of its own (LangGraph's
+/// `InjectedState` would give that graph's messages, not the workflow's keys); tool calls in worker threads see it.
+/// Same text in `tools/relay_run.py`.
+pub const STATE_HELPER: &str = r#"_STATE = contextvars.ContextVar("relay_state", default=None)
+
+
+def _state() -> dict:
+    """The workflow state for a tool that reads it: a copy of the state its agent was called with."""
+    return dict(_STATE.get() or {})
+
+
+@contextlib.contextmanager
+def _tools_see(state):
+    """While an agent runs, its tools that read the state (`_state()`) see this one."""
+    token = _STATE.set(state)
+    try:
+        yield
+    finally:
+        _STATE.reset(token)
+"#;
+
+/// The text a tool's exception becomes when `ToolDef::errors_to_model` is set (same in `tools/relay_run.py`).
+pub const TOOL_ERROR_RETURN: &str = "return f\"error: {type(e).__name__}: {e}\"";
+
 pub fn tool_def(t: &ToolDef) -> String {
+    let params = t.described_params().unwrap_or_else(|| t.params.trim().to_string());
+    let mut code = body(&t.code, "return \"\"");
+    if t.errors_to_model {
+        let inner: String = code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect();
+        code = format!("    try:\n{inner}    except Exception as e:  # errors go back to the model\n        {TOOL_ERROR_RETURN}\n");
+    }
+    if t.reads_state {
+        code = format!("    state = _state()  # a copy of the workflow state\n{code}");
+    }
     format!(
         "@tool\ndef {}({}) -> {}:\n    \"\"\"{}\"\"\"\n{}\n",
         t.name,
-        t.params.trim(),
+        params,
         if t.returns.trim().is_empty() { "str" } else { t.returns.trim() },
         doc_escape(&t.description),
-        body(&t.code, "return \"\"")
+        code.trim_end_matches('\n')
     )
 }
 
@@ -684,8 +730,11 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 23] = [
+const IMPORTS: [(&str, &str); 26] = [
     ("os.environ", "import os"),
+    ("contextvars.", "import contextvars"),
+    ("contextlib.", "import contextlib"),
+    ("Annotated[Any,", "from typing import Any"),
     ("json.dumps(reply", "import json"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),
@@ -757,6 +806,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("_answer_format(") && !existing.contains("def _answer_format(") {
         out.push_str(ANSWER_FORMAT_HELPER);
+        out.push_str("\n\n");
+    }
+    if (code.contains("_state()") || code.contains("_tools_see(")) && !existing.contains("def _state(") {
+        out.push_str(STATE_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_model_fallback(") && !existing.contains("def _model_fallback(") {
@@ -1022,6 +1075,7 @@ mod tests {
             returns: "int".into(),
             code: "return a + b".into(),
             origin: None,
+            ..Default::default()
         };
         assert_eq!(tool_def(&t), "@tool\ndef add(a: int, b: int) -> int:\n    \"\"\"Add two numbers\"\"\"\n    return a + b\n");
     }

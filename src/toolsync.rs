@@ -327,7 +327,9 @@ mod tests {
 
     fn lib_with(tool: &str, code: &str, dir: &Path) -> Library {
         let mut lib = Library::load(vec![dir.to_path_buf()]);
-        let def = ToolDef { name: tool.into(), description: "d".into(), params: "x: str".into(), returns: "str".into(), code: code.into(), origin: None };
+        let def = ToolDef { name: tool.into(), description: "d".into(), params: "x: str".into(), returns: "str".into(), code: code.into(), origin: None,
+        ..Default::default()
+    };
         lib.save(tool, &def, &[], 1).unwrap();
         lib
     }

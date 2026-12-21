@@ -1714,7 +1714,9 @@ mod tests {
     fn a_package_mode_run_builds_the_package_and_puts_it_on_pythonpath_in_front_of_the_users() {
         let mut app = App::new();
         app.library = crate::toollib::Library::load(vec![]);
-        let def = crate::model::ToolDef { name: "shout".into(), description: "d".into(), params: "x: str".into(), returns: "str".into(), code: "return x".into(), origin: None };
+        let def = crate::model::ToolDef { name: "shout".into(), description: "d".into(), params: "x: str".into(), returns: "str".into(), code: "return x".into(), origin: None,
+        ..Default::default()
+    };
         app.library.save("shout", &def, &[], 1).unwrap();
         app.graph.tools = vec![app.library.get("shout").unwrap().snapshot()];
         let (env, _) = app.run_env(Path::new("x.py"), true);
@@ -2171,7 +2173,9 @@ mod tests {
         r.node_err.insert("broken".into(), "ValueError: boom".into());
         r.node_stats.insert("developer".into(), NodeStats { last_ms: Some(1200), llm_calls: 2, tool_calls: 1, tokens_in: 100, tokens_out: 40, ..NodeStats::default() });
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))), ..Default::default() }, |ui| {
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+        ..Default::default()
+    }, |ui| {
             r.badge_tooltip(ui, "Developer", "developer", NodeRun::Done, 5.0);
             r.badge_tooltip(ui, "Quiet", "quiet", NodeRun::Done, 5.0); // no preview: says so
             r.badge_tooltip(ui, "Approve", "approve", NodeRun::Waiting, 5.0);

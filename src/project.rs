@@ -196,6 +196,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
                         if let Some(o) = &t.origin {
                             e.push(("origin", crate::toollib::origin_to_json(o)));
                         }
+                        e.extend(crate::toollib::options_to_json(t));
                         obj(e)
                     })
                     .collect(),
@@ -234,13 +235,18 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
         .get("tools")
         .map_or(&[][..], Value::arr)
         .iter()
-        .map(|t| ToolDef {
-            name: t.s("name"),
-            description: t.s("description"),
-            params: t.s("params"),
-            returns: t.s("returns"),
-            code: t.s("code"),
-            origin: crate::toollib::origin_from_json(t.get("origin")),
+        .map(|t| {
+            let mut d = ToolDef {
+                name: t.s("name"),
+                description: t.s("description"),
+                params: t.s("params"),
+                returns: t.s("returns"),
+                code: t.s("code"),
+                origin: crate::toollib::origin_from_json(t.get("origin")),
+                ..Default::default()
+            };
+            crate::toollib::options_from_json(t, &mut d);
+            d
         })
         .collect();
     crate::tooltpl::adopt(&mut g.tools);
@@ -320,6 +326,7 @@ mod tests {
             returns: "str".into(),
             code: "return q.upper()".into(),
             origin: Some(crate::model::ToolOrigin { library: "lookup".into(), version: 3, hash: "00ff00ff00ff00ff".into() }),
+            ..Default::default()
         });
         g.state_fields.push(("topic".into(), "str".into()));
         g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true };

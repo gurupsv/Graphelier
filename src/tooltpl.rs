@@ -223,7 +223,9 @@ pub fn describe(done: &[Refreshed]) -> String {
 
 /// The tool behind a dropdown label.
 pub fn template(label: &str) -> Option<ToolDef> {
-    let t = |name: &str, description: &str, params: &str, code: String| ToolDef { name: name.into(), description: description.into(), params: params.into(), returns: "str".into(), code, origin: None };
+    let t = |name: &str, description: &str, params: &str, code: String| ToolDef { name: name.into(), description: description.into(), params: params.into(), returns: "str".into(), code, origin: None,
+    ..Default::default()
+};
     Some(match label {
         "List directory" => t(
             "list_dir",

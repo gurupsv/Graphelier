@@ -363,6 +363,20 @@ Layers (an arrow means "uses"):
   the same texts in `issues()` and `problems_of` (`runtime::tests::answer_field_mistakes_read_the_same_in_relay_and_the_runtime`).
   The mock model answers through the bound `*_answer` tool with a placeholder per field.
 * **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `relay_run.py`): `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit), per agent run; the model limit ends the agent with LangChain's "run limit (n/n)" message, the tool limit refuses further calls. Middleware order: summarising, fallback, clearing, call limits, approval. Test (limits and request options, module and runtime): `runner::tests::call_limits_and_request_options_come_from_the_node_or_the_environment`.
+* **Tool options** (`ToolDef::arg_docs` / `reads_state` / `errors_to_model`; `toolparams::options_ui` on both tool editors; files
+  and the hash carry them **only when set**, so tools without them, and `tooltpl::SHIPPED`, keep their hashes):
+  * `described_params` writes a described parameter as `Annotated[type, "description"]` (`Any` without a type); the runtime
+    sets the same annotation on the function after `exec`.
+  * A tool that reads the state starts with `state = _state()`; agents with such a tool run inside
+    `with _tools_see(state):` (`nodegen::STATE_HELPER`, same text in `relay_run.py`, which wraps every agent call).
+    This is a context variable, not LangGraph's `InjectedState`: the agent runs its own graph, whose state is its
+    messages. Tool calls in worker threads see it. `toolpkg::from_package` / `relay_run.from_package` keep such tools
+    inline, because a packaged copy would have its own unset variable.
+  * `errors_to_model`: the generated body is wrapped in `try` / `except Exception as e: return f"error: ..."`
+    (`TOOL_ERROR_RETURN`); the runtime wraps the function (`functools.wraps`, so the schema stays).
+  * Checks have the same texts in `ToolDef::option_problems` and `relay_run.tool_option_problems`.
+  * Tests: `runner::tests::tools_describe_their_parameters_read_the_state_and_return_errors_to_the_model` (module and
+    runtime, scripted model) and `toollib::tests::tool_options_round_trip_and_leave_the_hash_of_other_tools_alone`.
 * **Model fallback** (`NodeCfg::fallback_models`, model refs; none = `LLM_FALLBACK_MODELS`, comma separated; unset = off):
   `_model_fallback(lambda name: init_chat_model(name, <the agent's options>), [..])` (`nodegen::MODEL_FALLBACK_HELPER`, same
   text in `relay_run.py`, `nodegen::model_call_of`) returns `[ModelFallbackMiddleware(..)]` or `[]`. Fallback models count in
