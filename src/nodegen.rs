@@ -121,6 +121,40 @@ fn fmt_f(t: f32) -> String {
     }
 }
 
+/// A map router's body (`return _send_each(state, "docs", "doc", ["worker"]) or "default"`): one `Send` per item and
+/// destination, the item under its key next to the rest of the state. Same text in `tools/relay_run.py` (a `runtime` test).
+pub const SEND_EACH_HELPER: &str = r#"def _send_each(state, key, item_key, nodes):
+    """One Send per item of state[key] and node, with the item under item_key (a "for each item" router)."""
+    items = state.get(key)
+    if items is None:
+        return []
+    if isinstance(items, (str, bytes, dict)) or not hasattr(items, "__iter__"):
+        raise TypeError(f"{key} must be a list to run a node once per item, got {type(items).__name__}")
+    return [Send(node, {**state, item_key: item}) for item in items for node in nodes]
+"#;
+
+/// A "for each item" router: `_send_each(..)` for the first branch's nodes, else the default branch's name.
+pub fn map_router_def(name: &str, state: &str, n: &Node, nodes: &[String]) -> String {
+    let list = nodes.iter().map(|t| py_str(t)).collect::<Vec<_>>().join(", ");
+    format!(
+        "def {name}(state: {state}):\n    \"\"\"{}\"\"\"\n    return _send_each(state, {}, {}, [{list}]) or {}\n",
+        doc_escape(&n.name),
+        py_str(n.cfg.map_over.trim()),
+        py_str(n.cfg.map_as.trim()),
+        py_str(n.rules.last().map_or("default", |r| r.name.as_str())),
+    )
+}
+
+/// The router function of `n` in `g`: `map_router_def` for a "for each item" router (it needs the destinations), else
+/// `router_def`.
+pub fn router_def_in(g: &crate::model::Graph, name: &str, state: &str, n: &Node) -> String {
+    if n.maps() {
+        let nodes: Vec<String> = g.targets(n.id, 0).iter().filter_map(|t| g.node(*t)).map(|t| t.ident.clone()).collect();
+        return map_router_def(name, state, n, &nodes);
+    }
+    router_def(name, state, n)
+}
+
 /// A router function. Rule mode: `if cond: return "rule"` for each rule, the last unconditional.
 /// LLM mode: a model reads the route names and descriptions and picks one.
 pub fn router_def(name: &str, state: &str, n: &Node) -> String {
@@ -370,7 +404,7 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 19] = [
+const IMPORTS: [(&str, &str); 20] = [
     ("os.environ", "import os"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),
@@ -389,6 +423,7 @@ const IMPORTS: [(&str, &str); 19] = [
     ("InMemorySaver(", "from langgraph.checkpoint.memory import InMemorySaver"),
     ("add_messages", "from langgraph.graph.message import add_messages"),
     ("interrupt(", "from langgraph.types import interrupt"),
+    ("Send(", "from langgraph.types import Send"),
     ("RetryPolicy(", "from langgraph.types import RetryPolicy"),
 ];
 
@@ -435,6 +470,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("**_env_temperature(") && !existing.contains("def _env_temperature(") {
         out.push_str(ENV_TEMPERATURE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("return _send_each(") && !existing.contains("def _send_each(") {
+        out.push_str(SEND_EACH_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("checkpointer=_checkpointer(") && !existing.contains("def _checkpointer(") {

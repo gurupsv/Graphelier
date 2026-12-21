@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 12  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 13  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -91,6 +91,8 @@ CFG_DEFAULTS = {
     "llm_router": False,
     "router_model": "",
     "router_prompt": "Pick the best route for this input:\n{state.input}",
+    "map_over": "",
+    "map_as": "item",
     "question": "Please review and reply.",
     "answer_key": "",
     "retry": 0,
@@ -342,6 +344,10 @@ def all_state_fields(d):
         if k and not any(f == k for f, _ in fields):
             fields.append((k, t))
 
+    for n in d.nodes:  # a map router's list and item first (model::Graph::all_state_fields)
+        if maps(n):
+            add(n.cfg["map_over"], "list")
+            add(n.cfg["map_as"], "str")
     for n in d.nodes:
         if not n.cfg["llm_router"]:
             for _, expr in n.rules:
@@ -607,7 +613,7 @@ def units(d):
             out.append(tool_node_unit(n, d.base))
         elif n.kind == "update_state":
             out.append(update_unit(n))
-        elif n.kind == "conditional" and not (n.cfg["llm_router"] and n.rules):
+        elif n.kind == "conditional" and not (n.cfg["llm_router"] and n.rules) and not maps(n):
             out.append(router_unit(n))
     return out
 
@@ -819,9 +825,10 @@ def build_tool(t, ns, base=None, d=None):
 
 def build_app(d, ignore_breakpoints=False):
     """The compiled LangGraph of a definition (the same graph Relay's generated module builds)."""
+    global Send  # the module-level _send_each (nodegen::SEND_EACH_HELPER) uses it, as the generated module does
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import END, START, StateGraph
-    from langgraph.types import RetryPolicy, interrupt
+    from langgraph.types import RetryPolicy, Send, interrupt
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
     ns = exec_namespace()
@@ -916,6 +923,17 @@ def build_app(d, ignore_breakpoints=False):
         route.__name__ = n.ident
         return route
 
+    def map_router(n):
+        # nodegen::map_router_def: one Send per item and node of the first branch, else the default branch
+        nodes = [t.ident for t in targets(d, n, 0)]
+        lst, item, default = n.cfg["map_over"].strip(), n.cfg["map_as"].strip(), n.rules[-1][0]
+
+        def route(state):
+            return _send_each(state, lst, item, nodes) or default
+
+        route.__name__ = n.ident
+        return route
+
     def human_node(n):
         c = n.cfg
 
@@ -943,7 +961,10 @@ def build_app(d, ignore_breakpoints=False):
         elif n.kind == "human":
             funcs[n.ident] = human_node(n)
         elif n.kind == "conditional":
-            funcs[n.ident] = llm_router(n) if n.cfg["llm_router"] and n.rules else user_function(router_unit(n), n.ident)
+            if maps(n):
+                funcs[n.ident] = map_router(n)
+            else:
+                funcs[n.ident] = llm_router(n) if n.cfg["llm_router"] and n.rules else user_function(router_unit(n), n.ident)
         else:
             fn = lambda state: {}  # noqa: E731 - a merge node only passes through
             fn.__name__ = n.ident
@@ -964,7 +985,7 @@ def build_app(d, ignore_breakpoints=False):
             keys = branch_keys(d, e.dst)
             mapping = {key: ref(t) for _, ks in keys for key, t in ks}
             path = funcs[e.dst.ident]
-            if any(len(ks) > 1 for _, ks in keys):  # a branch with several destinations runs them in parallel
+            if not maps(e.dst) and any(len(ks) > 1 for _, ks in keys):  # a branch with several destinations runs them in parallel
                 lists = {branch: [key for key, _ in ks] for branch, ks in keys}
                 path = (lambda route, lists: lambda state: lists[route(state)])(path, lists)
             graph.add_conditional_edges(ref(e.src), path, mapping)
@@ -1070,6 +1091,49 @@ def branch_keys(d, router):
     return out
 
 
+def _send_each(state, key, item_key, nodes):
+    """One Send per item of state[key] and node, with the item under item_key (a "for each item" router)."""
+    items = state.get(key)
+    if items is None:
+        return []
+    if isinstance(items, (str, bytes, dict)) or not hasattr(items, "__iter__"):
+        raise TypeError(f"{key} must be a list to run a node once per item, got {type(items).__name__}")
+    return [Send(node, {**state, item_key: item}) for item in items for node in nodes]
+
+
+def maps(n):
+    """model::Node::maps: a rule router in "for each item" mode."""
+    return n.kind == "conditional" and not n.cfg["llm_router"] and bool(n.cfg["map_over"].strip())
+
+
+def map_problems(d, n):
+    """model::Graph::map_issues: the keys, the two branches, and a reducer on what the workers write."""
+    out, c = [], n.cfg
+    lst, item = c["map_over"].strip(), c["map_as"].strip()
+    for what, k in (("list key", lst), ("item key", item)):
+        if not k:
+            out.append(f"{n.name}: the {what} is empty")
+        elif not is_py_ident(k):
+            out.append(f"{n.name}: {what} “{k}” is not a valid Python name")
+    if item and item == lst:
+        out.append(f"{n.name}: the item key must differ from the list key “{lst}”")
+    if len(n.rules) != 2:
+        out.append(f"{n.name}: a “for each item” router has two branches: each item, then the default for an empty list")
+        return out
+    if len(targets(d, n, 1)) > 1:
+        out.append(f"{n.name}: the branch for an empty list can go to one node only")
+    types = all_state_fields(d)
+    for w in targets(d, n, 0):
+        if w.kind == "end":
+            out.append(f"{n.name}: each item has to go to a node, not to End")
+            continue
+        for k in node_writes(w):
+            if not any(f == k and has_reducer(t) for f, t in types):
+                out.append(f"“{w.name}” runs once per item of “{lst}”, in parallel, and writes “{k}”: give “{k}” a reducer on State & tools "
+                           f"(for example “list (each node appends)”)")
+    return out
+
+
 def node_writes(n):
     """model::Graph::node_writes: the state keys a node writes, as far as the definition tells (a tool node: none)."""
     c = n.cfg
@@ -1149,6 +1213,8 @@ def node_key_and_rule_problems(n):
     if n.kind == "conditional":
         if not n.rules:
             out.append(f"{n.name} has no branches")
+        elif maps(n):
+            pass  # map_problems (it needs the graph)
         elif not c["llm_router"]:
             last = len(n.rules) - 1
             for i, (name, expr) in enumerate(n.rules):
@@ -1200,6 +1266,8 @@ def problems_of(d, check_env=True):
             if c["llm_router"] and not d.model_of(c["router_model"]):
                 out.append(f"{n.name} has no router model")
         out.extend(node_key_and_rule_problems(n))
+        if maps(n) and n.rules:
+            out.extend(map_problems(d, n))
     out.extend(parallel_write_problems(d))
     declared = []
     for k, _ in d.state:

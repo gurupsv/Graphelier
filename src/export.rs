@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::importer::Provenance;
 use crate::model::{EdgeKind, Graph, Kind, Node, NodeId};
-use crate::nodegen::{self, node_def, py_str, router_def};
+use crate::nodegen::{self, node_def, py_str};
 #[cfg(test)]
 use crate::nodegen::py_expr;
 
@@ -84,13 +84,14 @@ fn wiring_lines(
         }
         if to.kind == Kind::Conditional {
             let keys = branch_keys(g, to);
-            let fan_out = keys.iter().any(|(_, k)| k.len() > 1);
+            // a "for each item" router returns Sends itself (its path_map only draws the edges): never the lambda
+            let fan_out = !to.maps() && keys.iter().any(|(_, k)| k.len() > 1);
             let mapping: Vec<String> =
                 keys.iter().flat_map(|(_, k)| k.iter().map(|(key, t)| format!("{}: {}", py_str(key), node_ref(g, *t, consts)))).collect();
             // a branch with several destinations: the router still returns its branch name, a lambda turns it into the
             // list of path_map keys and LangGraph runs those nodes in parallel (`fan_out_lambda`, read back by the importer)
             let path = if fan_out { fan_out_lambda(&keys, &router_name(to)) } else { router_name(to) };
-            let map = if fan_out || with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
+            let map = if fan_out || to.maps() || with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
             lines.push(format!("{builder}.add_conditional_edges({}, {path}{map})", node_ref(g, from.id, consts)));
         } else if e.kind == EdgeKind::Join {
             if !joined.insert(e.to) {
@@ -190,7 +191,7 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     }
     for n in &code_nodes {
         match n.kind {
-            Kind::Conditional => defs.push_str(&format!("{}\n\n", nodegen::router_def(&n.ident, "State", n))),
+            Kind::Conditional => defs.push_str(&format!("{}\n\n", nodegen::router_def_in(g, &n.ident, "State", n))),
             _ => defs.push_str(&format!("{}\n\n", node_def(n, "State"))),
         }
     }
@@ -337,13 +338,13 @@ fn prepare(g: &Graph, p: &Provenance, allow_delete: bool) -> Prepared {
                 } else {
                     fresh_name(&p.source, &taken, &format!("{}_relay", n.ident))
                 };
-                out.new_defs.push_str(&format!("{}\n\n", router_def(&name, state, &g.resolved(n))));
+                out.new_defs.push_str(&format!("{}\n\n", nodegen::router_def_in(g, &name, state, &g.resolved(n))));
                 taken.insert(name.clone());
                 out.router_name.insert(n.id, name);
             }
             None => {
                 let name = fresh_name(&p.source, &taken, &n.ident);
-                out.new_defs.push_str(&format!("{}\n\n", router_def(&name, state, &g.resolved(n))));
+                out.new_defs.push_str(&format!("{}\n\n", nodegen::router_def_in(g, &name, state, &g.resolved(n))));
                 taken.insert(name.clone());
                 out.router_name.insert(n.id, name);
             }
@@ -567,7 +568,7 @@ mod tests {
     fn last_rule_is_the_fallback() {
         let g = Graph::sample();
         let route = g.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
-        let def = router_def("route_ticket", "State", route);
+        let def = nodegen::router_def("route_ticket", "State", route);
         assert!(def.contains("if state[\"priority\"] == \"high\":\n        return \"urgent\""));
         assert!(def.trim_end().ends_with("return \"default\""));
     }

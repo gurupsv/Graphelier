@@ -531,6 +531,36 @@ impl Cx<'_> {
         self.resolve_str(&e)
     }
 
+    /// Relay's "for each item" router (`nodegen::map_router_def`): a body that is only
+    /// `return _send_each(state, "list", "item", ["a", ...]) or "default"`. Gives (list key, item key, default branch).
+    fn map_router(&self, d: &DefInfo) -> Option<(String, String, String)> {
+        let start = d.body.start + usize::from(d.docstring.is_some());
+        if start + 1 != d.body.end {
+            return None;
+        }
+        let toks = &self.lines.get(start)?.toks;
+        if !matches!(toks.first().map(|t| &t.tok), Some(Tok::Name(n)) if n == "return") {
+            return None;
+        }
+        let mut depth = 0i32;
+        let or = toks.iter().position(|t| {
+            match &t.tok {
+                Tok::Op("(" | "[" | "{") => depth += 1,
+                Tok::Op(")" | "]" | "}") => depth -= 1,
+                _ => {}
+            }
+            depth == 0 && matches!(&t.tok, Tok::Name(n) if n == "or")
+        })?;
+        let Expr::Call { func, args, .. } = parse_expr(self.src, &toks[1..or])? else { return None };
+        let default = self.resolve_str(&parse_expr(self.src, &toks[or + 1..])?)?;
+        match (func.last_name(), args.as_slice()) {
+            (Some("_send_each"), [Expr::Name(p), list, item, Expr::List(_)]) if *p == d.param => {
+                Some((self.resolve_str(list)?, self.resolve_str(item)?, default))
+            }
+            _ => None,
+        }
+    }
+
     /// Read a router written as `if cond: return "a"` / `elif` / `else` / `return "b"`.
     fn decompose_router(&self, d: &DefInfo) -> Option<Vec<(String, Option<String>)>> {
         let mut i = d.body.start;
@@ -928,8 +958,24 @@ impl<'a, 'b> B<'a, 'b> {
             }
         }
 
+        // a "for each item" router: two branches, the items' nodes under every key but the default's
+        let map_mode = def.as_ref().and_then(|d| self.cx.map_router(d));
+        if let Some((_, _, default)) = &map_mode {
+            let each = entries
+                .iter()
+                .find(|(k, _)| k != default)
+                .map_or("each item".to_string(), |(k, _)| k.split_once(':').map_or(k.as_str(), |(b, _)| b).to_string());
+            entries = entries.into_iter().map(|(k, dst)| (if &k == default { k } else { each.clone() }, dst)).collect();
+        }
+
         // 2. rules (with conditions when the router is a simple if/return chain)
-        let decomposed = def.as_ref().and_then(|d| self.cx.decompose_router(d));
+        let decomposed = match &map_mode {
+            Some((_, _, default)) => {
+                let each = entries.iter().find(|(k, _)| k != default).map(|(k, _)| k.clone());
+                Some(each.into_iter().map(|k| (k, None)).chain([(default.clone(), None)]).collect::<Vec<_>>())
+            }
+            None => def.as_ref().and_then(|d| self.cx.decompose_router(d)),
+        };
         let opaque = |key: &str| Rule {
             name: key.to_string(),
             expr: Some(format!("{fn_name}(state) == \"{key}\"")),
@@ -977,6 +1023,10 @@ impl<'a, 'b> B<'a, 'b> {
         };
         let rule_list: Vec<Rule> = rules.iter().map(|(r, _)| r.clone()).collect();
         let id = self.g.push_node(Kind::Conditional, name, ident, rule_list.clone());
+        if let (Some((list, item, _)), Some(n)) = (&map_mode, self.g.node_mut(id)) {
+            n.cfg.map_over = list.clone();
+            n.cfg.map_as = item.clone();
+        }
         self.routers_seen.insert((fn_name.clone(), sig), id);
         self.routers_src.insert(
             id,
@@ -1549,6 +1599,7 @@ mod tests {
     const FUNCTION: &str = include_str!("../fixtures/function_builder.py");
     const FANOUT: &str = include_str!("../fixtures/fanout_join.py");
     const BRANCH_FAN_OUT: &str = include_str!("../fixtures/branch_fan_out.py");
+    const MAP_REDUCE: &str = include_str!("../fixtures/map_reduce.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
@@ -1731,6 +1782,27 @@ mod tests {
         assert_eq!(export::patch(&i.graph, p).unwrap(), code, "an untouched re-import exports identically");
     }
 
+    /// A "for each item" router exports as `_send_each(..) or "<default>"` and imports back as the same map router
+    /// (keys, branches, destinations), which exports byte-identically.
+    #[test]
+    fn a_map_router_round_trips() {
+        let (g, _, _) = crate::model::map_sample();
+        let code = export::langgraph_python(&g, "Map");
+        assert!(code.contains("def split(state: State):\n    \"\"\"Split\"\"\"\n    return _send_each(state, \"docs\", \"doc\", [\"shout\"]) or \"none\"\n"), "{code}");
+        assert!(code.contains("def _send_each(") && code.contains("from langgraph.types import Send"), "{code}");
+        assert!(code.contains(r#"graph.add_conditional_edges(START, split, {"each_doc": "shout", "none": "nothing"})"#), "{code}");
+        let i = imp(&code);
+        assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+        let r = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert!(r.maps(), "{:?}", r.cfg.map_over);
+        assert_eq!((r.cfg.map_over.as_str(), r.cfg.map_as.as_str()), ("docs", "doc"));
+        assert_eq!(r.rules.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["each_doc", "none"]);
+        let names = |port| i.graph.targets(r.id, port).iter().map(|t| i.graph.node(*t).unwrap().ident.clone()).collect::<Vec<_>>();
+        assert_eq!((names(0), names(1)), (vec!["shout".to_string()], vec!["nothing".to_string()]));
+        assert!(!i.graph.edges.iter().any(|e| e.kind == EdgeKind::Dynamic), "no dashed extra edges");
+        assert_eq!(export::patch(&i.graph, i.graph.provenance.as_deref().unwrap()).unwrap(), code);
+    }
+
     #[test]
     fn the_fan_out_fixture_imports_with_both_destinations_on_one_branch() {
         let i = imp(BRANCH_FAN_OUT);
@@ -1744,7 +1816,7 @@ mod tests {
 
     #[test]
     fn untouched_graph_exports_identically() {
-        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT] {
+        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE] {
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);
@@ -1753,7 +1825,7 @@ mod tests {
 
     #[test]
     fn exported_files_import_back_to_the_same_graph() {
-        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT] {
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT, MAP_REDUCE] {
             let a = imp(src);
             let plan = export::plan(&a.graph, &a.name, Path::new("."));
             let b = imp(&plan.code);

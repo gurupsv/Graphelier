@@ -15,6 +15,7 @@ use crate::ui_kit as kit;
 enum Act {
     AddRule(NodeId),
     RemoveRule(NodeId, usize),
+    MakeMap(NodeId),
     DeleteEdge(usize),
     DeleteNode(NodeId),
     SetEdgeKind(usize, EdgeKind),
@@ -71,6 +72,10 @@ impl App {
             }
             Some(Act::RemoveRule(id, i)) => {
                 self.graph.remove_rule(id, i);
+                self.mark_dirty(now);
+            }
+            Some(Act::MakeMap(id)) => {
+                self.graph.make_map_router(id);
                 self.mark_dirty(now);
             }
             Some(Act::DeleteEdge(i)) => {
@@ -515,16 +520,30 @@ impl App {
 
         if !imported {
             kit::label(ui, "How is the branch chosen?");
-            let mut llm = node.cfg.llm_router;
-            if ui.radio_value(&mut llm, false, "By rules on the state (first match wins)").changed() {
+            let llm = node.cfg.llm_router;
+            // 0 rules, 1 a model, 2 for each item of a list (map_over set)
+            let mut mode = if llm { 1 } else if node.maps() { 2 } else { 0 };
+            if ui.radio_value(&mut mode, 0, "By rules on the state (first match wins)").changed() {
                 node.cfg.llm_router = false;
+                node.cfg.map_over.clear();
                 changed = true;
             }
-            if ui.radio_value(&mut llm, true, "By asking a model").changed() {
+            if ui.radio_value(&mut mode, 1, "By asking a model").changed() {
                 node.cfg.llm_router = true;
                 changed = true;
             }
+            if ui.radio_value(&mut mode, 2, "Once for each item of a list (in parallel)").changed() {
+                *act = Some(Act::MakeMap(id));
+            }
             ui.add_space(4.0);
+            if node.maps() {
+                changed |= kit::field(ui, "List (state key)", &mut node.cfg.map_over, true);
+                changed |= kit::field(ui, "Each run gets its item as state key", &mut node.cfg.map_as, true);
+                kit::hint(
+                    ui,
+                    "The first branch's nodes run once per item, all at the same time (LangGraph Send), each with the whole state plus its item; an empty list takes the second branch. What they write needs a reducer, e.g. “list (each node appends)”.",
+                );
+            }
             if node.cfg.llm_router {
                 changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model, &default_model);
                 changed |= Self::temperature_picker(ui, &mut node.cfg.temperature, Some(crate::nodegen::ROUTER_TEMPERATURE_VAR));
@@ -536,22 +555,30 @@ impl App {
         }
 
         let llm = node.cfg.llm_router && !imported;
+        let map = node.maps();
         ui.horizontal(|ui| {
             kit::label(ui, "Branches");
             kit::chip(ui, &format!("{} branch{}", n_rules, if n_rules == 1 { "" } else { "es" }), PRIMARY, PRIMARY_SOFT);
         });
-        kit::hint(ui, if llm { "Describe when each branch should be chosen." } else { "Rules run top to bottom. The first match wins." });
+        if !map {
+            kit::hint(ui, if llm { "Describe when each branch should be chosen." } else { "Rules run top to bottom. The first match wins." });
+        }
         kit::hint(ui, "Hold Shift while dropping a connection to give a branch another destination: the branch then runs all of them in parallel.");
 
         let mut remove: Option<usize> = None;
+        let last = node.rules.len().saturating_sub(1);
         for (i, rule) in node.rules.iter_mut().enumerate() {
-            let is_default = rule.expr.is_none();
+            let is_default = rule.expr.is_none() || map;
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("name").size(10.5).color(MUTED));
                     changed |= kit::line(ui, &mut rule.name, true);
                 });
                 match rule.expr.as_mut() {
+                    _ if map => {
+                        let what = if i == last { "If the list is empty" } else { "Runs once per item, in parallel" };
+                        ui.label(RichText::new(what).size(11.0).color(INK));
+                    }
                     Some(expr) => {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(if llm { "when" } else { "if" }).size(10.5).color(MUTED));
@@ -580,13 +607,13 @@ impl App {
         if let Some(i) = remove {
             *act = Some(Act::RemoveRule(id, i));
         }
-        let can_add = n_rules < MAX_RULES;
+        let can_add = n_rules < MAX_RULES && !map;
         ui.add_enabled_ui(can_add, |ui| {
-            if kit::button(ui, if can_add { "+ Add branch" } else { "Branch limit reached" }, false, false) {
+            if kit::button(ui, if map { "Two branches in this mode" } else if can_add { "+ Add branch" } else { "Branch limit reached" }, false, false) {
                 *act = Some(Act::AddRule(id));
             }
         });
-        if !llm {
+        if !llm && !map {
             kit::hint(ui, "Write conditions in Python using state.key, e.g. state.priority == \"high\" or len(state.items) > 3.");
             kit::hint(ui, "status(state.report) == \"pass\" reads a report's STATUS: / VERDICT: line, exactly (no model call).");
             ui.add_space(4.0);

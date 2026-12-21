@@ -141,6 +141,8 @@
         "llm_router": { "type": "boolean" },
         "router_model": { "type": "string" },
         "router_prompt": { "$ref": "#/$defs/text" },
+        "map_over": { "type": "string", "description": "Rule routers: a state key holding a list. Set = the first branch's nodes run once per item, in parallel (LangGraph Send); the default branch is taken for an empty list." },
+        "map_as": { "type": "string", "description": "The key each run of a map branch finds its item under (default item)." },
         "question": { "$ref": "#/$defs/text" },
         "answer_key": { "type": "string" },
         "retry": { "type": "integer", "minimum": 0, "maximum": 50 },

@@ -183,6 +183,11 @@ pub struct NodeCfg {
     /// Same forms as `model`; empty uses the workflow default.
     pub router_model: String,
     pub router_prompt: String,
+    /// Map mode (rule routers): the state key holding a list. Non-empty = the first branch's nodes run once per item, in
+    /// parallel (LangGraph `Send`), the second (default) branch is taken when the list is empty.
+    pub map_over: String,
+    /// The key each run of a map branch finds its item under (the rest of the state comes along).
+    pub map_as: String,
     // --- Human input ------------------------------------------------------------------------
     pub question: String,
     pub answer_key: String,
@@ -220,6 +225,8 @@ impl Default for NodeCfg {
             llm_router: false,
             router_model: String::new(),
             router_prompt: "Pick the best route for this input:\n{state.input}".into(),
+            map_over: String::new(),
+            map_as: "item".into(),
             question: "Please review and reply.".into(),
             answer_key: String::new(),
             retry: 0,
@@ -318,6 +325,13 @@ pub struct Node {
     pub pos: Pos2,
     pub rules: Vec<Rule>,
     pub cfg: NodeCfg,
+}
+
+impl Node {
+    /// A rule router in "for each item" mode: its first branch runs once per item of `cfg.map_over` (LangGraph `Send`).
+    pub fn maps(&self) -> bool {
+        self.kind == Kind::Conditional && !self.cfg.llm_router && !self.cfg.map_over.trim().is_empty()
+    }
 }
 
 /// How an edge was declared in code.
@@ -784,6 +798,38 @@ impl Graph {
         }
     }
 
+    /// Turn a rule router into a "for each item" router: list key `items` and item key `item` unless set, and exactly
+    /// two branches (the first one and the default; branches in between go, with their edges). Conditions are kept, so
+    /// switching back to rules restores them; map mode ignores them.
+    pub fn make_map_router(&mut self, id: NodeId) {
+        let Some(n) = self.node_mut(id) else { return };
+        if n.kind != Kind::Conditional {
+            return;
+        }
+        n.cfg.llm_router = false;
+        if n.cfg.map_over.trim().is_empty() {
+            n.cfg.map_over = "items".into();
+        }
+        if n.cfg.map_as.trim().is_empty() {
+            n.cfg.map_as = "item".into();
+        }
+        if n.rules.len() < 2 {
+            n.rules.insert(0, Rule { name: "each_item".into(), expr: None });
+            for e in self.edges.iter_mut().filter(|e| e.from == id) {
+                e.port += 1;
+            }
+            return;
+        }
+        let last = n.rules.len() - 1;
+        if last > 1 {
+            n.rules.drain(1..last);
+            self.edges.retain(|e| !(e.from == id && (1..last).contains(&e.port)));
+            for e in self.edges.iter_mut().filter(|e| e.from == id && e.port == last) {
+                e.port = 1;
+            }
+        }
+    }
+
     /// Human-readable problems that make the graph invalid.
     pub fn issues(&self) -> Vec<String> {
         let mut out = vec![];
@@ -929,6 +975,45 @@ impl Graph {
         out
     }
 
+    /// Checks of a map router (`Node::maps`): its keys, its two branches, and that what its workers write can take
+    /// one write per item (a reducer). `tools/relay_run.py` `map_problems` has the same rules and texts.
+    fn map_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let (list, item) = (n.cfg.map_over.trim(), n.cfg.map_as.trim());
+        for (what, k) in [("list key", list), ("item key", item)] {
+            if k.is_empty() {
+                out.push(format!("{}: the {what} is empty", n.name));
+            } else if !is_py_ident(k) {
+                out.push(format!("{}: {what} “{k}” is not a valid Python name", n.name));
+            }
+        }
+        if !item.is_empty() && item == list {
+            out.push(format!("{}: the item key must differ from the list key “{list}”", n.name));
+        }
+        if n.rules.len() != 2 {
+            out.push(format!("{}: a “for each item” router has two branches: each item, then the default for an empty list", n.name));
+            return;
+        }
+        if self.targets(n.id, 1).len() > 1 {
+            out.push(format!("{}: the branch for an empty list can go to one node only", n.name));
+        }
+        let types = self.all_state_fields();
+        for t in self.targets(n.id, 0) {
+            let Some(w) = self.node(t) else { continue };
+            if w.kind == Kind::End {
+                out.push(format!("{}: each item has to go to a node, not to End", n.name));
+                continue;
+            }
+            for k in self.node_writes(w) {
+                if !types.iter().any(|(f, ty)| f == &k && has_reducer(ty)) {
+                    out.push(format!(
+                        "“{}” runs once per item of “{list}”, in parallel, and writes “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”)",
+                        w.name
+                    ));
+                }
+            }
+        }
+    }
+
     /// LangGraph runs the targets of a fan-out (a node with edges to several nodes) in the same step, and their
     /// successors in step after step. Two of those nodes on different branches that write one key in the same step make
     /// LangGraph stop with `InvalidUpdateError` unless the key has a reducer. This follows every fan-out step by step
@@ -1037,6 +1122,7 @@ impl Graph {
                 }
             }
             Kind::Conditional if n.rules.is_empty() => out.push(format!("{} has no branches", n.name)),
+            Kind::Conditional if n.maps() => self.map_issues(n, out),
             Kind::Conditional if !c.llm_router => {
                 let last = n.rules.len() - 1;
                 for (i, r) in n.rules.iter().enumerate() {
@@ -1134,6 +1220,11 @@ impl Graph {
                 fields.push((k.to_string(), t.to_string()));
             }
         };
+        // a map router's list and item first, so a prompt that reads them does not make them `str` lists
+        for n in self.nodes.iter().filter(|n| n.maps() && !self.is_imported(n.id)) {
+            add(&n.cfg.map_over, "list");
+            add(&n.cfg.map_as, "str");
+        }
         for n in &self.nodes {
             for k in self.state_reads(n) {
                 add(&k, "str");
@@ -1480,6 +1571,36 @@ if len(out) > 10000:
     out = out[:10000] + f"\n[truncated: {len(out)} characters in total]"
 return f"{out or '(no output)'}\n[exit code {done.returncode}]""#;
 
+/// For tests: Start -> “Split” (for each item of `docs`, as `doc`) -> “Shout” (appends `doc` in capitals to `results`,
+/// a list with a reducer) -> End; an empty list goes to “Nothing” (sets `empty`) -> End. Returns (graph, split, shout).
+#[cfg(test)]
+pub fn map_sample() -> (Graph, NodeId, NodeId) {
+    let mut g = Graph::default();
+    let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+    let split = g.add_node(Kind::Conditional, pos2(0.0, 100.0));
+    let end = g.add_node(Kind::End, pos2(0.0, 400.0));
+    let shout = g.add_node(Kind::UpdateState, pos2(0.0, 200.0));
+    let nothing = g.add_node(Kind::UpdateState, pos2(200.0, 200.0));
+    for (id, name, key, value) in [(shout, "Shout", "results", "[state.doc.upper()]"), (nothing, "Nothing", "empty", "True")] {
+        let n = g.node_mut(id).unwrap();
+        n.name = name.into();
+        n.ident = name.to_lowercase();
+        n.cfg.updates = vec![(key.into(), value.into())];
+    }
+    {
+        let n = g.node_mut(split).unwrap();
+        n.name = "Split".into();
+        n.ident = "split".into();
+        n.cfg.map_over = "docs".into();
+        n.cfg.map_as = "doc".into();
+        n.rules = vec![Rule { name: "each_doc".into(), expr: None }, Rule { name: "none".into(), expr: None }];
+    }
+    assert!(g.connect(start, 0, split, 0) && g.connect(split, 0, shout, 0) && g.connect(split, 1, nothing, 0));
+    assert!(g.connect(shout, 0, end, 0) && g.connect(nothing, 0, end, 0));
+    g.state_fields = vec![("results".into(), "Annotated[list, operator.add]".into())];
+    (g, split, shout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1601,6 +1722,47 @@ mod tests {
         let issues = g.issues().join("\n");
         assert!(issues.contains("update “n”: a bracket is not closed"), "{issues}");
         assert!(!issues.contains("update “cleared”"), "an empty value sets None: {issues}");
+    }
+
+    #[test]
+    fn a_map_router_needs_its_keys_two_branches_and_reducers_on_what_its_workers_write() {
+        let (mut g, split, shout) = map_sample();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let fields = g.all_state_fields();
+        assert!(fields.contains(&("docs".into(), "list".into())) && fields.contains(&("doc".into(), "str".into())), "{fields:?}");
+        // the worker's key without its reducer: one write per item collides
+        g.state_fields.retain(|(k, _)| k != "results");
+        assert!(has(&g, "“Shout” runs once per item of “docs”, in parallel, and writes “results”: give “results” a reducer"), "{:?}", g.issues());
+        g.state_fields.push(("results".into(), "Annotated[list, operator.add]".into()));
+        // bad keys, End as a worker
+        g.node_mut(split).unwrap().cfg.map_as = "docs".into();
+        assert!(has(&g, "the item key must differ from the list key “docs”"));
+        g.node_mut(split).unwrap().cfg.map_as = "2x".into();
+        assert!(has(&g, "Split: item key “2x” is not a valid Python name"));
+        g.node_mut(split).unwrap().cfg.map_as = "doc".into();
+        let end = g.nodes.iter().find(|n| n.kind == Kind::End).unwrap().id;
+        assert!(g.connect_also(split, 0, end, 0));
+        assert!(has(&g, "each item has to go to a node, not to End"));
+        assert!(g.connect(split, 0, shout, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        // conditions do not matter in this mode; switching back to rules brings their checks back
+        g.node_mut(split).unwrap().cfg.map_over.clear();
+        assert!(has(&g, "has no condition"), "{:?}", g.issues());
+    }
+
+    #[test]
+    fn making_a_map_router_keeps_the_first_and_the_default_branch() {
+        let mut g = Graph::sample();
+        let route = g.nodes.iter().find(|n| n.ident == "route_ticket").unwrap().id;
+        g.add_rule(route);
+        g.node_mut(route).unwrap().rules[1].expr = Some("state.x == 1".into());
+        let first = g.targets(route, 0);
+        let default = g.targets(route, 2);
+        g.make_map_router(route);
+        let n = g.node(route).unwrap();
+        assert!(n.maps() && n.rules.len() == 2 && n.cfg.map_over == "items" && n.cfg.map_as == "item");
+        assert_eq!((g.targets(route, 0), g.targets(route, 1)), (first, default));
+        assert!(g.edges.iter().all(|e| e.from != route || e.port < 2));
     }
 
     /// Start fans out to two Update-state nodes that each set `key`, both lead to End.

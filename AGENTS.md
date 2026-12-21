@@ -197,6 +197,15 @@ Layers (an arrow means "uses"):
   (`export::branch_keys` / `fan_out_lambda`; `relay_run.branch_keys` is the same rule): the router function stays unchanged,
   a single-destination branch keeps its name as key (so routers without a fan-out export byte-identically as before), and
   the importer reads the lambda back (`fan_out_path`, fixture `branch_fan_out.py`). Their writes are checked by `parallel_write_issues`.
+* **Map routers** (`Node::maps`: a rule router with `cfg.map_over` set; `cfg.map_as` is the item key): branch 0's nodes run once per
+  item of the list, in parallel, each with `{**state, map_as: item}` (LangGraph `Send`); branch 1 (the default) is taken for an
+  empty list. Generated as `return _send_each(state, "list", "item", ["worker", ...]) or "<default>"` (`nodegen::map_router_def`,
+  `router_def_in`; helper `SEND_EACH_HELPER`, the same text in `relay_run.py`, a `runtime` test compares them); the path_map only
+  draws the edges (never the fan-out lambda). `map_issues` (runtime `map_problems`, same texts): keys are Python names and differ,
+  exactly two branches, the empty-list branch has one destination, no End among the workers, and **every key a worker writes has
+  a reducer** (one write per item). Rule conditions are kept but ignored in this mode. `Graph::make_map_router` (the inspector's
+  third mode) keeps the first and the default branch. The importer reads the generated body back (`Cx::map_router`, fixture
+  `map_reduce.py`). Test: `runner::tests::a_map_router_runs_its_worker_once_per_item_in_parallel`.
 * `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
 
 ### Project formats (`project.rs` vs `projectdir.rs`)
@@ -553,7 +562,7 @@ Generated/exported code is deliberately free of Langfuse code.
 * Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
   Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
   structured output, middleware, durable checkpointers).
-* `Send` lists (map-reduce over a list, item 1.1 of `IMPROVEMENTS_21DEC.md`) cannot be authored. Dynamic edges are display-only and never exported.
+* Only Relay's own map router form is read back as a map router; hand-written `Send` code imports as dashed dynamic edges (display-only, never exported).
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.
 * Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.
 

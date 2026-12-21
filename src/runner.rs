@@ -801,6 +801,82 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Map-reduce: a "for each item" router runs its worker once per item of the list, all in one superstep, and the
+    /// reducer collects every result; an empty list takes the default branch. The generated module and the runtime agree,
+    /// and the runtime reports a missing reducer with Relay's text. Also run end to end with `relay_run.py run --mock`.
+    #[test]
+    fn a_map_router_runs_its_worker_once_per_item_in_parallel() {
+        let Some(py) = python() else { return };
+        let (g, _, _) = crate::model::map_sample();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let mut no_reducer = crate::project::from_json(&crate::project::to_json(&g, "Map", "")).unwrap().graph;
+        no_reducer.state_fields.clear();
+        let rust_issue = no_reducer.issues().join("\n");
+        assert!(rust_issue.contains("runs once per item of “docs”"), "{rust_issue}");
+
+        let dir = std::env::temp_dir().join(format!("relay-test-map-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("map_mod.py"), crate::export::langgraph_python(&g, "Map")).unwrap();
+        for (folder, graph) in [("map_rt", &g), ("bad_rt", &no_reducer)] {
+            for (path, text) in crate::projectdir::to_files(graph, "Map", "").unwrap() {
+                let p = dir.join(folder).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run, map_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "map_rt"))
+rt = relay_run.build_app(d, ignore_breakpoints=True)
+out = {}
+for name, app in (("gen", map_mod.app), ("rt", rt)):
+    by_step = {}
+    for ev in app.stream({"docs": ["a", "b", "c"]}, stream_mode="debug"):
+        if ev.get("type") == "task":
+            by_step.setdefault(ev["step"], []).append(ev["payload"]["name"])
+    full = app.invoke({"docs": ["a", "b", "c"]})
+    empty = app.invoke({"docs": []})
+    out[name] = {"results": sorted(full["results"]), "steps": list(by_step.values()), "empty": [empty.get("empty"), empty.get("results")]}
+out["problems"] = relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], "bad_rt")), check_env=False)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let strs = |v: &Value| v.arr().iter().filter_map(Value::str).map(str::to_string).collect::<Vec<_>>();
+        for name in ["gen", "rt"] {
+            let r = v.get(name).unwrap();
+            assert_eq!(strs(r.get("results").unwrap()), ["A", "B", "C"], "{name}: {v:?}");
+            let steps: Vec<Vec<String>> = r.get("steps").unwrap().arr().iter().map(strs).collect();
+            assert!(steps.iter().any(|s| s.iter().filter(|n| *n == "shout").count() == 3), "{name}: three workers in one step: {steps:?}");
+            let empty = r.get("empty").unwrap().arr();
+            assert_eq!(empty[0].bool(), Some(true), "{name}: an empty list takes the default branch: {v:?}");
+        }
+        let problems = strs(v.get("problems").unwrap());
+        assert_eq!(problems, [rust_issue.as_str()], "the runtime says what Relay says");
+
+        // the CLI a CI job runs: mock mode, the list from --set
+        let o = Command::new(&py)
+            .arg(tools.join("relay_run.py"))
+            .args(["run", "--mock", "--quiet", "--input", r#"{"docs": ["x", "y"]}"#])
+            .arg(dir.join("map_rt").join(crate::projectdir::MANIFEST))
+            .env_remove("CHECKPOINT_URL")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let state = json::parse(String::from_utf8_lossy(&o.stdout).trim()).unwrap();
+        let mut got = strs(state.get("results").unwrap());
+        got.sort();
+        assert_eq!(got, ["X", "Y"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;
