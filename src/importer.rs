@@ -1270,6 +1270,121 @@ fn import_workflow_framework(cx: &Cx, src: &str, path: Option<&Path>) -> Option<
     Some(Ok(Imported { graph, name, workspace, warnings: b.warnings }))
 }
 
+/// One decorated function of a functional-API module: `@task` / `@entrypoint`.
+struct Decorated {
+    /// The Python function name.
+    func: String,
+    /// The task's name in LangGraph (`@task(name="..")`, else the function name).
+    name: String,
+    entry: bool,
+    def: usize,
+}
+
+/// `@task`, `@task(...)`, `@langgraph.func.entrypoint(...)` ... in the decorator lines of a top-level def.
+fn decorated(cx: &Cx, src: &str) -> Vec<Decorated> {
+    let mut out: Vec<(usize, Decorated)> = vec![];
+    for (func, infos) in &cx.defs {
+        for (k, d) in infos.iter().enumerate() {
+            let at_top = d.span.start == 0 || src[..d.span.start].ends_with('\n');
+            let text = &src[d.span.clone()];
+            if !at_top || text.starts_with([' ', '\t']) {
+                continue;
+            }
+            for line in text.lines().map(str::trim).take_while(|l| !l.starts_with("def ") && !l.starts_with("async def ")) {
+                let Some(dec) = line.strip_prefix('@') else { continue };
+                let head = dec.split('(').next().unwrap_or("").trim();
+                let last = head.rsplit('.').next().unwrap_or(head);
+                if last != "task" && last != "entrypoint" {
+                    continue;
+                }
+                // `name="..."` overrides a task's name
+                let name = dec
+                    .split_once("name=")
+                    .and_then(|(_, r)| {
+                        let q = r.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+                        r[1..].split(q).next().map(str::to_string)
+                    })
+                    .filter(|n| last == "task" && !n.is_empty())
+                    .unwrap_or_else(|| func.clone());
+                out.push((d.span.start, Decorated { func: func.clone(), name, entry: last == "entrypoint", def: k }));
+                break;
+            }
+        }
+    }
+    out.sort_by_key(|(at, _)| *at);
+    out.into_iter().map(|(_, d)| d).collect()
+}
+
+/// A module written with LangGraph's functional API: the `@entrypoint` becomes Start, every `@task` a node, and the
+/// tasks the entrypoint calls are chained by dynamic edges in the order of their first call (the real order is
+/// Python control flow). A read-only picture: warnings say so, and Export writes a StateGraph, not this form.
+fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<Imported, String>> {
+    let found = decorated(cx, src);
+    let entries: Vec<&Decorated> = found.iter().filter(|d| d.entry).collect();
+    let tasks: Vec<&Decorated> = found.iter().filter(|d| !d.entry).collect();
+    let entry = entries.first()?;
+    let info = &cx.defs[&entry.func][entry.def];
+    let ln = line_no(src, info.span.start);
+    let mut b = B {
+        cx,
+        g: Graph::default(),
+        by_key: HashMap::new(),
+        idents: HashSet::new(),
+        incoming: HashMap::new(),
+        warnings: vec![],
+        nodes_src: HashMap::new(),
+        routers_src: HashMap::new(),
+        routers_seen: HashMap::new(),
+        router_count: 0,
+        dynamic: vec![],
+    };
+    b.warnings.push(format!(
+        "line {ln}: this file uses LangGraph's functional API (`@entrypoint` / `@task`), not `StateGraph`. It is shown as a picture: tasks are nodes, dashed edges follow the order the entrypoint first calls them (loops and branches are Python code and are not drawn). Export writes a StateGraph, not this file's form."
+    ));
+    for extra in &entries[1..] {
+        b.warn(line_no(src, cx.defs[&extra.func][extra.def].span.start), format!("another `@entrypoint` (`{}`) was ignored: one workflow per import", extra.func));
+    }
+    // the entrypoint's body, and where it first calls each task (not `x.research(`, not `my_research(`)
+    let body = if info.body.is_empty() { "" } else { &src[cx.lines[info.body.start].span.start..cx.lines[info.body.end - 1].span.end] };
+    let first_call = |func: &str| {
+        let pat = format!("{func}(");
+        body.match_indices(&pat).map(|(i, _)| i).find(|&i| i == 0 || !body[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.'))
+    };
+    let mut called: Vec<(usize, NodeId)> = vec![];
+    for t in &tasks {
+        let def = &cx.defs[&t.func][t.def];
+        let text = &src[def.span.clone()];
+        let ident = b.unique_ident(&t.name);
+        let id = b.g.push_node(infer_kind(&t.name, "", text), humanize(&t.name), ident, vec![]);
+        b.by_key.insert(t.name.clone(), id);
+        match first_call(&t.func) {
+            Some(at) => called.push((at, id)),
+            None => b.warn(line_no(src, def.span.start), format!("task `{}` is never called by the entrypoint `{}`; it is shown without edges", t.name, entry.func)),
+        }
+    }
+    if tasks.is_empty() {
+        b.warn(ln, format!("the entrypoint `{}` calls no `@task`: there is nothing to draw but Start and End", entry.func));
+    }
+    called.sort();
+    let start = b.endpoint(START_KEY);
+    let end = b.endpoint(END_KEY);
+    let mut prev = start;
+    for (_, id) in &called {
+        b.add_edge(prev, 0, *id, EdgeKind::Dynamic);
+        prev = *id;
+    }
+    b.add_edge(prev, 0, end, EdgeKind::Dynamic);
+    let mut graph = b.g;
+    crate::layout::auto_layout(&mut graph);
+    let stem = path.and_then(|p| p.file_stem()).and_then(|s| s.to_str()).map(humanize).unwrap_or_else(|| humanize(&entry.func));
+    let name = module_docstring(cx)
+        .map(|d| d.lines().next().unwrap_or_default().split(':').next().unwrap_or_default().trim().to_string())
+        .filter(|d| !d.is_empty())
+        .unwrap_or(stem);
+    let workspace = path.and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|s| s.to_str()).map(str::to_string);
+    Some(Ok(Imported { graph, name, workspace, warnings: b.warnings }))
+}
+
 pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String> {
     let cx = Cx::new(src);
     if cx.lines.is_empty() {
@@ -1298,8 +1413,8 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
         }
     }
     if groups.is_empty() {
-        return import_workflow_framework(&cx, src, path).unwrap_or_else(|| {
-            Err("No LangGraph graph builder found. Looked for `StateGraph(...)` and for `Workflow(agents=[...], routes={...})`.".into())
+        return import_workflow_framework(&cx, src, path).or_else(|| import_functional(&cx, src, path)).unwrap_or_else(|| {
+            Err("No LangGraph graph builder found. Looked for `StateGraph(...)`, for `Workflow(agents=[...], routes={...})` and for an `@entrypoint` function.".into())
         });
     }
     for i in 0..cx.lines.len() {
@@ -1618,6 +1733,7 @@ mod tests {
     const MAP_REDUCE: &str = include_str!("../fixtures/map_reduce.py");
     const COMMAND_AUTHORING: &str = include_str!("../fixtures/command_authoring.py");
     const SUBGRAPH: &str = include_str!("../fixtures/subgraph_compiled.py");
+    const FUNCTIONAL: &str = include_str!("../fixtures/functional_api.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
@@ -1854,6 +1970,22 @@ mod tests {
         let names: Vec<_> = i.graph.targets(r.id, 0).iter().map(|t| i.graph.node(*t).unwrap().ident.clone()).collect();
         assert_eq!(names, ["left", "right"]);
         assert_eq!(i.graph.targets(r.id, 1).len(), 1);
+    }
+
+    #[test]
+    fn a_functional_api_module_imports_as_a_picture_of_its_tasks() {
+        let i = imp(FUNCTIONAL);
+        assert_eq!(i.name, "Research brief");
+        let idents: Vec<&str> = i.graph.nodes.iter().filter(|n| !matches!(n.kind, Kind::Start | Kind::End)).map(|n| n.ident.as_str()).collect();
+        assert_eq!(idents, ["research", "draft_report", "review", "archive"], "@task(name=..) names the task");
+        let id = |k: &str| i.graph.nodes.iter().find(|n| n.ident == k || (k == "start" && n.kind == Kind::Start) || (k == "end" && n.kind == Kind::End)).unwrap().id;
+        let chain: Vec<(NodeId, NodeId)> = i.graph.edges.iter().map(|e| (e.from, e.to)).collect();
+        assert_eq!(chain, vec![(id("start"), id("research")), (id("research"), id("draft_report")), (id("draft_report"), id("review")), (id("review"), id("end"))], "the order of first calls");
+        assert!(i.graph.edges.iter().all(|e| e.kind == EdgeKind::Dynamic), "dashed: the order is Python code");
+        assert!(i.warnings.iter().any(|w| w.contains("functional API")), "{:?}", i.warnings);
+        assert!(i.warnings.iter().any(|w| w.contains("task `archive` is never called")), "{:?}", i.warnings);
+        // a module with no entrypoint is still an error, not an empty graph
+        assert!(import_python("from langgraph.func import task\n\n@task\ndef a(x):\n    return x\n", None).is_err());
     }
 
     #[test]

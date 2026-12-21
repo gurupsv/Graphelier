@@ -330,7 +330,14 @@ executes your code. It understands the LangGraph *builder* API:
 | `Command[Literal[...]]`, `Command(goto=...)`, `Send(...)`, `add_node(..., destinations=...)` | **dashed** edges (decided at run time; shown, never exported) |
 
 Files that describe their flow with a `Workflow(agents=[...], routes={...})` object are read too (Export then
-writes plain LangGraph). If a file can't be opened, a dialog explains why.
+writes plain LangGraph). So are modules written with LangGraph's **functional API** (`@entrypoint` / `@task`), as a
+picture:
+* every task becomes a node, named as LangGraph names it (`@task(name=..)` wins);
+* dashed edges follow the order in which the entrypoint first calls the tasks (loops and branches stay Python code);
+* a task the entrypoint never calls appears without edges, with a note;
+* Export writes a StateGraph sketch, not functional-API code, and never touches the original file.
+
+If a file can't be opened, a dialog explains why.
 
 What can't be mapped is listed in the *Import notes* card (top right of the canvas); nothing is
 dropped silently.

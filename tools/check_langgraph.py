@@ -8,6 +8,8 @@ Needs `pip install langgraph` and a built binary (`cargo build`). Run from the r
 For every fixture it checks that
   1. `relay --dump` finds the same edges as `app.get_graph()`, and
   2. `relay --export` output compiles and yields the same graph again.
+A module written with the functional API (`@entrypoint` / `@task`) has no graph of tasks to compare: there the task
+names LangGraph knows must be Relay's nodes, and the export (a StateGraph sketch) must compile.
 The fixtures below in KNOWN_GAPS use syntax the importer deliberately reports instead of
 understanding; a difference there is expected and does not fail the run.
 """
@@ -22,10 +24,21 @@ import tempfile
 KNOWN_GAPS = {"literal_router.py"}  # edges added inside a `for` loop
 
 
-def load(path: pathlib.Path):
+def module(path: pathlib.Path):
     spec = importlib.util.spec_from_file_location("m_" + path.stem.replace(".", "_"), path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
+
+
+def task_names(mod):
+    """The `@task` names of a functional-API module (a task's name is its function's `__name__`), else None."""
+    tasks = [v for v in vars(mod).values() if type(v).__name__ == "_TaskFunction"]
+    return {t.func.__name__ for t in tasks} if tasks else None
+
+
+def load(path: pathlib.Path):
+    mod = module(path)
     obj = getattr(mod, "relay_app", None) or getattr(mod, "app", None) or getattr(mod, "graph")
     g = obj.get_graph()
     # get_graph() leaves out a node's static edges once the node declares `destinations=` (a drawing choice: the edge
@@ -44,8 +57,24 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         for f in files:
             expected_gap = f.name in KNOWN_GAPS
-            truth = load(f)
             dump = subprocess.run([args.bin, "--dump", str(f)], capture_output=True, text=True, check=True).stdout
+            tasks = task_names(module(f))
+            if tasks is not None:
+                mine = {l.split("\t")[1] for l in dump.splitlines() if l.startswith("node\t") and l.split("\t")[2] not in ("Start", "End")}
+                same = mine == tasks
+                print("ok  " if same else "FAIL", "tasks  ", f.name, "" if same else f"missing={sorted(tasks - mine)} extra={sorted(mine - tasks)}")
+                failures += not same
+                out = pathlib.Path(td) / f.name
+                out.write_text(subprocess.run([args.bin, "--export", str(f)], capture_output=True, text=True, check=True).stdout)
+                try:
+                    py_compile.compile(str(out), doraise=True)
+                    ok = True
+                except Exception as e:  # noqa: BLE001
+                    ok, _ = False, print("      ", repr(e))
+                print("ok  " if ok else "FAIL", "export ", f.name, "(compiles)")
+                failures += not ok
+                continue
+            truth = load(f)
             mine = {tuple(l.split("\t")[1:3]) for l in dump.splitlines() if l.startswith("edge\t")}
             same = mine == truth
             print(("ok  " if same else ("gap " if expected_gap else "FAIL")), "import ", f.name,

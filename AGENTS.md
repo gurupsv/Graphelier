@@ -462,7 +462,11 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
    If no `StateGraph` builder exists, `import_workflow_framework` reads a `Workflow(agents=[..], routes={..})`
    object instead (agents -> `Agent` nodes via `node=`/`name=`, `route(fn, "a", "b")` -> router, `END` -> edge to
    End, `start=` strings -> Start edges, extra ones dynamic). Such graphs have **no provenance**: Export writes
-   plain LangGraph. Failed opens set `App.open_error`, shown in a modal (not a toast).
+   plain LangGraph. After that `import_functional` reads a functional-API module (`decorated`: top-level defs with
+   `@task` / `@entrypoint`, `@task(name=..)` naming the task): tasks -> nodes (`infer_kind`), Start -> tasks -> End
+   chained by **dynamic** edges in the order of the entrypoint's first call of each, warnings for the form, extra
+   entrypoints and tasks never called. No provenance either. Fixture `functional_api.py`; `check_langgraph.py` compares
+   the task names (`task.func.__name__`) with Relay's nodes for such modules and checks that their export compiles. Failed opens set `App.open_error`, shown in a modal (not a toast).
 8. `layout::auto_layout` assigns coordinates (cycle-safe layered layout; End sinks to the bottom).
 
 Everything unsupported must produce a **warning** (shown in the Import notes card), not a silent
