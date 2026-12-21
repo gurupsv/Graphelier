@@ -171,10 +171,8 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
         wiring.push_str(&l);
         wiring.push('\n');
     }
-    let mut opts: Vec<String> = vec![];
-    if needs_checkpointer(g) {
-        opts.push("checkpointer=InMemorySaver()".into());
-    }
+    // CHECKPOINT_URL picks a durable store (SQLite, Postgres); unset keeps an in-memory one when the graph needs it.
+    let mut opts: Vec<String> = vec![format!("checkpointer=_checkpointer({})", if needs_checkpointer(g) { "True" } else { "False" })];
     let before = name_list(g, |n| n.cfg.pause_before);
     if before != "[]" {
         opts.push(format!("interrupt_before={before}"));
@@ -187,7 +185,7 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
 
     let initial = crate::json::to_string(&crate::json::parse(&g.default_input_json()).unwrap_or(crate::json::Value::Obj(vec![])));
     let tail = format!(
-        "\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": \"relay\"}}}}\n    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n",
+        "\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n",
         py_str(&initial),
         g.settings.recursion_limit.max(1)
     );
@@ -579,8 +577,13 @@ mod authoring_tests {
         let py = langgraph_python(&g, "Draft review");
         assert!(py.contains("graph.add_edge(START, \"draft_writer\")"), "{py}");
         assert!(py.contains("graph.add_conditional_edges(\"draft_writer\", conditional_1, {\"branch_1\": \"human_input_1\", \"default\": END})"), "{py}");
-        assert!(py.contains("app = graph.compile(checkpointer=InMemorySaver())"), "{py}");
+        assert!(py.contains("app = graph.compile(checkpointer=_checkpointer(True))"), "a human node needs one: {py}");
+        assert!(py.contains("def _checkpointer(needed: bool):") && py.contains("CHECKPOINT_URL"), "{py}");
+        assert!(py.contains("thread = sys.argv[2] if len(sys.argv) > 2 else"), "{py}");
         assert!(py.contains("draft_writer_output: str"), "{py}");
+        // a graph that needs none still lets CHECKPOINT_URL add a durable store
+        let plain = langgraph_python(&crate::docs::blank_graph(), "Plain");
+        assert!(plain.contains("app = graph.compile(checkpointer=_checkpointer(False))"), "{plain}");
     }
 
     #[test]

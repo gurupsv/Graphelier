@@ -300,6 +300,43 @@ pub const ENV_TEMPERATURE_HELPER: &str = r#"def _env_temperature(name: str) -> d
         raise ValueError(f"{name} must be a number, got {value!r}") from None
 "#;
 
+/// The checkpointer of a compiled graph, from `CHECKPOINT_URL` (same text in `tools/relay_run.py`; a `runtime` test compares
+/// them). Relay's own runs remove the variable first (`tools/relay_runner.py`): checkpoints hold raw state the scrubber has
+/// not seen, so the app never writes them to disk.
+pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
+    """The graph's checkpointer, from CHECKPOINT_URL: memory, sqlite:PATH (or a path ending in .db) or postgresql://...
+    Unset: an in-memory one when the graph needs it (human input, breakpoints, or asked for), else none."""
+    url = os.environ.get("CHECKPOINT_URL", "").strip()
+    if url == "memory" or (not url and needed):
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        return InMemorySaver()
+    if not url:
+        return None
+    if url.startswith("sqlite:") or url.endswith((".db", ".sqlite", ".sqlite3")):
+        try:
+            import sqlite3
+
+            from langgraph.checkpoint.sqlite import SqliteSaver
+        except ImportError:
+            raise ImportError("CHECKPOINT_URL names a SQLite file: pip install langgraph-checkpoint-sqlite") from None
+        path = url[len("sqlite:"):] if url.startswith("sqlite:") else url
+        path = path[2:] if path.startswith("//") else path
+        return SqliteSaver(sqlite3.connect(path, check_same_thread=False))
+    if url.startswith(("postgres://", "postgresql://")):
+        try:
+            from langgraph.checkpoint.postgres import PostgresSaver
+            from psycopg import Connection
+            from psycopg.rows import dict_row
+        except ImportError:
+            raise ImportError("CHECKPOINT_URL names a Postgres database: pip install langgraph-checkpoint-postgres psycopg[binary]") from None
+        saver = PostgresSaver(Connection.connect(url, autocommit=True, prepare_threshold=0, row_factory=dict_row))
+        saver.setup()
+        return saver
+    scheme = url.split("://")[0] + "://..." if "://" in url else "a value"
+    raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
+"#;
+
 const LLM_OPTIONS_HELPER: &str = "def _llm_options(reasoning: str = \"\") -> dict:\n    \"\"\"Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Unset: the provider's default.\"\"\"\n    options = {}\n    for name, key, cast in ((\"LLM_TIMEOUT\", \"timeout\", float), (\"LLM_MAX_RETRIES\", \"max_retries\", int)):\n        value = os.environ.get(name, \"\").strip()\n        if value:\n            try:\n                options[key] = cast(value)\n            except ValueError:\n                raise ValueError(f\"{name} must be a number, got {value!r}\") from None\n    effort = reasoning or os.environ.get(\"LLM_REASONING_EFFORT\", \"\").strip().lower()\n    if effort:\n        if effort not in (\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"):\n            raise ValueError(f\"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}\")\n        options[\"reasoning_effort\"] = effort\n    return options\n";
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
@@ -398,6 +435,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("**_env_temperature(") && !existing.contains("def _env_temperature(") {
         out.push_str(ENV_TEMPERATURE_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("checkpointer=_checkpointer(") && !existing.contains("def _checkpointer(") {
+        out.push_str(CHECKPOINTER_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_llm_options(") && !existing.contains("def _llm_options(") {

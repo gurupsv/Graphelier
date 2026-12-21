@@ -41,10 +41,11 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 9  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 10  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -439,6 +440,45 @@ def _env_temperature(name: str) -> dict:
         return {"temperature": float(value)}
     except ValueError:
         raise ValueError(f"{name} must be a number, got {value!r}") from None
+
+
+def _checkpointer(needed: bool):
+    """The graph's checkpointer, from CHECKPOINT_URL: memory, sqlite:PATH (or a path ending in .db) or postgresql://...
+    Unset: an in-memory one when the graph needs it (human input, breakpoints, or asked for), else none."""
+    url = os.environ.get("CHECKPOINT_URL", "").strip()
+    if url == "memory" or (not url and needed):
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        return InMemorySaver()
+    if not url:
+        return None
+    if url.startswith("sqlite:") or url.endswith((".db", ".sqlite", ".sqlite3")):
+        try:
+            import sqlite3
+
+            from langgraph.checkpoint.sqlite import SqliteSaver
+        except ImportError:
+            raise ImportError("CHECKPOINT_URL names a SQLite file: pip install langgraph-checkpoint-sqlite") from None
+        path = url[len("sqlite:"):] if url.startswith("sqlite:") else url
+        path = path[2:] if path.startswith("//") else path
+        return SqliteSaver(sqlite3.connect(path, check_same_thread=False))
+    if url.startswith(("postgres://", "postgresql://")):
+        try:
+            from langgraph.checkpoint.postgres import PostgresSaver
+            from psycopg import Connection
+            from psycopg.rows import dict_row
+        except ImportError:
+            raise ImportError("CHECKPOINT_URL names a Postgres database: pip install langgraph-checkpoint-postgres psycopg[binary]") from None
+        saver = PostgresSaver(Connection.connect(url, autocommit=True, prepare_threshold=0, row_factory=dict_row))
+        saver.setup()
+        return saver
+    scheme = url.split("://")[0] + "://..." if "://" in url else "a value"
+    raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
+
+
+def durable_checkpoints():
+    """Whether CHECKPOINT_URL names a store that outlives this process (a stopped run can be resumed later)."""
+    return os.environ.get("CHECKPOINT_URL", "").strip() not in ("", "memory")
 
 
 def _status(text) -> str:
@@ -913,8 +953,9 @@ def build_app(d, ignore_breakpoints=False):
             graph.add_edge(ref(e.src), ref(e.dst))
 
     opts = {}
-    if needs_checkpointer(d):
-        opts["checkpointer"] = InMemorySaver()
+    saver = _checkpointer(needs_checkpointer(d))  # CHECKPOINT_URL, else in memory when needed (nodegen::CHECKPOINTER_HELPER)
+    if saver is not None:
+        opts["checkpointer"] = saver
     if not ignore_breakpoints:
         before = [n.ident for n in d.nodes if n.cfg["pause_before"] and n.kind not in ("start", "end", "conditional")]
         after = [n.ident for n in d.nodes if n.cfg["pause_after"] and n.kind not in ("start", "end", "conditional")]
@@ -1621,6 +1662,26 @@ class HumanPolicy:
         return False, "human input is not available in this run (use --human file:answers.json, or --human default for an empty answer)"
 
 
+def resume_command(app, config, thread):
+    """(what to stream, the state so far) to continue thread `thread` from its saved checkpoint: the answers to its open
+    questions are given by the loop that follows (an empty resume is replaced by the --human answers), a run that stopped
+    between steps goes on from there. A thread with nothing left to do is an error."""
+    from langgraph.types import Command
+
+    snap = app.get_state(config)
+    if not snap.values and not snap.next:
+        raise DefinitionError(f"thread {thread} has no saved checkpoint in CHECKPOINT_URL")
+    if not snap.next:
+        raise DefinitionError(f"thread {thread} already finished: start a new run (or a new --thread-id)")
+    if any(getattr(t, "interrupts", ()) for t in snap.tasks):
+        return RESUME_ASK, snap.values
+    return None, snap.values
+
+
+# `cmd_run` sees this and asks the --human policy for the open questions before streaming (no input is sent again).
+RESUME_ASK = object()
+
+
 def pending_interrupts(app, config, fallback):
     """[(node, interrupt id, question)] of the run that stopped."""
     out = []
@@ -1694,7 +1755,16 @@ def cmd_run(args):
         app = build_app(d, ignore_breakpoints=True)
         rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {len(applied)} variable(s) from the definition" if applied else ""), always=True)
         emit(event="start", graph=d.name, controls=False)
-        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": "relay"}}
+        durable = durable_checkpoints()
+        if args.resume and not durable:
+            raise DefinitionError("--resume needs a durable CHECKPOINT_URL (sqlite:PATH or postgresql://...): an in-memory checkpoint ends with the process")
+        if args.resume and not args.thread_id:
+            raise DefinitionError("--resume needs --thread-id (the id an earlier run printed)")
+        # a durable store and no id: a new thread per run (a fixed id would make every run continue the same thread)
+        thread = args.thread_id or (uuid.uuid4().hex if durable else "relay")
+        if durable:
+            rep.say(f"thread id: {thread}", always=True)
+        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": thread}}
         callbacks = langfuse_callbacks()
         try:
             callbacks.append(make_tracer())
@@ -1704,9 +1774,13 @@ def cmd_run(args):
         from langgraph.types import Command
 
         cmd, last = state_in, state_in
+        if args.resume:
+            cmd, last = resume_command(app, config, thread)
         while True:
             found = []
-            for mode, chunk in app.stream(cmd, config, stream_mode=["updates", "values"]):
+            if cmd is RESUME_ASK:  # resuming a run that stopped at a question: answer it first
+                found, cmd = [None], None
+            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=["updates", "values"])):
                 if mode == "values":
                     last = chunk
                     continue
@@ -1724,6 +1798,8 @@ def cmd_run(args):
                 ok, got = policy.answer(d, node, question)
                 if not ok:
                     error = f"human input needed at “{node}”: {_clip(question, 400)}\n{got}"
+                    if durable:
+                        error += f"\nThe run is saved: answer it later with --thread-id {thread} --resume --human file:answers.json"
                     status, final = "waiting for a human answer", last
                     emit(event="error", message=error)
                     print(f"error: {error}", file=sys.stderr)
@@ -1809,6 +1885,8 @@ def main(argv=None):
     r.add_argument("--events", help="write every event as a JSON line to this file")
     r.add_argument("--timeout", type=float, help="stop with exit code 4 after this many seconds")
     r.add_argument("--quiet", action="store_true", help="log only failures")
+    r.add_argument("--thread-id", help="the conversation thread; with a durable CHECKPOINT_URL a run with the same id continues it (default: a new id per run, printed)")
+    r.add_argument("--resume", action="store_true", help="continue --thread-id from its saved checkpoint (answering open questions with --human) instead of starting from the input")
     v = sub.add_parser("validate", parents=[common], help="check the definition and its code without running it")
     v.add_argument("--mock", action="store_true", help="do not require model names and API keys")
     g = sub.add_parser("graph", parents=[common], help="print the graph")

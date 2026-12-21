@@ -26,13 +26,15 @@ impl EnvVar {
 }
 
 /// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 10] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 11] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
     ("Model timeout and retries", &[("LLM_TIMEOUT", false), ("LLM_MAX_RETRIES", false)]),
     ("Reasoning effort", &[("LLM_REASONING_EFFORT", false)]),
     ("LLM router temperature", &[("LLM_ROUTER_TEMPERATURE", false)]),
+    // secret: a Postgres URL carries a password
+    ("Durable checkpoints (SQLite / Postgres)", &[("CHECKPOINT_URL", true)]),
     ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false)]),
     ("Groq (key)", &[("GROQ_API_KEY", true)]),
     ("Google Gemini (key)", &[("GOOGLE_API_KEY", true)]),

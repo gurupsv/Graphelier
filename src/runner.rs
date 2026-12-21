@@ -645,6 +645,158 @@ print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in ca
         assert_eq!(list("route"), ["clean", "again", "again"]);
     }
 
+    /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
+    fn human_graph() -> crate::model::Graph {
+        use crate::model::Kind;
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let ask = g.add_node(Kind::Human, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 200.0));
+        {
+            let n = g.node_mut(ask).unwrap();
+            n.ident = "approve".into();
+            n.cfg.question = "Ship it?".into();
+            n.cfg.answer_key = "approval".into();
+        }
+        assert!(g.connect(start, 0, ask, 0) && g.connect(ask, 0, end, 0));
+        g.state_fields = vec![("input".into(), "str".into())];
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        g
+    }
+
+    fn has_sqlite_saver(py: &str) -> bool {
+        Command::new(py).arg("-c").arg("import langgraph.checkpoint.sqlite").output().is_ok_and(|o| o.status.success())
+    }
+
+    /// CHECKPOINT_URL picks the checkpointer of the generated module and the runtime (one helper text): unset = in memory
+    /// when the graph needs one, else none; `memory`; SQLite; Postgres; anything else is an error that never repeats the
+    /// value (it may hold a password). A missing saver package says what to install.
+    #[test]
+    fn the_checkpointer_comes_from_checkpoint_url() {
+        let Some(py) = python() else { return };
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import relay_run as r
+def kind(url, needed):
+    if url is None:
+        os.environ.pop("CHECKPOINT_URL", None)
+    else:
+        os.environ["CHECKPOINT_URL"] = url
+    try:
+        cp = r._checkpointer(needed)
+        return type(cp).__name__
+    except (ValueError, ImportError) as e:
+        return f"{type(e).__name__}: {e}"
+out = {
+    "unset_needed": kind(None, True), "unset_not": kind(None, False), "memory": kind("memory", False),
+    "bad": kind("redis://user:s3cret@host:6379/0", True), "sqlite": kind(sys.argv[2] + "/cp.db", True),
+    "durable_memory": (os.environ.update(CHECKPOINT_URL="memory"), r.durable_checkpoints())[1],
+    "durable_sqlite": (os.environ.update(CHECKPOINT_URL="sqlite:x.db"), r.durable_checkpoints())[1],
+}
+print(json.dumps(out))
+"##;
+        let dir = std::env::temp_dir().join(format!("relay-test-checkpointer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&tools).arg(&dir).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert_eq!(v.s("unset_needed"), "InMemorySaver");
+        assert_eq!(v.s("unset_not"), "NoneType", "no checkpointer unless the graph needs one or one is asked for");
+        assert_eq!(v.s("memory"), "InMemorySaver");
+        assert!(v.s("bad").starts_with("ValueError: CHECKPOINT_URL must be") && v.s("bad").contains("redis://..."), "{}", v.s("bad"));
+        assert!(!v.s("bad").contains("s3cret"), "the value is never repeated: {}", v.s("bad"));
+        let sqlite = v.s("sqlite");
+        if has_sqlite_saver(&py) {
+            assert_eq!(sqlite, "SqliteSaver");
+        } else {
+            assert!(sqlite.contains("pip install langgraph-checkpoint-sqlite"), "{sqlite}");
+        }
+        assert_eq!(v.get("durable_memory").and_then(Value::bool), Some(false));
+        assert_eq!(v.get("durable_sqlite").and_then(Value::bool), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With a durable CHECKPOINT_URL a run that stops at a human question (exit code 3) is saved, and another process
+    /// finishes it: `relay_run.py run --thread-id ID --resume --human file:answers.json`, and the generated module the
+    /// same way with `Command(resume=..)` on the same thread. Without a durable store, --resume is refused.
+    #[test]
+    fn a_run_stopped_for_human_input_is_resumed_by_another_process() {
+        let Some(py) = python() else { return };
+        let g = human_graph();
+        let dir = std::env::temp_dir().join(format!("relay-test-resume-cp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = dir.join("project");
+        for (path, text) in crate::projectdir::to_files(&g, "Approve", "").unwrap() {
+            let p = rt.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        std::fs::write(dir.join("approve_mod.py"), crate::export::langgraph_python(&g, "Approve")).unwrap();
+        std::fs::write(dir.join("answers.json"), r#"{"approve": "yes"}"#).unwrap();
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/relay_run.py");
+        let workflow = rt.join(crate::projectdir::MANIFEST);
+        let run = |extra: &[&str], url: Option<&str>| {
+            let mut c = Command::new(&py);
+            c.arg(&runtime).arg("run").arg(&workflow).arg("--mock").args(extra).current_dir(&dir).stdin(Stdio::null()).env_remove("CHECKPOINT_URL");
+            if let Some(u) = url {
+                c.env("CHECKPOINT_URL", u);
+            }
+            let o = c.output().unwrap();
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string())
+        };
+
+        // no durable store: --resume is refused with the reason
+        let (code, _, err) = run(&["--resume", "--thread-id", "t1"], None);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.contains("--resume needs a durable CHECKPOINT_URL"), "{err}");
+
+        if !has_sqlite_saver(&py) {
+            eprintln!("skipped the resume part: langgraph-checkpoint-sqlite is not installed");
+            return;
+        }
+        let url = format!("sqlite:{}", dir.join("cp.db").display());
+        // 1. the run stops at the question, says its thread id and how to resume
+        let (code, _, err) = run(&[], Some(&url));
+        assert_eq!(code, Some(3), "{err}");
+        let thread = err.lines().find_map(|l| l.split("thread id: ").nth(1)).map(str::trim).unwrap_or_default().to_string();
+        assert_eq!(thread.len(), 32, "a new id per run: {err}");
+        assert!(err.contains(&format!("--thread-id {thread} --resume")), "{err}");
+        // 2. another process answers and finishes it
+        let answers = format!("file:{}", dir.join("answers.json").display());
+        let (code, out, err) = run(&["--thread-id", &thread, "--resume", "--human", &answers], Some(&url));
+        assert_eq!(code, Some(0), "{err}");
+        let state = json::parse(out.trim()).unwrap();
+        assert_eq!(state.s("approval"), "yes", "{out}");
+        // 3. a finished thread has nothing to resume; an unknown one has no checkpoint
+        let (code, _, err) = run(&["--thread-id", &thread, "--resume", "--human", &answers], Some(&url));
+        assert!(code == Some(2) && err.contains("already finished"), "{err}");
+        let (code, _, err) = run(&["--thread-id", "nope", "--resume"], Some(&url));
+        assert!(code == Some(2) && err.contains("no saved checkpoint"), "{err}");
+
+        // the generated module: stop in one process, resume in another, on the same thread
+        let module = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import approve_mod as m
+from langgraph.types import Command
+config = {"configurable": {"thread_id": "gen-1"}}
+if sys.argv[2] == "start":
+    out = m.app.invoke({"input": "x"}, config)
+    print(json.dumps({"stopped": "__interrupt__" in out}))
+else:
+    out = m.app.invoke(Command(resume="ok"), config)
+    print(json.dumps({"approval": out.get("approval")}))
+"##;
+        for (step, want) in [("start", r#"{"stopped": true}"#), ("resume", r#"{"approval": "ok"}"#)] {
+            let o = Command::new(&py).arg("-c").arg(module).arg(&dir).arg(step).env("CHECKPOINT_URL", &url).stdin(Stdio::null()).output().unwrap();
+            assert!(o.status.success(), "{step}: {}", String::from_utf8_lossy(&o.stderr));
+            assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), want, "{step}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An LLM router reads its model's reply the same way in the generated module and the runtime: the whole reply or
     /// its first line, else exactly one route named as a whole word; anything else takes the last route with a note on
     /// stderr (it used to take the first route whose name appeared anywhere, silently). Its temperature is the node's,

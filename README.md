@@ -64,6 +64,12 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    and tool code as text files (`prompts/`, `nodes/`, `tools/`) and `runner/relay_run.py`, a single-file runner that parses the workflow and runs it
    with no Relay installed: `python runner/relay_run.py run relay.workflow.json` (also `validate` and `graph`; the workflow file is a required argument,
    every variable it needs comes from the environment, and a human-input node stops the run with exit code 3 unless `--human file:answers.json` answers it).
+   **Durable checkpoints:** set `CHECKPOINT_URL` (Add variable → *Durable checkpoints*; secret, a Postgres URL holds a password) to `sqlite:PATH`
+   (or a path ending in `.db`; `pip install langgraph-checkpoint-sqlite`) or `postgresql://...` (`pip install langgraph-checkpoint-postgres psycopg[binary]`).
+   A run then prints its `thread id` (a new one per run unless you pass `--thread-id`), and one that stopped for human input can be finished later,
+   by another process: `python runner/relay_run.py run relay.workflow.json --thread-id ID --resume --human file:answers.json`. Unset keeps
+   checkpoints in memory (only when the graph needs them); `memory` asks for that explicitly. The exported Python module reads the same
+   variable (and takes a thread id as its second argument). Runs started in Relay ignore it: their checkpoints stay in memory.
    Edit any of those files in your editor: Relay notices within a second and reloads them. When the tab has unsaved changes it asks: **Review changes…** shows every difference side by side (your tab on the left, the disk on the right). Changes only one side made are taken from that side already; where both changed the same place you choose, then **Apply**. The result is not written until you Save. Or take everything from the disk (*Reload from disk*) or keep your version (*Keep my changes*).
    **Export > Save and update runner** replaces the runner by the one your Relay carries; `runner/requirements.txt` is only written when missing.
    A new folder also gets `README.md`, `.env.example` (names only) and `.gitignore`, written once and then yours. The New dialog can add a **GitHub Actions

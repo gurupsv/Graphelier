@@ -308,6 +308,9 @@ def main():
     ap.add_argument("--serve", action="store_true", help="stay alive after the run and wait for `retry` commands")
     args = ap.parse_args()
     ctl = Control(args.step)
+    # Checkpoints hold raw state the scrubber has not seen: Relay's own runs keep them in memory, never in a store.
+    if os.environ.pop("CHECKPOINT_URL", "").strip():
+        print("CHECKPOINT_URL is not used by runs started in Relay (checkpoints stay in memory); it applies to runner/relay_run.py and the exported module", file=sys.stderr)
 
     try:
         if args.mock or os.environ.get("RELAY_MOCK_LLM"):

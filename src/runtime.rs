@@ -219,6 +219,7 @@ mod tests {
     fn the_runtime_reads_report_status_lines_like_generated_code() {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/relay_run.py _route drifted from nodegen::ROUTE_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ENV_TEMPERATURE_HELPER), "tools/relay_run.py _env_temperature drifted from nodegen::ENV_TEMPERATURE_HELPER");
         assert!(RELAY_RUN_PY.contains(&format!("ROUTER_TEMPERATURE_VAR = \"{}\"", crate::nodegen::ROUTER_TEMPERATURE_VAR)));
     }
