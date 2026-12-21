@@ -339,8 +339,10 @@ impl App {
             changed |= ui.add(egui::Slider::new(t, 0.0..=1.0)).changed();
         }
         ui.add_space(4.0);
-        changed |= kit::area(ui, "System prompt", &mut c.system_prompt, 4, false);
-        kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
+        egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
+            changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
+            kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
+        });
         ui.add_space(4.0);
         changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
         ui.add_space(4.0);
@@ -400,18 +402,20 @@ impl App {
         }
         kit::hint(ui, "Older tool results are replaced by a short note before each model call, so a long tool-using run stops re-sending every file it read.");
         ui.add_space(4.0);
-        kit::label(ui, "Tools the agent may call");
-        for t in &tool_names {
-            let mut on = c.tools.contains(t);
-            if kit::check(ui, &mut on, t) {
-                if on {
-                    c.tools.push(t.clone());
-                } else {
-                    c.tools.retain(|x| x != t);
+        let enabled = tool_names.iter().filter(|t| c.tools.contains(t)).count();
+        egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(INK)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
+            for t in &tool_names {
+                let mut on = c.tools.contains(t);
+                if kit::check(ui, &mut on, t) {
+                    if on {
+                        c.tools.push(t.clone());
+                    } else {
+                        c.tools.retain(|x| x != t);
+                    }
+                    changed = true;
                 }
-                changed = true;
             }
-        }
+        });
         changed
     }
 

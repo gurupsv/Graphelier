@@ -17,7 +17,9 @@
 //! `TAIL` calls it, so a failure is returned as an `error: ...` text and never aborts the run.
 //! `src/tooltpl/check.py` is the end-to-end test (`tests::the_project_tools_work_on_real_files`).
 
-use crate::model::ToolDef;
+use std::sync::OnceLock;
+
+use crate::model::{ToolDef, ToolOrigin};
 
 /// Labels in the dropdown, in display order. `template` turns one into a tool.
 pub const LABELS: [&str; 7] = ["List directory", "Read file", "Search files (grep)", "Git diff", "Edit file", "Write file", "Run shell"];
@@ -56,9 +58,123 @@ pub fn codegraph_code() -> String {
     compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/codegraph.py")])
 }
 
+/// Start of `ToolOrigin::library` for a tool that is a copy of one of these templates (`relay:run_shell`). The origin then
+/// is Relay itself instead of a folder of the user's tool library, and the same states and buttons apply (`toollib::source`).
+pub const SOURCE_PREFIX: &str = "relay:";
+
+/// Every version of every template Relay has shipped: (tool name, revision, `toollib::hash` of that version). A name's highest
+/// revision is the template as it is now. **Change a template and `the_shipped_table_matches_the_templates` fails** until a
+/// line with the next revision and the new hash is added here: that is what lets a workflow's copy be told apart from
+/// an edited one, and updated. Never remove or rewrite a line: an old copy is recognised by it.
+const SHIPPED: &[(&str, u32, &str)] = &[
+    ("list_dir", 1, "286d2c47072f448b"),
+    ("read_file", 1, "19322e816882184b"),
+    ("grep", 1, "6400c4ec3e2ee0d0"),
+    ("git_diff", 1, "f1f0180fc0ca56e2"),
+    ("edit_file", 1, "f2f4d3703c27e7d8"),
+    ("write_file", 1, "b1ce35338a6b4e84"),
+    ("run_shell", 1, "f95dfcdf11f8ba54"),
+    ("run_shell", 2, "2a7d3766cb75da53"),
+    ("code_explore", 1, "96909c0c3592573e"),
+    ("code_explore", 2, "9dda79f86fd87625"),
+    ("code_search", 1, "d59369ef540efd79"),
+    ("code_search", 2, "12aa611a9702e9b6"),
+    ("code_node", 1, "752727454acf7641"),
+    ("code_calls", 1, "fbf6c0dc7f8936b9"),
+    ("code_calls", 2, "3fcf26ed5e762040"),
+    ("code_tests", 1, "3cff839a98f844f7"),
+    ("code_tests", 2, "b631de55d6921eba"),
+];
+
+/// A template as it is in this version of Relay.
+pub struct Starter {
+    pub rev: u32,
+    pub def: ToolDef,
+    pub hash: String,
+}
+
+fn starters() -> &'static [Starter] {
+    static ALL: OnceLock<Vec<Starter>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        LABELS
+            .iter()
+            .chain(&CODE_LABELS)
+            .filter_map(|l| template(l))
+            .map(|def| Starter { rev: SHIPPED.iter().filter(|(n, _, _)| *n == def.name).map(|(_, r, _)| *r).max().unwrap_or(1), hash: crate::toollib::hash(&def), def })
+            .collect()
+    })
+}
+
+/// The template an origin id (`relay:run_shell`) names.
+pub fn starter(id: &str) -> Option<&'static Starter> {
+    let name = id.strip_prefix(SOURCE_PREFIX)?;
+    starters().iter().find(|s| s.def.name == name)
+}
+
+/// The template with this tool name (a copy may be renamed `run_shell_2`: that one is not found).
+pub fn starter_named(name: &str) -> Option<&'static Starter> {
+    starters().iter().find(|s| s.def.name == name)
+}
+
+/// The origin a fresh copy of the template `name` gets.
+pub fn origin_of(name: &str) -> Option<ToolOrigin> {
+    let s = starter_named(name)?;
+    Some(ToolOrigin { library: format!("{SOURCE_PREFIX}{name}"), version: s.rev, hash: s.hash.clone() })
+}
+
+/// Links the tools of a workflow that have no origin and are, byte for byte, a version Relay shipped (a workflow saved
+/// before tools had an origin): they get `relay:<name>` with that revision, so they can be told apart from edited copies
+/// and updated. An edited copy is left alone. Returns how many were linked.
+pub fn adopt(tools: &mut [ToolDef]) -> usize {
+    let mut n = 0;
+    for t in tools.iter_mut().filter(|t| t.origin.is_none()) {
+        let hash = crate::toollib::hash(t);
+        if let Some((name, rev, _)) = SHIPPED.iter().find(|(name, _, h)| *name == t.name && *h == hash) {
+            t.origin = Some(ToolOrigin { library: format!("{SOURCE_PREFIX}{name}"), version: *rev, hash });
+            n += 1;
+        }
+    }
+    n
+}
+
+/// A copy that was brought up to date: its name in the workflow, and the revisions before and after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refreshed {
+    pub name: String,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// Replaces the copies of Relay's templates that nobody edited and whose template has a newer revision by that revision
+/// (keeping the name the workflow gave the copy). Nothing else is touched: an edited copy (its hash differs from the
+/// one it was taken at), a copy with no origin, a library tool, a template this Relay does not know and a copy taken at a
+/// *newer* revision than this Relay has (a file from a newer Relay) all stay as they are. Pure: the app calls it
+/// when it opens a workflow; the loaders and the command-line modes never change what they read.
+pub fn refresh(tools: &mut [ToolDef]) -> Vec<Refreshed> {
+    let mut done = vec![];
+    for t in tools.iter_mut() {
+        let Some(o) = t.origin.as_ref() else { continue };
+        let Some(s) = starter(&o.library) else { continue };
+        if crate::toollib::hash(t) != o.hash || s.hash == o.hash || s.rev <= o.version {
+            continue;
+        }
+        let mut copy = s.def.clone();
+        copy.name = t.name.clone();
+        copy.origin = Some(ToolOrigin { library: o.library.clone(), version: s.rev, hash: s.hash.clone() });
+        done.push(Refreshed { name: t.name.clone(), from: o.version, to: s.rev });
+        *t = copy;
+    }
+    done
+}
+
+/// "run_shell v1 → v2, code_calls v1 → v2", for a toast.
+pub fn describe(done: &[Refreshed]) -> String {
+    done.iter().map(|r| format!("{} v{} → v{}", r.name, r.from, r.to)).collect::<Vec<_>>().join(", ")
+}
+
 /// The tool behind a dropdown label.
 pub fn template(label: &str) -> Option<ToolDef> {
-    let t = |name: &str, description: &str, params: &str, code: String| ToolDef { name: name.into(), description: description.into(), params: params.into(), returns: "str".into(), code };
+    let t = |name: &str, description: &str, params: &str, code: String| ToolDef { name: name.into(), description: description.into(), params: params.into(), returns: "str".into(), code, origin: None };
     Some(match label {
         "List directory" => t(
             "list_dir",
@@ -98,7 +214,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Run shell" => t(
             "run_shell",
-            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file.",
+            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). The same command with the same output three times in a row gets a note: change the command instead of repeating it.",
             "command: str, timeout: int = 0",
             compose(&[PRELUDE, include_str!("tooltpl/run_shell.py")]),
         ),
@@ -144,6 +260,63 @@ mod tests {
 
     fn all() -> Vec<ToolDef> {
         LABELS.iter().chain(&CODE_LABELS).map(|l| template(l).unwrap_or_else(|| panic!("no template for {l}"))).collect()
+    }
+
+    #[test]
+    fn the_shipped_table_matches_the_templates() {
+        for s in starters() {
+            let n = &s.def.name;
+            let revs: Vec<u32> = SHIPPED.iter().filter(|(x, _, _)| x == n).map(|(_, r, _)| *r).collect();
+            assert_eq!(revs, (1..=revs.len() as u32).collect::<Vec<_>>(), "{n}: revisions 1, 2, 3 ... in order (one line each)");
+            let last = SHIPPED.iter().rfind(|(x, _, _)| x == n).expect("listed");
+            assert_eq!(last.2, s.hash, "the template {n} changed: add the line `(\"{n}\", {}, \"{}\"),` to SHIPPED (and never edit an old line)", revs.len() + 1, s.hash);
+        }
+        let names: Vec<&str> = starters().iter().map(|s| s.def.name.as_str()).collect();
+        assert!(SHIPPED.iter().all(|(n, _, _)| names.contains(n)), "SHIPPED names a tool that is not a template");
+    }
+
+    #[test]
+    fn a_workflow_copy_of_a_shipped_version_is_linked_and_an_edited_one_is_not() {
+        let now = template("Run shell").unwrap();
+        let mut tools = vec![now.clone(), ToolDef { code: format!("{}\n# mine", now.code), name: "run_shell_2".into(), ..now.clone() }, ToolDef { code: format!("{}\n# mine", now.code), ..template("Read file").unwrap() }];
+        assert_eq!(adopt(&mut tools), 1);
+        let o = tools[0].origin.clone().expect("linked");
+        assert_eq!((o.library.as_str(), o.version, o.hash.as_str()), ("relay:run_shell", starter("relay:run_shell").unwrap().rev, starter("relay:run_shell").unwrap().hash.as_str()));
+        assert!(tools[1].origin.is_none() && tools[2].origin.is_none(), "renamed or edited copies are not guessed at");
+        assert_eq!(origin_of("run_shell"), Some(o));
+        assert!(origin_of("calculator").is_none() && starter("relay:nope").is_none() && starter("run_shell").is_none());
+    }
+
+    #[test]
+    fn only_untouched_copies_of_an_older_template_are_refreshed() {
+        let now = template("Code explore").unwrap();
+        let old = |code: &str, name: &str, hash_of: &ToolDef| {
+            let mut t = ToolDef { code: code.into(), name: name.into(), ..now.clone() };
+            let base = ToolDef { code: code.into(), ..hash_of.clone() };
+            t.origin = Some(ToolOrigin { library: "relay:code_explore".into(), version: 1, hash: crate::toollib::hash(&base) });
+            t
+        };
+        let untouched = old("return 'old'", "code_explore_2", &now); // renamed, never edited
+        let mut edited = old("return 'old'", "code_explore", &now);
+        edited.code.push_str("\n# mine");
+        let mut newer = old("return 'old'", "newer", &now); // taken at a revision this Relay does not have
+        newer.origin.as_mut().unwrap().version = 99;
+        let mut current = now.clone();
+        current.origin = origin_of("code_explore");
+        let mut unknown = old("return 'old'", "other", &now);
+        unknown.origin.as_mut().unwrap().library = "relay:from_the_future".into();
+        let mut library = old("return 'old'", "lib", &now);
+        library.origin.as_mut().unwrap().library = "my_lib".into();
+        let mut tools = vec![untouched, edited.clone(), newer.clone(), current.clone(), unknown.clone(), library.clone(), ToolDef { origin: None, ..now.clone() }];
+        let before = tools.clone();
+        let done = refresh(&mut tools);
+        let rev = starter("relay:code_explore").unwrap().rev;
+        assert_eq!(done, vec![Refreshed { name: "code_explore_2".into(), from: 1, to: rev }]);
+        assert_eq!(describe(&done), format!("code_explore_2 v1 → v{rev}"));
+        assert_eq!((tools[0].name.as_str(), tools[0].code.as_str(), tools[0].origin.clone()), ("code_explore_2", now.code.as_str(), origin_of("code_explore")));
+        assert_eq!(tools[0].description, now.description);
+        assert_eq!(&tools[1..], &before[1..], "an edited, newer, current, unknown, library or unlinked copy is left alone");
+        assert!(refresh(&mut tools).is_empty(), "a second pass finds nothing to do");
     }
 
     #[test]
@@ -205,11 +378,12 @@ mod tests {
         g.tools = all();
         let agent = g.nodes.iter_mut().find(|n| n.kind == Kind::Agent).expect("the fixture has an agent");
         agent.cfg.tools = g.tools.iter().map(|t| t.name.clone()).collect();
-        let dir = std::env::temp_dir().join("relay-test-project-tools");
+        let dir = std::env::temp_dir().join(format!("relay-test-project-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("project_tools.py"), crate::export::langgraph_python(&g, "Project tools")).unwrap();
         let out = Command::new("python3").arg("-c").arg(include_str!("tooltpl/check.py")).arg(&dir).stdin(Stdio::null()).output().unwrap();
         assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

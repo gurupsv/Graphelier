@@ -70,259 +70,37 @@ import traceback
 _out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
 sys.stdout = sys.stderr
 
-
-def _plain(obj):
-    """JSON fallback: chat messages become {"type", "content"}, everything else its repr."""
-    if hasattr(obj, "content") and hasattr(obj, "type"):
-        return {"type": obj.type, "content": obj.content}
-    if hasattr(obj, "model_dump"):
-        try:
-            return obj.model_dump()
-        except Exception:  # noqa: BLE001
-            pass
-    return repr(obj)
+# Everything that is not about the GUI protocol (the tracer that makes the detail events, the offline model, the
+# Responses API switch, Langfuse) lives in relay_run.py, the same file CI runs; Relay writes it next to this script.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import relay_run  # noqa: E402
+from relay_run import (  # noqa: E402,F401
+    _plain,
+    flush_langfuse,
+    install_mock_llm,
+    install_responses_api,
+    langfuse_callbacks,
+    make_tracer,
+    responses_wrapper,
+)
 
 
 _emit_lock = threading.Lock()
+_T0 = time.monotonic()
 
 
 def emit(**event):
+    # `t`: seconds since this process started, read when the event happens. The app stamps log lines with this,
+    # not with the moment it gets round to reading the pipe (a hidden window or a sleeping Mac delays that by
+    # hours, which showed finished nodes as taking 0 s).
+    event.setdefault("t", round(time.monotonic() - _T0, 3))
     line = json.dumps(event, default=_plain, ensure_ascii=False) + "\n"
     with _emit_lock:  # parallel nodes call back from several threads
         _out.write(line)
         _out.flush()
 
 
-def _clip(value, limit=600):
-    """Text for the log: a string as is, anything else as JSON/repr, shortened."""
-    if not isinstance(value, str):
-        try:
-            value = json.dumps(value, default=_plain, ensure_ascii=False)
-        except Exception:  # noqa: BLE001
-            value = repr(value)
-    value = value.strip()
-    return value if len(value) <= limit else value[:limit] + "…"
-
-
-def _content_text(content):
-    if isinstance(content, list):
-        return " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
-    return content if isinstance(content, str) else _clip(content)
-
-
-def make_tracer():
-    """A LangChain callback handler that reports node, model and tool activity as events.
-
-    Work is attributed to the top-level graph node it happened in: a chain whose name equals its
-    `langgraph_node` metadata and that has no node ancestor is a node; everything below it (also the
-    inner graph of an agent) belongs to that node. Never raises: a bug here must not break a run.
-    """
-    from langchain_core.callbacks import BaseCallbackHandler
-
-    class Tracer(BaseCallbackHandler):
-        def __init__(self):
-            self.owner = {}  # run_id -> top-level node it belongs to (None outside any node)
-            self.started = {}  # run_id -> time.monotonic()
-            self.kind = {}  # run_id -> "node" | "llm" | "tool"
-            self.names = {}  # run_id -> model / tool name
-            self.prompted = set()  # nodes whose current execution already reported its system / user prompts
-
-        def _begin(self, run_id, parent_run_id, kind, name=""):
-            owner = self.owner.get(parent_run_id)
-            self.owner[run_id] = owner
-            self.started[run_id] = time.monotonic()
-            self.kind[run_id] = kind
-            self.names[run_id] = name
-            return owner
-
-        def _end(self, run_id):
-            t0 = self.started.pop(run_id, None)
-            owner = self.owner.pop(run_id, None)
-            self.kind.pop(run_id, None)
-            name = self.names.pop(run_id, "")
-            return owner, name, (round((time.monotonic() - t0) * 1000) if t0 is not None else None)
-
-        # ---- nodes -------------------------------------------------------------------------
-        def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, metadata=None, **kwargs):
-            try:
-                name = kwargs.get("name") or (serialized or {}).get("name")
-                owner = self.owner.get(parent_run_id)
-                is_node = owner is None and name and (metadata or {}).get("langgraph_node") == name
-                self._begin(run_id, parent_run_id, "node" if is_node else "chain", name if is_node else "")
-                if is_node:
-                    self.owner[run_id] = name
-                    self.prompted.discard(name)
-                    emit(event="node_start", node=name)
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_chain_end(self, outputs, *, run_id, **kwargs):
-            try:
-                was_node = self.kind.get(run_id) == "node"
-                owner, name, ms = self._end(run_id)
-                if was_node:
-                    emit(event="node_end", node=name, ms=ms)
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_chain_error(self, error, *, run_id, **kwargs):
-            try:
-                was_node = self.kind.get(run_id) == "node"
-                owner, name, ms = self._end(run_id)
-                # A pause (interrupt) is not a failure; the runner reports it on its own.
-                if was_node and "Interrupt" not in type(error).__name__:
-                    emit(event="node_error", node=name, ms=ms, message=f"{type(error).__name__}: {error}")
-            except Exception:  # noqa: BLE001
-                pass
-
-        # ---- model calls -------------------------------------------------------------------
-        def _llm_start(self, serialized, run_id, parent_run_id, metadata, prompt, kwargs, given=None):
-            model = (metadata or {}).get("ls_model_name") or ((serialized or {}).get("kwargs") or {}).get("model") or ((serialized or {}).get("kwargs") or {}).get("model_name") or ""
-            owner = self._begin(run_id, parent_run_id, "llm", model)
-            extra = {}
-            if given and owner is not None and owner not in self.prompted:
-                self.prompted.add(owner)
-                extra = {k: _clip(v, 20000) for k, v in given.items() if v}
-            emit(event="llm_start", node=owner, model=model, prompt=_clip(prompt), **extra)
-
-        def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, metadata=None, **kwargs):
-            try:
-                last = messages[0][-1].content if messages and messages[0] else ""
-                given = {"system": [], "user": []}
-                for m in (messages[0] if messages else []):
-                    kind = getattr(m, "type", "")
-                    if kind in ("ai", "tool"):
-                        break  # what follows is the conversation so far, not the prompts the node was given
-                    if kind in ("system", "human"):
-                        given["system" if kind == "system" else "user"].append(_content_text(m.content))
-                given = {k: "\n\n".join(v) for k, v in given.items()}
-                self._llm_start(serialized, run_id, parent_run_id, metadata, _content_text(last), kwargs, given)
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, metadata=None, **kwargs):
-            try:
-                self._llm_start(serialized, run_id, parent_run_id, metadata, prompts[-1] if prompts else "", kwargs)
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_llm_end(self, response, *, run_id, **kwargs):
-            try:
-                owner, model, ms = self._end(run_id)
-                info = {}
-                gen = response.generations[0][0] if response.generations and response.generations[0] else None
-                msg = getattr(gen, "message", None)
-                text = _content_text(msg.content) if msg is not None else (getattr(gen, "text", "") or "")
-                usage = getattr(msg, "usage_metadata", None) or {}
-                if usage.get("input_tokens") is not None:
-                    info["input_tokens"] = usage.get("input_tokens")
-                if usage.get("output_tokens") is not None:
-                    info["output_tokens"] = usage.get("output_tokens")
-                # Optional details (LangChain's standard usage metadata); providers report what they have.
-                cached = (usage.get("input_token_details") or {}).get("cache_read")
-                if isinstance(cached, int) and cached > 0:
-                    info["cached_tokens"] = cached
-                reasoning = (usage.get("output_token_details") or {}).get("reasoning")
-                if isinstance(reasoning, int) and reasoning > 0:
-                    info["reasoning_tokens"] = reasoning
-                calls = [c.get("name") for c in (getattr(msg, "tool_calls", None) or []) if isinstance(c, dict)]
-                if calls:
-                    info["tool_calls"] = calls
-                emit(event="llm_end", node=owner, model=model, ms=ms, text=_clip(text), **info)
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_llm_error(self, error, *, run_id, **kwargs):
-            try:
-                owner, model, ms = self._end(run_id)
-                emit(event="llm_error", node=owner, model=model, ms=ms, message=f"{type(error).__name__}: {error}")
-            except Exception:  # noqa: BLE001
-                pass
-
-        # ---- tools -------------------------------------------------------------------------
-        def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs):
-            try:
-                name = kwargs.get("name") or (serialized or {}).get("name") or "tool"
-                owner = self._begin(run_id, parent_run_id, "tool", name)
-                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str))
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_tool_end(self, output, *, run_id, **kwargs):
-            try:
-                owner, name, ms = self._end(run_id)
-                out = getattr(output, "content", output)
-                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(_content_text(out) if isinstance(out, list) else out))
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_tool_error(self, error, *, run_id, **kwargs):
-            try:
-                owner, name, ms = self._end(run_id)
-                emit(event="tool_error", node=owner, tool=name, id=str(run_id), ms=ms, message=f"{type(error).__name__}: {error}")
-            except Exception:  # noqa: BLE001
-                pass
-
-    return Tracer()
-
-
-_OPENAI_PROVIDERS = ("openai", "azure_openai")
-
-
-def responses_wrapper(real):
-    """`init_chat_model` that asks OpenAI models for the Responses API; everything else passes through."""
-
-    def is_openai(model, kwargs):
-        provider = kwargs.get("model_provider")
-        if provider:
-            return provider in _OPENAI_PROVIDERS
-        name = str(model or "")
-        if ":" in name:
-            return name.split(":", 1)[0] in _OPENAI_PROVIDERS
-        return name.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4"))  # the names init_chat_model infers as OpenAI
-
-    def wrapped(model=None, *args, **kwargs):
-        if is_openai(model, kwargs):
-            kwargs.setdefault("use_responses_api", True)
-        return real(model, *args, **kwargs)
-
-    return wrapped
-
-
-def install_responses_api():
-    import langchain.chat_models as chat_models
-
-    chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
-
-
-def install_mock_llm():
-    from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage
-    from langchain_core.outputs import ChatGeneration, ChatResult
-    import langchain.chat_models as chat_models
-
-    class MockChat(BaseChatModel):
-        label: str = "mock"
-
-        @property
-        def _llm_type(self) -> str:
-            return "relay-mock"
-
-        def bind_tools(self, tools, **kwargs):
-            return self
-
-        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            last = messages[-1].content if messages else ""
-            if isinstance(last, list):
-                last = " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in last)
-            marker = "Answer with exactly one of:"
-            if marker in last:  # an LLM router: pick the first route
-                text = last.split(marker, 1)[1].split(",")[0].strip()
-            else:
-                text = f"[mock {self.label}] {last.strip()[:120]}"
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
-
-    chat_models.init_chat_model = lambda model=None, *a, **k: MockChat(label=str(model))
+relay_run.emit = emit  # the shared tracer reports through this
 
 
 def load_module(path):
@@ -351,38 +129,6 @@ def pending_nodes(app, config):
         return list(app.get_state(config).next)
     except Exception:  # noqa: BLE001 - no checkpointer
         return []
-
-
-def langfuse_callbacks():
-    """The Langfuse LangChain handler when it is configured, else []. Never raises."""
-    if os.environ.get("RELAY_LANGFUSE") == "0":
-        return []
-    if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
-        return []
-    try:
-        from langfuse.langchain import CallbackHandler
-    except ImportError:
-        print("Langfuse keys are set but the langfuse package is missing: pip install langfuse", file=sys.stderr)
-        return []
-    try:
-        handler = CallbackHandler()
-    except Exception as e:  # noqa: BLE001 - tracing must never break a run
-        print(f"Langfuse tracing is off: {type(e).__name__}: {e}", file=sys.stderr)
-        return []
-    print("Langfuse tracing is on", file=sys.stderr)
-    return [handler]
-
-
-def flush_langfuse():
-    """Send buffered traces; the process is about to exit."""
-    if "langfuse" not in sys.modules:
-        return
-    try:
-        from langfuse import get_client
-
-        get_client().flush()
-    except Exception as e:  # noqa: BLE001
-        print(f"Langfuse flush failed: {type(e).__name__}: {e}", file=sys.stderr)
 
 
 CTL = "\x1e"  # lines on stdin that start with this carry a JSON control command, all others are replies

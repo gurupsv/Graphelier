@@ -1,25 +1,27 @@
 //! Environment variables for runs.
 //!
-//! Two levels: **global** variables (stored in a settings file on this computer, applied to every
-//! run started from Relay) and **workflow** variables (saved in the project file). A workflow
-//! variable overrides a global one of the same name; both override the environment Relay itself was
+//! Two levels: the variables of the selected **profile** (today the Default one; stored in the settings file on
+//! this computer, see `config.rs`) and **workflow** variables (saved in the project file). A workflow
+//! variable overrides a profile one of the same name; both override the environment Relay itself was
 //! started with. Variables marked *secret* are masked in the UI, never written to a project file
 //! and never written into exported Python (the generated code only *reads* `os.environ`).
 
-use std::path::{Path, PathBuf};
-
-use crate::json::{self, obj, string, Value};
+use crate::json::{obj, string, Value};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct EnvVar {
     pub name: String,
     pub value: String,
     pub secret: bool,
+    /// What the variable is for (part of the workflow's contract with production; never a value).
+    pub description: String,
+    /// Production may leave it unset. Absent from the file means required, the common case.
+    pub optional: bool,
 }
 
 impl EnvVar {
     pub fn new(name: &str, value: &str, secret: bool) -> Self {
-        Self { name: name.into(), value: value.into(), secret }
+        Self { name: name.into(), value: value.into(), secret, description: String::new(), optional: false }
     }
 }
 
@@ -158,7 +160,14 @@ pub fn to_json(vars: &[EnvVar], keep_secrets: bool) -> Value {
         vars.iter()
             .map(|v| {
                 let value = if v.secret && !keep_secrets { "" } else { v.value.as_str() };
-                obj(vec![("name", string(&v.name)), ("value", string(value)), ("secret", Value::Bool(v.secret))])
+                let mut e = vec![("name", string(&v.name)), ("value", string(value)), ("secret", Value::Bool(v.secret))];
+                if !v.description.trim().is_empty() {
+                    e.push(("description", string(v.description.trim())));
+                }
+                if v.optional {
+                    e.push(("optional", Value::Bool(true)));
+                }
+                obj(e)
             })
             .collect(),
     )
@@ -167,124 +176,8 @@ pub fn to_json(vars: &[EnvVar], keep_secrets: bool) -> Value {
 pub fn from_json(v: Option<&Value>) -> Vec<EnvVar> {
     v.map_or(&[][..], Value::arr)
         .iter()
-        .map(|e| EnvVar { name: e.s("name"), value: e.s("value"), secret: e.b("secret") })
+        .map(|e| EnvVar { name: e.s("name"), value: e.s("value"), secret: e.b("secret"), description: e.s("description"), optional: e.b("optional") })
         .collect()
-}
-
-/// Folder for Relay's per-user settings (`RELAY_CONFIG_DIR` overrides it).
-pub fn config_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("RELAY_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        return Some(PathBuf::from(d));
-    }
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        var("HOME").map(|h| h.join("Library/Application Support/Relay"))
-    } else if cfg!(windows) {
-        var("APPDATA").map(|h| h.join("Relay"))
-    } else {
-        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config"))).map(|h| h.join("relay"))
-    }
-}
-
-pub fn settings_path() -> Option<PathBuf> {
-    config_dir().map(|d| d.join("settings.json"))
-}
-
-/// Read the global variables from `path`; a missing or unreadable file is "no variables".
-pub fn load_from(path: &Path) -> Vec<EnvVar> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| json::parse(&t).ok())
-        .map(|v| from_json(v.get("env")))
-        .unwrap_or_default()
-}
-
-/// Choices the user made that Relay remembers between sessions (in the same private settings file as
-/// the global variables). `None`: never chosen, use the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Prefs {
-    /// Run with the offline mock model.
-    pub run_mock: Option<bool>,
-    /// Stop a run when a node makes this many similar tool calls among its latest calls; 0 = never.
-    pub loop_stop: Option<u32>,
-    /// Ask OpenAI models for the Responses API (`use_responses_api=True`) in live runs.
-    pub responses_api: Option<bool>,
-}
-
-pub fn load_prefs_from(path: &Path) -> Prefs {
-    let v = std::fs::read_to_string(path).ok().and_then(|t| json::parse(&t).ok());
-    let Some(v) = v else { return Prefs::default() };
-    Prefs { run_mock: v.get("run_mock").and_then(Value::bool), loop_stop: v.get("loop_stop").and_then(Value::num).map(|n| n.clamp(0.0, 1000.0) as u32), responses_api: v.get("responses_api").and_then(Value::bool) }
-}
-
-/// Write the global variables (including secrets) to `path`, readable by the current user only. The
-/// remembered choices in the same file are kept.
-pub fn save_to(path: &Path, vars: &[EnvVar]) -> Result<(), String> {
-    write_settings(path, vars, load_prefs_from(path))
-}
-
-/// Remember the choices, leaving the variables as they are. A settings file that cannot be read as JSON
-/// is not overwritten (it may hold keys the user still wants).
-pub fn save_prefs_to(path: &Path, prefs: Prefs) -> Result<(), String> {
-    if path.exists() {
-        let ok = std::fs::read_to_string(path).ok().is_some_and(|t| json::parse(&t).is_ok());
-        if !ok {
-            return Err(format!("{} is not valid JSON; left unchanged", path.display()));
-        }
-    }
-    write_settings(path, &load_from(path), prefs)
-}
-
-fn write_settings(path: &Path, vars: &[EnvVar], prefs: Prefs) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
-    }
-    let mut items = vec![("env", to_json(vars, true))];
-    if let Some(m) = prefs.run_mock {
-        items.push(("run_mock", Value::Bool(m)));
-    }
-    if let Some(n) = prefs.loop_stop {
-        items.push(("loop_stop", crate::json::num(n)));
-    }
-    if let Some(b) = prefs.responses_api {
-        items.push(("responses_api", Value::Bool(b)));
-    }
-    let text = json::to_string_pretty(&obj(items));
-    let tmp = path.with_extension("json.tmp");
-    write_private(&tmp, &text).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("couldn't write {}: {e}", path.display()))
-}
-
-#[cfg(unix)]
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    f.write_all(text.as_bytes())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, text)
-}
-
-pub fn load_global() -> Vec<EnvVar> {
-    settings_path().map(|p| load_from(&p)).unwrap_or_default()
-}
-
-/// The remembered choices from the last session.
-pub fn load_prefs() -> Prefs {
-    settings_path().map(|p| load_prefs_from(&p)).unwrap_or_default()
-}
-
-pub fn save_prefs(prefs: Prefs) -> Result<(), String> {
-    let p = settings_path().ok_or("no settings folder on this system")?;
-    save_prefs_to(&p, prefs)
-}
-
-pub fn save_global(vars: &[EnvVar]) -> Result<(), String> {
-    let p = settings_path().ok_or("no settings folder on this system")?;
-    save_to(&p, vars)
 }
 
 /// `.env.example` text: every name, with the value only for non-secret variables.
@@ -292,6 +185,12 @@ pub fn example_file(vars: &[EnvVar]) -> String {
     let mut s = String::from("# Environment variables used by this workflow (generated by Relay).\n# Copy to .env and fill in the secret values; never commit real keys.\n");
     for v in vars.iter().filter(|v| valid_name(v.name.trim())) {
         let value = if v.secret { "" } else { v.value.as_str() };
+        for line in v.description.trim().lines() {
+            s.push_str(&format!("# {}\n", line.trim()));
+        }
+        if v.optional {
+            s.push_str("# optional\n");
+        }
         s.push_str(&format!("{}={}\n", v.name.trim(), value));
     }
     s
@@ -300,6 +199,7 @@ pub fn example_file(vars: &[EnvVar]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     #[test]
     fn workflow_variables_override_global_ones_and_empty_values_are_skipped() {
@@ -332,41 +232,12 @@ mod tests {
     }
 
     #[test]
-    fn secrets_are_dropped_from_project_json_but_kept_in_the_private_settings_file() {
+    fn secrets_are_dropped_from_project_json() {
         let vars = vec![EnvVar::new("OPENAI_API_KEY", "sk-secret", true), EnvVar::new("OPENAI_BASE_URL", "http://x", false)];
         let public = json::to_string(&to_json(&vars, false));
         assert!(!public.contains("sk-secret") && public.contains("http://x"), "{public}");
-        let dir = std::env::temp_dir().join(format!("relay-env-test-{}", std::process::id()));
-        let path = dir.join("settings.json");
-        save_to(&path, &vars).unwrap();
-        assert_eq!(load_from(&path), vars);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-        assert!(load_from(&dir.join("missing.json")).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn remembered_choices_survive_restarts_and_variable_edits() {
-        let dir = std::env::temp_dir().join(format!("relay-prefs-test-{}", std::process::id()));
-        let path = dir.join("settings.json");
-        assert_eq!(load_prefs_from(&path), Prefs::default(), "never chosen");
-        let prefs = Prefs { run_mock: Some(false), loop_stop: Some(5), responses_api: Some(true) };
-        save_prefs_to(&path, prefs).unwrap();
-        assert_eq!(load_prefs_from(&path), prefs);
-        let vars = vec![EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
-        save_to(&path, &vars).unwrap(); // editing the variables keeps the choices
-        assert_eq!(load_prefs_from(&path), prefs);
-        save_prefs_to(&path, Prefs { run_mock: Some(true), ..prefs }).unwrap(); // and choosing keeps the variables
-        assert_eq!(load_from(&path), vars);
-        assert_eq!(load_prefs_from(&path), Prefs { run_mock: Some(true), ..prefs });
-        std::fs::write(&path, "{ not json").unwrap();
-        assert!(save_prefs_to(&path, prefs).is_err(), "a damaged file is left alone");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
-        let _ = std::fs::remove_dir_all(&dir);
+        let private = json::to_string(&to_json(&vars, true));
+        assert!(private.contains("sk-secret"), "{private}");
     }
 
     #[test]

@@ -560,6 +560,22 @@ for cmd in ("echo x > created.txt", "echo x >> sh/data.txt", "sed -i s/alpha/gam
 ok(not any(os.path.exists(os.path.join(proj, f)) for f in ("created.txt", "copy.txt", "made.txt", "w.txt", "sh/t.txt")) and open(os.path.join(proj, "sh/data.txt")).read() == "alpha\nbeta\n", "a refused command did not run")
 ok(call("run_shell", command="python3 -c \"print(1 > 0)\"").startswith("True\n"), "a comparison inside quotes is no redirect")
 ok(call("run_shell", command="ls sh > /dev/null").endswith("[exit code 0]"), "a redirect to /dev/null is fine")
+# A backslash before a double quote outside quotes (a command escaped twice) is refused with the fix; the same in quotes is fine.
+r = call("run_shell", command='cat sh/data.txt | grep -E \\"alpha|beta\\" | tail -n 3')
+ok(r.startswith("error: not run:") and "plain quotes" in r and "[exit code" not in r, "run_shell refuses a command with \\\" outside quotes", r)
+ok(call("run_shell", command='echo "a \\"b\\" c"').startswith('a "b" c\n'), "an escaped quote inside double quotes is fine")
+ok(call("run_shell", command="echo '\\\"x'").startswith('\\"x\n'), "a backslash and quote inside single quotes is fine")
+# A pipeline hides a failing command behind the last one's exit code: say so.
+r = call("run_shell", command="nosuchprogram_xyz 2>&1 | tail -n 1")
+ok("[exit code 0]" in r and "pipeline" in r and "reports only the last command" in r, "run_shell points out an error that a pipeline's exit code hides", r)
+# The same command with the same output again and again gets a note from the third time on.
+for n in (1, 2, 3, 4):
+    r = call("run_shell", command="echo same-output-loop")
+    ok(("run 3 times" in r or "run 4 times" in r) if n >= 3 else "times in a row" not in r, f"repeat note, call {n}", r)
+ok("times in a row" not in call("run_shell", command="echo other-output-loop"), "another command resets the repeat count")
+os.environ["RELAY_SHELL_REPEAT"] = "0"
+ok("times in a row" not in call("run_shell", command="echo other-output-loop") + call("run_shell", command="echo other-output-loop") + call("run_shell", command="echo other-output-loop"), "RELAY_SHELL_REPEAT=0 turns the note off")
+os.environ.pop("RELAY_SHELL_REPEAT")
 os.environ["RELAY_SHELL_DENY_EXTRA"] = "forbidden-word, other"
 ok("RELAY_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "RELAY_SHELL_DENY_EXTRA adds patterns")
 os.environ.pop("RELAY_SHELL_DENY_EXTRA")

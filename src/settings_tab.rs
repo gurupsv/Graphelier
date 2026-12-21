@@ -1,0 +1,896 @@
+//! The Settings tab: a tab of its own at the right end of the workflow tab row (not a workflow, so not a `Doc`).
+//!
+//! Pages (phase 1 of `docs/SETTINGS_WINDOW_DESIGN.md`): General (where the settings file is, reveal, export
+//! without secrets, reset), Python (the interpreter list, detect, verify), Run (auto-stop), New workflows
+//! (what a new workflow starts with) and Files (everything Relay keeps for the user). Edits apply at once and are
+//! written to the settings file (`config.rs`) as they are made; nothing here ever shows a secret value.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
+
+use crate::app::{border_line, button, App};
+use crate::config::Config;
+use crate::interp::{self, Candidate, Report};
+use crate::theme::*;
+use crate::ui_kit as kit;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    General,
+    Profiles,
+    Tools,
+    Python,
+    Run,
+    NewWorkflows,
+    Files,
+}
+
+impl Page {
+    pub const ALL: [Page; 7] = [Page::General, Page::Profiles, Page::Tools, Page::Python, Page::Run, Page::NewWorkflows, Page::Files];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Profiles => "Profiles",
+            Page::Tools => "Tool library",
+            Page::Python => "Python",
+            Page::Run => "Run",
+            Page::NewWorkflows => "New workflows",
+            Page::Files => "Files",
+        }
+    }
+
+    fn subtitle(self) -> &'static str {
+        match self {
+            Page::General => "Where Relay keeps your settings on this computer.",
+            Page::Profiles => "The variables, keys and run settings of each setup you run with locally.",
+            Page::Tools => "Tools you keep on this computer, with versions, to use in any workflow.",
+            Page::Python => "Which Python runs your workflows, and whether it has what they need.",
+            Page::Run => "How runs behave on this computer.",
+            Page::NewWorkflows => "What a new workflow starts with.",
+            Page::Files => "Every file and folder Relay keeps for you.",
+        }
+    }
+}
+
+/// The result of checking one interpreter.
+pub enum Check {
+    Running,
+    Done(Report),
+}
+
+/// A line of the Files page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileRow {
+    pub path: PathBuf,
+    pub what: String,
+    /// `None`: not there (yet).
+    pub size: Option<u64>,
+    pub entries: usize,
+}
+
+pub struct SettingsState {
+    /// The tab is open (closable, a singleton).
+    pub open: bool,
+    /// The tab is the one in front.
+    pub active: bool,
+    pub page: Page,
+    add_label: String,
+    add_path: String,
+    detected: Option<Vec<Candidate>>,
+    checks: HashMap<String, Check>,
+    tx: Sender<(String, Report)>,
+    rx: Receiver<(String, Report)>,
+    files: Option<Vec<FileRow>>,
+    reset_confirm: bool,
+    pub prof: crate::profiles::ProfileUi,
+}
+
+impl Default for SettingsState {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, reset_confirm: false, prof: Default::default() }
+    }
+}
+
+impl App {
+    /// Open the Settings tab (or bring it to the front), on `page` when given.
+    pub fn open_settings(&mut self, page: Option<Page>) {
+        self.settings_tab.open = true;
+        self.settings_tab.active = true;
+        if let Some(p) = page {
+            self.settings_tab.page = p;
+        }
+        self.settings_tab.files = None;
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings_tab.open = false;
+        self.settings_tab.active = false;
+        self.settings_tab.reset_confirm = false;
+    }
+
+    /// Write the settings file; a failure is a toast.
+    pub fn save_config(&mut self, now: f64) {
+        if let Err(e) = crate::config::save(&self.config) {
+            self.show_toast(format!("Couldn't save the settings: {e}"), now);
+        }
+    }
+
+    /// The whole page of the Settings tab: the list of pages on the left, the page on the right.
+    pub fn settings_tab_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter_at(r);
+        p.rect_filled(r, 0.0, CANVAS_BG);
+        // Results of interpreter checks that finished since the last frame.
+        while let Ok((path, report)) = self.settings_tab.rx.try_recv() {
+            self.settings_tab.checks.insert(path, Check::Done(report));
+        }
+        if self.settings_tab.checks.values().any(|c| matches!(c, Check::Running)) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let nav = Rect::from_min_max(r.min, pos2(r.left() + 210.0, r.bottom()));
+        self.settings_nav(ui, nav);
+
+        let page = self.settings_tab.page;
+        let x = nav.right() + 28.0;
+        text_tracked(&p, pos2(x, r.top() + 27.5), "SETTINGS", 10.0, W::Medium, true, 1.15, PRIMARY);
+        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, page.title(), 22.0, W::Bold, false, INK);
+        text(&p, pos2(x, r.top() + 78.0), Align2::LEFT_CENTER, page.subtitle(), 12.0, W::Regular, false, MUTED);
+        let body = Rect::from_min_max(pos2(x, r.top() + 98.0), pos2(r.right() - 24.0, r.bottom() - 8.0));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(body));
+        child.set_clip_rect(body.intersect(ui.clip_rect()));
+        let width = body.width().min(760.0);
+        let now = ui.input(|i| i.time);
+        ScrollArea::vertical().id_salt("settings_tab_scroll").auto_shrink([false, false]).show(&mut child, |ui| {
+            ui.set_width(width);
+            match page {
+                Page::General => self.general_page(ui, now),
+                Page::Profiles => self.profiles_page(ui, now),
+                Page::Tools => self.tools_page(ui, now),
+                Page::Python => self.python_page(ui, now),
+                Page::Run => self.run_page(ui, now),
+                Page::NewWorkflows => self.new_workflows_page(ui, now),
+                Page::Files => self.files_page(ui),
+            }
+            ui.add_space(30.0);
+        });
+    }
+
+    fn settings_nav(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter_at(r);
+        p.rect_filled(r, 0.0, SURFACE);
+        border_line(&p, r.right_top(), r.right_bottom());
+        let mut y = r.top() + 20.0;
+        for page in Page::ALL {
+            let rect = Rect::from_min_size(pos2(r.left() + 10.0, y), vec2(r.width() - 20.0, 32.0));
+            let resp = button(ui, rect, &format!("settings_page_{}", page.title()));
+            let active = self.settings_tab.page == page;
+            if active {
+                p.rect_filled(rect, cr(6.0), PRIMARY_SOFT);
+            } else if resp.hovered() {
+                p.rect_filled(rect, cr(6.0), BORDER);
+            }
+            text(&p, pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, page.title(), 12.5, W::Semi, false, if active { PRIMARY } else { INK });
+            if resp.clicked() {
+                self.settings_tab.page = page;
+                self.settings_tab.files = None;
+            }
+            y += 36.0;
+        }
+    }
+
+    // ---- General --------------------------------------------------------------------------------
+
+    fn general_page(&mut self, ui: &mut Ui, now: f64) {
+        let path = crate::config::settings_path();
+        kit::section(ui, "Settings file");
+        match &path {
+            Some(p) => {
+                kit::card(ui, |ui| {
+                    ui.label(RichText::new(p.display().to_string()).monospace().size(11.5).color(INK));
+                    kit::hint(ui, if p.exists() { "Readable only by you. It holds your variables, secrets included, so keep it out of repositories and backups you share." } else { "Not written yet: it is created when you change something that is kept here." });
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(p.exists(), egui::Button::new("Reveal in file manager")).clicked() {
+                        if let Err(e) = reveal(p) {
+                            self.show_toast(format!("Couldn't open the folder: {e}"), now);
+                        }
+                    }
+                    if kit::button(ui, "Export without secrets…", false, false) {
+                        self.export_settings(now);
+                    }
+                });
+                kit::hint(ui, "The export keeps names, non-secret values and choices, and leaves every secret value out. Share that one.");
+            }
+            None => {
+                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set RELAY_CONFIG_DIR to a folder you own.");
+            }
+        }
+        kit::separator(ui);
+        kit::section(ui, "What is kept here");
+        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), your Mock / Live choice, the auto-stop limit, the Responses API option, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
+        kit::separator(ui);
+        kit::section(ui, "Reset");
+        if !self.settings_tab.reset_confirm {
+            if kit::button(ui, "Reset all settings…", false, true) {
+                self.settings_tab.reset_confirm = true;
+            }
+        } else {
+            ui.label(RichText::new("Remove every variable, secret, interpreter and choice saved on this computer? This cannot be undone.").size(12.0).color(DANGER));
+            ui.horizontal(|ui| {
+                if kit::button(ui, "Yes, reset", true, true) {
+                    self.reset_settings(now);
+                }
+                if kit::button(ui, "Cancel", false, false) {
+                    self.settings_tab.reset_confirm = false;
+                }
+            });
+        }
+    }
+
+    fn export_settings(&mut self, now: f64) {
+        let Some(dest) = rfd::FileDialog::new().set_title("Export settings without secrets").set_file_name("relay-settings.json").save_file() else { return };
+        match write_without_secrets(&self.config, &dest) {
+            Ok(()) => self.show_toast(format!("Exported to {} (secret values left out)", dest.display()), now),
+            Err(e) => self.show_toast(format!("Couldn't export: {e}"), now),
+        }
+    }
+
+    /// Back to a fresh settings file: no variables, interpreters or remembered choices. Keys this version does not
+    /// know stay in the file.
+    fn reset_settings(&mut self, now: f64) {
+        self.config = Config::default();
+        self.profile = self.config.active.clone();
+        self.settings_tab.prof = Default::default();
+        self.reload_library();
+        self.run.mock = true;
+        self.run.loop_stop = 0;
+        self.run.responses_api = false;
+        self.settings_tab.reset_confirm = false;
+        self.settings_tab.checks.clear();
+        self.settings_tab.detected = None;
+        self.save_config(now);
+        self.show_toast("Settings reset", now);
+    }
+
+    // ---- Python ---------------------------------------------------------------------------------
+
+    fn python_page(&mut self, ui: &mut Ui, now: f64) {
+        let list = self.config.interpreters.clone();
+        let active = self.profile_id();
+        let chosen = self.config.interpreter_of(&active);
+
+        kit::section(ui, "Python for runs");
+        ui.horizontal_wrapped(|ui| {
+            if kit::toggle_chip(ui, "Auto", chosen == "auto") && chosen != "auto" {
+                self.set_profile_interpreter(None, now);
+            }
+            for i in &list {
+                if kit::toggle_chip(ui, &i.label, chosen == i.id) && chosen != i.id {
+                    self.set_profile_interpreter(Some(i.id.clone()), now);
+                }
+            }
+        });
+        let now_using = self.run_python();
+        kit::card(ui, |ui| {
+            ui.label(RichText::new("The open workflow would run with").size(11.0).color(MUTED));
+            ui.label(RichText::new(&now_using.path).monospace().size(11.5).color(INK));
+            ui.label(RichText::new(&now_using.why).size(11.0).color(MUTED));
+        });
+        kit::hint(ui, "Auto looks for .venv or venv in the project folder and up to four folders above it, then uses python3 from PATH. The Python field in a tab's Run options overrides this for that tab only.");
+
+        kit::separator(ui);
+        kit::section(ui, "Interpreters");
+        if list.is_empty() {
+            kit::hint(ui, "None listed yet. Add one below, or use Detect to find the ones on this computer.");
+        }
+        enum Act {
+            Verify(String),
+            Remove(String),
+        }
+        let mut act: Option<Act> = None;
+        for i in &list {
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&i.label).strong().size(12.0).color(INK));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::small_button(ui, "Remove", "Take it out of the list (the Python itself is not touched)") {
+                            act = Some(Act::Remove(i.id.clone()));
+                        }
+                        let running = matches!(self.settings_tab.checks.get(&i.path), Some(Check::Running));
+                        if ui.add_enabled(!running, egui::Button::new(RichText::new("Verify").size(11.0).color(MUTED)).fill(WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(5.0))).on_hover_text("Run this Python once to read its version and packages").clicked() {
+                            act = Some(Act::Verify(i.path.clone()));
+                        }
+                    });
+                });
+                ui.label(RichText::new(&i.path).monospace().size(11.0).color(MUTED));
+                match self.settings_tab.checks.get(&i.path) {
+                    Some(Check::Running) => kit::hint(ui, "Checking…"),
+                    Some(Check::Done(rep)) => report_ui(ui, rep),
+                    None => {}
+                }
+            });
+            ui.add_space(4.0);
+        }
+        match act {
+            Some(Act::Verify(path)) => self.start_check(&path),
+            Some(Act::Remove(id)) => {
+                if let Some(i) = self.config.interpreters.iter().find(|i| i.id == id) {
+                    self.settings_tab.checks.remove(&i.path);
+                }
+                self.config.remove_interpreter(&id);
+                self.save_config(now);
+            }
+            None => {}
+        }
+
+        kit::separator(ui);
+        kit::section(ui, "Add an interpreter");
+        let mut add = false;
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(170.0);
+                kit::label(ui, "Name");
+                kit::line(ui, &mut self.settings_tab.add_label, false);
+            });
+            ui.vertical(|ui| {
+                ui.set_width(380.0);
+                kit::label(ui, "Path or command");
+                kit::line(ui, &mut self.settings_tab.add_path, true);
+            });
+        });
+        ui.horizontal(|ui| {
+            if kit::button(ui, "Browse…", false, false) {
+                if let Some(f) = rfd::FileDialog::new().set_title("Choose a Python interpreter").pick_file() {
+                    self.settings_tab.add_path = f.display().to_string();
+                }
+            }
+            add = kit::button(ui, "Add", true, false) || add;
+        });
+        if add {
+            self.add_interpreter(now);
+        }
+        kit::hint(ui, "A full path (…/bin/python) or a command on PATH (python3.12). Relay never installs packages: it only shows what is missing.");
+
+        kit::separator(ui);
+        kit::section(ui, "Detect");
+        if kit::button(ui, "Detect…", false, false) {
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+            let dir = self.project_folder();
+            self.settings_tab.detected = Some(interp::detect(home.as_deref(), std::env::var_os("PATH").as_deref(), &dir));
+        }
+        kit::hint(ui, "Lists Pythons that exist as files (project .venv, PATH, pyenv, conda, uv). Nothing is run until you press Verify.");
+        if let Some(found) = self.settings_tab.detected.clone() {
+            let new: Vec<&Candidate> = found.iter().filter(|c| !list.iter().any(|i| i.path == c.path)).collect();
+            if new.is_empty() {
+                kit::hint(ui, if found.is_empty() { "Nothing found." } else { "Everything found is in the list already." });
+            }
+            let mut take: Option<Candidate> = None;
+            for c in new {
+                ui.horizontal(|ui| {
+                    if kit::small_button(ui, "Add", "Add this interpreter to the list") {
+                        take = Some(c.clone());
+                    }
+                    ui.label(RichText::new(&c.label).size(11.5).color(INK));
+                    ui.label(RichText::new(&c.path).monospace().size(10.5).color(MUTED));
+                });
+            }
+            if let Some(c) = take {
+                self.config.add_interpreter(&c.label, &c.path);
+                self.save_config(now);
+            }
+        }
+    }
+
+    /// The folder a run of the open workflow looks for a `.venv` in.
+    fn project_folder(&self) -> PathBuf {
+        let source = self.graph.provenance.as_ref().and_then(|p| p.path.as_deref());
+        crate::runview::project_dir(self.project_path.as_deref(), source)
+    }
+
+    fn set_profile_interpreter(&mut self, id: Option<String>, now: f64) {
+        let active = self.profile_id();
+        if let Some(p) = self.config.profiles.iter_mut().find(|p| p.id == active) {
+            p.interpreter = id;
+        }
+        self.save_config(now);
+    }
+
+    fn add_interpreter(&mut self, now: f64) {
+        let path = self.settings_tab.add_path.trim().to_string();
+        if path.is_empty() {
+            self.show_toast("Give the path of a Python interpreter (or a command such as python3.12)", now);
+            return;
+        }
+        if self.config.interpreters.iter().any(|i| i.path == path) {
+            self.show_toast("That interpreter is in the list already", now);
+            return;
+        }
+        let label = match self.settings_tab.add_label.trim() {
+            "" => label_for(&path),
+            l => l.to_string(),
+        };
+        self.config.add_interpreter(&label, &path);
+        self.settings_tab.add_label.clear();
+        self.settings_tab.add_path.clear();
+        self.save_config(now);
+    }
+
+    fn start_check(&mut self, path: &str) {
+        self.settings_tab.checks.insert(path.to_string(), Check::Running);
+        let tx = self.settings_tab.tx.clone();
+        let path = path.to_string();
+        std::thread::spawn(move || {
+            let report = interp::verify(&path);
+            let _ = tx.send((path, report));
+        });
+    }
+
+    // ---- Run ------------------------------------------------------------------------------------
+
+    fn run_page(&mut self, ui: &mut Ui, now: f64) {
+        kit::section(ui, "Auto-stop on repeats");
+        let before = self.run.loop_stop;
+        ui.horizontal_wrapped(|ui| {
+            for (label, n) in [("Off", 0), ("5", 5), ("8", 8), ("12", 12), ("20", 20)] {
+                if kit::toggle_chip(ui, label, self.run.loop_stop == n) {
+                    self.run.loop_stop = n;
+                }
+            }
+        });
+        kit::hint(ui, "Ends a run when one node makes this many similar tool calls among its latest calls (same tool, same input apart from numbers). A hint shows at 4 either way. It applies to the next run, and to the one that is going now.");
+        if self.run.loop_stop != before {
+            let n = self.run.loop_stop;
+            for d in &mut self.docs {
+                d.run.loop_stop = n;
+            }
+            self.remember_prefs(now);
+        }
+        kit::separator(ui);
+        kit::section(ui, "Elsewhere");
+        kit::hint(ui, "Mock | Live is next to the Run button. The Python of one tab and the Responses API option are in the Run tab's Options. Environment variables are under State & tools.");
+    }
+
+    // ---- New workflows --------------------------------------------------------------------------
+
+    fn new_workflows_page(&mut self, ui: &mut Ui, now: f64) {
+        let mut changed = false;
+        let mut model = self.config.defaults.default_model.clone().unwrap_or_default();
+        kit::label(ui, "Default model");
+        if kit::line(ui, &mut model, true) {
+            self.config.defaults.default_model = Some(model).filter(|m| !m.trim().is_empty());
+            changed = true;
+        }
+        kit::hint(ui, &format!("Empty uses Relay's own: {}. “$LLM_MODEL|anthropic:claude-sonnet-5-5” reads the name from the LLM_MODEL variable and falls back to the part after |.", crate::model::DEFAULT_MODEL_SPEC));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            kit::label(ui, "Recursion limit");
+            let mut n = self.config.defaults.recursion_limit.unwrap_or(crate::model::Settings::default().recursion_limit);
+            if ui.add(egui::DragValue::new(&mut n).range(1..=1000)).changed() {
+                self.config.defaults.recursion_limit = Some(n);
+                changed = true;
+            }
+            kit::hint(ui, "Maximum steps per run (LangGraph's default is 25).");
+        });
+        let mut cp = self.config.defaults.checkpointer.unwrap_or(false);
+        if kit::check(ui, &mut cp, "Save progress with a checkpointer (InMemorySaver)") {
+            self.config.defaults.checkpointer = Some(cp);
+            changed = true;
+        }
+        ui.add_space(6.0);
+        if kit::small_button(ui, "Use Relay's defaults", "Forget these three choices") {
+            self.config.defaults = crate::config::NewWorkflow::default();
+            changed = true;
+        }
+        kit::hint(ui, "Applies to workflows you start from now on (New, the + tab, a new project). Workflows you already have keep their own settings: change those under State & tools.");
+        if changed {
+            self.save_config(now);
+        }
+    }
+
+    // ---- Files ----------------------------------------------------------------------------------
+
+    fn files_page(&mut self, ui: &mut Ui) {
+        if self.settings_tab.files.is_none() {
+            self.settings_tab.files = Some(self.collect_files());
+        }
+        let rows = self.settings_tab.files.clone().unwrap_or_default();
+        ui.horizontal(|ui| {
+            if kit::small_button(ui, "Refresh", "Count the files again") {
+                self.settings_tab.files = None;
+            }
+        });
+        ui.add_space(4.0);
+        let now = ui.input(|i| i.time);
+        for row in &rows {
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&row.what).strong().size(12.0).color(INK));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(row.size.is_some(), egui::Button::new(RichText::new("Reveal").size(11.0).color(MUTED)).fill(WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(5.0))).clicked() {
+                            if let Err(e) = reveal(&row.path) {
+                                self.show_toast(format!("Couldn't open the folder: {e}"), now);
+                            }
+                        }
+                        let size = match row.size {
+                            Some(b) if row.entries > 1 => format!("{} · {} files", human_bytes(b), row.entries),
+                            Some(b) => human_bytes(b),
+                            None => "not there yet".to_string(),
+                        };
+                        ui.label(RichText::new(size).size(11.0).color(MUTED));
+                    });
+                });
+                ui.label(RichText::new(row.path.display().to_string()).monospace().size(11.0).color(MUTED));
+            });
+            ui.add_space(4.0);
+        }
+        kit::hint(ui, "Nothing here is read from your own folders except the project folders of the open workflows (their .relay/ run history). Delete runs from the Run tab's History; the other files are rebuilt when needed.");
+    }
+
+    /// What Relay keeps: the settings file, the history of every open project, and the scratch folders of runs.
+    fn collect_files(&self) -> Vec<FileRow> {
+        let mut rows: Vec<FileRow> = vec![];
+        if let Some(p) = crate::config::settings_path() {
+            rows.push(file_row(p, "Settings (variables with secrets, interpreters, choices)"));
+        }
+        if let Some(d) = crate::config::config_dir() {
+            rows.push(file_row(d.join("runs"), "Run history of workflows that are not saved anywhere"));
+        }
+        for (i, d) in self.library.dirs.iter().enumerate() {
+            rows.push(file_row(d.clone(), if i == 0 { "Tool library (one file per tool)" } else { "Tool library folder you added" }));
+        }
+        let mut seen: Vec<PathBuf> = vec![];
+        for (title, dir) in self.project_folders() {
+            let relay = dir.join(".relay");
+            if !seen.contains(&relay) {
+                rows.push(file_row(relay.clone(), &format!("Run history of “{title}”")));
+                seen.push(relay);
+            }
+        }
+        rows.push(file_row(crate::runner::script_dir(), "The runner scripts (rewritten at every run)"));
+        rows.push(file_row(std::env::temp_dir().join("relay-run"), "Workflows written for a run (rewritten at every run)"));
+        rows
+    }
+
+    /// `(tab title, project folder)` of every open workflow that has a place on disk.
+    pub fn project_folders(&self) -> Vec<(String, PathBuf)> {
+        let mut out = vec![];
+        for i in 0..self.doc_count() {
+            let (project, graph) = if i == self.active { (self.project_path.as_deref(), &self.graph) } else { (self.docs[i].project_path.as_deref(), &self.docs[i].graph) };
+            let source = graph.provenance.as_ref().and_then(|p| p.path.as_deref());
+            if project.is_some() || source.is_some() {
+                out.push((self.doc_title(i).0, crate::runview::project_dir(project, source)));
+            }
+        }
+        out
+    }
+}
+
+fn report_ui(ui: &mut Ui, rep: &Report) {
+    if let Some(e) = &rep.error {
+        ui.label(RichText::new(format!("Couldn't check it: {e}")).size(11.0).color(DANGER));
+        return;
+    }
+    let mut line = format!("Python {}", rep.version);
+    for (name, v) in &rep.packages {
+        match v {
+            Some(v) => line.push_str(&format!(" · {name} {v} ✓")),
+            None => line.push_str(&format!(" · {name} –")),
+        }
+    }
+    ui.label(RichText::new(line).size(11.0).color(INK));
+    let missing = rep.missing();
+    if missing.is_empty() {
+        ui.label(RichText::new("langgraph and langchain are installed.").size(11.0).color(SUCCESS));
+    } else {
+        let cmd = format!("pip install {}", missing.join(" "));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Missing: {}.", missing.join(", "))).size(11.0).color(DANGER));
+            ui.label(RichText::new(&cmd).monospace().size(11.0).color(INK));
+            if kit::small_button(ui, "Copy", "Copy the command") {
+                ui.ctx().copy_text(cmd.clone());
+            }
+        });
+        kit::hint(ui, "Run it with this Python (python -m pip …) so the packages land in the right place. A model provider package (langchain-anthropic, langchain-openai) is needed too.");
+    }
+}
+
+/// A readable name for an interpreter added by path: the environment folder if the path looks like `<env>/bin/python`,
+/// else the file name.
+fn label_for(path: &str) -> String {
+    let p = Path::new(path);
+    let file = p.file_name().and_then(|n| n.to_str()).unwrap_or(path);
+    let env = p.parent().filter(|d| d.file_name().is_some_and(|n| n == "bin" || n == "Scripts")).and_then(|d| d.parent()).and_then(|d| d.file_name()).and_then(|n| n.to_str());
+    match env {
+        Some(e) => format!("{e} ({file})"),
+        None => file.to_string(),
+    }
+}
+
+pub fn human_bytes(b: u64) -> String {
+    const KB: f64 = 1024.0;
+    let f = b as f64;
+    if f < KB {
+        format!("{b} B")
+    } else if f < KB * KB {
+        format!("{:.1} KB", f / KB)
+    } else if f < KB * KB * KB {
+        format!("{:.1} MB", f / KB / KB)
+    } else {
+        format!("{:.1} GB", f / KB / KB / KB)
+    }
+}
+
+/// Size and file count of `path` (a file or a folder); `None` when it is not there. Counting stops at a limit.
+fn file_row(path: PathBuf, what: &str) -> FileRow {
+    const LIMIT: usize = 20_000;
+    fn walk(p: &Path, bytes: &mut u64, n: &mut usize) {
+        if *n >= LIMIT {
+            return;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                for e in rd.flatten() {
+                    walk(&e.path(), bytes, n);
+                }
+            }
+        } else if meta.is_file() {
+            *bytes += meta.len();
+            *n += 1;
+        }
+    }
+    if std::fs::symlink_metadata(&path).is_err() {
+        return FileRow { path, what: what.to_string(), size: None, entries: 0 };
+    }
+    let (mut bytes, mut n) = (0, 0);
+    walk(&path, &mut bytes, &mut n);
+    FileRow { path, what: what.to_string(), size: Some(bytes), entries: n }
+}
+
+/// Write `config` without any secret value to `dest` (JSON, readable by you only).
+pub fn write_without_secrets(config: &Config, dest: &Path) -> Result<(), String> {
+    let text = crate::json::to_string_pretty(&config.without_secrets().to_json());
+    crate::config::write_private(dest, &text).map_err(|e| format!("couldn't write {}: {e}", dest.display()))
+}
+
+/// Show `path` in the file manager (its folder when it is a folder). Fixed commands, no shell.
+fn reveal(path: &Path) -> Result<(), String> {
+    use std::process::Command;
+    let r = if cfg!(target_os = "macos") {
+        if path.is_dir() {
+            Command::new("open").arg(path).spawn()
+        } else {
+            Command::new("open").arg("-R").arg(path).spawn()
+        }
+    } else if cfg!(windows) {
+        if path.is_dir() {
+            Command::new("explorer").arg(path).spawn()
+        } else {
+            Command::new("explorer").arg(format!("/select,{}", path.display())).spawn()
+        }
+    } else {
+        let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+        Command::new("xdg-open").arg(dir).spawn()
+    };
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_for_a_path_name_the_environment() {
+        assert_eq!(label_for("/home/me/anaconda3/envs/lg/bin/python"), "lg (python)");
+        assert_eq!(label_for("python3.12"), "python3.12");
+        assert_eq!(label_for("/usr/bin/python3"), "usr (python3)");
+    }
+
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(1536), "1.5 KB");
+        assert_eq!(human_bytes(5 * 1024 * 1024), "5.0 MB");
+    }
+
+    #[test]
+    fn file_rows_count_files_and_report_what_is_missing() {
+        let dir = std::env::temp_dir().join(format!("relay-files-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::write(dir.join("a/x.txt"), "12345").unwrap();
+        std::fs::write(dir.join("a/b/y.txt"), "123").unwrap();
+        let row = file_row(dir.join("a"), "t");
+        assert_eq!((row.size, row.entries), (Some(8), 2));
+        assert_eq!(file_row(dir.join("nope"), "t").size, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- the tab itself ----------------------------------------------------------------------
+
+    /// Draw the Settings tab once or twice in a headless frame and return the text it showed.
+    fn page_texts(app: &mut App) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let mut texts = vec![];
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                let r = Rect::from_min_max(pos2(0.0, 118.0), pos2(1440.0, 886.0));
+                app.settings_tab_ui(ui, r);
+            });
+            texts = out
+                .shapes
+                .iter()
+                .filter_map(|cs| match &cs.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+            out.textures_delta.clear();
+        }
+        texts
+    }
+
+    fn has(texts: &[String], s: &str) -> bool {
+        texts.iter().any(|t| t.contains(s))
+    }
+
+    #[test]
+    fn every_page_renders_with_its_title_and_the_list_of_pages() {
+        let mut app = App::new();
+        app.open_settings(None);
+        for page in Page::ALL {
+            app.settings_tab.page = page;
+            let t = page_texts(&mut app);
+            assert!(has(&t, page.subtitle()), "{page:?}: {t:?}");
+            for other in Page::ALL {
+                assert!(t.iter().any(|x| x == other.title()), "the list of pages shows {other:?} on {page:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn interpreters_are_added_chosen_used_and_removed() {
+        let mut app = App::new();
+        app.open_settings(Some(Page::Python));
+        app.settings_tab.add_path = "  /opt/conda/envs/lg/bin/python ".into();
+        app.add_interpreter(0.0);
+        assert_eq!(app.config.interpreters.len(), 1);
+        let i = app.config.interpreters[0].clone();
+        assert_eq!((i.label.as_str(), i.path.as_str()), ("lg (python)", "/opt/conda/envs/lg/bin/python"));
+        assert!(app.settings_tab.add_path.is_empty(), "the form is cleared");
+        // the same path twice is refused
+        app.settings_tab.add_path = i.path.clone();
+        app.add_interpreter(0.0);
+        assert_eq!(app.config.interpreters.len(), 1);
+        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("already")), "{:?}", app.toast);
+        // chosen for runs: it wins over automatic, a tab's own Python wins over it
+        app.set_profile_interpreter(Some(i.id.clone()), 0.0);
+        assert_eq!(app.config.interpreter_of(&app.profile_id()), i.id);
+        app.run.python = String::new();
+        assert_eq!(app.run_python().path, i.path);
+        assert!(app.run_python().why.contains("Settings"), "{}", app.run_python().why);
+        app.run.python = "/mine/python".into();
+        assert_eq!(app.run_python().path, "/mine/python");
+        let t = page_texts(&mut app);
+        assert!(has(&t, "/opt/conda/envs/lg/bin/python") && has(&t, "Verify") && has(&t, "Remove"), "{t:?}");
+        // removing the chosen one sends runs back to automatic
+        app.config.remove_interpreter(&i.id);
+        assert_eq!(app.config.interpreter_of(&app.profile_id()), "auto");
+        assert!(app.config.interpreters.is_empty());
+        // an empty path is not added
+        app.settings_tab.add_path = "   ".into();
+        app.add_interpreter(0.0);
+        assert!(app.config.interpreters.is_empty());
+    }
+
+    #[test]
+    fn verifying_an_interpreter_runs_in_the_background_and_shows_the_result() {
+        let python_ok = std::process::Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let mut app = App::new();
+        app.open_settings(Some(Page::Python));
+        app.config.add_interpreter("system", "python3");
+        app.start_check("python3");
+        assert!(matches!(app.settings_tab.checks.get("python3"), Some(Check::Running)));
+        let t0 = std::time::Instant::now();
+        loop {
+            let texts = page_texts(&mut app);
+            if matches!(app.settings_tab.checks.get("python3"), Some(Check::Done(_))) {
+                assert!(has(&texts, "Python 3") && has(&texts, "langgraph"), "{texts:?}");
+                break;
+            }
+            assert!(t0.elapsed().as_secs() < 30, "the check never finished");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn detect_adds_only_what_is_new_and_nothing_is_run() {
+        let mut app = App::new();
+        app.open_settings(Some(Page::Python));
+        let dir = std::env::temp_dir().join(format!("relay-detect-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let py = dir.join(".venv/bin/python");
+        std::fs::create_dir_all(py.parent().unwrap()).unwrap();
+        std::fs::write(&py, "this is not a program").unwrap(); // would fail if anything ran it
+        app.project_path = Some(dir.join("flow.relay.json"));
+        app.settings_tab.detected = Some(interp::detect(None, None, &app.project_folder()));
+        let t = page_texts(&mut app);
+        assert!(has(&t, "project .venv") && has(&t, &py.display().to_string()), "{t:?}");
+        app.config.add_interpreter("project .venv", &py.display().to_string());
+        let t = page_texts(&mut app);
+        assert!(has(&t, "Everything found is in the list already."), "{t:?}");
+        assert!(app.settings_tab.checks.is_empty(), "detecting never checks anything");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_workflows_start_with_the_chosen_settings_and_old_ones_are_left_alone() {
+        let mut app = App::new();
+        let old = app.graph.settings.clone();
+        app.config.defaults = crate::config::NewWorkflow { default_model: Some("openai:gpt-5".into()), recursion_limit: Some(60), checkpointer: Some(true) };
+        let g = app.new_graph();
+        assert_eq!((g.settings.default_model.as_str(), g.settings.recursion_limit, g.settings.checkpointer), ("openai:gpt-5", 60, true));
+        app.new_workflow(0.0);
+        assert_eq!((app.graph.settings.default_model.as_str(), app.graph.settings.recursion_limit), ("openai:gpt-5", 60));
+        assert_eq!(app.docs[0].graph.settings, old, "an open workflow keeps its own settings");
+        app.config.defaults = crate::config::NewWorkflow::default();
+        assert_eq!(app.new_graph().settings, crate::model::Settings::default(), "unset means Relay's own defaults");
+        app.open_settings(Some(Page::NewWorkflows));
+        let t = page_texts(&mut app);
+        assert!(has(&t, "Default model") && has(&t, "Recursion limit"), "{t:?}");
+    }
+
+    #[test]
+    fn the_export_has_no_secret_values_and_the_reset_forgets_everything_but_unknown_keys() {
+        use crate::env::EnvVar;
+        let mut app = App::new();
+        app.config.set_default_vars(&[EnvVar::new("OPENAI_API_KEY", "sk-very-secret", true), EnvVar::new("LLM_MODEL", "openai:gpt-5", false), EnvVar::new("MY_TOKEN", "tok-very-secret", false)]);
+        app.config.add_interpreter("system", "python3");
+        let dir = std::env::temp_dir().join(format!("relay-export-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("out.json");
+        write_without_secrets(&app.config, &dest).unwrap();
+        let text = std::fs::read_to_string(&dest).unwrap();
+        assert!(!text.contains("very-secret"), "{text}");
+        assert!(text.contains("OPENAI_API_KEY") && text.contains("openai:gpt-5") && text.contains("python3"), "{text}");
+        assert_eq!(app.config.cell("default", "OPENAI_API_KEY"), Some(&crate::config::Cell::Value("sk-very-secret".into())), "the settings in use are not touched by exporting");
+        // reset
+        app.run.loop_stop = 8;
+        app.run.mock = false;
+        app.settings_tab.reset_confirm = true;
+        app.reset_settings(0.0);
+        assert_eq!(app.config, Config::default());
+        assert_eq!((app.run.loop_stop, app.run.mock), (0, true));
+        assert!(!app.settings_tab.reset_confirm);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_files_page_lists_the_history_of_every_open_project() {
+        let mut app = App::new();
+        let dir = std::env::temp_dir().join(format!("relay-files-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".relay/runs/run-1")).unwrap();
+        std::fs::write(dir.join(".relay/runs/run-1/run.jsonl"), "x").unwrap();
+        app.project_path = Some(dir.join("flow.relay.json"));
+        let rows = app.collect_files();
+        let row = rows.iter().find(|r| r.path == dir.join(".relay")).expect("the project's history is listed");
+        assert_eq!((row.size, row.entries), (Some(1), 1));
+        assert!(rows.iter().any(|r| r.what.contains("runner scripts")));
+        app.open_settings(Some(Page::Files));
+        let t = page_texts(&mut app);
+        assert!(has(&t, &dir.join(".relay").display().to_string()) && has(&t, "Refresh"), "{t:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

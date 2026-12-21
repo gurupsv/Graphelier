@@ -71,6 +71,28 @@ def write_reason(cmd):
     return None
 
 
+def escaped_quote(cmd):
+    """True when a `\\"` stands outside quotes: the shell then passes a literal quote character, so `grep -E \\"a|b\\"` is split in pieces.
+    It comes from a command that was escaped twice. Quoted text and commands with a heredoc are left alone."""
+    if "<<" in cmd:
+        return False
+    quote, i = "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            if not quote and cmd[i + 1:i + 2] == '"':
+                return True
+            i += 1
+        elif quote == '"':
+            quote = "" if c == '"' else quote
+        elif c in "'\"":
+            quote = c
+        i += 1
+    return False
+
+
 def split_segments(cmd):
     """Simple commands of a command line: split on unquoted ; & | newline ( ) and around $( ) / backticks. Quoted text stays whole,
     substitutions inside double quotes are still split out (the shell runs them). A substitution that is (part of) the command name
@@ -493,8 +515,17 @@ def run():
     what = write_reason(cmd)
     if what and os.environ.get("RELAY_SHELL_POLICY", "on").lower() not in ("off", "0", "false", "no"):
         return f"error: refused: this command changes files ({what}). Nothing was run. Change files with edit_file or write_file, which check the result; to check a file use a command that only reads it."
+    if escaped_quote(cmd):
+        return "error: not run: the command has a backslash before a double quote outside quotes (\\\"). The shell passes that as a literal quote character and splits the arguments (`grep -E \\\"a|b\\\"` becomes several words). Write plain quotes: `grep -E \"a|b\"` or `grep -E 'a|b'`."
     limit = max(1, min(timeout or seconds("RELAY_SHELL_TIMEOUT", 180), seconds("RELAY_SHELL_MAX_TIMEOUT", 900)))
     ended, code, out = execute(cmd, limit)
-    if ended:
-        return f"{ended}. Partial output:\n{out.strip() or '(none)'}\n[exit code {code}]"
-    return f"{out.strip() or '(no output)'}\n[exit code {code}]"
+    text = f"{ended}. Partial output:\n{out.strip() or '(none)'}" if ended else out.strip() or "(no output)"
+    if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
+        text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
+    seen = sys.__dict__.setdefault("_relay_shell_seen", {})  # per process: the same command with the same output again and again is a loop
+    same = seen.get("cmd") == cmd and seen.get("out") == text
+    seen.update(cmd=cmd, out=text, n=seen.get("n", 0) + 1 if same else 1)
+    again = seconds("RELAY_SHELL_REPEAT", 3)
+    if again and seen["n"] >= again:
+        text += f"\n[note: this exact command has now run {seen['n']} times in a row with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
+    return f"{text}\n[exit code {code}]"

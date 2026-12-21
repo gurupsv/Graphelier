@@ -64,7 +64,10 @@ pub struct App {
     pub docs: Vec<Doc>,
     pub active: usize,
     /// Environment variables for every run (stored in the per-user settings file).
-    pub global_env: Vec<EnvVar>,
+    /// Relay's per-user settings (`settings.json`); the Global variables of State & tools are the Default profile's.
+    pub config: crate::config::Config,
+    /// The profile this tab runs with (id; the one chosen last when the tab was opened). Session only.
+    pub profile: String,
     pub graph: Graph,
     pub workflow_name: String,
     pub workspace: String,
@@ -80,6 +83,11 @@ pub struct App {
     pub inspector_open: bool,
     /// Tools folded to one line on the State & tools tab (by name; built-ins as `built-in:<name>`).
     pub tools_folded: std::collections::HashSet<String>,
+    /// State & tools: the "Tools for agents" section is open (closed by default; UI only, not saved).
+    pub tools_open: bool,
+    /// The tool library (phase 4) and the UI state of its page and of the tool cards.
+    pub library: crate::toollib::Library,
+    pub tool_ui: crate::toolpage::ToolUi,
     /// Run History: ids of the saved runs ticked for deletion, and whether "Delete" waits for a second click (UI only).
     pub hist_sel: std::collections::HashSet<String>,
     pub hist_confirm: bool,
@@ -98,7 +106,18 @@ pub struct App {
     pub project_path: Option<PathBuf>,
     /// Where a graph built in Relay is exported (asked once, then remembered).
     pub export_path: Option<PathBuf>,
+    /// The project folder this workflow lives in (see `folder.rs`); `project_path` then names its manifest.
+    pub folder: Option<crate::folder::Folder>,
+    /// Files of the project folder edited outside Relay while this tab has unsaved changes (waiting for a choice).
+    pub external: Option<Vec<String>>,
+    /// The drop-down under the Open / Export button, and the button it hangs from.
+    pub menu: Option<(crate::folder::Menu, Rect)>,
+    pub new_dialog: Option<crate::folder::NewDialog>,
+    /// The folder a project was last created, opened or saved in (where dialogs start).
+    pub last_location: Option<PathBuf>,
     pub run: RunState,
+    /// The Settings tab (open, in front, its page and what the pages are doing).
+    pub settings_tab: crate::settings_tab::SettingsState,
     /// What the importer could not map exactly; shown in a dismissible card.
     pub notes: Vec<String>,
     /// A failed Open, shown in a modal until dismissed (a toast is too easy to miss).
@@ -109,14 +128,18 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         let mut run = RunState::new();
-        let prefs = crate::env::load_prefs(); // the last Mock / Live choice and the auto-stop limit survive restarts
-        run.mock = prefs.run_mock.unwrap_or(run.mock);
-        run.loop_stop = prefs.loop_stop.unwrap_or(0);
-        run.responses_api = prefs.responses_api.unwrap_or(false);
+        let config = crate::config::load();
+        // The profile chosen last decides Mock / Live and the Responses API; the auto-stop limit is global.
+        run.mock = config.mode_of(&config.active);
+        run.loop_stop = config.loop_stop.unwrap_or(0);
+        run.responses_api = config.responses_api_of(&config.active);
+        let profile = config.active.clone();
+        let library = crate::toollib::Library::load(crate::toollib::dirs(&config));
         Self {
             docs: vec![Doc::empty()],
             active: 0,
-            global_env: crate::env::load_global(),
+            profile,
+            config,
             graph: Graph::sample(),
             workflow_name: "Support ticket triage".to_string(),
             workspace: "Support ops".to_string(),
@@ -130,6 +153,9 @@ impl App {
             search: String::new(),
             inspector_open: true,
             tools_folded: Default::default(),
+            tools_open: false,
+            library,
+            tool_ui: Default::default(),
             hist_sel: Default::default(),
             hist_confirm: false,
             node_drag: None,
@@ -142,18 +168,54 @@ impl App {
             pending: None,
             project_path: None,
             export_path: None,
+            folder: None,
+            external: None,
+            menu: None,
+            new_dialog: None,
+            last_location: None,
             run,
+            settings_tab: Default::default(),
             notes: vec![],
             open_error: None,
             insp_scroll: 0.0,
         }
     }
 
-    /// Persist the global variables (called after they are edited).
-    pub fn save_global_env(&mut self, now: f64) {
-        if let Err(e) = crate::env::save_global(&self.global_env) {
-            self.show_toast(format!("Couldn't save the global environment: {e}"), now);
+    /// The id of the profile this tab runs with (a profile that was deleted meanwhile falls back to the one chosen
+    /// last, then Default).
+    pub fn profile_id(&self) -> String {
+        self.config.existing(&self.profile).to_string()
+    }
+
+    /// The variables the selected profile provides to a run: the **second layer** of the effective environment
+    /// (the shell is the first, the workflow's own values the third).
+    pub fn profile_vars(&self) -> Vec<EnvVar> {
+        self.config.profile_vars(&self.profile_id(), &|k| std::env::var(k).ok())
+    }
+
+    /// The variables a local run gets, by name: the profile's, overridden by the workflow's own (an empty value
+    /// there means "not set here"). The process environment Relay runs in is the layer below, and is not copied.
+    pub fn effective_env(&self) -> Vec<(String, String)> {
+        // The profile's values are all passed, an empty one included (it overrides the shell on purpose); a workflow
+        // value that is empty means "not set here" and lets the profile's through.
+        let mut out: Vec<(String, String)> = vec![];
+        for v in self.profile_vars() {
+            let name = v.name.trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            match out.iter_mut().find(|(n, _)| *n == name) {
+                Some(slot) => slot.1 = v.value,
+                None => out.push((name, v.value)),
+            }
         }
+        for (name, value) in crate::env::merge(&[], &self.graph.env) {
+            match out.iter_mut().find(|(n, _)| *n == name) {
+                Some(slot) => slot.1 = value,
+                None => out.push((name, value)),
+            }
+        }
+        out
     }
 
     pub fn search_id() -> Id {
@@ -170,16 +232,35 @@ impl App {
         self.import_file(&path, now);
     }
 
+    /// A blank workflow with what Settings -> New workflows says new ones start with.
+    pub fn new_graph(&self) -> Graph {
+        let mut g = blank_graph();
+        let d = &self.config.defaults;
+        if let Some(m) = &d.default_model {
+            g.settings.default_model = m.clone();
+        }
+        if let Some(n) = d.recursion_limit {
+            g.settings.recursion_limit = n;
+        }
+        if let Some(b) = d.checkpointer {
+            g.settings.checkpointer = b;
+        }
+        g
+    }
+
     /// A new, empty workflow in its own tab.
     pub fn new_workflow(&mut self, now: f64) {
         let taken = (0..self.doc_count()).filter(|&i| self.doc_title(i).0.starts_with("Untitled workflow")).count();
         let name = if taken == 0 { "Untitled workflow".to_string() } else { format!("Untitled workflow {}", taken + 1) };
-        self.open_graph(blank_graph(), name, false);
+        self.open_graph(self.new_graph(), name, false);
         self.show_toast("New workflow. Drag blocks from the library, then connect them.", now);
     }
 
     /// Open a file: a Relay project (`.json`) or LangGraph Python.
     pub fn import_file(&mut self, path: &Path, now: f64) {
+        if Self::is_project_path(path) {
+            return self.open_folder(path, now);
+        }
         if let Some(i) = self.find_doc_by_path(path) {
             self.switch_to(i);
             let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file");
@@ -204,14 +285,34 @@ impl App {
                 }
                 self.notes = l.warnings;
                 self.project_path = Some(path.to_path_buf());
-                self.show_toast(format!("Opened {file}: {nodes} nodes, {edges} edges"), now);
+                self.remember_project(now);
+                let tail = self.refresh_starter_tools(now);
+                self.show_toast(format!("Opened {file}: {nodes} nodes, {edges} edges{tail}"), now);
             }
             Err(e) => self.open_error = Some(e),
         }
     }
 
+    /// Brings the untouched copies of Relay's templates in the open workflow up to the current revision (see
+    /// `tooltpl::refresh`), marks the tab unsaved when something changed (the file on disk is not touched until Save, so
+    /// `git diff` shows what moved) and returns the text a toast appends.
+    pub fn refresh_starter_tools(&mut self, now: f64) -> String {
+        let done = crate::tooltpl::refresh(&mut self.graph.tools);
+        if done.is_empty() {
+            return String::new();
+        }
+        self.mark_dirty(now);
+        format!(" · updated {} to Relay's current templates (unsaved)", crate::tooltpl::describe(&done))
+    }
+
     /// Save the project. `ask` always shows the file dialog (Save as).
     pub fn save_project(&mut self, ask: bool, now: f64) {
+        // A workflow built here lives in a project folder; an imported .py workflow and a workflow opened from a
+        // single .relay.json keep being saved as that file.
+        let legacy_file = self.project_path.as_ref().is_some_and(|p| self.folder.is_none() && p.extension().is_some_and(|e| e == "json"));
+        if self.graph.provenance.is_none() && (self.folder.is_some() || ask || !legacy_file) {
+            return self.save_to_folder(ask, now);
+        }
         let path = match (&self.project_path, ask) {
             (Some(p), false) => p.clone(),
             _ => {
@@ -233,6 +334,7 @@ impl App {
         match std::fs::write(&path, text) {
             Ok(()) => {
                 self.project_path = Some(path);
+                self.remember_project(now);
                 self.unsaved = false;
                 self.last_edit = None;
                 let extra = if self.graph.provenance.is_some() {
@@ -381,7 +483,9 @@ impl App {
 
         // Cmd/Ctrl+O opens, +S saves, +Shift+S saves as, +N starts a new workflow, +Enter runs;
         // dropping a .py or .json file opens it.
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::O)) {
+            self.pick_and_open_folder(now);
+        } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.pick_and_import(now);
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S)) {
@@ -390,21 +494,32 @@ impl App {
             self.save_project(false, now);
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
-            self.new_workflow(now);
+            self.open_new_dialog();
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
+            self.open_settings(None);
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) {
-            self.request_close(self.active);
+            if self.settings_tab.active {
+                self.close_settings();
+            } else {
+                self.request_close(self.active);
+            }
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)) {
             self.next_doc(-1);
         } else if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
             self.next_doc(1);
         }
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) && !self.settings_tab.active {
             self.start_run(now);
         }
         self.poll_run(ui, now);
-        let openable = |p: &Path| p.extension().is_some_and(|e| e == "py" || e == "json");
+        self.watch_folder(now, false);
+        if self.folder.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        let openable = |p: &Path| p.is_dir() || p.extension().is_some_and(|e| e == "py" || e == "json");
         let dropped: Option<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| openable(p)));
         if let Some(path) = dropped {
             self.request_import(path, now);
@@ -412,7 +527,7 @@ impl App {
         let dropping = ui.input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_ref().is_none_or(|p| openable(p))));
 
         // Global shortcuts (only when no text field is being edited).
-        if !ui.ctx().egui_wants_keyboard_input() {
+        if !ui.ctx().egui_wants_keyboard_input() && !self.settings_tab.active {
             let del = ui.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Delete)
                     || i.consume_key(Modifiers::NONE, Key::Backspace)
@@ -443,7 +558,7 @@ impl App {
         let status = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STATUS_H), screen.max);
         let (y0, y1) = (tabs.bottom(), status.top());
         // The node library and the inspector are for building the graph: they show on the Graph tab only.
-        let on_graph = self.tab == Tab::Graph;
+        let on_graph = self.tab == Tab::Graph && !self.settings_tab.active;
         let lib_w = if on_graph { LIBRARY_W } else { 0.0 };
         let lib = Rect::from_min_max(pos2(screen.left(), y0), pos2(screen.left() + lib_w, y1));
         let show_inspector = on_graph && self.inspector_open;
@@ -451,7 +566,11 @@ impl App {
         let insp = Rect::from_min_max(pos2(screen.right() - insp_w, y0), pos2(screen.right(), y1));
         let canvas = Rect::from_min_max(pos2(lib.right(), y0), pos2(insp.left(), y1));
 
-        self.canvas_ui(ui, canvas);
+        if self.settings_tab.active {
+            self.settings_tab_ui(ui, canvas);
+        } else {
+            self.canvas_ui(ui, canvas);
+        }
         if on_graph {
             self.library_ui(ui, lib, canvas);
         }
@@ -464,13 +583,16 @@ impl App {
         self.status_ui(ui, status);
         self.notes_ui(ui, canvas);
         self.toast_ui(ui, canvas, now);
+        self.menu_ui(ui, now);
         self.import_modal(ui, now);
         self.error_modal(ui);
+        self.new_dialog_ui(ui, now);
+        self.external_modal(ui, now);
         if dropping {
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop_overlay")));
             painter.rect_filled(canvas, 0.0, PRIMARY_SOFT.gamma_multiply(0.85));
             painter.rect_stroke(canvas.shrink(14.0), cr(12.0), Stroke::new(2.0, PRIMARY), egui::StrokeKind::Inside);
-            text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py or Relay .json file to open it", 16.0, W::Bold, false, PRIMARY);
+            text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py, a Relay .json or a project folder to open it", 16.0, W::Bold, false, PRIMARY);
         }
     }
 }
@@ -698,11 +820,55 @@ mod smoke_tests {
         texts
     }
 
+    /// The New dialog, the Open / Export drop-downs and the "changed outside Relay" question render without clashes.
+    #[test]
+    fn the_folder_dialogs_and_menus_render() {
+        let mut app = demo();
+        let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        app.open_new_dialog();
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(has(&t, "New workflow") && has(&t, "Create project folder") && has(&t, "Without a folder"), "{t:?}");
+        app.new_dialog = None;
+        for kind in [crate::folder::Menu::Open, crate::folder::Menu::Export] {
+            app.menu = Some((kind, Rect::from_min_size(pos2(1200.0, 14.0), vec2(80.0, 34.0))));
+            let t = window_texts(&mut app, Tab::Graph);
+            let want = if kind == crate::folder::Menu::Open { "Project folder…" } else { "Python module (.py)" };
+            assert!(has(&t, want), "{kind:?}: {t:?}");
+        }
+        app.menu = None;
+        app.external = Some(vec!["prompts/a.system.md".into()]);
+        app.folder = None;
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(!has(&t, "Reload from disk"), "no folder, no question");
+        let dir = std::env::temp_dir().join(format!("relay-smoke-folder-{}", std::process::id()));
+        app.create_project("Smoke", &dir, crate::ci::Extras::default(), 0.0).unwrap();
+        app.external = Some(vec!["prompts/a.system.md".into()]);
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(has(&t, "Reload from disk") && has(&t, "Keep my changes") && has(&t, "Review changes…"), "{t:?}");
+        // the side-by-side comparison: a change both sides made differently is a conflict that blocks Apply
+        app.external = None;
+        app.graph.settings.recursion_limit = 31;
+        app.mark_dirty(1.0);
+        let manifest = dir.join(crate::projectdir::MANIFEST);
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text.replace("\"recursion_limit\": 25", "\"recursion_limit\": 40")).unwrap();
+        app.watch_folder(5.0, true);
+        assert!(app.external.is_some());
+        app.open_merge(6.0);
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(has(&t, "Choose what each change keeps") && has(&t, "Apply") && has(&t, "Back"), "{t:?}");
+        assert!(t.iter().any(|x| x.contains("relay.workflow.json") && x.contains("1 to choose")), "{t:?}");
+        assert!(t.iter().any(|x| x.starts_with("conflict: both changed it")) && t.iter().any(|x| x.contains("1 conflict still to choose")), "{t:?}");
+        assert!(t.iter().any(|x| x.contains("\"recursion_limit\": 31")) && t.iter().any(|x| x.contains("\"recursion_limit\": 40")), "both versions are shown: {t:?}");
+        assert!(!t.iter().any(|x| x.to_lowercase().contains("clash")), "widget ids must be unique: {t:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Run, Stop, the Mock | Live switch and the run status sit at the right end of the tab row, so they are there on every tab.
     #[test]
     fn run_controls_and_status_are_on_every_tab() {
         let mut app = demo();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
             let t = window_texts(&mut app, tab);
@@ -725,7 +891,7 @@ mod smoke_tests {
     #[test]
     fn tools_fold_to_one_line_each() {
         let mut app = demo();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.graph.tools.clear();
         for preset in crate::model::ToolDef::PRESETS.iter().take(2) {
             let mut t = crate::model::ToolDef::preset(preset);
@@ -734,6 +900,9 @@ mod smoke_tests {
             app.graph.tools.push(t);
         }
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        let closed = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
+        assert!(has(&closed, "TOOLS FOR AGENTS (4)") && !has(&closed, "Remove tool") && !has(&closed, "Collapse all"), "the tools section starts closed: {closed:?}");
+        app.tools_open = true;
         let open = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
         assert!(has(&open, "Collapse all") && has(&open, "Expand all"), "{open:?}");
         assert!(open.iter().filter(|x| *x == "Remove tool").count() == 2, "both tools show their fields: {open:?}");
@@ -750,7 +919,7 @@ mod smoke_tests {
     #[test]
     fn pause_step_and_continue_are_next_to_stop_on_every_tab() {
         let mut app = demo();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         app.run.status = crate::runview::RunStatus::Running;
         app.run.started = Some(0.0);
@@ -773,7 +942,7 @@ mod smoke_tests {
     #[test]
     fn the_library_inspector_and_canvas_status_show_on_the_graph_tab_only() {
         let mut app = demo();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         let graph = window_texts(&mut app, Tab::Graph);
         assert!(has(&graph, "Node library") && has(&graph, "Grid: 16 px") && has(&graph, "Graph valid"), "{graph:?}");
@@ -914,13 +1083,143 @@ mod smoke_tests {
         frame(&mut app, |a, ui, r| a.canvas_ui(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(r.right() - 306.0, r.bottom() - 34.0))));
     }
 
+    fn key_press(app: &mut App, key: Key, modifiers: Modifiers) {
+        let ctx = egui::Context::default();
+        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0)));
+        // one frame to lay things out, one with the key
+        let mut input = egui::RawInput { screen_rect: screen, ..Default::default() };
+        let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+        out.textures_delta.clear();
+        input.events.push(egui::Event::ModifiersChanged(modifiers));
+        input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers });
+        let mut out = ctx.run_ui(input, |ui| app.app_ui(ui));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn settings_opens_with_ctrl_comma_hides_the_workflow_chrome_and_closes_with_ctrl_w() {
+        let mut app = demo();
+        let before = window_texts(&mut app, Tab::Graph);
+        assert!(before.iter().any(|t| t == "Run workflow") && before.iter().any(|t| t == "Graph"), "the workflow's own chrome");
+        key_press(&mut app, Key::Comma, Modifiers::COMMAND);
+        assert!(app.settings_tab.open && app.settings_tab.active);
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(t.iter().any(|x| x == "Settings") && t.iter().any(|x| x == "General"), "{t:?}");
+        for gone in ["Run workflow", "Graph", "State & tools", "Node library"] {
+            assert!(!t.iter().any(|x| x == gone), "{gone} is not shown while Settings is in front");
+        }
+        // the workflow underneath is untouched, and keys do not reach it
+        let nodes = app.graph.nodes.len();
+        app.sel = Sel::Node(app.graph.nodes[0].id);
+        key_press(&mut app, Key::Backspace, Modifiers::NONE);
+        assert_eq!(app.graph.nodes.len(), nodes, "Backspace does not delete a node you cannot see");
+        key_press(&mut app, Key::Enter, Modifiers::COMMAND);
+        assert!(!app.run.active(), "Run is not started from Settings");
+        // Ctrl+W closes Settings, not the workflow
+        let docs = app.doc_count();
+        key_press(&mut app, Key::W, Modifiers::COMMAND);
+        assert!(!app.settings_tab.open && !app.settings_tab.active);
+        assert_eq!(app.doc_count(), docs);
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(t.iter().any(|x| x == "Run workflow") && t.iter().any(|x| x == "Graph"));
+    }
+
+    #[test]
+    fn choosing_a_workflow_tab_brings_it_in_front_of_settings_and_settings_stays_open() {
+        let mut app = demo();
+        app.new_workflow(0.0);
+        app.open_settings(Some(crate::settings_tab::Page::Python));
+        assert!(app.settings_tab.active);
+        app.switch_to(0);
+        assert!(!app.settings_tab.active && app.settings_tab.open, "Settings stays as a tab");
+        app.open_settings(None);
+        assert!(app.settings_tab.active);
+        assert_eq!(app.settings_tab.page, crate::settings_tab::Page::Python, "it remembers its page");
+        // the tab row renders both states
+        for active in [true, false] {
+            app.settings_tab.active = active;
+            frame(&mut app, |a, ui, r| a.doctabs_ui(ui, Rect::from_min_size(pos2(0.0, TOPBAR_H), vec2(r.width(), DOCTABS_H))));
+        }
+    }
+
+    #[test]
+    fn the_effective_environment_is_the_selected_profile_overridden_by_the_workflow() {
+        use crate::config::Cell;
+        let mut app = demo();
+        app.config.set_default_vars(&[EnvVar::new("LLM_MODEL", "openai:a", false), EnvVar::new("OPENAI_API_KEY", "sk-profile", true), EnvVar::new("LLM_TIMEOUT", "30", false)]);
+        app.graph.env = vec![EnvVar::new("LLM_MODEL", "anthropic:b", false), EnvVar::new("OPENAI_API_KEY", "", true)];
+        let get = |app: &App, k: &str| app.effective_env().into_iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        assert_eq!(get(&app, "LLM_MODEL").as_deref(), Some("anthropic:b"), "the workflow's value wins");
+        assert_eq!(get(&app, "OPENAI_API_KEY").as_deref(), Some("sk-profile"), "an empty workflow value falls through");
+        assert_eq!(get(&app, "LLM_TIMEOUT").as_deref(), Some("30"));
+        // Another profile is not layered over Default: what it has no cell for is Not set.
+        let other = app.config.add_profile("Other", crate::config::Start::Blank);
+        assert_eq!(other, "other");
+        app.config.set_cell("other", "LLM_TIMEOUT", Some(Cell::Value("5".into())));
+        app.profile = "other".into();
+        assert_eq!(get(&app, "LLM_TIMEOUT").as_deref(), Some("5"));
+        assert_eq!(get(&app, "OPENAI_API_KEY"), None, "Default's key does not reach another profile");
+        assert_eq!(get(&app, "LLM_MODEL").as_deref(), Some("anthropic:b"), "the workflow still wins");
+    }
+
+    #[test]
+    fn a_run_finds_the_virtual_environment_of_its_project_and_names_the_reason() {
+        let dir = std::env::temp_dir().join(format!("relay-python-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let py = dir.join(".venv/bin/python");
+        std::fs::create_dir_all(py.parent().unwrap()).unwrap();
+        std::fs::write(&py, "").unwrap();
+        let mut app = demo();
+        app.project_path = Some(dir.join("flow.relay.json"));
+        app.run.python = String::new();
+        let c = app.run_python();
+        assert_eq!(c.path, py.display().to_string());
+        assert!(c.why.contains("project folder"), "{}", c.why);
+        app.run.python = "/my/python".into();
+        assert_eq!(app.run_python().path, "/my/python", "what is typed in the Run options wins");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn state_tab_renders_the_environment_section_with_secret_and_plain_variables() {
         let mut app = demo();
         app.graph.env = vec![EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), EnvVar::new("OPENAI_API_KEY", "sk-x", true), EnvVar::default()];
-        app.global_env = vec![EnvVar::new("ANTHROPIC_API_KEY", "sk-y", true), EnvVar::new("ANTHROPIC_API_KEY", "", true)];
+        app.config.set_default_vars(&[EnvVar::new("ANTHROPIC_API_KEY", "sk-y", true), EnvVar::new("ANTHROPIC_API_KEY", "", true)]);
         app.tab = Tab::StateSchema;
         frame(&mut app, |a, ui, r| a.settings_view(ui, r));
+    }
+
+    #[test]
+    fn the_state_tab_lists_the_variables_the_workflow_uses_and_checks_them_against_a_profile() {
+        let mut app = demo();
+        app.config.set_default_vars(&[EnvVar::new("ANTHROPIC_API_KEY", "sk-prod-like-secret", true)]);
+        let mut model = EnvVar::new("LLM_MODEL", "", false);
+        model.description = "which model".into();
+        model.optional = true;
+        app.graph.env = vec![model, EnvVar::new("TEAM_TOKEN", "tok-local-secret", true)];
+        let t = {
+            app.tab = Tab::StateSchema;
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 3000.0))), ..Default::default() };
+            let mut texts = vec![];
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    let r = ui.max_rect();
+                    app.settings_view(ui, r);
+                });
+                texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>();
+                out.textures_delta.clear();
+            }
+            texts
+        };
+        let has = |s: &str| t.iter().any(|x| x.contains(s));
+        assert!(t.iter().any(|x| x == "VARIABLES THIS WORKFLOW USES"), "{t:?}");
+        assert!(has("TEAM_TOKEN") && has("LLM_MODEL") && has("optional, not set") && has("missing: production must set it"), "{t:?}");
+        assert!(has("Production has to set: TEAM_TOKEN (secret)"), "{t:?}");
+        assert!(has("provided by the profile"), "the key Default provides: {t:?}");
+        assert!(has("ANTHROPIC_API_KEY") && !has("Production has to set: TEAM_TOKEN (secret), ANTHROPIC_API_KEY"), "the implied key is provided: {t:?}");
+        assert!(t.iter().any(|x| x == "Declare"), "an implied key can be declared");
+        assert!(!has("sk-prod-like-secret") && !has("tok-local-secret"), "no secret value on the page");
     }
 
     /// A mock run in a saved project is kept under `.relay/runs`, listed, and can be opened and compared later.
@@ -934,7 +1233,7 @@ mod smoke_tests {
         }
         let dir = crate::history::tests::temp("e2e");
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.open_graph(crate::docs::blank_graph(), "Saved".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
@@ -961,6 +1260,7 @@ mod smoke_tests {
         assert_eq!(app.run.past.len(), 2, "both runs are listed");
         assert!(app.run.past.iter().all(|p| p.meta.outcome == crate::history::Outcome::Finished && p.meta.llm_calls == 1 && p.meta.mock));
         assert!(app.run.lines.iter().any(|l| l.title == "Run history" && l.body.contains(".relay")), "the log says where the run is kept");
+        assert!(app.run.lines.iter().any(|l| l.title == "Python" && l.body.starts_with("python3 (set in the Run options")), "the log names the interpreter and why");
 
         let ident = app.graph.node(a).unwrap().ident.clone();
         let live_groups = app.run.groups.len();
@@ -985,11 +1285,11 @@ mod smoke_tests {
         let mut ids = vec![];
         for i in 0..3u64 {
             let r = Recorder::start(&runs, "Demo", true, "{}").unwrap();
-            r.write_meta(&Meta { id: r.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000 + i, outcome: Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 10, tokens_out: 5 });
+            r.write_meta(&Meta { id: r.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000 + i, outcome: Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 10, tokens_out: 5, profile: String::new() });
             ids.push(r.id.clone());
         }
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.project_path = Some(dir.join("flow.relay.json"));
         app.run.past_stale = true;
         app.refresh_past();
@@ -1015,7 +1315,7 @@ mod smoke_tests {
             return;
         }
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.open_graph(crate::docs::blank_graph(), "Env".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
@@ -1065,7 +1365,7 @@ mod smoke_tests {
             return None;
         }
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.open_graph(crate::docs::blank_graph(), "Bash".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
@@ -1100,7 +1400,7 @@ mod smoke_tests {
         }
         let dir = crate::history::tests::temp("pause-retry");
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.open_graph(crate::docs::blank_graph(), "Stepper".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
@@ -1154,5 +1454,40 @@ mod smoke_tests {
         app.run.stopped = true;
         assert!(!app.run.can_retry());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The in-app Run builds the graph with the runtime that CI runs (`relay_run.py`), from the workflow as it is on
+    /// screen, unsaved edits included; the run log says so.
+    #[test]
+    fn the_in_app_run_uses_the_runtime_and_the_unsaved_workflow() {
+        use crate::runview::RunStatus;
+        use std::time::{Duration, Instant};
+        let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let mut app = App::new();
+        app.config.set_default_vars(&[]);
+        app.open_graph(crate::docs::blank_graph(), "Runtime check relay-test".into(), false);
+        let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
+        let u = app.graph.add_node(Kind::UpdateState, pos2(368.0, 260.0));
+        app.graph.node_mut(u).unwrap().cfg.updates = vec![("seen".into(), "\"from the runtime\"".into())];
+        app.graph.connect(s, 0, u, 0);
+        app.graph.connect(u, 0, e, 0);
+        app.mark_dirty(0.0); // never saved: the run must still use what is on screen
+        app.run.python = "python3".into();
+        app.run.mock = true;
+        assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        let t = Instant::now();
+        while app.run.status == RunStatus::Running && t.elapsed() < Duration::from_secs(60) {
+            app.run.poll(1.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let all = || app.run.lines.iter().map(|l| format!("{}: {}", l.title, l.body)).collect::<Vec<_>>();
+        assert_eq!(app.run.status, RunStatus::Finished, "{:?}", all());
+        assert!(app.run.lines.iter().any(|l| l.title == "Runtime" && l.body.contains("the code CI runs")), "{:?}", all());
+        assert!(app.run.final_state.as_ref().is_some_and(|f| f.to_string().contains("from the runtime")), "{:?}", app.run.final_state);
+        let manifest = std::env::temp_dir().join("relay-run").join("runtime_check_relay_test").join("relay.workflow.json");
+        assert!(manifest.is_file(), "the definition of the run is written as a project: {}", manifest.display());
     }
 }

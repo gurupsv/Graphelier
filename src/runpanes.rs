@@ -362,7 +362,7 @@ impl App {
         let mut action: Option<(bool, std::path::PathBuf, String, String)> = None;
         for p in &past {
             let m = &p.meta;
-            let label = format!("{} · {}", history::age(unix, m.unix), if m.mock { "Mock" } else { "Live" });
+            let label = if m.profile.is_empty() { format!("{} · {}", history::age(unix, m.unix), if m.mock { "Mock" } else { "Live" }) } else { format!("{} · {} · {}", history::age(unix, m.unix), if m.mock { "Mock" } else { "Live" }, m.profile) };
             let on = current.as_deref() == Some(m.id.as_str());
             egui::Frame::new().fill(if on { PRIMARY_HINT } else { WHITE }).stroke(Stroke::new(1.0, if on { LABEL_BORDER } else { BORDER })).corner_radius(cr(6.0)).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                 ui.set_width(ui.available_width());

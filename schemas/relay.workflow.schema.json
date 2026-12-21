@@ -1,0 +1,163 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "relay.workflow.schema.json",
+  "title": "Relay workflow project",
+  "description": "The definition of a Relay workflow (relay-project, version 2). Written by Relay; safe to edit by hand. Long text lives in files next to this one and is referenced as {\"file\": \"prompts/x.md\"}.",
+  "type": "object",
+  "required": ["format", "version", "nodes", "edges"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": "relay-project" },
+    "version": { "const": 2 },
+    "runtime": { "type": "integer", "minimum": 1, "description": "The oldest relay_run.py this definition works with." },
+    "name": { "type": "string" },
+    "workspace": { "type": "string" },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "checkpointer": { "type": "boolean", "description": "Compile with an in-memory checkpointer (needed for human input and pauses)." },
+        "recursion_limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most steps a run may take; guards loops." },
+        "description": { "$ref": "#/$defs/text" },
+        "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the relay_tools package instead of being written into the code. Default (absent): embed." },
+        "default_model": { "type": "string", "description": "provider:model, $VAR, or $VAR|provider:model. Used by agents and routers with no model of their own." }
+      }
+    },
+    "env": {
+      "type": "array",
+      "description": "Environment variables this workflow reads. Secret values are never stored here; set them in the environment (in CI: repository secrets).",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "value": { "type": "string" },
+          "secret": { "type": "boolean" },
+          "description": { "type": "string", "description": "What the variable is for." },
+          "optional": { "type": "boolean", "description": "Production may leave it unset (default: required)." }
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "description": "The graph state: field name -> Python type.",
+      "additionalProperties": { "type": "string" }
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "description": { "$ref": "#/$defs/text" },
+          "params": { "type": "string", "description": "Python parameter list, for example: path: str, limit: int = 100" },
+          "returns": { "type": "string" },
+          "code": { "$ref": "#/$defs/text", "description": "The function body (not the def line)." },
+          "origin": {
+            "type": "object",
+            "description": "The tool library entry this tool was copied from (Relay only; the runtime ignores it).",
+            "required": ["library"],
+            "additionalProperties": false,
+            "properties": {
+              "library": { "type": "string" },
+              "version": { "type": "integer", "minimum": 1 },
+              "hash": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
+  },
+  "$defs": {
+    "text": {
+      "description": "Text, or a file in this folder that holds it.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["file"],
+          "additionalProperties": false,
+          "properties": { "file": { "type": "string", "pattern": "^[^/\\\\:][^\\\\:]*$" } }
+        }
+      ]
+    },
+    "node": {
+      "type": "object",
+      "required": ["ident", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "ident": { "type": "string", "minLength": 1, "description": "Unique name; edges refer to it. For nodes with code it is the Python function name." },
+        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human"] },
+        "name": { "type": "string", "description": "Display name on the canvas." },
+        "rules": {
+          "type": "array",
+          "description": "Conditional nodes: one branch per rule, the last one without an expression is the default.",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "expr": { "type": ["string", "null"], "description": "Python condition on state, written state.key == \"x\". null = default branch." }
+            }
+          }
+        },
+        "cfg": { "$ref": "#/$defs/cfg" }
+      }
+    },
+    "cfg": {
+      "type": "object",
+      "description": "Settings of a node; anything left out has its default.",
+      "additionalProperties": false,
+      "properties": {
+        "model": { "type": "string" },
+        "system_prompt": { "$ref": "#/$defs/text" },
+        "prompt": { "$ref": "#/$defs/text", "description": "User message; {state.key} is filled from the state." },
+        "temperature": { "type": ["number", "null"] },
+        "tools": { "type": "array", "items": { "type": "string" } },
+        "output_key": { "type": "string" },
+        "use_history": { "type": "boolean" },
+        "context_keys": { "type": "array", "items": { "type": "string" } },
+        "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200 },
+        "clear_after": { "type": "integer", "minimum": 1000, "maximum": 1000000 },
+        "code": { "$ref": "#/$defs/text", "description": "Tool nodes: the function body." },
+        "updates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "expr"],
+            "additionalProperties": false,
+            "properties": { "key": { "type": "string" }, "expr": { "type": "string" } }
+          }
+        },
+        "llm_router": { "type": "boolean" },
+        "router_model": { "type": "string" },
+        "router_prompt": { "$ref": "#/$defs/text" },
+        "question": { "$ref": "#/$defs/text" },
+        "answer_key": { "type": "string" },
+        "retry": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "pause_before": { "type": "boolean" },
+        "pause_after": { "type": "boolean" },
+        "notes": { "$ref": "#/$defs/text" }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "description": "ident of the source node" },
+        "port": { "type": "integer", "minimum": 0, "description": "Output port: the index of the rule, for conditional nodes. Default 0." },
+        "to": { "type": "string", "description": "ident of the target node" },
+        "to_port": { "type": "integer", "minimum": 0, "description": "Input port (merge nodes have two). Default 0." },
+        "kind": { "enum": ["static", "join", "dynamic"], "description": "static (default), join (one of several sources of add_edge([a, b], c)), dynamic (decided at run time, drawn dashed, never run)." }
+      }
+    }
+  }
+}

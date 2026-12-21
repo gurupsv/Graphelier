@@ -37,10 +37,11 @@ impl App {
         ScrollArea::vertical().id_salt("settings_scroll").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.set_width(width);
             changed |= self.general_section(ui);
-            changed |= self.env_section(ui, now);
+            changed |= self.env_section(ui);
+            changed |= self.production_section(ui, now);
             self.observability_section(ui);
             changed |= self.state_section(ui);
-            changed |= self.tools_section(ui);
+            changed |= self.tools_section(ui, now);
             self.code_preview(ui);
             ui.add_space(30.0);
         });
@@ -87,6 +88,106 @@ impl App {
         changed
     }
 
+    /// The workflow's contract with production: every variable it needs, whether it is declared, and what a profile
+    /// standing in for production provides (the "Production check").
+    fn production_section(&mut self, ui: &mut Ui, now: f64) -> bool {
+        use crate::ci::{Origin, Status};
+        use crate::config::Source;
+        kit::separator(ui);
+        kit::section(ui, "Variables this workflow uses");
+        kit::hint(ui, "What a real run needs from its environment: the variables above plus the keys and model names the agents imply. Production, CI or a server supplies its own values (Relay's profiles are for local runs); this list is what it has to set. Declare a variable to give it a description and mark it optional; secret values are never saved or exported.");
+        let used = crate::ci::contract(&self.graph);
+        if used.is_empty() {
+            kit::hint(ui, "This workflow reads no environment variables yet.");
+            return false;
+        }
+        // The profile standing in for production
+        let own = self.profile_id();
+        let key = ui.scope_id().with("production_profile");
+        let mut chosen = ui.data(|d| d.get_temp::<String>(key)).filter(|id| self.config.profile(id).is_some()).unwrap_or(own);
+        ui.horizontal(|ui| {
+            kit::label(ui, "Check against profile");
+            let name = self.config.profile(&chosen).map(|p| p.name.clone()).unwrap_or_default();
+            egui::ComboBox::from_id_salt("production_profile").selected_text(name).show_ui(ui, |ui| {
+                for p in &self.config.profiles {
+                    ui.selectable_value(&mut chosen, p.id.clone(), &p.name);
+                }
+            });
+        });
+        ui.data_mut(|d| d.insert_temp(key, chosen.clone()));
+        let rows = crate::ci::check(&used, &self.config, &chosen, &|k| std::env::var(k).ok());
+        let mut changed = false;
+        let mut declare: Option<usize> = None;
+        for (u, st) in &rows {
+            egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(6.0)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(&u.name).monospace().size(12.0).strong().color(INK));
+                    kit::chip(ui, if u.secret { "secret" } else { "plain" }, if u.secret { GLYPH_AMBER } else { MUTED }, SURFACE);
+                    let (label, color) = match st {
+                        Status::Provided(Source::Profile) => ("provided by the profile", SUCCESS),
+                        Status::Provided(Source::Default) => ("provided (follows Default)", SUCCESS),
+                        Status::Provided(Source::Shell) => ("provided by the shell", SUCCESS),
+                        Status::WorkflowDefault => ("only has a default in the workflow", GLYPH_AMBER),
+                        Status::Optional => ("optional, not set", MUTED),
+                        Status::Missing => ("missing: production must set it", DANGER),
+                    };
+                    ui.label(RichText::new(label).size(11.0).color(color));
+                });
+                match u.origin {
+                    Origin::Declared => {
+                        if let Some(e) = self.graph.env.iter_mut().find(|e| e.name.trim() == u.name) {
+                            ui.horizontal(|ui| {
+                                let w = (ui.available_width() - 90.0).max(120.0);
+                                changed |= ui.add(egui::TextEdit::singleline(&mut e.description).hint_text("what it is for").desired_width(w)).changed();
+                                changed |= ui.checkbox(&mut e.optional, RichText::new("optional").size(11.0).color(MUTED)).changed();
+                            });
+                        }
+                    }
+                    Origin::ModelKey | Origin::ModelName => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&u.description).size(11.0).color(MUTED));
+                            if kit::small_button(ui, "Declare", "Add it to the Environment table so it can have a description and be marked optional") {
+                                declare = rows.iter().position(|(x, _)| x.name == u.name);
+                            }
+                        });
+                    }
+                }
+            });
+            ui.add_space(3.0);
+        }
+        if let Some(i) = declare {
+            let u = &rows[i].0;
+            let mut v = EnvVar::new(&u.name, "", u.secret);
+            v.description = u.description.clone();
+            self.graph.env.push(v);
+            changed = true;
+        }
+        let missing: Vec<String> = rows.iter().filter(|(_, s)| *s == Status::Missing).map(|(u, _)| format!("{}{}", u.name, if u.secret { " (secret)" } else { "" })).collect();
+        if missing.is_empty() {
+            ui.label(RichText::new("Nothing is missing for this profile.").size(11.5).color(SUCCESS));
+        } else {
+            ui.label(RichText::new(format!("Production has to set: {}", missing.join(", "))).size(11.5).color(DANGER));
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if kit::small_button(ui, "Copy .env.example", "Names, descriptions and non-secret defaults (no secret values)") {
+                ui.ctx().copy_text(crate::ci::env_example(&self.graph));
+                self.show_toast(".env.example copied to the clipboard", now);
+            }
+            if kit::small_button(ui, "Copy requirements.txt", "The Python packages the workflow's models need") {
+                ui.ctx().copy_text(crate::runtime::requirements(&self.graph));
+                self.show_toast("requirements.txt copied to the clipboard", now);
+            }
+            if kit::small_button(ui, "Copy CI env block", "The env: lines of a GitHub Actions job: secrets from secrets.NAME, plain variables from vars.NAME") {
+                ui.ctx().copy_text(crate::ci::env_lines(&crate::ci::needs(&self.graph), ""));
+                self.show_toast("CI env block copied to the clipboard", now);
+            }
+        });
+        kit::hint(ui, "Export > Add GitHub Actions workflow writes the whole job; these copy the pieces.");
+        changed
+    }
+
     /// Langfuse tracing: what a run started now would do, and how to turn it on.
     fn observability_section(&mut self, ui: &mut Ui) {
         kit::separator(ui);
@@ -94,12 +195,12 @@ impl App {
         kit::hint(ui, "Runs started from Relay are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Relay. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_HOST for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
         kit::hint(ui, "Only runs from Relay are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. RELAY_LANGFUSE=0 switches tracing off without removing the keys.");
         ui.add_space(4.0);
-        let (text, color) = tracing_line(&env::tracing_for(&self.global_env, &self.graph.env));
+        let (text, color) = tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
         ui.label(RichText::new(text).size(12.0).color(color));
     }
 
     /// Environment variables: the workflow's own, and the global ones shared by every run.
-    fn env_section(&mut self, ui: &mut Ui, now: f64) -> bool {
+    fn env_section(&mut self, ui: &mut Ui) -> bool {
         kit::separator(ui);
         kit::section(ui, "Environment");
         kit::hint(ui, "Set for the Python process of every run started from Relay. Workflow variables override global ones of the same name; both override the environment Relay was started from. Secret values are masked, are never saved in the project file and never appear in exported code (the code only reads os.environ).");
@@ -116,24 +217,26 @@ impl App {
         if self.graph.env.iter().any(|v| v.secret && v.value.is_empty() && !v.name.trim().is_empty()) {
             kit::hint(ui, "A secret with no value (for example after opening a project file) is skipped when running: enter it again or set it as a global variable.");
         }
-        if !self.graph.env.is_empty() && kit::small_button(ui, "Copy .env.example", "Copies the variable names (no secret values) to the clipboard") {
-            ui.ctx().copy_text(env::example_file(&self.graph.env));
-            self.show_toast(".env.example copied to the clipboard", now);
-        }
 
         ui.add_space(10.0);
-        kit::label(ui, "Global (all workflows, stored on this computer)");
-        kit::hint(ui, &match env::settings_path() {
-            Some(p) => format!("Saved in {} (readable only by you).", p.display()),
-            None => "No settings folder was found on this system: global variables cannot be saved.".to_string(),
+        kit::label(ui, "Profile (shared by all workflows, stored on this computer)");
+        let id = self.profile_id();
+        let (name, set, gaps) = {
+            let name = self.config.profile(&id).map_or(String::new(), |p| p.name.clone());
+            (name, self.profile_vars().len(), self.config.gaps(&id))
+        };
+        ui.horizontal_wrapped(|ui| {
+            kit::chip(ui, &name, PRIMARY, PRIMARY_SOFT);
+            ui.label(RichText::new(format!("gives a run {set} variable{}", if set == 1 { "" } else { "s" })).size(11.5).color(MUTED));
+            if kit::small_button(ui, "Edit profiles…", "Open Settings > Profiles") {
+                self.open_settings(Some(crate::settings_tab::Page::Profiles));
+            }
         });
-        if env_table(ui, "env_global", &mut self.global_env) {
-            self.save_global_env(now);
+        kit::hint(ui, "The profile a tab runs with is chosen next to Mock | Live. Keys and other shared values are edited in Settings > Profiles; the values above, from this workflow, win over the profile's.");
+        if !gaps.is_empty() {
+            ui.label(RichText::new(format!("Not set in this profile: {}", gaps.join(", "))).size(11.5).color(DANGER));
         }
-        for p in env::problems(&self.global_env, "Global") {
-            ui.label(RichText::new(p).size(11.0).color(DANGER));
-        }
-        let missing = self.graph.missing_env(&self.global_env);
+        let missing = self.graph.missing_env(&self.profile_vars());
         if !missing.is_empty() {
             ui.add_space(6.0);
             ui.label(RichText::new(format!("Real runs will probably need: {}", missing.join(", "))).size(11.5).color(DANGER));
@@ -213,11 +316,27 @@ impl App {
         changed
     }
 
-    fn tools_section(&mut self, ui: &mut Ui) -> bool {
+    fn tools_section(&mut self, ui: &mut Ui, now: f64) -> bool {
         let mut changed = false;
         kit::separator(ui);
-        kit::section(ui, "Tools for agents");
+        let count = BUILTIN_TOOLS.iter().filter(|n| !self.graph.tools.iter().any(|t| t.name == **n)).count() + self.graph.tools.len();
+        let title = RichText::new(format!("TOOLS FOR AGENTS ({count})")).size(10.0).strong().color(MUTED);
+        let shown = self.tools_open;
+        let r = egui::CollapsingHeader::new(title).id_salt("tools_section").open(Some(shown)).show(ui, |ui| {
+            changed |= self.tools_body(ui, now);
+        });
+        if r.header_response.clicked() {
+            self.tools_open = !shown;
+        }
+        changed
+    }
+
+    fn tools_body(&mut self, ui: &mut Ui, now: f64) -> bool {
+        let mut changed = false;
         kit::hint(ui, "Python functions an AI agent can decide to call (LangChain @tool). Enable them per agent in the inspector.");
+        if self.graph.tools.iter().any(|t| t.origin.as_ref().is_some_and(|o| !o.is_starter())) || self.graph.settings.package_tools {
+            changed |= self.tool_source_ui(ui);
+        }
         let mut remove: Option<usize> = None;
         let used: Vec<String> = self.graph.nodes.iter().flat_map(|n| n.cfg.tools.clone()).collect();
         let shown_builtins: Vec<&str> = BUILTIN_TOOLS.iter().copied().filter(|n| !self.graph.tools.iter().any(|t| t.name == *n)).collect();
@@ -269,6 +388,7 @@ impl App {
             });
         }
         let mut renames: Vec<(String, String)> = vec![];
+        let mut acts: Vec<(usize, crate::toolpage::ToolAct)> = vec![];
         for (i, t) in self.graph.tools.iter_mut().enumerate() {
             let folded = self.tools_folded.contains(&t.name);
             kit::card(ui, |ui| {
@@ -280,12 +400,15 @@ impl App {
                     if folded {
                         ui.label(RichText::new(&t.name).monospace().size(12.0).strong().color(if is_py_ident(&t.name) { INK } else { DANGER }));
                         let about = t.description.lines().next().unwrap_or("").trim().to_string();
-                        let note = match (about.is_empty(), used.contains(&t.name)) {
+                        let mut note = match (about.is_empty(), used.contains(&t.name)) {
                             (false, true) => format!("{about} · used by an agent"),
                             (false, false) => about,
                             (true, true) => "used by an agent".to_string(),
                             (true, false) => String::new(),
                         };
+                        if let Some(lib) = crate::toolpage::short_note(t, &self.library) {
+                            note = if note.is_empty() { lib } else { format!("{lib} · {note}") };
+                        }
                         ui.add(egui::Label::new(RichText::new(note).size(11.0).color(MUTED)).truncate());
                         return;
                     }
@@ -300,6 +423,9 @@ impl App {
                 }
                 if !is_py_ident(&t.name) {
                     ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(DANGER));
+                }
+                for a in crate::toolpage::row_ui(ui, t, &self.library, self.tool_ui.diff.contains(&t.name)) {
+                    acts.push((i, a));
                 }
                 changed |= kit::field(ui, "Description (the model reads this)", &mut t.description, false);
                 ui.horizontal(|ui| {
@@ -322,6 +448,9 @@ impl App {
                 });
             });
         }
+        for (i, a) in acts {
+            self.tool_act(i, a, now);
+        }
         for (old, new) in renames {
             if self.tools_folded.remove(&old) {
                 self.tools_folded.insert(new.clone());
@@ -340,7 +469,17 @@ impl App {
             }
             changed = true;
         }
+        let mut from_library: Option<String> = None;
         egui::ComboBox::from_id_salt("add_tool").selected_text("+ Add tool…").show_ui(ui, |ui| {
+            if !self.library.tools.is_empty() {
+                ui.label(RichText::new("From my library (a copy that can be updated)").size(10.0).strong().color(MUTED));
+                for t in &self.library.tools {
+                    if ui.selectable_label(false, format!("{}  v{}", t.id, t.revision)).clicked() {
+                        from_library = Some(t.id.clone());
+                    }
+                }
+                ui.separator();
+            }
             for preset in ToolDef::PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
                     self.graph.add_tool_preset(preset);
@@ -364,6 +503,9 @@ impl App {
                 }
             }
         });
+        if let Some(id) = from_library {
+            self.add_library_tool(&id, now);
+        }
         changed
     }
 

@@ -20,7 +20,7 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
-fn edge_kind_key(k: EdgeKind) -> &'static str {
+pub(crate) fn edge_kind_key(k: EdgeKind) -> &'static str {
     match k {
         EdgeKind::Static => "static",
         EdgeKind::Join => "join",
@@ -28,7 +28,7 @@ fn edge_kind_key(k: EdgeKind) -> &'static str {
     }
 }
 
-fn cfg_json(c: &NodeCfg) -> Value {
+pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
     obj(vec![
         ("model", string(&c.model)),
         ("system_prompt", string(&c.system_prompt)),
@@ -57,7 +57,7 @@ fn cfg_json(c: &NodeCfg) -> Value {
     ])
 }
 
-fn cfg_from(v: &Value) -> NodeCfg {
+pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
     let d = NodeCfg::default();
     let s = |k: &str, dflt: &str| v.get(k).and_then(Value::str).map_or_else(|| dflt.to_string(), str::to_string);
     NodeCfg {
@@ -135,7 +135,10 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
                 ("recursion_limit", num(g.settings.recursion_limit)),
                 ("description", string(&g.settings.description)),
                 ("default_model", string(&g.settings.default_model)),
-            ]),
+            ]
+            .into_iter()
+            .chain(g.settings.package_tools.then(|| ("tool_source", string("package"))))
+            .collect()),
         ),
         // Secret values stay out of the project file: only their names are saved.
         ("env", env::to_json(&g.env, false)),
@@ -146,13 +149,17 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
                 g.tools
                     .iter()
                     .map(|t| {
-                        obj(vec![
+                        let mut e = vec![
                             ("name", string(&t.name)),
                             ("description", string(&t.description)),
                             ("params", string(&t.params)),
                             ("returns", string(&t.returns)),
                             ("code", string(&t.code)),
-                        ])
+                        ];
+                        if let Some(o) = &t.origin {
+                            e.push(("origin", crate::toollib::origin_to_json(o)));
+                        }
+                        obj(e)
                     })
                     .collect(),
             ),
@@ -181,6 +188,7 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
             recursion_limit: s.f("recursion_limit", d.recursion_limit as f64).clamp(1.0, 10_000.0) as u32,
             description: s.s("description"),
             default_model: s.get("default_model").and_then(Value::str).map_or(d.default_model, str::to_string),
+            package_tools: s.s("tool_source") == "package",
         };
     }
     g.env = env::from_json(v.get("env"));
@@ -195,8 +203,10 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
             params: t.s("params"),
             returns: t.s("returns"),
             code: t.s("code"),
+            origin: crate::toollib::origin_from_json(t.get("origin")),
         })
         .collect();
+    crate::tooltpl::adopt(&mut g.tools);
     for n in v.get("nodes").map_or(&[][..], Value::arr) {
         let kind_key = n.s("kind");
         let Some(kind) = Kind::from_key(&kind_key) else {
@@ -272,9 +282,10 @@ mod tests {
             params: "q: str".into(),
             returns: "str".into(),
             code: "return q.upper()".into(),
+            origin: Some(crate::model::ToolOrigin { library: "lookup".into(), version: 3, hash: "00ff00ff00ff00ff".into() }),
         });
         g.state_fields.push(("topic".into(), "str".into()));
-        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into() };
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true };
         g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
         g
     }

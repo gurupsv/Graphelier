@@ -149,7 +149,7 @@ pub fn alert(run: &RunState, now: f64) -> Option<Alert> {
         return None;
     }
     if let Some(a) = &run.loop_alert {
-        let tail = if run.loop_stop > 0 { format!(" The run stops by itself at {}.", run.loop_stop) } else { " Options has an auto-stop for this.".to_string() };
+        let tail = if run.loop_stop > 0 { format!(" The run stops by itself at {}.", run.loop_stop) } else { " Settings > Run has an auto-stop for this.".to_string() };
         return Some(Alert { text: format!("Possible loop: {} made {} similar “{}” calls lately.{tail}", a.node, a.count, a.tool), loop_hint: true });
     }
     if run.status == RunStatus::Running {
@@ -313,6 +313,11 @@ fn kind_shown(f: LogFilter, k: LineKind) -> bool {
     }
 }
 
+/// Lines whose title folds their text: what the model was given, and what a node returned.
+fn foldable(k: LineKind) -> bool {
+    matches!(k, LineKind::Prompt | LineKind::Update)
+}
+
 fn matches_query(l: &RunLine, q: &str) -> bool {
     q.is_empty() || [&l.title, &l.body, &l.detail, &l.node].iter().any(|s| s.to_lowercase().contains(q))
 }
@@ -399,6 +404,16 @@ impl RunState {
             self.turns_all.clear();
             self.turn_open.clear();
         }
+        self.line_open.clear();
+        if !open {
+            let foldable: Vec<usize> = (0..self.lines.len()).filter(|&i| foldable(self.lines[i].kind)).collect();
+            self.line_open.extend(foldable.into_iter().map(|i| (i, false)));
+        }
+    }
+
+    /// Whether the prompt / result line `li` shows its text (they start open).
+    pub fn line_is_open(&self, li: usize) -> bool {
+        self.line_open.get(&li).copied().unwrap_or(true)
     }
 }
 
@@ -526,9 +541,30 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
     }
 }
 
+/// A title that folds what is below it: a chevron, the title, and while folded the first line of the text in grey.
+/// True when it was clicked.
+fn fold_title(ui: &mut Ui, id: egui::Id, title: &str, preview: &str, open: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+    let resp = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    let cy = rect.center().y;
+    chevron(p, pos2(rect.left() + 5.0, cy), open, if resp.hovered() { INK } else { MUTED });
+    let t = text(p, pos2(rect.left() + 15.0, cy), Align2::LEFT_CENTER, title, 11.5, W::Bold, false, INK);
+    if !open {
+        let first = preview.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        if !first.is_empty() {
+            let shown = fit(p, first, 11.0, false, rect.right() - t.right() - 24.0);
+            text(p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, &shown, 11.0, W::Regular, false, MUTED);
+        }
+    }
+    resp.on_hover_text(if open { "Fold" } else { "Unfold" }).clicked()
+}
+
 /// One line of the log: a kind tag on the left, the content in the middle, the time on the right.
-/// `indent` is where the tag starts (nested lines are indented under their node's header).
-fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32) {
+/// `indent` is where the tag starts (nested lines are indented under their node's header). Prompt and result lines
+/// fold: `open` says whether the text shows, and the return value is true when their title was clicked.
+fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open: bool) -> bool {
+    let mut clicked = false;
     let width = ui.available_width();
     let (left, top) = (ui.cursor().left(), ui.cursor().top());
     let content_w = (width - indent - TAG_W - TIME_W - 14.0).max(140.0);
@@ -550,9 +586,11 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32) {
                     }
                 }
                 LineKind::Prompt => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
-                    block(ui, id.with("system"), "system", &l.detail, true, wrap, INK);
-                    block(ui, id.with("user"), "user", &l.body, true, wrap, INK);
+                    clicked = fold_title(ui, id.with("fold"), &l.title, if l.body.is_empty() { &l.detail } else { &l.body }, open);
+                    if open {
+                        block(ui, id.with("system"), "system", &l.detail, true, wrap, INK);
+                        block(ui, id.with("user"), "user", &l.body, true, wrap, INK);
+                    }
                 }
                 LineKind::Tool => {
                     ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
@@ -569,8 +607,10 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32) {
                     }
                 }
                 LineKind::Update => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
-                    block(ui, id.with("body"), "", &l.body, true, wrap, INK);
+                    clicked = fold_title(ui, id.with("fold"), &l.title, &l.body, open);
+                    if open {
+                        block(ui, id.with("body"), "", &l.body, true, wrap, INK);
+                    }
                 }
                 LineKind::Error => {
                     ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(DANGER)).wrap_mode(TextWrapMode::Wrap));
@@ -619,6 +659,7 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32) {
             ui.ctx().copy_text(copy_text(l));
         }
     }
+    clicked && foldable(l.kind)
 }
 
 /// A group's header. Returns the new open state when it was clicked.
@@ -726,6 +767,8 @@ pub enum Toggle {
     Group(usize, bool),
     Turn(usize, usize, bool),
     Earlier(usize, bool),
+    /// A prompt or result line folded (false) or unfolded (true).
+    Line(usize, bool),
     /// "Retry from here" on a node's header.
     Retry(usize),
 }
@@ -917,7 +960,11 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                     let items = runturn::build(&run.lines, &kids);
                     for row in runturn::plan(&items, &run.lines, run.turns_all.contains(&gi)) {
                         match row {
-                            Row::Line(li) => child_row(ui, li, &run.lines[li], run.wrap, 26.0),
+                            Row::Line(li) => {
+                                if child_row(ui, li, &run.lines[li], run.wrap, 26.0, run.line_is_open(li) || searching) {
+                                    toggles.push(Toggle::Line(li, !run.line_is_open(li)));
+                                }
+                            }
                             Row::Earlier(_) if searching => {}
                             Row::Earlier(e) => {
                                 if earlier_row(ui, &e, 26.0) {
@@ -931,7 +978,9 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                                 }
                                 if open {
                                     for li in t.line_indexes() {
-                                        child_row(ui, li, &run.lines[li], run.wrap, 44.0);
+                                        if child_row(ui, li, &run.lines[li], run.wrap, 44.0, run.line_is_open(li) || searching) {
+                                            toggles.push(Toggle::Line(li, !run.line_is_open(li)));
+                                        }
                                     }
                                 }
                             }
@@ -944,7 +993,9 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                 let line = l;
                 if run.node_filter.is_none() && kind_shown(run.filter, line.kind) && matches_query(line, &q) {
                     shown += 1;
-                    child_row(ui, i, line, run.wrap, 12.0);
+                    if child_row(ui, i, line, run.wrap, 12.0, run.line_is_open(i) || !q.is_empty()) {
+                        toggles.push(Toggle::Line(i, !run.line_is_open(i)));
+                    }
                 }
             }
         }
@@ -981,7 +1032,14 @@ impl App {
     /// Remember the Mock / Live choice and the auto-stop limit across restarts (the settings file also holds the
     /// global variables).
     pub fn remember_prefs(&mut self, now: f64) {
-        if let Err(e) = env::save_prefs(env::Prefs { run_mock: Some(self.run.mock), loop_stop: Some(self.run.loop_stop), responses_api: Some(self.run.responses_api) }) {
+        // Mock / Live and the Responses API belong to the profile this tab runs with; the auto-stop limit is global.
+        let id = self.profile_id();
+        if let Some(p) = self.config.profiles.iter_mut().find(|p| p.id == id) {
+            p.mock = Some(self.run.mock);
+            p.responses_api = Some(self.run.responses_api);
+        }
+        self.config.loop_stop = Some(self.run.loop_stop);
+        if let Err(e) = crate::config::save(&self.config) {
             self.show_toast(format!("Couldn't remember your run options: {e}"), now);
         }
     }
@@ -1124,12 +1182,12 @@ impl App {
             ui.add_space(10.0);
             kit::label(ui, "Options");
             kit::hint(ui, "Switch to Live (top right) to call the real models; Relay remembers your choice. API keys and base URLs come from the Environment section of the State & tools tab (workflow and global variables), then from the shell that launched Relay.");
-            let n_env = env::merge(&self.global_env, &self.graph.env).len();
+            let n_env = self.effective_env().len();
             kit::hint(ui, &format!("{n_env} environment variable{} will be set for this run.", if n_env == 1 { "" } else { "s" }));
-            let (trace_text, trace_color) = crate::settings_view::tracing_line(&env::tracing_for(&self.global_env, &self.graph.env));
+            let (trace_text, trace_color) = crate::settings_view::tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
             ui.label(RichText::new(trace_text).size(11.5).color(trace_color));
             if !self.run.mock {
-                let missing = self.graph.missing_env(&self.global_env);
+                let missing = self.graph.missing_env(&self.profile_vars());
                 if !missing.is_empty() {
                     ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(DANGER));
                 }
@@ -1152,23 +1210,21 @@ impl App {
                 self.remember_prefs(now);
             }
             ui.add_space(8.0);
-            kit::label(ui, "Auto-stop on repeats");
-            let before = self.run.loop_stop;
-            ui.horizontal_wrapped(|ui| {
-                for (label, n) in [("Off", 0), ("5", 5), ("8", 8), ("12", 12), ("20", 20)] {
-                    if kit::toggle_chip(ui, label, self.run.loop_stop == n) {
-                        self.run.loop_stop = n;
-                    }
+            ui.horizontal(|ui| {
+                kit::label(ui, "Auto-stop on repeats");
+                let on = if self.run.loop_stop == 0 { "off".to_string() } else { format!("at {}", self.run.loop_stop) };
+                kit::hint(ui, &on);
+                if kit::small_button(ui, "Change in Settings", "Settings > Run") {
+                    self.open_settings(Some(crate::settings_tab::Page::Run));
                 }
             });
-            kit::hint(ui, "Ends the run when one node makes this many similar tool calls among its latest calls (same tool, same input apart from numbers). A hint shows at 4 either way. Applies to the next run; to the current one at once.");
-            if self.run.loop_stop != before {
-                let now = ui.input(|i| i.time);
-                self.remember_prefs(now);
-            }
             ui.add_space(6.0);
-            kit::field(ui, "Python", &mut self.run.python, true);
-            kit::hint(ui, "Needs langgraph, langchain and the provider package installed (pip install langgraph langchain langchain-anthropic).");
+            kit::field(ui, "Python (this tab)", &mut self.run.python, true);
+            let py = self.run_python();
+            kit::hint(ui, &format!("Empty = the choice in Settings > Python, else automatic. This run would use {} ({}). It needs langgraph, langchain and the provider package installed (pip install langgraph langchain langchain-anthropic).", py.path, py.why));
+            if kit::small_button(ui, "Python settings…", "Settings > Python: the list of interpreters, detect and verify") {
+                self.open_settings(Some(crate::settings_tab::Page::Python));
+            }
         });
     }
 
@@ -1352,6 +1408,9 @@ impl App {
                 Toggle::Turn(gi, n, open) => {
                     self.run.turn_open.insert((gi, n), open);
                 }
+                Toggle::Line(li, open) => {
+                    self.run.line_open.insert(li, open);
+                }
                 Toggle::Earlier(gi, unfold) => {
                     if unfold {
                         self.run.turns_all.insert(gi);
@@ -1490,7 +1549,7 @@ mod tests {
     fn render_run(run: RunState) -> egui::FullOutput {
         use crate::app::App;
         let mut app = App::new();
-        app.global_env.clear(); // the user's own settings must not change what is shown
+        app.config.set_default_vars(&[]); // the user's own settings must not change what is shown
         app.run = run;
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
@@ -1534,6 +1593,62 @@ mod tests {
         }
         run.fold_all(true);
         run
+    }
+
+    /// The prompt a node was given and the result it returned fold under their title, like the steps around them.
+    #[test]
+    fn prompt_and_result_lines_fold_under_their_title() {
+        let mut run = RunState::new();
+        run.started = Some(0.0);
+        run.status = RunStatus::Running;
+        for (t, ev) in [
+            (1.0, r#"{"event":"node_start","node":"writer"}"#),
+            (1.1, r#"{"event":"llm_start","node":"writer","model":"gpt-x","prompt":"p","system":"SYSTEM-MARKER rules","user":"USER-MARKER question"}"#),
+            (2.0, r#"{"event":"update","node":"writer","update":{"verdict":"RESULT-MARKER"}}"#),
+        ] {
+            feed(&mut run, t, ev);
+        }
+        run.fold_all(true);
+        // render the tab with this run and take the run back, so the test can go on changing it
+        fn shown(run: &mut RunState) -> Vec<String> {
+            let moved = std::mem::replace(run, RunState::new());
+            let mut app = crate::app::App::new();
+            app.config.set_default_vars(&[]);
+            app.run = moved;
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+            let mut found = vec![];
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    let r = ui.max_rect();
+                    app.run_view(ui, Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 118.0), pos2(r.right() - 20.0, r.bottom() - 20.0)));
+                });
+                found = texts(&out).into_iter().map(|(t, _, _)| t).collect();
+                out.textures_delta.clear();
+            }
+            *run = std::mem::replace(&mut app.run, RunState::new());
+            found
+        }
+        let has = |t: &[String], what: &str| t.iter().any(|x| x.contains(what));
+        let t = shown(&mut run);
+        for what in ["SYSTEM-MARKER", "USER-MARKER", "RESULT-MARKER"] {
+            assert!(has(&t, what), "{what} shows by default: {t:?}");
+        }
+        // folding one line hides its text and leaves its title and a one-line preview
+        let li = run.lines.iter().position(|l| l.kind == LineKind::Update).unwrap();
+        run.line_open.insert(li, false);
+        let t = shown(&mut run);
+        assert!(has(&t, "USER-MARKER"), "the other line stays open");
+        let pi = run.lines.iter().position(|l| l.kind == LineKind::Prompt).unwrap();
+        run.line_open.insert(pi, false);
+        let t = shown(&mut run);
+        assert!(!has(&t, "SYSTEM-MARKER"), "a folded prompt hides the system text: {t:?}");
+        assert!(has(&t, "USER-MARKER"), "…and shows its first line as a preview");
+        // "Collapse all" folds them, "Expand all" opens them again
+        run.fold_all(false);
+        assert!(!run.line_is_open(li) && !run.line_is_open(pi));
+        run.fold_all(true);
+        assert!(run.line_is_open(li) && run.line_is_open(pi));
     }
 
     /// A model call and its tool call are one line: number, model, tokens, tool, input, outcome and time
@@ -1636,7 +1751,7 @@ mod tests {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
                     ui.scope(|ui| {
                         ui.set_width(700.0);
-                        child_row(ui, 0, line, false, 0.0);
+                        child_row(ui, 0, line, false, 0.0, true);
                         h = ui.min_rect().height();
                     });
                 });
@@ -1655,7 +1770,7 @@ mod tests {
         use crate::app::App;
         use egui::{pos2, vec2, Rect};
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.run = RunState::new();
         app.run.view = RunView::Result;
         app.run.status = RunStatus::Finished;
@@ -1695,7 +1810,7 @@ mod tests {
             }
         };
         let mut app = App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         app.run = busy_run();
         app.run.status = RunStatus::Waiting;
         app.run.prompt = "Approve?".into();
@@ -1785,7 +1900,7 @@ mod tests {
     fn the_rail_lists_graph_nodes_and_filters_the_log_to_one() {
         let run = two_node_run();
         let mut app = crate::app::App::new();
-        app.global_env.clear();
+        app.config.set_default_vars(&[]);
         let rail = run.rail(&app.graph);
         assert!(rail.iter().any(|n| n.ident == "writer" && n.state == Some(NodeRun::Done)), "ran nodes outside the graph are added: {rail:?}");
         assert!(rail.iter().any(|n| n.ident == "checker" && n.state == Some(NodeRun::Running)));
@@ -1887,8 +2002,8 @@ mod tests {
         let mut run = RunState::new();
         let now = crate::history::unix_now();
         run.past = vec![
-            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900 } },
-            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0 } },
+            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, profile: String::new() } },
+            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, profile: String::new() } },
         ];
         run.past_key = Some((None, false));
         run.past_stale = false;

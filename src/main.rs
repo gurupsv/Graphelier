@@ -3,27 +3,40 @@
 mod app;
 mod canvas;
 mod chrome;
+mod ci;
+mod config;
 mod docs;
 mod env;
 mod export;
+mod folder;
 mod history;
 mod icons;
 mod importer;
 mod json;
 mod inspector;
+mod interp;
+mod profiles;
+mod toollib;
+mod toolpage;
+mod toolpkg;
+mod toolsync;
 mod layout;
 mod library;
+mod merge;
 mod model;
 mod nodegen;
 mod project;
+mod projectdir;
 mod pysrc;
 mod runner;
+mod runtime;
 mod runlog;
 mod runpanes;
 mod runreport;
 mod runturn;
 mod runview;
 mod scrub;
+mod settings_tab;
 mod settings_view;
 mod theme;
 mod tooltpl;
@@ -72,6 +85,73 @@ fn dump(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `relay --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
+/// `relay --export-project in.relay.json out_dir` turns a single-file project into a project folder;
+/// `relay --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
+fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
+    let cmd = args.get(1)?.to_str()?;
+    let path = |i: usize| args.get(i).map(std::path::PathBuf::from);
+    match cmd {
+        "--export-project" => {
+            let (Some(input), Some(out)) = (path(2), path(3)) else {
+                eprintln!("usage: relay --export-project file.relay.json out_dir");
+                return Some(2);
+            };
+            Some(match export_project(&input, &out) {
+                Ok(summary) => {
+                    println!("{summary}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    1
+                }
+            })
+        }
+        "--check-tools" | "--update-tools" => Some(toolsync::run_cli(cmd == "--update-tools", &args[2..])),
+        "--validate-project" => {
+            let Some(p) = path(2) else {
+                eprintln!("usage: relay --validate-project dir");
+                return Some(2);
+            };
+            Some(match projectdir::read_dir(&projectdir::folder_of(&p)) {
+                Ok(o) => {
+                    let problems = projectdir::problems(&o);
+                    for m in &problems {
+                        println!("problem\t{m}");
+                    }
+                    println!("{}\t{} nodes\t{} edges\t{} files", o.loaded.name, o.loaded.graph.nodes.len(), o.loaded.graph.edges.len(), o.files.len());
+                    i32::from(!problems.is_empty())
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    2
+                }
+            })
+        }
+        _ => None,
+    }
+}
+
+fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(input).map_err(|e| format!("couldn't read {}: {e}", input.display()))?;
+    let loaded = project::from_json(&text)?;
+    if projectdir::is_project(out) {
+        return Err(format!("{} already holds a Relay project", out.display()));
+    }
+    let files = projectdir::to_files(&loaded.graph, &loaded.name, loaded.workspace.as_deref().unwrap_or(""))?;
+    // Prove the copy is complete before anything is written: reading it back must give the same module.
+    let back = projectdir::from_files(&mut |p| Ok(files.get(p).cloned()))?;
+    if export::langgraph_python(&back.loaded.graph, &loaded.name) != export::langgraph_python(&loaded.graph, &loaded.name) {
+        return Err("internal error: the folder would not give back the same workflow; nothing was written".into());
+    }
+    let mut all = files;
+    all.extend(runtime::runner_files(&loaded.graph));
+    all.extend(folder::scaffold_files(&loaded.graph, &loaded.name));
+    projectdir::write_dir(out, &all, &Default::default())?;
+    Ok(format!("wrote {} files to {}", all.len(), out.display()))
+}
+
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "--export") {
@@ -81,6 +161,19 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         };
         let path = std::path::Path::new(path);
+        if path.is_dir() || path.file_name().is_some_and(|f| f == projectdir::MANIFEST) {
+            // A project folder: print the module generated from it.
+            match projectdir::read_dir(&projectdir::folder_of(path)) {
+                Ok(o) => {
+                    print!("{}", export::langgraph_python(&o.loaded.graph, &o.loaded.name));
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         if path.extension().is_some_and(|e| e == "json") {
             // A Relay project: print the module generated from it.
             let loaded = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| project::from_json(&t));
@@ -110,6 +203,9 @@ fn main() -> eframe::Result {
                 std::process::exit(1);
             }
         }
+    }
+    if let Some(code) = project_cli(&args) {
+        std::process::exit(code);
     }
     if args.get(1).is_some_and(|a| a == "--dump") {
         let Some(path) = args.get(2) else {

@@ -1,0 +1,409 @@
+//! The tool library (phase 4 of `docs/SETTINGS_WINDOW_DESIGN.md`, section 3.5): tools kept on this computer with a
+//! version, that any workflow can take a **snapshot** of.
+//!
+//! A library tool is one JSON file per tool (`<name>.json`) in the library folder (`<settings folder>/tools`, and any
+//! folders the user added: a folder can live in git). Its `revision` goes up by one each time it is saved. A tool in a
+//! workflow is an ordinary copy of the code (so the project stays openable and runnable on a machine without the
+//! library) that remembers where it came from: `ToolDef::origin` = library id, revision and a hash of the content as
+//! it was taken. Comparing three things (the copy now, the origin hash, the library now) gives the state shown on the
+//! tool's card and decides which of *Update*, *Save to library*, *Revert* and *Detach* make sense.
+//!
+//! Pure data and files here, no UI. Nothing in a library file is a secret: a tool names the environment variables it
+//! needs (`requires`), never their values.
+
+use std::path::{Path, PathBuf};
+
+use crate::config::Config;
+use crate::json::{self, num, obj, string, Value};
+use crate::model::{ToolDef, ToolOrigin};
+
+/// One tool of the library.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibTool {
+    /// The name the file is called after (a Python identifier).
+    pub id: String,
+    /// Goes up by one on every save.
+    pub revision: u32,
+    /// Unix seconds of the last save.
+    pub updated: u64,
+    /// Environment variables the tool reads (names only).
+    pub requires: Vec<String>,
+    /// The tool itself (`origin` is always `None` here).
+    pub def: ToolDef,
+}
+
+impl LibTool {
+    pub fn hash(&self) -> String {
+        hash(&self.def)
+    }
+
+    /// The copy a workflow gets: the code plus where it came from.
+    pub fn snapshot(&self) -> ToolDef {
+        let mut d = self.def.clone();
+        d.origin = Some(ToolOrigin { library: self.id.clone(), version: self.revision, hash: self.hash() });
+        d
+    }
+}
+
+/// A short, stable fingerprint of what makes a tool what it is (description, parameters, return type and body;
+/// trailing blanks do not count). FNV-1a, 64 bits: it is for noticing edits, not for security.
+pub fn hash(t: &ToolDef) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in [&t.description, &t.params, &t.returns, &t.code] {
+        for b in part.trim_end().bytes().chain(std::iter::once(0)) {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{h:016x}")
+}
+
+/// The `origin` entry of a tool in a project file.
+pub fn origin_to_json(o: &ToolOrigin) -> Value {
+    obj(vec![("library", string(&o.library)), ("version", num(o.version)), ("hash", string(&o.hash))])
+}
+
+pub fn origin_from_json(v: Option<&Value>) -> Option<ToolOrigin> {
+    let v = v?;
+    let library = v.s("library");
+    (!library.is_empty()).then(|| ToolOrigin { library, version: v.f("version", 1.0).max(1.0) as u32, hash: v.s("hash") })
+}
+
+/// The library folders of a configuration: the one in the settings folder (when there is one), then the user's.
+pub fn dirs(config: &Config) -> Vec<PathBuf> {
+    crate::config::config_dir().map(|d| d.join("tools")).into_iter().chain(config.tool_folders.iter().filter(|f| !f.trim().is_empty()).map(PathBuf::from)).collect()
+}
+
+#[derive(Debug, Default)]
+pub struct Library {
+    /// Folders, the first is where saves go. Empty (as in tests without a settings folder): memory only.
+    pub dirs: Vec<PathBuf>,
+    pub tools: Vec<LibTool>,
+    /// Files that could not be read, for the page to say.
+    pub problems: Vec<String>,
+}
+
+impl Library {
+    pub fn load(dirs: Vec<PathBuf>) -> Library {
+        let mut l = Library { dirs, tools: vec![], problems: vec![] };
+        l.reload();
+        l
+    }
+
+    /// Read every folder again. A tool of an earlier folder hides one of the same name in a later one.
+    pub fn reload(&mut self) {
+        self.tools.clear();
+        self.problems.clear();
+        for dir in self.dirs.clone() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let mut files: Vec<PathBuf> = rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json") && p.is_file()).collect();
+            files.sort();
+            for f in files {
+                match read_tool(&f) {
+                    Ok(t) => {
+                        if !self.tools.iter().any(|x| x.id == t.id) {
+                            self.tools.push(t);
+                        }
+                    }
+                    Err(e) => self.problems.push(format!("{}: {e}", f.display())),
+                }
+            }
+        }
+        self.tools.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+
+    pub fn get(&self, id: &str) -> Option<&LibTool> {
+        self.tools.iter().find(|t| t.id == id)
+    }
+
+    /// Save `def` under `id`: a new tool starts at revision 1, an existing one goes up by one. Returns the saved tool.
+    pub fn save(&mut self, id: &str, def: &ToolDef, requires: &[String], now: u64) -> Result<LibTool, String> {
+        if !is_ident(id) {
+            return Err(format!("“{id}” is not a valid tool name (letters, digits and _, not starting with a digit)"));
+        }
+        let mut d = def.clone();
+        d.origin = None;
+        d.name = id.to_string();
+        let revision = self.get(id).map_or(1, |t| t.revision + 1);
+        let t = LibTool { id: id.to_string(), revision, updated: now, requires: requires.iter().map(|r| r.trim().to_string()).filter(|r| crate::env::valid_name(r)).collect(), def: d };
+        if let Some(dir) = self.dirs.first() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+            let path = dir.join(format!("{id}.json"));
+            let tmp = dir.join(format!("{id}.json.tmp"));
+            std::fs::write(&tmp, json::to_string_pretty(&to_value(&t))).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+        }
+        match self.tools.iter_mut().find(|x| x.id == id) {
+            Some(slot) => *slot = t.clone(),
+            None => {
+                self.tools.push(t.clone());
+                self.tools.sort_by(|a, b| a.id.cmp(&b.id));
+            }
+        }
+        Ok(t)
+    }
+
+    /// A free id: `name`, else `name_2`, `name_3`, ...
+    pub fn free_id(&self, name: &str) -> String {
+        let base = if is_ident(name) { name.to_string() } else { "tool".to_string() };
+        let mut id = base.clone();
+        let mut k = 2;
+        while self.get(&id).is_some() {
+            id = format!("{base}_{k}");
+            k += 1;
+        }
+        id
+    }
+
+    /// Delete a tool's file (in the first folder that has it). Workflows keep their copies.
+    pub fn delete(&mut self, id: &str) -> Result<(), String> {
+        for dir in &self.dirs {
+            let path = dir.join(format!("{id}.json"));
+            if path.is_file() {
+                std::fs::remove_file(&path).map_err(|e| format!("couldn't delete {}: {e}", path.display()))?;
+            }
+        }
+        self.tools.retain(|t| t.id != id);
+        Ok(())
+    }
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && c.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn to_value(t: &LibTool) -> Value {
+    obj(vec![
+        ("format", string("relay-tool")),
+        ("revision", num(t.revision)),
+        ("updated", num(t.updated as f64)),
+        ("requires", Value::Arr(t.requires.iter().map(|r| string(r)).collect())),
+        ("name", string(&t.def.name)),
+        ("description", string(&t.def.description)),
+        ("params", string(&t.def.params)),
+        ("returns", string(&t.def.returns)),
+        ("code", string(&t.def.code)),
+    ])
+}
+
+fn read_tool(path: &Path) -> Result<LibTool, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let v = json::parse(&text).map_err(|e| format!("not valid JSON ({e})"))?;
+    if v.s("format") != "relay-tool" {
+        return Err("not a Relay tool file".into());
+    }
+    let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if !is_ident(&id) {
+        return Err("the file name is not a valid tool name".into());
+    }
+    let def = ToolDef { name: id.clone(), description: v.s("description"), params: v.s("params"), returns: v.s("returns"), code: v.s("code"), origin: None };
+    Ok(LibTool {
+        id,
+        revision: v.f("revision", 1.0).max(1.0) as u32,
+        updated: v.f("updated", 0.0) as u64,
+        requires: v.get("requires").map_or(&[][..], Value::arr).iter().filter_map(|r| r.str().map(str::to_string)).collect(),
+        def,
+    })
+}
+
+/// How a workflow's copy relates to its library entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// The copy is what the library has.
+    UpToDate,
+    /// The library moved on (to this revision); the copy was not edited.
+    NewerInLibrary(u32),
+    /// The copy was edited here; the library did not change.
+    EditedHere,
+    /// Both changed (the library is now at this revision).
+    BothChanged(u32),
+    /// The library has no such tool on this machine: the copy behaves as an ordinary tool.
+    NotFound,
+}
+
+/// What a tool's origin names, as it is now: a tool of the library, or one of Relay's own templates
+/// (`relay:run_shell`, see `tooltpl::SOURCE_PREFIX`).
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub revision: u32,
+    /// The tool, with no origin and no name of the workflow's choosing.
+    pub def: ToolDef,
+    pub hash: String,
+    /// A template of Relay, not an entry of the user's library.
+    pub starter: bool,
+}
+
+impl Source {
+    /// The copy a workflow gets: the code plus where it came from.
+    pub fn snapshot(&self, id: &str) -> ToolDef {
+        let mut d = self.def.clone();
+        d.origin = Some(ToolOrigin { library: id.to_string(), version: self.revision, hash: self.hash.clone() });
+        d
+    }
+}
+
+/// The source `id` (the `library` of a `ToolOrigin`) names, `None` when this computer / this Relay does not have it.
+pub fn source(lib: &Library, id: &str) -> Option<Source> {
+    if id.starts_with(crate::tooltpl::SOURCE_PREFIX) {
+        let s = crate::tooltpl::starter(id)?;
+        return Some(Source { revision: s.rev, def: s.def.clone(), hash: s.hash.clone(), starter: true });
+    }
+    let t = lib.get(id)?;
+    Some(Source { revision: t.revision, def: t.def.clone(), hash: t.hash(), starter: false })
+}
+
+/// The state of `t`, or `None` for a tool with no origin.
+pub fn state(t: &ToolDef, lib: &Library) -> Option<State> {
+    let o = t.origin.as_ref()?;
+    let Some(entry) = source(lib, &o.library) else { return Some(State::NotFound) };
+    let edited = hash(t) != o.hash;
+    let newer = entry.hash != o.hash;
+    Some(match (edited, newer) {
+        (false, false) => State::UpToDate,
+        (false, true) => State::NewerInLibrary(entry.revision),
+        (true, false) => State::EditedHere,
+        (true, true) => State::BothChanged(entry.revision),
+    })
+}
+
+/// The text a diff compares: every part of a tool, labelled.
+pub fn flat(t: &ToolDef) -> String {
+    format!("# description\n{}\n# parameters\n{}\n# returns\n{}\n# body\n{}\n", t.description.trim_end(), t.params.trim_end(), t.returns.trim_end(), t.code.trim_end())
+}
+
+/// A line diff of `old` against `new`: `(' ' | '-' | '+', line)`. Very long inputs are shown as a replacement.
+pub fn diff(old: &str, new: &str) -> Vec<(char, String)> {
+    let a: Vec<&str> = old.lines().collect();
+    let b: Vec<&str> = new.lines().collect();
+    if a.len() > 1500 || b.len() > 1500 {
+        return a.iter().map(|l| ('-', l.to_string())).chain(b.iter().map(|l| ('+', l.to_string()))).collect();
+    }
+    // longest common subsequence
+    let mut t = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            t[i][j] = if a[i] == b[j] { t[i + 1][j + 1] + 1 } else { t[i + 1][j].max(t[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut out = vec![];
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            out.push((' ', a[i].to_string()));
+            i += 1;
+            j += 1;
+        } else if t[i + 1][j] >= t[i][j + 1] {
+            out.push(('-', a[i].to_string()));
+            i += 1;
+        } else {
+            out.push(('+', b[j].to_string()));
+            j += 1;
+        }
+    }
+    out.extend(a[i..].iter().map(|l| ('-', l.to_string())));
+    out.extend(b[j..].iter().map(|l| ('+', l.to_string())));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(name: &str, code: &str) -> ToolDef {
+        ToolDef { name: name.into(), description: "Reads a thing".into(), params: "path: str".into(), returns: "str".into(), code: code.into(), origin: None }
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("relay-toollib-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        p
+    }
+
+    #[test]
+    fn the_hash_ignores_trailing_blanks_and_changes_with_any_part() {
+        let a = tool("t", "return 1");
+        assert_eq!(hash(&a), hash(&tool("t", "return 1\n\n")));
+        assert_eq!(hash(&a), hash(&tool("other_name", "return 1")), "the name is not part of the content");
+        for edit in [|t: &mut ToolDef| t.code = "return 2".into(), |t: &mut ToolDef| t.description.push('!'), |t: &mut ToolDef| t.params = "p: int".into(), |t: &mut ToolDef| t.returns = "int".into()] {
+            let mut b = a.clone();
+            edit(&mut b);
+            assert_ne!(hash(&a), hash(&b));
+        }
+        assert_eq!(hash(&a).len(), 16);
+    }
+
+    #[test]
+    fn saving_bumps_the_revision_writes_one_file_and_a_reload_reads_it_back() {
+        let dir = scratch("save");
+        let mut lib = Library::load(vec![dir.clone()]);
+        let v1 = lib.save("read_it", &tool("whatever", "return 1"), &["FOO_DIR".into(), "bad name".into()], 100).unwrap();
+        assert_eq!((v1.revision, v1.def.name.as_str(), v1.requires.clone()), (1, "read_it", vec!["FOO_DIR".to_string()]));
+        let v2 = lib.save("read_it", &tool("read_it", "return 2"), &[], 200).unwrap();
+        assert_eq!((v2.revision, v2.updated), (2, 200));
+        assert!(dir.join("read_it.json").is_file() && !dir.join("read_it.json.tmp").exists());
+        let again = Library::load(vec![dir.clone()]);
+        assert_eq!(again.tools, vec![v2]);
+        assert!(lib.save("not valid", &tool("x", ""), &[], 1).is_err());
+        assert_eq!(lib.free_id("read_it"), "read_it_2");
+        assert_eq!(lib.free_id("fresh"), "fresh");
+        lib.delete("read_it").unwrap();
+        assert!(!dir.join("read_it.json").exists() && lib.get("read_it").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_earlier_folder_wins_and_a_broken_file_is_reported_not_fatal() {
+        let (a, b) = (scratch("first"), scratch("second"));
+        let mut one = Library::load(vec![a.clone()]);
+        one.save("shared", &tool("shared", "return 'a'"), &[], 1).unwrap();
+        let mut two = Library::load(vec![b.clone()]);
+        two.save("shared", &tool("shared", "return 'b'"), &[], 1).unwrap();
+        two.save("only_b", &tool("only_b", "return 'b'"), &[], 1).unwrap();
+        std::fs::write(b.join("broken.json"), "{ nope").unwrap();
+        std::fs::write(b.join("foreign.json"), r#"{"format":"something-else"}"#).unwrap();
+        let both = Library::load(vec![a.clone(), b.clone()]);
+        assert_eq!(both.get("shared").unwrap().def.code, "return 'a'");
+        assert!(both.get("only_b").is_some());
+        assert_eq!(both.problems.len(), 2, "{:?}", both.problems);
+        let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    }
+
+    #[test]
+    fn the_state_of_a_copy_comes_from_three_things() {
+        let mut lib = Library::load(vec![]);
+        let v1 = lib.save("t", &tool("t", "return 1"), &[], 1).unwrap();
+        let mut copy = v1.snapshot();
+        assert_eq!(state(&copy, &lib), Some(State::UpToDate));
+        assert_eq!(state(&tool("t", "x"), &lib), None, "no origin, no state");
+        // edited here
+        copy.code = "return 'mine'".into();
+        assert_eq!(state(&copy, &lib), Some(State::EditedHere));
+        // the library moves on as well
+        let v2 = lib.save("t", &tool("t", "return 2"), &[], 2).unwrap();
+        assert_eq!(state(&copy, &lib), Some(State::BothChanged(2)));
+        // an untouched copy only sees the newer revision
+        assert_eq!(state(&v1.snapshot(), &lib), Some(State::NewerInLibrary(2)));
+        // taking the library's version makes it current
+        assert_eq!(state(&v2.snapshot(), &lib), Some(State::UpToDate));
+        // saving the copy as a new revision makes it current too
+        let v3 = lib.save("t", &copy, &[], 3).unwrap();
+        assert_eq!(state(&v3.snapshot(), &lib), Some(State::UpToDate));
+        // a library without the tool
+        assert_eq!(state(&copy, &Library::load(vec![])), Some(State::NotFound));
+        // saving a copy with the same content again changes only the revision, not the hash
+        assert_eq!(v3.hash(), hash(&copy));
+    }
+
+    #[test]
+    fn the_diff_shows_removed_added_and_kept_lines() {
+        let d = diff("a\nb\nc\n", "a\nx\nc\nd\n");
+        assert_eq!(d, vec![(' ', "a".to_string()), ('-', "b".to_string()), ('+', "x".to_string()), (' ', "c".to_string()), ('+', "d".to_string())]);
+        assert!(diff("same\n", "same\n").iter().all(|(c, _)| *c == ' '));
+        let (mut old, mut new) = (tool("t", "return 1"), tool("t", "return 2"));
+        old.description = "A".into();
+        new.description = "A".into();
+        let d = diff(&flat(&old), &flat(&new));
+        assert_eq!(d.iter().filter(|(c, _)| *c != ' ').count(), 2, "{d:?}");
+    }
+}

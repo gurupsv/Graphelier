@@ -58,15 +58,16 @@ impl App {
             text(&p, pos2(rect.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, INK);
             resp.on_hover_text(tip).clicked()
         };
-        if ghost(ui, new, "new", Icon::Plus, "New", "Start an empty workflow (Ctrl/Cmd+N)") {
-            self.new_workflow(now);
+        if ghost(ui, new, "new", Icon::Plus, "New", "Start a workflow, in a project folder you choose (Ctrl/Cmd+N)") {
+            self.open_new_dialog();
         }
-        if ghost(ui, imp, "import", Icon::Import, "Open", "Open a Relay workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, or drop a file)") {
-            self.pick_and_import(now);
+        if ghost(ui, imp, "import", Icon::Import, "Open", "Open a project folder, a Relay workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, Shift for a folder, or drop it)") {
+            self.toggle_menu(crate::folder::Menu::Open, imp);
         }
-        let save_tip = match &self.project_path {
-            Some(path) => format!("Save to {} (Ctrl/Cmd+S; Shift to choose another file)", path.display()),
-            None => "Save this workflow as a Relay project (Ctrl/Cmd+S)".to_string(),
+        let save_tip = match (&self.folder, &self.project_path) {
+            (Some(f), _) => format!("Save to the project folder {} (Ctrl/Cmd+S; Shift to choose another folder)", f.dir.display()),
+            (None, Some(path)) => format!("Save to {} (Ctrl/Cmd+S)", path.display()),
+            (None, None) => "Save this workflow as a project folder (Ctrl/Cmd+S)".to_string(),
         };
         if ghost(ui, save, "save", Icon::Database, "Save", &save_tip) {
             self.save_project(false, now);
@@ -74,10 +75,10 @@ impl App {
         let exp_tip = if self.graph.provenance.is_some() {
             "Export LangGraph code next to the imported file (a .relay.py copy; the original is never overwritten)"
         } else {
-            "Export the workflow as a runnable LangGraph (Python) module"
+            "Export a runner project for CI (a folder with the workflow and relay_run.py), or a LangGraph Python module"
         };
         if ghost(ui, exp, "export", Icon::Export, "Export", exp_tip) {
-            self.export_code(now);
+            self.toggle_menu(crate::folder::Menu::Export, exp);
         }
     }
 
@@ -87,6 +88,14 @@ impl App {
         p.rect_filled(r, 0.0, WHITE);
         border_line(&p, r.left_bottom(), r.right_bottom());
         let cy = r.center().y;
+
+        if self.settings_tab.active {
+            // Settings is not a workflow: no Graph / State / Run tabs and no run controls, only where you are.
+            icons::paint(&p, Icon::Gear, pos2(r.left() + 22.0 + 8.0, cy), 16.0, PRIMARY);
+            text(&p, pos2(r.left() + 22.0 + 26.0, cy), Align2::LEFT_CENTER, "Settings", 13.0, W::Semi, false, INK);
+            text(&p, pos2(r.left() + 22.0 + 100.0, cy), Align2::LEFT_CENTER, "Changes apply at once and are kept on this computer.", 11.5, W::Regular, false, MUTED);
+            return;
+        }
 
         let items = [
             (Tab::Graph, Icon::Graph, "Graph", 81.0),
@@ -197,7 +206,37 @@ impl App {
         if crate::runlog::mode_switch(&mut child, &mut self.run.mock) {
             self.remember_prefs(now);
         }
-        right = sw.left() - 14.0;
+        right = sw.left() - 10.0;
+
+        // The profile this tab runs with
+        let pid = self.profile_id();
+        let pname = self.config.profile(&pid).map(|p| p.name.clone()).unwrap_or_default();
+        let gaps = if self.run.mock { 0 } else { self.config.gaps(&pid).len() };
+        let shown = if gaps > 0 { format!("{pname} · {gaps} not set") } else { pname };
+        let pw = (measure(&p, &shown, 12.0, false) + 44.0).clamp(96.0, 230.0);
+        let pr = Rect::from_min_max(pos2(right - pw, cy - 13.0), pos2(right, cy + 13.0));
+        let mut pchild = ui.new_child(egui::UiBuilder::new().max_rect(pr).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut chosen: Option<String> = None;
+        let mut manage = false;
+        pchild.visuals_mut().override_text_color = Some(if gaps > 0 { DANGER } else { INK });
+        egui::ComboBox::from_id_salt("profile_chip").selected_text(egui::RichText::new(&shown).size(12.0)).width(pw - 24.0).show_ui(&mut pchild, |ui| {
+            for pr in &self.config.profiles {
+                if ui.selectable_label(pr.id == pid, &pr.name).clicked() {
+                    chosen = Some(pr.id.clone());
+                }
+            }
+            ui.separator();
+            if ui.selectable_label(false, "Manage profiles…").clicked() {
+                manage = true;
+            }
+        });
+        if let Some(id) = chosen {
+            self.select_profile(&id, now);
+        }
+        if manage {
+            self.open_settings(Some(crate::settings_tab::Page::Profiles));
+        }
+        right = pr.left() - 12.0;
 
         // Status: click to see the run
         if let Some((label, color)) = crate::runlog::short_status(&self.run, now) {
@@ -230,6 +269,14 @@ impl App {
         let cy = r.center().y;
 
         let now = ui.input(|i| i.time);
+        if self.settings_tab.active {
+            let msg = match crate::config::settings_path() {
+                Some(path) => format!("Settings are kept in {} (readable only by you)", path.display()),
+                None => "No settings folder on this system: settings are not kept".to_string(),
+            };
+            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, &msg, 11.0, W::Medium, true, MUTED);
+            return;
+        }
         if self.tab == Tab::RunHistory {
             // On the Run tab the status bar tells how the run is going, not about the canvas.
             let (headline, color) = crate::runlog::status_line(&self.run, now);
@@ -308,6 +355,9 @@ impl App {
     }
 }
 
+/// Width of the Settings tab in the document tab row.
+const SETTINGS_TAB_W: f32 = 120.0;
+
 impl App {
     /// Document tabs: one per open workflow, with an unsaved / running dot and a close button.
     pub fn doctabs_ui(&mut self, ui: &mut Ui, r: Rect) {
@@ -320,7 +370,7 @@ impl App {
         let gap = 4.0;
         let titles: Vec<(String, bool)> = (0..n).map(|i| self.doc_title(i)).collect();
         let mut widths: Vec<f32> = titles.iter().map(|(t, _)| (measure(&p, t, 12.0, false) + 70.0).clamp(120.0, 240.0)).collect();
-        let avail = r.width() - 16.0 - plus_w - 12.0;
+        let avail = r.width() - 16.0 - plus_w - 12.0 - SETTINGS_TAB_W - 12.0;
         let total: f32 = widths.iter().sum::<f32>() + gap * n as f32;
         if total > avail {
             let k = (avail - gap * n as f32).max(60.0 * n as f32) / widths.iter().sum::<f32>();
@@ -336,7 +386,7 @@ impl App {
         let top_round = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
         for (i, (title, dirty)) in titles.iter().enumerate() {
             let tab = Rect::from_min_size(pos2(x, r.top() + 6.0), vec2(widths[i], r.height() - 6.0));
-            let active = i == self.active;
+            let active = i == self.active && !self.settings_tab.active;
             let resp = button(ui, tab, &format!("doc_{i}"));
             if active {
                 active_span = (tab.left(), tab.right());
@@ -378,6 +428,46 @@ impl App {
             x += widths[i] + gap;
         }
 
+        // The Settings tab (or the button that opens it) at the right end.
+        let mut close_settings = false;
+        let mut open_settings = false;
+        if self.settings_tab.open {
+            let tab = Rect::from_min_size(pos2(r.right() - 12.0 - SETTINGS_TAB_W, r.top() + 6.0), vec2(SETTINGS_TAB_W, r.height() - 6.0));
+            let active = self.settings_tab.active;
+            let resp = button(ui, tab, "settings_tab");
+            if active {
+                active_span = (tab.left(), tab.right());
+                p.rect_filled(tab, top_round, WHITE);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, PRIMARY);
+            } else if resp.hovered() {
+                p.rect_filled(tab, top_round, Color32::from_rgba_unmultiplied(98, 93, 114, 18));
+            }
+            icons::paint(&p, Icon::Gear, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { PRIMARY } else { MUTED });
+            text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Settings", 12.0, if active { W::Semi } else { W::Medium }, false, if active { INK } else { MUTED });
+            let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
+            let cresp = button(ui, close_r, "settings_close");
+            if cresp.hovered() {
+                p.rect_filled(close_r, cr(5.0), BORDER);
+            }
+            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { INK } else { FAINT });
+            if cresp.on_hover_text("Close Settings (Ctrl/Cmd+W)").clicked() || resp.middle_clicked() {
+                close_settings = true;
+            } else if resp.on_hover_text("Settings (Ctrl/Cmd+,)").clicked() {
+                open_settings = true;
+            }
+        } else {
+            let gear = Rect::from_min_size(pos2(r.right() - 12.0 - 30.0, r.top() + 9.0), vec2(30.0, 24.0));
+            let gresp = button(ui, gear, "settings_open");
+            if gresp.hovered() {
+                p.rect_filled(gear, cr(6.0), BORDER);
+            }
+            icons::paint(&p, Icon::Gear, gear.center(), 15.0, MUTED);
+            if gresp.on_hover_text("Settings (Ctrl/Cmd+,)").clicked() {
+                open_settings = true;
+            }
+        }
+
         // Baseline under the tabs, open under the active one so it joins the page.
         let y = r.bottom() - 0.5;
         let line = Stroke::new(1.0, BORDER);
@@ -394,7 +484,11 @@ impl App {
             self.new_workflow(now);
         }
 
-        if let Some(i) = close {
+        if close_settings {
+            self.close_settings();
+        } else if open_settings {
+            self.open_settings(None);
+        } else if let Some(i) = close {
             self.request_close(i);
         } else if let Some(i) = switch {
             self.switch_to(i);

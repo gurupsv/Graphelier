@@ -29,7 +29,7 @@ pub fn runs_dir(project_dir: Option<&Path>, has_location: bool) -> Option<PathBu
         (Some(d), true) => Some(d.join(".relay").join("runs")),
         // Tests must not write into the developer's own settings folder.
         _ if cfg!(test) => None,
-        _ => crate::env::config_dir().map(|d| d.join("runs")),
+        _ => crate::config::config_dir().map(|d| d.join("runs")),
     }
 }
 
@@ -43,6 +43,8 @@ pub struct Recorder {
     bytes: u64,
     /// The size limit was reached: the rest of the run is not recorded.
     pub truncated: bool,
+    /// The profile's name, kept in `meta.json` (set by the app after `start`).
+    pub profile: String,
 }
 
 pub fn unix_now() -> u64 {
@@ -71,7 +73,7 @@ impl Recorder {
         let dir = runs.join(&id);
         fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
         let file = fs::File::create(dir.join(RUN_FILE)).map_err(|e| format!("couldn't create the run file: {e}"))?;
-        let mut r = Recorder { dir, id, workflow: workflow.to_string(), mock, unix, file: Some(file), bytes: 0, truncated: false };
+        let mut r = Recorder { dir, id, workflow: workflow.to_string(), mock, unix, file: Some(file), bytes: 0, truncated: false, profile: String::new() };
         r.write(&obj(vec![("k", string("head")), ("v", num(1)), ("workflow", string(workflow)), ("mock", Value::Bool(mock)), ("unix", num(unix as f64)), ("input", string(input))]));
         Ok(r)
     }
@@ -161,6 +163,8 @@ pub struct Meta {
     pub tool_calls: u32,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// The name of the profile the run used (a name only: never a value). Empty for runs saved before profiles.
+    pub profile: String,
 }
 
 impl Meta {
@@ -176,6 +180,7 @@ impl Meta {
             ("tool_calls", num(self.tool_calls)),
             ("tokens_in", num(self.tokens_in as f64)),
             ("tokens_out", num(self.tokens_out as f64)),
+            ("profile", string(&self.profile)),
         ])
     }
 
@@ -191,6 +196,7 @@ impl Meta {
             tool_calls: v.f("tool_calls", 0.0) as u32,
             tokens_in: v.f("tokens_in", 0.0) as u64,
             tokens_out: v.f("tokens_out", 0.0) as u64,
+            profile: v.s("profile"),
         }
     }
 }
@@ -211,7 +217,7 @@ pub fn list(runs: &Path) -> Vec<Past> {
             let id = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
             let meta = fs::read_to_string(dir.join(META_FILE)).ok().and_then(|t| json::parse(&t).ok()).map(|v| Meta::from_value(&v, &id)).unwrap_or_else(|| {
                 let head = fs::read_to_string(dir.join(RUN_FILE)).ok().and_then(|t| t.lines().next().and_then(|l| json::parse(l).ok())).unwrap_or(Value::Null);
-                Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0 }
+                Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, profile: String::new() }
             });
             Past { dir, meta }
         })
@@ -349,7 +355,7 @@ pub mod tests {
         let runs = base.join(".relay").join("runs");
         let mut a = Recorder::start(&runs, "Demo", true, "{}").unwrap();
         a.write(&rec_event(0.5, &json::parse(r#"{"event":"start","graph":"app"}"#).unwrap()));
-        a.write_meta(&Meta { id: a.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 900, tokens_out: 100 });
+        a.write_meta(&Meta { id: a.id.clone(), workflow: "Demo".into(), mock: true, unix: 1000, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 900, tokens_out: 100, profile: "Work".into() });
         let b = Recorder::start(&runs, "Demo", false, "{}").unwrap();
         assert!(base.join(".relay").join(".gitignore").is_file(), "the hidden folder ignores itself");
         assert_ne!(a.id, b.id, "two runs in one second get different folders");
@@ -357,6 +363,7 @@ pub mod tests {
         assert_eq!(l.len(), 2);
         let done = l.iter().find(|p| p.meta.id == a.id).unwrap();
         assert_eq!((done.meta.outcome, done.meta.llm_calls, done.meta.tokens_in), (Outcome::Finished, 2, 900));
+        assert_eq!(done.meta.profile, "Work", "the profile's name is kept with the run");
         let open = l.iter().find(|p| p.meta.id == b.id).unwrap();
         assert_eq!((open.meta.outcome, open.meta.mock), (Outcome::Interrupted, false));
         let text = read_run(&a.dir).unwrap();

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use egui::{pos2, Vec2};
 
 use crate::app::{App, Pending, Sel, Tab};
+use crate::folder::Folder;
 use crate::model::{Graph, Kind};
 use crate::runview::RunState;
 
@@ -28,9 +29,13 @@ pub struct Doc {
     pub last_edit: Option<f64>,
     pub project_path: Option<PathBuf>,
     pub export_path: Option<PathBuf>,
+    pub folder: Option<Folder>,
+    pub external: Option<Vec<String>>,
     pub run: RunState,
     pub notes: Vec<String>,
     pub insp_scroll: f32,
+    /// The profile this tab runs with (id).
+    pub profile: String,
 }
 
 impl Doc {
@@ -54,9 +59,12 @@ impl Doc {
             last_edit: None,
             project_path: None,
             export_path: None,
+            folder: None,
+            external: None,
             run,
             notes: vec![],
             insp_scroll: 0.0,
+            profile: String::new(),
         }
     }
 }
@@ -87,9 +95,12 @@ impl App {
             last_edit: self.last_edit.take(),
             project_path: self.project_path.take(),
             export_path: self.export_path.take(),
+            folder: self.folder.take(),
+            external: self.external.take(),
             run: std::mem::replace(&mut self.run, RunState::new()),
             notes: std::mem::take(&mut self.notes),
             insp_scroll: self.insp_scroll,
+            profile: std::mem::take(&mut self.profile),
         }
     }
 
@@ -108,9 +119,12 @@ impl App {
         self.last_edit = d.last_edit;
         self.project_path = d.project_path;
         self.export_path = d.export_path;
+        self.folder = d.folder;
+        self.external = d.external;
         self.run = d.run;
         self.notes = d.notes;
         self.insp_scroll = d.insp_scroll;
+        self.profile = d.profile;
         // Gestures never survive a tab switch.
         self.node_drag = None;
         self.connecting = None;
@@ -145,6 +159,7 @@ impl App {
     }
 
     pub fn switch_to(&mut self, i: usize) {
+        self.settings_tab.active = false; // choosing a workflow brings it in front of Settings
         if i == self.active || i >= self.docs.len() {
             return;
         }
@@ -169,6 +184,7 @@ impl App {
         run.mock = self.run.mock;
         let mut doc = Doc::new(graph, name, run);
         doc.workspace = self.workspace.clone();
+        doc.profile = self.profile.clone();
         if reuse_pristine && self.is_pristine() {
             self.install(doc);
         } else {
@@ -215,7 +231,7 @@ impl App {
         }
         if self.docs.len() == 1 {
             let run = RunState::new();
-            self.install(Doc::new(blank_graph(), "Untitled workflow".into(), run));
+            self.install(Doc::new(self.new_graph(), "Untitled workflow".into(), run));
             self.docs[0] = Doc::empty();
             return;
         }

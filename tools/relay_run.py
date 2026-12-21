@@ -1,0 +1,1649 @@
+#!/usr/bin/env python3
+"""Relay runtime: runs a Relay workflow folder (relay.workflow.json + the files it refers to) with LangGraph.
+
+    python runner/relay_run.py run      WORKFLOW [--input JSON | --input-file F] [--set key=value ...]
+                                        [--mock] [--recursion-limit N] [--human fail|default|file:answers.json]
+                                        [--output result.json] [--events events.jsonl] [--timeout SECONDS] [--quiet]
+    python runner/relay_run.py validate WORKFLOW [--mock]
+    python runner/relay_run.py graph    WORKFLOW [--format mermaid|json]
+
+WORKFLOW is the definition file (relay.workflow.json); it is required. The runner parses it, builds the graph and runs it.
+
+This file is copied into every exported project (runner/relay_run.py) and needs only the standard library plus
+`langgraph` / `langchain` (and the provider package of the models in use) to run. `validate` and `graph` need
+nothing but Python. Relay itself is not needed.
+
+The definition is data; the graph is built from it when the process starts, so editing a prompt or a tool file
+takes effect on the next run. Nodes behave exactly like the Python Relay generates (src/nodegen.rs, src/export.rs):
+tests/check_authoring.py runs both and compares them.
+
+Environment (no value is hard coded here): every variable the workflow needs comes from the environment of the
+process that starts this runner (in CI: `env:` / secrets of the job) and is handed to the workflow (its tools and
+nodes read os.environ). That covers the variables listed in the definition's `env` table, the ones that name a
+model ($LLM_MODEL ...), the API key of each provider in use, LLM_TIMEOUT / LLM_MAX_RETRIES, LANGFUSE_*,
+RELAY_PROJECT_DIR (the folder the file tools work in; the current folder when unset), RELAY_MOCK_LLM=1,
+RELAY_OPENAI_RESPONSES=1, RELAY_LANGFUSE=0. The process environment wins; a non-secret value written in the
+definition's `env` table is only a default for a variable that is not set. A listed secret that is not set, or a
+model or key that is missing, stops `run` and `validate` before anything starts (except with --mock).
+
+Exit codes: 0 done, 1 the workflow failed, 2 bad definition or usage, 3 a human answer is needed, 4 timed out.
+Output: the final state as JSON on stdout (or --output), a log on stderr, a summary in $GITHUB_STEP_SUMMARY when set.
+Everything the workflow's own code prints goes to stderr.
+"""
+
+import argparse
+import ast
+import json
+import keyword
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+from functools import lru_cache
+from pathlib import Path
+
+RUNTIME_VERSION = 4  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+FORMAT = "relay-project"
+MANIFEST = "relay.workflow.json"
+LAYOUT = "relay.layout.json"
+DEFAULT_MODEL = "$LLM_MODEL|anthropic:claude-sonnet-5-5"
+MESSAGES_TYPE = "Annotated[list[AnyMessage], add_messages]"
+CLEARED_PLACEHOLDER = "[earlier tool output cleared to save context; run the command again if you need it]"
+
+EXIT_FAILED, EXIT_BAD, EXIT_HUMAN, EXIT_TIMEOUT = 1, 2, 3, 4
+
+# Keep the real stdout for the result; anything the workflow prints goes to stderr.
+_out = sys.stdout
+if __name__ == "__main__":
+    _out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr
+
+
+class DefinitionError(Exception):
+    """The definition (or a file it refers to) can't be used."""
+
+
+# ================================================================================================
+# The definition
+# ================================================================================================
+
+# What a node setting is when the definition leaves it out (src/model.rs NodeCfg::default + project.rs cfg_from;
+# `relay_run.py defaults` prints this and a Rust test compares it).
+CFG_DEFAULTS = {
+    "model": "",
+    "system_prompt": "",
+    "prompt": "{state.input}",
+    "temperature": None,
+    "tools": [],
+    "output_key": "",
+    "use_history": False,
+    "context_keys": [],
+    "keep_tool_results": 0,
+    "clear_after": 20000,
+    "code": "",
+    "updates": [],
+    "llm_router": False,
+    "router_model": "",
+    "router_prompt": "Pick the best route for this input:\n{state.input}",
+    "question": "Please review and reply.",
+    "answer_key": "",
+    "retry": 0,
+    "pause_before": False,
+    "pause_after": False,
+    "notes": "",
+}
+SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed"}
+TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
+KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human")
+KIND_LABELS = {"start": "Start", "conditional": "Conditional", "merge": "Merge", "end": "End", "agent": "AI agent", "tool": "Tool", "update_state": "Update state", "human": "Human input"}
+PY_RESERVED = {"state", "print", "tool", "app", "graph"}
+SECRET_ENV_WORDS = ("password", "passwd", "secret", "token", "apikey", "privatekey", "credential", "authorization", "accesskey", "cookie")
+
+
+class Node:
+    def __init__(self, ident, kind, name, rules, cfg, origins):
+        self.ident, self.kind, self.name, self.rules, self.cfg, self.origins = ident, kind, name, rules, cfg, origins
+
+    def inputs(self):
+        return 0 if self.kind == "start" else 2 if self.kind == "merge" else 1
+
+    def outputs(self):
+        return 0 if self.kind == "end" else len(self.rules) if self.kind == "conditional" else 1
+
+
+class Edge:
+    def __init__(self, src, port, dst, to_port, kind):
+        self.src, self.port, self.dst, self.to_port, self.kind = src, port, dst, to_port, kind
+
+
+class Tool:
+    def __init__(self, name, description, params, returns, code, origin, library=None):
+        self.name, self.description, self.params, self.returns, self.code, self.origin = name, description, params, returns, code, origin
+        self.library = library  # {"library": id, "version": n, "hash": ..} when the tool came from a Relay tool library
+
+
+class Defn:
+    def __init__(self):
+        self.name = "Untitled workflow"
+        self.base = Path(".")
+        self.runtime = 1
+        self.settings = dict(SETTINGS_DEFAULTS)
+        self.env = []  # [{"name", "value", "secret"}]
+        self.state = []  # [(name, type)]
+        self.tools = []
+        self.nodes = []
+        self.edges = []
+        self.warnings = []
+
+    def node(self, ident):
+        return next((n for n in self.nodes if n.ident == ident), None)
+
+    def model_of(self, own):
+        return (self.settings["default_model"] if not own.strip() else own).strip()
+
+
+class Text(str):
+    """A text field; `origin` is the file it came from (None when it was written in the definition)."""
+
+    origin = None
+
+
+def normalise(text):
+    t = text.replace("\r\n", "\n")
+    return t[:-1] if t.endswith("\n") else t
+
+
+def check_path(p):
+    bad = (not p) or p.startswith("/") or "\\" in p or ":" in p or any(s in ("", ".", "..") for s in p.split("/"))
+    if bad:
+        raise DefinitionError(f"“{p}” is not a path inside the project folder")
+
+
+def load_definition(arg):
+    """Parse the definition file `arg` (its project folder is accepted too) and the files it refers to."""
+    manifest = Path(arg)
+    if manifest.is_dir():
+        manifest = manifest / MANIFEST
+    if not manifest.is_file():
+        raise DefinitionError(f"the workflow file {manifest} does not exist")
+    base = manifest.parent.resolve()
+    d = Defn()
+    d.base = base
+
+    def read(rel, what):
+        try:
+            check_path(rel)
+        except DefinitionError as e:
+            raise DefinitionError(f"{what}: {e}") from None
+        p = base / rel
+        if not p.exists():
+            raise DefinitionError(f"{what}: the file {rel} does not exist")
+        real = p.resolve()
+        if base not in real.parents:
+            raise DefinitionError(f"{what}: {rel} leads outside the project folder")
+        t = Text(normalise(real.read_text(encoding="utf-8")))
+        t.origin = rel
+        return t
+
+    def text(v, what, default=""):
+        if v is None:
+            return Text(default)
+        if isinstance(v, str):
+            return Text(v)
+        if isinstance(v, dict) and isinstance(v.get("file"), str):
+            return read(v["file"], what)
+        raise DefinitionError(f"{what} must be text or {{\"file\": \"…\"}}")
+
+    try:
+        v = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise DefinitionError(f"{manifest.name} is not valid JSON ({e})") from None
+    if not isinstance(v, dict) or v.get("format") != FORMAT:
+        raise DefinitionError(f"{manifest.name} is not a Relay project (expected \"format\": \"{FORMAT}\")")
+    version = v.get("version", 0)
+    if not isinstance(version, int) or version < 1 or version > 2:
+        raise DefinitionError(f"unsupported project version {version}")
+    d.runtime = v.get("runtime", 1)
+    if not isinstance(d.runtime, int) or d.runtime > RUNTIME_VERSION:
+        raise DefinitionError(f"this project needs runtime {d.runtime}, this runner is runtime {RUNTIME_VERSION}: update runner/relay_run.py (Relay: Export > Update runner)")
+    d.name = v.get("name") or d.name
+
+    s = v.get("settings") or {}
+    d.settings["checkpointer"] = s.get("checkpointer") is True
+    d.settings["recursion_limit"] = max(1, min(10000, int(s.get("recursion_limit", SETTINGS_DEFAULTS["recursion_limit"]) or 1)))
+    d.settings["description"] = text(s.get("description"), "settings.description")
+    if isinstance(s.get("default_model"), str):
+        d.settings["default_model"] = s["default_model"]
+    if s.get("tool_source") in ("embed", "package"):
+        d.settings["tool_source"] = s["tool_source"]
+    d.env = [{"name": str(e.get("name", "")), "value": str(e.get("value", "")), "secret": e.get("secret") is True} for e in v.get("env") or [] if isinstance(e, dict)]
+    st = v.get("state")
+    if isinstance(st, dict):
+        d.state = [(k, t if isinstance(t, str) else "") for k, t in st.items() if k]
+    elif isinstance(st, list):
+        d.state = [(f.get("name", ""), f.get("type", "")) for f in st if isinstance(f, dict) and f.get("name")]
+
+    for i, t in enumerate(v.get("tools") or []):
+        name = str(t.get("name", "")).strip()
+        if not name:
+            raise DefinitionError(f"tool #{i + 1} has no \"name\"")
+        code = text(t.get("code"), f"tool “{name}” code")
+        lib = t.get("origin")
+        lib = lib if isinstance(lib, dict) and isinstance(lib.get("library"), str) else None
+        d.tools.append(Tool(name, text(t.get("description"), f"tool “{name}” description"), str(t.get("params", "")), str(t.get("returns", "")), code, code.origin, lib))
+
+    for i, n in enumerate(v.get("nodes") or []):
+        ident = str(n.get("ident", ""))
+        if not ident.strip():
+            raise DefinitionError(f"node #{i + 1} has no \"ident\"")
+        if d.node(ident):
+            raise DefinitionError(f"two nodes are named “{ident}”")
+        kind = n.get("kind")
+        if kind not in KINDS:
+            raise DefinitionError(f"node “{ident}”: unknown kind “{kind}”")
+        rules = [(str(r.get("name", "")), r.get("expr") if isinstance(r.get("expr"), str) else None) for r in n.get("rules") or []]
+        cfg, origins = dict(CFG_DEFAULTS), {}
+        for k, x in (n.get("cfg") or {}).items():
+            if k not in CFG_DEFAULTS:
+                d.warnings.append(f"node “{ident}”: unknown setting “{k}” ignored")
+            elif k in TEXT_FIELDS:
+                t = text(x, f"node “{ident}” {k}")
+                cfg[k], origins[k] = str(t), t.origin
+            elif k == "temperature":
+                cfg[k] = float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+            elif k in ("keep_tool_results", "clear_after", "retry"):
+                lo, hi = {"keep_tool_results": (0, 200), "clear_after": (1000, 1000000), "retry": (0, 50)}[k]
+                cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
+            elif k in ("use_history", "llm_router", "pause_before", "pause_after"):
+                cfg[k] = x is True
+            elif k in ("tools", "context_keys"):
+                cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
+            elif k == "updates":
+                cfg[k] = [(str(u.get("key", "")), str(u.get("expr", ""))) for u in x if isinstance(u, dict)] if isinstance(x, list) else []
+            else:
+                cfg[k] = x if isinstance(x, str) else CFG_DEFAULTS[k]
+        d.nodes.append(Node(ident, kind, n.get("name") or ident, rules, cfg, origins))
+
+    for i, e in enumerate(v.get("edges") or []):
+        a, b = str(e.get("from", "")), str(e.get("to", ""))
+        src, dst = d.node(a), d.node(b)
+        if src is None or dst is None:
+            raise DefinitionError(f"edge #{i + 1} ({a} -> {b}): there is no node named “{a if src is None else b}”")
+        kind = e.get("kind", "static")
+        if kind not in ("static", "join", "dynamic"):
+            raise DefinitionError(f"edge #{i + 1} ({a} -> {b}): unknown kind “{kind}”")
+        port, to_port = max(0, int(e.get("port", 0) or 0)), max(0, int(e.get("to_port", 0) or 0))
+        if port >= src.outputs() or to_port >= dst.inputs():
+            d.warnings.append(f"edge #{i + 1} ({a} -> {b}) uses a port the node does not have and was skipped")
+            continue
+        d.edges.append(Edge(src, port, dst, to_port, kind))
+    return d
+
+
+# ---- state schema (src/model.rs: state_refs, all_state_fields, infer_type, default_input_json) ----
+
+_STATE_REF = re.compile(r"(?<![\w.])state\.(\w+)")
+
+
+def state_refs(text):
+    keys = []
+    for k in _STATE_REF.findall(text or ""):
+        if k not in keys:
+            keys.append(k)
+    return keys
+
+
+def is_arithmetic(expr):
+    e = expr.strip()
+    return not e.startswith(('"', "'")) and any(c.isdigit() for c in e) and any(c in e for c in "+-*/%")
+
+
+def infer_type(expr):
+    e = expr.strip()
+    if e.startswith(('"', "'")):
+        return "str"
+    if e.startswith("["):
+        return "list"
+    if e.startswith("{"):
+        return "dict"
+    if e in ("True", "False"):
+        return "bool"
+    try:
+        int(e)
+        return "int"
+    except ValueError:
+        pass
+    try:
+        float(e)
+        return "float"
+    except ValueError:
+        pass
+    return "int" if is_arithmetic(e) else "str"
+
+
+def all_state_fields(d):
+    """Every state key with its type: the declared schema, then keys that nodes read or write."""
+    fields = list(d.state)
+
+    def add(k, t):
+        k = k.strip()
+        if k and not any(f == k for f, _ in fields):
+            fields.append((k, t))
+
+    for n in d.nodes:
+        if not n.cfg["llm_router"]:
+            for _, expr in n.rules:
+                for k in state_refs(expr or ""):
+                    add(k, "str")
+        c = n.cfg
+        if n.kind == "agent":
+            add(c["output_key"], "str")
+            for text in (c["prompt"], c["system_prompt"]):
+                for k in state_refs(text):
+                    add(k, "str")
+            for k in c["context_keys"]:
+                add(k, "str")
+            if c["use_history"]:
+                add("messages", MESSAGES_TYPE)
+        elif n.kind == "human":
+            add(c["answer_key"], "str")
+            for k in state_refs(c["question"]):
+                add(k, "str")
+        elif n.kind == "update_state":
+            for k, e in c["updates"]:
+                numeric = "int" if is_arithmetic(e) else "str"
+                for r in state_refs(e):
+                    add(r, numeric)
+                add(k, infer_type(e))
+        elif n.kind == "conditional" and c["llm_router"]:
+            for k in state_refs(c["router_prompt"]):
+                add(k, "str")
+    return fields
+
+
+def default_input(d):
+    out = {}
+    for k, t in all_state_fields(d):
+        if "list" in t or "List" in t or "Sequence" in t:
+            out[k] = []
+        elif "dict" in t or "Dict" in t:
+            out[k] = {}
+        elif t.startswith(("int", "float")):
+            out[k] = 0
+        elif t.startswith("bool"):
+            out[k] = False
+        else:
+            out[k] = ""
+    return out
+
+
+# ================================================================================================
+# Text of generated code (src/nodegen.rs, src/export.rs) – the user's own code is compiled from its files
+# ================================================================================================
+
+
+def py_expr(expr):
+    """`state.priority == "high"` -> `state["priority"] == "high"`"""
+    return _STATE_REF.sub(lambda m: f'state["{m.group(1)}"]', expr)
+
+
+def model_var(spec):
+    """`$VAR` / `$VAR|fallback` -> (var, fallback or None); None for a literal model name."""
+    s = spec.strip()
+    if not s.startswith("$"):
+        return None
+    var, _, fb = s[1:].partition("|")
+    var, fb = var.strip(), fb.strip()
+    return (var, fb or None) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var) else None
+
+
+def resolve_model(spec):
+    mv = model_var(spec)
+    if mv is None:
+        return spec.strip()
+    var, fb = mv
+    if fb is None:
+        if var not in os.environ:
+            raise RuntimeError(f"environment variable {var} is not set: it names the model (set it, or write the model as ${var}|provider:model to have a fallback)")
+        return os.environ[var]
+    return os.environ.get(var, fb)
+
+
+def body_text(code, fallback):
+    code = code.rstrip()
+    if not code.strip():
+        code = fallback
+    return "\n".join(("    " + ln) if ln.strip() else "" for ln in code.split("\n"))
+
+
+class Unit:
+    """Python source built from the definition, with where its user-written lines really are."""
+
+    def __init__(self, src, label, origin=None, body_line=None, base=None):
+        self.src, self.label, self.origin, self.body_line, self.base = src, label, origin, body_line, base  # body_line: 1-based line of the first body line
+
+    def compile(self):
+        filename = str(self.base / self.origin) if self.origin and self.base else self.origin or f"<{self.label}>"
+        try:
+            tree = ast.parse(self.src, filename)
+        except SyntaxError as e:
+            line = (e.lineno or 1) - (self.body_line - 1 if self.body_line else 0)
+            where = f"{self.origin}, line {line}" if self.origin and self.body_line and line >= 1 else self.label
+            raise DefinitionError(f"{where}: {e.msg}") from None
+        if self.body_line and self.origin:
+            shift = self.body_line - 1
+            for fn in tree.body:
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for st in fn.body[1:]:
+                        ast.increment_lineno(st, -shift)
+        return compile(tree, filename, "exec")
+
+
+def tool_unit(t, base=None):
+    # the docstring is replaced by the real description after exec (no quoting problems)
+    head = f"def {t.name}({t.params.strip()}) -> {t.returns.strip() or 'str'}:\n    \"\"\".\"\"\"\n"
+    return Unit(head + body_text(t.code, 'return ""'), f"tool {t.name}", t.origin, 3 if t.origin else None, base)
+
+
+def tool_node_unit(n, base=None):
+    head = f"def {n.ident}(state) -> dict:\n    \"\"\".\"\"\"\n"
+    return Unit(head + body_text(n.cfg["code"], "return {}"), f"node {n.ident}", n.origins.get("code"), 3 if n.origins.get("code") else None, base)
+
+
+def router_unit(n):
+    s = f"def {n.ident}(state) -> str:\n    \"\"\".\"\"\"\n"
+    last = len(n.rules) - 1
+    for i, (name, expr) in enumerate(n.rules):
+        if expr is not None and i != last:
+            s += f"    if {py_expr(expr)}:\n        return {json.dumps(name)}\n"
+        else:
+            s += f"    return {json.dumps(name)}\n"
+    if not n.rules:
+        s += '    return ""\n'
+    return Unit(s, f"router {n.ident}")
+
+
+def update_unit(n):
+    items = [f"{json.dumps(k.strip())}: {py_expr(e) if e.strip() else 'None'}" for k, e in n.cfg["updates"] if k.strip()]
+    return Unit(f"def {n.ident}(state) -> dict:\n    \"\"\".\"\"\"\n    return {{{', '.join(items)}}}\n", f"node {n.ident}")
+
+
+def units(d):
+    """Every piece of user code of the definition, for validation (and the nodes that run use the same ones)."""
+    out = [tool_unit(t, d.base) for t in d.tools]
+    for n in d.nodes:
+        if n.kind == "tool":
+            out.append(tool_node_unit(n, d.base))
+        elif n.kind == "update_state":
+            out.append(update_unit(n))
+        elif n.kind == "conditional" and not (n.cfg["llm_router"] and n.rules):
+            out.append(router_unit(n))
+    return out
+
+
+# ---- the generated helpers ----
+
+def _fmt(template, state):
+    """Fill {state.key} placeholders from the graph state."""
+    return re.sub(r"\{state\.(\w+)\}", lambda m: str(state.get(m.group(1), "")), template)
+
+
+def _sections(state, items):
+    """Labelled blocks for the outputs of earlier steps; empty values are left out."""
+    out = ""
+    for label, key in items:
+        value = state.get(key)
+        if value not in (None, "", [], {}):
+            out += f"\n\n## {label}\n{value}"
+    return out
+
+
+def _llm_options():
+    """Request timeout (seconds) and retry count of every model call, from LLM_TIMEOUT and LLM_MAX_RETRIES."""
+    options = {}
+    for name, key, cast in (("LLM_TIMEOUT", "timeout", float), ("LLM_MAX_RETRIES", "max_retries", int)):
+        value = os.environ.get(name, "").strip()
+        if value:
+            try:
+                options[key] = cast(value)
+            except ValueError:
+                raise ValueError(f"{name} must be a number, got {value!r}") from None
+    return options
+
+
+def _text(content):
+    """Chat models may return a string or a list of content blocks."""
+    if isinstance(content, list):
+        return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    return str(content)
+
+
+def context_label(key, own):
+    words = key.replace("_", " ")
+    return f"Your previous {words.lower()}" if own else (words[:1].upper() + words[1:])
+
+
+def new_chat_model(spec, temperature=None):
+    import langchain.chat_models as chat_models  # looked up at call time so the offline mock can replace it
+
+    kwargs = {} if temperature is None else {"temperature": temperature}
+    return chat_models.init_chat_model(resolve_model(spec), **kwargs, **_llm_options())
+
+
+# ================================================================================================
+# Building the graph
+# ================================================================================================
+
+
+def needs_checkpointer(d):
+    return d.settings["checkpointer"] or any(n.kind == "human" or n.cfg["pause_before"] or n.cfg["pause_after"] for n in d.nodes)
+
+
+def _type_namespace():
+    import operator
+    import typing
+
+    from langchain_core.messages import AnyMessage
+    from langgraph.graph.message import add_messages
+
+    ns = {k: getattr(typing, k) for k in ("Annotated", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable")}
+    ns.update(AnyMessage=AnyMessage, add_messages=add_messages, operator=operator)
+    return ns
+
+
+def state_class(d):
+    from typing import TypedDict
+
+    ns = _type_namespace()
+    ann = {}
+    for k, t in all_state_fields(d):
+        try:
+            ann[k] = eval(t.strip() or "str", {"__builtins__": __builtins__}, ns)
+        except Exception as e:  # noqa: BLE001
+            raise DefinitionError(f"state field “{k}”: the type “{t}” can't be evaluated ({type(e).__name__}: {e})") from None
+    return TypedDict("State", ann, total=False)
+
+
+def exec_namespace():
+    import operator
+
+    from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+    from langchain_core.tools import tool
+    from langgraph.graph.message import add_messages
+    from langgraph.types import interrupt
+
+    return {"os": os, "re": re, "operator": operator, "lru_cache": lru_cache, "AIMessage": AIMessage, "AnyMessage": AnyMessage, "HumanMessage": HumanMessage,
+            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt}
+
+
+PACKAGE_MODULE = "relay_tools"
+
+
+def from_package(d, t):
+    """Package mode: a tool that came from the library and still has its library name is imported from `relay_tools`
+    (the rule of toolpkg::from_package in Relay)."""
+    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name
+
+
+def package_tool(t):
+    import importlib
+
+    try:
+        pkg = importlib.import_module(PACKAGE_MODULE)
+    except ImportError:
+        raise DefinitionError(
+            f"tool “{t.name}” comes from the {PACKAGE_MODULE} package (this workflow's Tool source is Package) and it is not installed: pip install relay-tools, or build it in Relay (Settings > Tool library > Build tool package) and put its folder on PYTHONPATH"
+        ) from None
+    obj = getattr(pkg, t.name, None)
+    if obj is None:
+        raise DefinitionError(f"tool “{t.name}”: the installed {PACKAGE_MODULE} (version {getattr(pkg, '__version__', '?')}) has no tool of that name: build or install a newer package")
+    have = getattr(pkg, "VERSIONS", {}).get(t.name)
+    want = t.library.get("version")
+    if isinstance(have, int) and isinstance(want, int) and have != want:
+        print(f"note: tool {t.name} is revision {have} in the installed {PACKAGE_MODULE} but this workflow's copy was taken at revision {want}; the package's is used", file=sys.stderr)
+    return obj
+
+
+def build_tool(t, ns, base=None, d=None):
+    from langchain_core.tools import tool
+
+    if d is not None and from_package(d, t):
+        return package_tool(t)
+    local = dict(ns)
+    try:
+        exec(tool_unit(t, base).compile(), local)
+    except DefinitionError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise DefinitionError(f"tool “{t.name}”: {type(e).__name__}: {e}") from None
+    fn = local[t.name]
+    fn.__doc__ = re.sub(r"\s*\n\s*", " ", t.description.strip()) if t.description.strip() else None
+    return tool(fn)
+
+
+def build_app(d, ignore_breakpoints=False):
+    """The compiled LangGraph of a definition (the same graph Relay's generated module builds)."""
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import RetryPolicy, interrupt
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+    ns = exec_namespace()
+    State = state_class(d)
+    ns["State"] = State
+    tools = {}
+
+    def tools_of(names, who):
+        out = []
+        for name in names:
+            t = next((x for x in d.tools if x.name == name), None)
+            if t is None:
+                raise DefinitionError(f"{who} uses the unknown tool “{name}” (a built-in tool must be present in the definition's tools: open and save the project in Relay)")
+            if name not in tools:
+                tools[name] = build_tool(t, ns, d.base, d)
+            out.append(tools[name])
+        return out
+
+    def user_function(unit, ident):
+        local = dict(ns)
+        try:
+            exec(unit.compile(), local)
+        except DefinitionError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise DefinitionError(f"{ident}: {type(e).__name__}: {e}") from None
+        fn = local[ident]
+        fn.__doc__ = f"{next((n.name for n in d.nodes if n.ident == ident), ident)} ({KIND_LABELS.get(next((n.kind for n in d.nodes if n.ident == ident), ''), '')})"
+        return fn
+
+    def agent_node(n):
+        c = n.cfg
+        spec = d.model_of(c["model"])
+        agent_tools = tools_of(c["tools"], f"agent “{n.name}”")
+
+        @lru_cache(maxsize=None)
+        def runner():
+            from langchain.agents import create_agent
+
+            kwargs = {}
+            if agent_tools:
+                kwargs["tools"] = agent_tools
+            if c["keep_tool_results"] > 0:
+                from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
+
+                kwargs["middleware"] = [ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=c["clear_after"], keep=c["keep_tool_results"], placeholder=CLEARED_PLACEHOLDER)])]
+            return create_agent(new_chat_model(spec, c["temperature"]), **kwargs)
+
+        mentioned = state_refs(c["prompt"]) + state_refs(c["system_prompt"])
+        sections = [(context_label(k.strip(), k.strip() == c["output_key"].strip()), k.strip()) for k in c["context_keys"] if k.strip() and k.strip() not in mentioned]
+
+        def node(state):
+            prompt = _fmt(c["prompt"], state)
+            if sections:
+                prompt += _sections(state, sections)
+            msgs = []
+            if c["system_prompt"].strip():
+                msgs.append(SystemMessage(_fmt(c["system_prompt"], state)))
+            if c["use_history"]:
+                msgs.extend(state.get("messages", []))
+            msgs.append(HumanMessage(prompt))
+            result = runner().invoke({"messages": msgs})
+            reply = _text(result["messages"][-1].content)
+            if c["use_history"]:
+                return {c["output_key"]: reply, "messages": [HumanMessage(prompt), AIMessage(reply)]}
+            return {c["output_key"]: reply}
+
+        node.__name__ = n.ident
+        node.__doc__ = f"{n.name} ({KIND_LABELS['agent']})"
+        return node
+
+    def llm_router(n):
+        c = n.cfg
+        spec = d.model_of(c["router_model"])
+        routes = [(name, expr if expr is not None else "anything else") for name, expr in n.rules]
+
+        @lru_cache(maxsize=None)
+        def llm():
+            return new_chat_model(spec, 0.0)
+
+        def route(state):
+            prompt = _fmt(c["router_prompt"], state) + "\n\nRoutes:\n" + "\n".join(f"- {a}: {b}" for a, b in routes)
+            prompt += "\n\nAnswer with exactly one of: " + ", ".join(a for a, _ in routes)
+            reply = _text(llm().invoke(prompt).content).strip().lower()
+            for label, _ in routes:
+                if reply == label.lower():
+                    return label
+            for label, _ in routes:
+                if label.lower() in reply:
+                    return label
+            return routes[-1][0]  # fall back to the last (default) route
+
+        route.__name__ = n.ident
+        return route
+
+    def human_node(n):
+        c = n.cfg
+
+        def node(state):
+            answer = interrupt(_fmt(c["question"], state))
+            return {c["answer_key"]: answer}
+
+        node.__name__ = n.ident
+        return node
+
+    def pass_through(state):
+        return {}
+
+    graph = StateGraph(State)
+    funcs = {}
+    for n in d.nodes:
+        if n.kind in ("start", "end"):
+            continue
+        if n.kind == "agent":
+            funcs[n.ident] = agent_node(n)
+        elif n.kind == "tool":
+            funcs[n.ident] = user_function(tool_node_unit(n, d.base), n.ident)
+        elif n.kind == "update_state":
+            funcs[n.ident] = user_function(update_unit(n), n.ident)
+        elif n.kind == "human":
+            funcs[n.ident] = human_node(n)
+        elif n.kind == "conditional":
+            funcs[n.ident] = llm_router(n) if n.cfg["llm_router"] and n.rules else user_function(router_unit(n), n.ident)
+        else:
+            fn = lambda state: {}  # noqa: E731 - a merge node only passes through
+            fn.__name__ = n.ident
+            funcs[n.ident] = fn
+    for n in d.nodes:
+        if n.kind not in ("start", "end", "conditional"):
+            kw = {"retry_policy": RetryPolicy(max_attempts=n.cfg["retry"])} if n.cfg["retry"] > 0 else {}
+            graph.add_node(n.ident, funcs[n.ident], **kw)
+
+    def ref(n):
+        return START if n.kind == "start" else END if n.kind == "end" else n.ident
+
+    joined = set()
+    for e in d.edges:
+        if e.kind == "dynamic" or e.src.kind == "conditional":
+            continue
+        if e.dst.kind == "conditional":
+            mapping = {}
+            for i, (name, _) in enumerate(e.dst.rules):
+                out = next((x for x in d.edges if x.src is e.dst and x.port == i and x.kind != "dynamic"), None)
+                if out is not None:
+                    mapping[name] = ref(out.dst)
+            graph.add_conditional_edges(ref(e.src), funcs[e.dst.ident], mapping)
+        elif e.kind == "join":
+            if e.dst.ident in joined:
+                continue
+            joined.add(e.dst.ident)
+            graph.add_edge([ref(x.src) for x in d.edges if x.dst is e.dst and x.kind == "join"], ref(e.dst))
+        else:
+            graph.add_edge(ref(e.src), ref(e.dst))
+
+    opts = {}
+    if needs_checkpointer(d):
+        opts["checkpointer"] = InMemorySaver()
+    if not ignore_breakpoints:
+        before = [n.ident for n in d.nodes if n.cfg["pause_before"] and n.kind not in ("start", "end", "conditional")]
+        after = [n.ident for n in d.nodes if n.cfg["pause_after"] and n.kind not in ("start", "end", "conditional")]
+        if before:
+            opts["interrupt_before"] = before
+        if after:
+            opts["interrupt_after"] = after
+    return graph.compile(**opts)
+
+
+# ================================================================================================
+# Validation
+# ================================================================================================
+
+PROVIDER_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "groq": "GROQ_API_KEY", "google_genai": "GOOGLE_API_KEY", "google-genai": "GOOGLE_API_KEY",
+                 "mistralai": "MISTRAL_API_KEY", "cohere": "COHERE_API_KEY", "fireworks": "FIREWORKS_API_KEY", "together": "TOGETHER_API_KEY"}
+
+
+def is_py_ident(s):
+    return s.isidentifier() and not keyword.iskeyword(s) and s not in PY_RESERVED
+
+
+def environment(d):
+    """The process environment, with the definition's non-secret values filling in what is not set."""
+    env = dict(os.environ)
+    for v in d.env:
+        if v["name"].strip() and v["value"] and not v["secret"] and v["name"].strip() not in env:
+            env[v["name"].strip()] = v["value"]
+    return env
+
+
+def declared_env(d, env):
+    """The variables the definition lists: (name, secret, where its value comes from: "environment", "definition" or None)."""
+    out = []
+    for v in d.env:
+        name = v["name"].strip()
+        if not name:
+            continue
+        where = "environment" if os.environ.get(name) else "definition" if env.get(name) else None
+        out.append((name, v["secret"], where))
+    return out
+
+
+def missing_env(d, env):
+    out = []
+
+    def need(spec):
+        mv = model_var(spec)
+        if mv is not None:
+            var, fb = mv
+            model = env.get(var) or fb or ""
+            if not model:
+                out.append(f"{var} (the model name; no fallback is set)")
+                return
+        else:
+            model = spec.strip()
+        key = PROVIDER_KEYS.get(model.split(":", 1)[0].strip().lower()) if ":" in model else None
+        if key and not env.get(key) and key not in out:
+            out.append(key)
+
+    for n in d.nodes:
+        if n.kind == "agent":
+            need(d.model_of(n.cfg["model"]))
+        elif n.kind == "conditional" and n.cfg["llm_router"]:
+            need(d.model_of(n.cfg["router_model"]))
+    return out
+
+
+def problems_of(d, check_env=True):
+    """What is wrong with the workflow (src/model.rs `Graph::issues` plus a syntax check of every piece of code)."""
+    out = []
+    starts = [n for n in d.nodes if n.kind == "start"]
+    if not starts:
+        out.append("No Start node")
+    if not any(n.kind == "end" for n in d.nodes):
+        out.append("No End node")
+    for n in d.nodes:
+        if n.inputs() > 0 and not any(e.dst is n for e in d.edges):
+            out.append(f"{n.name} has no incoming edge")
+        for p in range(n.outputs()):
+            if not any(e.src is n and e.port == p for e in d.edges):
+                out.append(f"{n.name} has an unconnected output")
+                break
+        if n.kind in ("start", "end"):
+            continue
+        if not is_py_ident(n.ident):
+            out.append(f"{n.name}: “{n.ident}” is not a valid Python name")
+        c = n.cfg
+        if n.kind == "agent":
+            if not d.model_of(c["model"]):
+                out.append(f"{n.name} has no model (set one, or settings.default_model)")
+            if not c["output_key"].strip():
+                out.append(f"{n.name} has no output key")
+            for t in c["tools"]:
+                if not any(x.name == t for x in d.tools):
+                    out.append(f"{n.name} uses the unknown tool “{t}”")
+        elif n.kind == "human" and not c["answer_key"].strip():
+            out.append(f"{n.name} has no answer key")
+        elif n.kind == "conditional":
+            names = []
+            for name, _ in n.rules:
+                if name in names:
+                    out.append(f"{n.name} has two branches named “{name}”")
+                names.append(name)
+                if not name.strip():
+                    out.append(f"{n.name} has an unnamed branch")
+            if c["llm_router"] and not d.model_of(c["router_model"]):
+                out.append(f"{n.name} has no router model")
+    seen = []
+    for t in d.tools:
+        if not is_py_ident(t.name):
+            out.append(f"Tool “{t.name}” is not a valid Python name")
+        if t.name in seen:
+            out.append(f"Two tools are named “{t.name}”")
+        seen.append(t.name)
+        if not t.description.strip():
+            out.append(f"Tool “{t.name}” needs a description (the model reads it)")
+    names = []
+    for v in d.env:
+        nm = v["name"].strip()
+        if nm and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nm):
+            out.append(f"Environment variable “{nm}” is not a valid name")
+        if nm in names:
+            out.append(f"Environment variable “{nm}” is defined twice")
+        names.append(nm)
+    if starts:
+        seen_nodes, queue = [starts[0]], [starts[0]]
+        while queue:
+            cur = queue.pop()
+            for e in d.edges:
+                if e.src is cur and e.dst not in seen_nodes:
+                    seen_nodes.append(e.dst)
+                    queue.append(e.dst)
+        for n in d.nodes:
+            if n not in seen_nodes and n.inputs() > 0 and any(e.dst is n for e in d.edges):
+                out.append(f"{n.name} can't be reached from Start")
+    for u in units(d):
+        try:
+            u.compile()
+        except DefinitionError as e:
+            out.append(f"syntax error in {e}")
+    try:
+        import typing  # noqa: F401
+
+        for k, t in all_state_fields(d):
+            ast.parse(t.strip() or "str", mode="eval")
+    except SyntaxError as e:
+        out.append(f"state type can't be parsed: {e.msg}")
+    if check_env:
+        env = environment(d)
+        out.extend(f"environment: {name} is not set (a secret the workflow lists; set it in the environment, in CI as a repository secret)" for name, secret, where in declared_env(d, env) if secret and where is None)
+        out.extend(f"environment: {m} is not set" for m in missing_env(d, env))
+    return out
+
+
+def env_notes(d):
+    """Non-fatal remarks about listed variables that have no value: they may be optional."""
+    env = environment(d)
+    return [f"environment: {name} is listed by the workflow but not set" for name, secret, where in declared_env(d, env) if not secret and where is None]
+
+
+# ================================================================================================
+# Output: events, log, summary, secrets
+# ================================================================================================
+
+
+class Scrubber:
+    """Hides secrets in everything the runner writes (the log, events, summary and result). It narrows what can leak; it can't catch every format."""
+
+    HIDDEN = "••••••"
+    PREFIXES = (("sk-", 16), ("ghp_", 20), ("gho_", 20), ("github_pat_", 20), ("xoxb-", 10), ("xoxp-", 10), ("AKIA", 16), ("AIza", 30))
+
+    def __init__(self, secrets):
+        self.secrets = sorted({s for s in secrets if len(s) >= 4}, key=len, reverse=True)
+        pref = "|".join(f"{re.escape(p)}[A-Za-z0-9_\\-]{{{max(1, n - len(p))},}}" for p, n in self.PREFIXES)
+        self.prefixed = re.compile(rf"(?<![A-Za-z0-9_\-])(?:{pref})")
+        self.pem = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+        self.bearer = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*")
+        self.assign = re.compile(r"(?i)\b([\w.\-]*(?:password|passwd|secret|token|api[_\-]?key|credential|authorization)[\w.\-]*\s*[=:]\s*[\"']?)([^\s\"',;&]{4,})")
+
+    @classmethod
+    def from_environment(cls, d):
+        secret_names = {v["name"].strip() for v in d.env if v["secret"]}
+        vals = []
+        for k, v in os.environ.items():
+            n = re.sub(r"[_\-]", "", k).lower()
+            if (k in secret_names or any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) and len(v.strip()) >= 4:
+                vals.append(v)
+        return cls(vals)
+
+    def clean(self, s):
+        for secret in self.secrets:
+            if secret in s:
+                s = s.replace(secret, self.HIDDEN)
+        s = self.pem.sub(self.HIDDEN, s)
+        s = self.prefixed.sub(self.HIDDEN, s)
+        s = self.bearer.sub(lambda m: m.group(1) + self.HIDDEN, s)
+        return self.assign.sub(lambda m: m.group(1) + self.HIDDEN, s)
+
+    def obj(self, v):
+        if isinstance(v, str):
+            return self.clean(v)
+        if isinstance(v, list):
+            return [self.obj(x) for x in v]
+        if isinstance(v, dict):
+            out = {}
+            for k, x in v.items():
+                n = re.sub(r"[_\-]", "", str(k)).lower()
+                out[k] = self.HIDDEN if isinstance(x, str) and x and (any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) else self.obj(x)
+            return out
+        return v
+
+
+def _plain(obj):
+    """JSON fallback: chat messages become {"type", "content"}, everything else its repr."""
+    if hasattr(obj, "content") and hasattr(obj, "type"):
+        return {"type": obj.type, "content": obj.content}
+    if hasattr(obj, "model_dump"):
+        try:
+            return obj.model_dump()
+        except Exception:  # noqa: BLE001
+            pass
+    return repr(obj)
+
+
+def _clip(value, limit=600):
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, default=_plain, ensure_ascii=False)
+        except Exception:  # noqa: BLE001
+            value = repr(value)
+    value = value.strip()
+    return value if len(value) <= limit else value[:limit] + "…"
+
+
+def _content_text(content):
+    if isinstance(content, list):
+        return " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    return content if isinstance(content, str) else _clip(content)
+
+
+class Reporter:
+    """Receives every event of a run: writes the events file, the log on stderr and keeps the figures for the summary."""
+
+    def __init__(self, scrub, events_path=None, quiet=False):
+        self.scrub, self.quiet, self.t0 = scrub, quiet, time.monotonic()
+        self.lock = threading.Lock()
+        self.events = open(events_path, "w", encoding="utf-8") if events_path else None
+        self.nodes = {}  # ident -> {runs, ms, calls, tin, tout, errors}
+        self.tools = {}
+        self.order = []
+        self.error = None
+
+    def stat(self, node):
+        if node not in self.nodes:
+            self.nodes[node] = {"runs": 0, "ms": 0, "calls": 0, "tin": 0, "tout": 0, "errors": 0}
+            self.order.append(node)
+        return self.nodes[node]
+
+    def say(self, text, always=False):
+        if self.quiet and not always:
+            return
+        s = int(time.monotonic() - self.t0)
+        with self.lock:
+            print(f"[{s // 60:02d}:{s % 60:02d}] {self.scrub.clean(text)}", file=sys.stderr, flush=True)
+
+    def emit(self, **event):
+        event = self.scrub.obj(event)
+        with self.lock:
+            if self.events:
+                self.events.write(json.dumps(event, default=_plain, ensure_ascii=False) + "\n")
+                self.events.flush()
+        kind, node = event.get("event"), event.get("node")
+        if node == "__start__" and kind in ("node_start", "node_end"):
+            return
+        if kind == "node_start":
+            self.stat(node)["runs"] += 1
+            self.say(f"> {node}")
+        elif kind == "node_end":
+            self.stat(node)["ms"] += event.get("ms") or 0
+            self.say(f"< {node} {(event.get('ms') or 0) / 1000:.1f}s")
+        elif kind == "node_error":
+            self.stat(node)["errors"] += 1
+            self.say(f"! {node} failed: {event.get('message')}", always=True)
+        elif kind == "llm_end":
+            s = self.stat(node)
+            s["calls"] += 1
+            s["tin"] += event.get("input_tokens") or 0
+            s["tout"] += event.get("output_tokens") or 0
+            tools = f"  calls {', '.join(event['tool_calls'])}" if event.get("tool_calls") else ""
+            self.say(f"    model {event.get('model') or '-'} {(event.get('ms') or 0) / 1000:.1f}s  in {event.get('input_tokens', '-')} out {event.get('output_tokens', '-')}{tools}")
+        elif kind == "tool_end":
+            self.tools[event.get("tool")] = self.tools.get(event.get("tool"), 0) + 1
+            self.say(f"    tool {event.get('tool')} {event.get('ms')}ms")
+        elif kind in ("llm_error", "tool_error"):
+            self.say(f"    {kind.replace('_', ' ')} in {node}: {event.get('message')}", always=True)
+        elif kind == "interrupt":
+            self.say("? waiting for a human answer")
+
+    def tokens(self):
+        return sum(s["tin"] for s in self.nodes.values()), sum(s["tout"] for s in self.nodes.values())
+
+    def close(self):
+        if self.events:
+            self.events.close()
+
+
+_reporter = None
+
+
+def emit(**event):
+    if _reporter is not None:
+        _reporter.emit(**event)
+
+
+def make_tracer():
+    """A LangChain callback handler that reports node, model and tool activity as events.
+
+    Work is attributed to the top-level graph node it happened in: a chain whose name equals its
+    `langgraph_node` metadata and that has no node ancestor is a node; everything below it (also the
+    inner graph of an agent) belongs to that node. Never raises: a bug here must not break a run.
+    """
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    class Tracer(BaseCallbackHandler):
+        def __init__(self):
+            self.owner = {}  # run_id -> top-level node it belongs to (None outside any node)
+            self.started = {}  # run_id -> time.monotonic()
+            self.kind = {}  # run_id -> "node" | "llm" | "tool"
+            self.names = {}  # run_id -> model / tool name
+            self.prompted = set()  # nodes whose current execution already reported its system / user prompts
+
+        def _begin(self, run_id, parent_run_id, kind, name=""):
+            owner = self.owner.get(parent_run_id)
+            self.owner[run_id] = owner
+            self.started[run_id] = time.monotonic()
+            self.kind[run_id] = kind
+            self.names[run_id] = name
+            return owner
+
+        def _end(self, run_id):
+            t0 = self.started.pop(run_id, None)
+            owner = self.owner.pop(run_id, None)
+            self.kind.pop(run_id, None)
+            name = self.names.pop(run_id, "")
+            return owner, name, (round((time.monotonic() - t0) * 1000) if t0 is not None else None)
+
+        # ---- nodes -------------------------------------------------------------------------
+        def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, metadata=None, **kwargs):
+            try:
+                name = kwargs.get("name") or (serialized or {}).get("name")
+                owner = self.owner.get(parent_run_id)
+                is_node = owner is None and name and (metadata or {}).get("langgraph_node") == name
+                self._begin(run_id, parent_run_id, "node" if is_node else "chain", name if is_node else "")
+                if is_node:
+                    self.owner[run_id] = name
+                    self.prompted.discard(name)
+                    emit(event="node_start", node=name)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_chain_end(self, outputs, *, run_id, **kwargs):
+            try:
+                was_node = self.kind.get(run_id) == "node"
+                owner, name, ms = self._end(run_id)
+                if was_node:
+                    emit(event="node_end", node=name, ms=ms)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_chain_error(self, error, *, run_id, **kwargs):
+            try:
+                was_node = self.kind.get(run_id) == "node"
+                owner, name, ms = self._end(run_id)
+                # A pause (interrupt) is not a failure; the runner reports it on its own.
+                if was_node and "Interrupt" not in type(error).__name__:
+                    emit(event="node_error", node=name, ms=ms, message=f"{type(error).__name__}: {error}")
+            except Exception:  # noqa: BLE001
+                pass
+
+        # ---- model calls -------------------------------------------------------------------
+        def _llm_start(self, serialized, run_id, parent_run_id, metadata, prompt, kwargs, given=None):
+            model = (metadata or {}).get("ls_model_name") or ((serialized or {}).get("kwargs") or {}).get("model") or ((serialized or {}).get("kwargs") or {}).get("model_name") or ""
+            owner = self._begin(run_id, parent_run_id, "llm", model)
+            extra = {}
+            if given and owner is not None and owner not in self.prompted:
+                self.prompted.add(owner)
+                extra = {k: _clip(v, 20000) for k, v in given.items() if v}
+            emit(event="llm_start", node=owner, model=model, prompt=_clip(prompt), **extra)
+
+        def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, metadata=None, **kwargs):
+            try:
+                last = messages[0][-1].content if messages and messages[0] else ""
+                given = {"system": [], "user": []}
+                for m in (messages[0] if messages else []):
+                    kind = getattr(m, "type", "")
+                    if kind in ("ai", "tool"):
+                        break  # what follows is the conversation so far, not the prompts the node was given
+                    if kind in ("system", "human"):
+                        given["system" if kind == "system" else "user"].append(_content_text(m.content))
+                given = {k: "\n\n".join(v) for k, v in given.items()}
+                self._llm_start(serialized, run_id, parent_run_id, metadata, _content_text(last), kwargs, given)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, metadata=None, **kwargs):
+            try:
+                self._llm_start(serialized, run_id, parent_run_id, metadata, prompts[-1] if prompts else "", kwargs)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_llm_end(self, response, *, run_id, **kwargs):
+            try:
+                owner, model, ms = self._end(run_id)
+                info = {}
+                gen = response.generations[0][0] if response.generations and response.generations[0] else None
+                msg = getattr(gen, "message", None)
+                text = _content_text(msg.content) if msg is not None else (getattr(gen, "text", "") or "")
+                usage = getattr(msg, "usage_metadata", None) or {}
+                if usage.get("input_tokens") is not None:
+                    info["input_tokens"] = usage.get("input_tokens")
+                if usage.get("output_tokens") is not None:
+                    info["output_tokens"] = usage.get("output_tokens")
+                # Optional details (LangChain's standard usage metadata); providers report what they have.
+                cached = (usage.get("input_token_details") or {}).get("cache_read")
+                if isinstance(cached, int) and cached > 0:
+                    info["cached_tokens"] = cached
+                reasoning = (usage.get("output_token_details") or {}).get("reasoning")
+                if isinstance(reasoning, int) and reasoning > 0:
+                    info["reasoning_tokens"] = reasoning
+                calls = [c.get("name") for c in (getattr(msg, "tool_calls", None) or []) if isinstance(c, dict)]
+                if calls:
+                    info["tool_calls"] = calls
+                emit(event="llm_end", node=owner, model=model, ms=ms, text=_clip(text), **info)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_llm_error(self, error, *, run_id, **kwargs):
+            try:
+                owner, model, ms = self._end(run_id)
+                emit(event="llm_error", node=owner, model=model, ms=ms, message=f"{type(error).__name__}: {error}")
+            except Exception:  # noqa: BLE001
+                pass
+
+        # ---- tools -------------------------------------------------------------------------
+        def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs):
+            try:
+                name = kwargs.get("name") or (serialized or {}).get("name") or "tool"
+                owner = self._begin(run_id, parent_run_id, "tool", name)
+                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_tool_end(self, output, *, run_id, **kwargs):
+            try:
+                owner, name, ms = self._end(run_id)
+                out = getattr(output, "content", output)
+                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(_content_text(out) if isinstance(out, list) else out))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def on_tool_error(self, error, *, run_id, **kwargs):
+            try:
+                owner, name, ms = self._end(run_id)
+                emit(event="tool_error", node=owner, tool=name, id=str(run_id), ms=ms, message=f"{type(error).__name__}: {error}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    return Tracer()
+
+
+def install_mock_llm():
+    """Offline fake chat model: `--mock` runs the whole workflow without keys or network."""
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    import langchain.chat_models as chat_models
+
+    class MockChat(BaseChatModel):
+        label: str = "mock"
+
+        @property
+        def _llm_type(self) -> str:
+            return "relay-mock"
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            last = messages[-1].content if messages else ""
+            if isinstance(last, list):
+                last = " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in last)
+            marker = "Answer with exactly one of:"
+            if marker in last:  # an LLM router: pick the first route
+                text = last.split(marker, 1)[1].split(",")[0].strip()
+            else:
+                text = f"[mock {self.label}] {last.strip()[:120]}"
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
+
+    chat_models.init_chat_model = lambda model=None, *a, **k: MockChat(label=str(model))
+
+
+_OPENAI_PROVIDERS = ("openai", "azure_openai")
+
+
+def responses_wrapper(real):
+    """`init_chat_model` that asks OpenAI models for the Responses API; everything else passes through."""
+
+    def is_openai(model, kwargs):
+        provider = kwargs.get("model_provider")
+        if provider:
+            return provider in _OPENAI_PROVIDERS
+        name = str(model or "")
+        if ":" in name:
+            return name.split(":", 1)[0] in _OPENAI_PROVIDERS
+        return name.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4"))  # the names init_chat_model infers as OpenAI
+
+    def wrapped(model=None, *args, **kwargs):
+        if is_openai(model, kwargs):
+            kwargs.setdefault("use_responses_api", True)
+        return real(model, *args, **kwargs)
+
+    return wrapped
+
+
+def install_responses_api():
+    """RELAY_OPENAI_RESPONSES=1: OpenAI models made with init_chat_model use the Responses API."""
+    import langchain.chat_models as chat_models
+
+    chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
+
+
+def langfuse_callbacks():
+    """The Langfuse LangChain handler when it is configured, else []. Never raises."""
+    if os.environ.get("RELAY_LANGFUSE") == "0":
+        return []
+    if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
+        return []
+    try:
+        from langfuse.langchain import CallbackHandler
+    except ImportError:
+        print("Langfuse keys are set but the langfuse package is missing: pip install langfuse", file=sys.stderr)
+        return []
+    try:
+        handler = CallbackHandler()
+    except Exception as e:  # noqa: BLE001 - tracing must never break a run
+        print(f"Langfuse tracing is off: {type(e).__name__}: {e}", file=sys.stderr)
+        return []
+    print("Langfuse tracing is on", file=sys.stderr)
+    return [handler]
+
+
+def flush_langfuse():
+    if "langfuse" not in sys.modules:
+        return
+    try:
+        from langfuse import get_client
+
+        get_client().flush()
+    except Exception as e:  # noqa: BLE001
+        print(f"Langfuse flush failed: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def write_summary(d, rep, status, state, error, mock):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    tin, tout = rep.tokens()
+    lines = [f"## {d.name}", "", f"**{status}** · {time.monotonic() - rep.t0:.1f}s · {'offline mock model' if mock else 'real models'} · tokens in {tin} / out {tout}", ""]
+    if error:
+        lines += ["```", rep.scrub.clean(str(error))[:2000], "```", ""]
+    if rep.nodes:
+        lines += ["| Node | Runs | Time | Model calls | Tokens in / out |", "| --- | ---: | ---: | ---: | ---: |"]
+        for ident in rep.order:
+            s = rep.nodes[ident]
+            lines.append(f"| {ident}{' (failed)' if s['errors'] else ''} | {s['runs']} | {s['ms'] / 1000:.1f}s | {s['calls']} | {s['tin']} / {s['tout']} |")
+        lines.append("")
+    if state is not None:
+        shown = rep.scrub.clean(json.dumps(state, default=_plain, indent=2, ensure_ascii=False))
+        if len(shown) > 6000:
+            shown = shown[:6000] + "\n… (shortened; the full state is in the result file)"
+        lines += ["<details><summary>Final state</summary>", "", "```json", shown, "```", "", "</details>", ""]
+    text = "\n".join(lines)
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text[:900_000] + "\n")
+    except OSError as e:
+        print(f"couldn't write the job summary: {e}", file=sys.stderr)
+
+
+def annotate_error(msg):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Relay workflow failed::{text[:1500]}", file=sys.stderr)
+
+
+# ================================================================================================
+# Commands
+# ================================================================================================
+
+
+def parse_input(args, d):
+    state = default_input(d)
+    if args.input_file:
+        try:
+            state.update(json.loads(Path(args.input_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError) as e:
+            raise DefinitionError(f"--input-file: {e}") from None
+    if args.input:
+        try:
+            v = json.loads(args.input)
+        except ValueError as e:
+            raise DefinitionError(f"--input is not valid JSON ({e})") from None
+        if not isinstance(v, dict):
+            raise DefinitionError("--input must be a JSON object, like {\"input\": \"…\"}")
+        state.update(v)
+    for kv in args.set or []:
+        k, sep, val = kv.partition("=")
+        if not sep or not k.strip():
+            raise DefinitionError(f"--set expects key=value, got “{kv}”")
+        state[k.strip()] = val
+    return state
+
+
+class HumanPolicy:
+    def __init__(self, spec):
+        self.mode, self.answers = "fail", {}
+        if spec in ("fail", "default"):
+            self.mode = spec
+        elif spec.startswith("file:"):
+            self.mode = "file"
+            try:
+                self.answers = json.loads(Path(spec[5:]).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                raise DefinitionError(f"--human {spec}: {e}") from None
+            if not isinstance(self.answers, dict):
+                raise DefinitionError("the answers file must be a JSON object: {\"node name\": answer}")
+        else:
+            raise DefinitionError("--human must be fail, default or file:PATH")
+
+    def answer(self, d, node, question):
+        """(True, answer) or (False, why not)."""
+        if self.mode == "default":
+            return True, ""
+        if self.mode == "file":
+            n = d.node(node) if node else None
+            for key in (node, n.cfg["answer_key"] if n else None, "*"):
+                if key and key in self.answers:
+                    return True, self.answers[key]
+            return False, f"the answers file has no answer for “{node}” (keys: its name, its answer key, or \"*\")"
+        return False, "human input is not available in this run (use --human file:answers.json, or --human default for an empty answer)"
+
+
+def pending_interrupts(app, config, fallback):
+    """[(node, interrupt id, question)] of the run that stopped."""
+    out = []
+    try:
+        for task in app.get_state(config).tasks:
+            for it in getattr(task, "interrupts", ()) or ():
+                out.append((task.name, getattr(it, "id", None), getattr(it, "value", it)))
+    except Exception:  # noqa: BLE001
+        pass
+    return out or [(None, getattr(i, "id", None), getattr(i, "value", i)) for i in fallback]
+
+
+def cmd_run(args):
+    global _reporter
+    d = load_definition(args.workflow)
+    for w in d.warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    mock = args.mock or bool(os.environ.get("RELAY_MOCK_LLM"))
+    probs = problems_of(d, check_env=not mock)
+    if probs:
+        print(f"{d.name}: {len(probs)} problem(s) stop the run:", file=sys.stderr)
+        for p in probs:
+            print(f"  - {p}", file=sys.stderr)
+        return EXIT_BAD
+    policy = HumanPolicy(args.human)
+    state_in = parse_input(args, d)
+    env = environment(d)
+    applied = [k for k in env if k not in os.environ]
+    os.environ.update({k: env[k] for k in applied})  # defaults written in the definition; everything else is already in the process environment
+    if not mock:
+        for note in env_notes(d):
+            print(f"warning: {note}", file=sys.stderr)
+    if mock:
+        for n in d.nodes:
+            for spec in (n.cfg["model"], n.cfg["router_model"], d.settings["default_model"]):
+                mv = model_var(d.model_of(spec))
+                if mv and not os.environ.get(mv[0]) and not mv[1]:
+                    os.environ[mv[0]] = "mock:offline"
+    rep = _reporter = Reporter(Scrubber.from_environment(d), args.events, args.quiet)
+    status, error, final, code = "failed", None, None, EXIT_FAILED
+
+    def finish(code_):
+        rep.close()
+        flush_langfuse()
+        write_summary(d, rep, status, final, error, mock)
+        if status != "succeeded" and error:
+            annotate_error(str(error))
+        return code_
+
+    if args.timeout:
+        def expired():
+            nonlocal status, error
+            status, error = "timed out", f"the run did not finish within {args.timeout} seconds"
+            rep.say(f"! {error}", always=True)
+            emit(event="error", message=error)
+            finish(EXIT_TIMEOUT)
+            sys.stderr.flush()
+            os._exit(EXIT_TIMEOUT)
+
+        timer = threading.Timer(args.timeout, expired)
+        timer.daemon = True
+        timer.start()
+    try:
+        if mock:
+            install_mock_llm()
+        elif os.environ.get("RELAY_OPENAI_RESPONSES") == "1":
+            install_responses_api()
+        has_breakpoints = any(n.cfg["pause_before"] or n.cfg["pause_after"] for n in d.nodes)
+        if has_breakpoints:
+            print("warning: pause before / after are ignored in this runner (there is nobody to continue)", file=sys.stderr)
+        app = build_app(d, ignore_breakpoints=True)
+        rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {len(applied)} variable(s) from the definition" if applied else ""), always=True)
+        emit(event="start", graph=d.name, controls=False)
+        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": "relay"}}
+        callbacks = langfuse_callbacks()
+        try:
+            callbacks.append(make_tracer())
+        except Exception as e:  # noqa: BLE001 - detail events are optional
+            print(f"Run details are off: {type(e).__name__}: {e}", file=sys.stderr)
+        config["callbacks"] = callbacks
+        from langgraph.types import Command
+
+        cmd, last = state_in, state_in
+        while True:
+            found = []
+            for mode, chunk in app.stream(cmd, config, stream_mode=["updates", "values"]):
+                if mode == "values":
+                    last = chunk
+                    continue
+                for node, update in chunk.items():
+                    if node == "__interrupt__":
+                        found = list(update)
+                    else:
+                        emit(event="update", node=node, update=update)
+            if not found:
+                break
+            pend = pending_interrupts(app, config, found)
+            emit(event="interrupt", value=[q for _, _, q in pend])
+            resume = {}
+            for node, iid, question in pend:
+                ok, got = policy.answer(d, node, question)
+                if not ok:
+                    error = f"human input needed at “{node}”: {_clip(question, 400)}\n{got}"
+                    status, final = "waiting for a human answer", last
+                    emit(event="error", message=error)
+                    print(f"error: {error}", file=sys.stderr)
+                    return finish(EXIT_HUMAN)
+                rep.say(f"  answering “{node}” from {'the answers file' if policy.mode == 'file' else 'the default'}", always=True)
+                resume[iid] = got
+            cmd = Command(resume=next(iter(resume.values())) if len(resume) == 1 or None in resume else resume)
+        final, status, code = last, "succeeded", 0
+        emit(event="done", state=final)
+        text = json.dumps(rep.scrub.obj(final), default=_plain, indent=2, ensure_ascii=False) + "\n"
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+        else:
+            _out.write(text)
+            _out.flush()
+    except DefinitionError as e:
+        error, code = str(e), EXIT_BAD
+        print(f"error: {error}", file=sys.stderr)
+    except SystemExit as e:
+        error = str(e.code) if e.code else "exited"
+        emit(event="error", message=error)
+        print(f"error: {error}", file=sys.stderr)
+    except BaseException as e:  # noqa: BLE001 - report everything, with the traceback of the user's own file
+        error = f"{type(e).__name__}: {e}"
+        emit(event="error", message=error, trace=traceback.format_exc())
+        rep.say(f"! {error}", always=True)
+        print(rep.scrub.clean(traceback.format_exc()), file=sys.stderr)
+    return finish(code)
+
+
+def show(text):
+    """A result for the person (or script) that ran the command: stdout, while the workflow's own prints go to stderr."""
+    _out.write(text + "\n")
+    _out.flush()
+
+
+def cmd_validate(args):
+    d = load_definition(args.workflow)
+    mock = args.mock or bool(os.environ.get("RELAY_MOCK_LLM"))
+    probs = problems_of(d, check_env=not mock)
+    for w in d.warnings + ([] if mock else env_notes(d)):
+        show(f"warning: {w}")
+    for p in probs:
+        show(f"problem: {p}")
+    show(f"{d.name}: {len(d.nodes)} nodes, {len(d.edges)} edges, {len(d.tools)} tools, runtime {d.runtime} (this runner: {RUNTIME_VERSION}), {len(probs)} problem(s)")
+    return EXIT_BAD if probs else 0
+
+
+def cmd_graph(args):
+    d = load_definition(args.workflow)
+    if args.format == "json":
+        data = {"name": d.name, "nodes": [{"ident": n.ident, "kind": n.kind, "name": n.name} for n in d.nodes],
+                "edges": [{"from": e.src.ident, "to": e.dst.ident, "port": e.port, "label": e.src.rules[e.port][0] if e.src.kind == "conditional" else None, "kind": e.kind} for e in d.edges]}
+        show(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    q = lambda s: s.replace('"', "'")  # noqa: E731
+    lines = ["flowchart TD"]
+    for n in d.nodes:
+        i = f"n_{re.sub(r'[^A-Za-z0-9_]', '_', n.ident)}"
+        lines.append({"start": f'  {i}(("{q(n.name)}"))', "end": f'  {i}(("{q(n.name)}"))', "conditional": f'  {i}{{"{q(n.name)}"}}'}.get(n.kind, f'  {i}["{q(n.name)}"]'))
+    for e in d.edges:
+        a, b = (f"n_{re.sub(r'[^A-Za-z0-9_]', '_', x.ident)}" for x in (e.src, e.dst))
+        label = f"|{q(e.src.rules[e.port][0])}|" if e.src.kind == "conditional" else ""
+        lines.append(f"  {a} {'-.->' if e.kind == 'dynamic' else '-->'}{label} {b}")
+    show("\n".join(lines))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="relay_run.py", description="Run a Relay workflow folder.")
+    ap.add_argument("--version", action="version", version=f"relay runtime {RUNTIME_VERSION}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("workflow", metavar="WORKFLOW", help="the workflow definition file (relay.workflow.json)")
+    r = sub.add_parser("run", parents=[common], help="run the workflow")
+    r.add_argument("--input", help="initial state as a JSON object")
+    r.add_argument("--input-file", help="initial state from a JSON file")
+    r.add_argument("--set", action="append", metavar="KEY=VALUE", help="set one state key to a text value (repeatable)")
+    r.add_argument("--mock", action="store_true", help="offline fake model (no keys, no network)")
+    r.add_argument("--recursion-limit", type=int, help="most steps a run may take (default: the workflow's setting)")
+    r.add_argument("--human", default="fail", help="fail (default), default (empty answers) or file:answers.json ({node name: answer})")
+    r.add_argument("--output", help="write the final state here instead of stdout")
+    r.add_argument("--events", help="write every event as a JSON line to this file")
+    r.add_argument("--timeout", type=float, help="stop with exit code 4 after this many seconds")
+    r.add_argument("--quiet", action="store_true", help="log only failures")
+    v = sub.add_parser("validate", parents=[common], help="check the definition and its code without running it")
+    v.add_argument("--mock", action="store_true", help="do not require model names and API keys")
+    g = sub.add_parser("graph", parents=[common], help="print the graph")
+    g.add_argument("--format", choices=("mermaid", "json"), default="mermaid")
+    sub.add_parser("defaults", help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "defaults":
+            show(json.dumps({"cfg": CFG_DEFAULTS, "settings": SETTINGS_DEFAULTS}, indent=2))
+            return 0
+        return {"run": cmd_run, "validate": cmd_validate, "graph": cmd_graph}[args.cmd](args)
+    except DefinitionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_BAD
+    except ImportError as e:
+        print(f"error: {e}\nInstall the packages of runner/requirements.txt (pip install -r runner/requirements.txt).", file=sys.stderr)
+        return EXIT_BAD
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -10,7 +10,7 @@ use crate::export;
 use crate::history::{self, Recorder};
 use crate::json::{self, Value};
 use crate::model::PROJECT_DIR_VAR;
-use crate::runner::{self, Handle, Msg};
+use crate::runner::{Handle, Msg};
 use crate::scrub::Scrubber;
 use crate::theme::*;
 use crate::ui_kit as kit;
@@ -312,6 +312,9 @@ pub struct RunState {
     /// The final state as JSON, for the Copy button.
     pub final_json: Option<String>,
     pub started: Option<f64>,
+    /// UI clock minus the runner's own clock (its events' `t`), learned from the first event that has one.
+    /// With it a line is stamped with when the runner produced the event, not when this frame read it.
+    pub clock_offset: Option<f64>,
     pub finished: Option<f64>,
     /// Per node: duration, model and tool calls, tokens.
     pub node_stats: HashMap<String, NodeStats>,
@@ -332,6 +335,8 @@ pub struct RunState {
     pub wrap: bool,
     /// Turns the user opened or closed (`(group, turn)`); the rest follow the default (open when a call failed).
     pub turn_open: HashMap<(usize, usize), bool>,
+    /// Prompt and result lines the user folded or unfolded (by line index); they are open until then.
+    pub line_open: HashMap<usize, bool>,
     /// Groups whose earlier turns the user unfolded.
     pub turns_all: std::collections::HashSet<usize>,
     /// Keep the log scrolled to the newest line.
@@ -397,11 +402,10 @@ pub struct RunState {
 
 impl RunState {
     pub fn new() -> Self {
-        let cwd = std::env::current_dir().unwrap_or_default();
         Self {
             input: String::new(),
             input_auto: true,
-            python: runner::default_python(&cwd),
+            python: String::new(), // empty = auto (`interp::resolve`)
             mock: true,
             lines: vec![],
             status: RunStatus::Idle,
@@ -416,6 +420,7 @@ impl RunState {
             results: vec![],
             final_json: None,
             started: None,
+            clock_offset: None,
             finished: None,
             node_stats: HashMap::new(),
             activity: HashMap::new(),
@@ -427,6 +432,7 @@ impl RunState {
             search: String::new(),
             wrap: true,
             turn_open: HashMap::new(),
+            line_open: HashMap::new(),
             turns_all: std::collections::HashSet::new(),
             follow: true,
             view: RunView::Log,
@@ -465,6 +471,7 @@ impl RunState {
 
     /// Forget everything about the previous run (not the settings).
     pub fn reset(&mut self) {
+        self.clock_offset = None;
         self.lines.clear();
         self.groups.clear();
         self.active_group.clear();
@@ -478,6 +485,7 @@ impl RunState {
         self.node_err.clear();
         self.pending.clear();
         self.turn_open.clear();
+        self.line_open.clear();
         self.turns_all.clear();
         self.history.clear();
         self.tok = Tokens::default();
@@ -1071,6 +1079,7 @@ impl RunState {
 
     /// One event line from the runner: secrets are removed first, then it is saved and applied.
     pub fn ingest(&mut self, e: &Value, now: f64) {
+        let now = self.event_time(e, now);
         let clean = self.scrub.event(e);
         let t = self.t_of(now);
         self.log_rec(history::rec_event(t, &clean));
@@ -1084,6 +1093,20 @@ impl RunState {
         self.started = None;
         self.finished = None;
         self.view = RunView::Log;
+    }
+
+    /// When an event happened on the UI clock. The runner stamps events with `t` (seconds on its own clock);
+    /// the first one fixes the offset between the two clocks. Reading the pipe late (window hidden, Mac asleep)
+    /// then no longer squashes a whole stretch of work into one instant: every node used to show 0 s and the
+    /// stretch ended up all at one timestamp. Events without `t` (older runner) keep the time they were read.
+    fn event_time(&mut self, e: &Value, now: f64) -> f64 {
+        let t = e.f("t", -1.0);
+        let Some(started) = self.started else { return now };
+        if t < 0.0 {
+            return now;
+        }
+        let offset = *self.clock_offset.get_or_insert(now - started - t);
+        (started + offset + t).min(now)
     }
 
     /// Seconds since the run started.
@@ -1191,7 +1214,7 @@ impl RunState {
             _ => history::Outcome::Failed,
         };
         let seconds = self.finished.zip(self.started).map_or(0.0, |(f, s)| (f - s).max(0.0));
-        rec.write_meta(&history::Meta { id: rec.id.clone(), workflow: rec.workflow.clone(), mock: rec.mock, unix: rec.unix, outcome, seconds, llm_calls, tool_calls, tokens_in, tokens_out });
+        rec.write_meta(&history::Meta { id: rec.id.clone(), workflow: rec.workflow.clone(), mock: rec.mock, unix: rec.unix, outcome, seconds, llm_calls, tool_calls, tokens_in, tokens_out, profile: rec.profile.clone() });
         self.past_stale = true;
     }
 
@@ -1318,9 +1341,28 @@ pub fn project_dir(project_file: Option<&Path>, source_file: Option<&Path>) -> P
 impl App {
     /// Write the workflow's Python module and return where, with the export plan. Graphs built here run
     /// from a temp folder; imported ones next to their source. Toasts and returns `None` when it can't.
-    fn write_module(&mut self, now: f64) -> Option<(PathBuf, export::Plan)> {
+    ///
+    /// A graph built here is run by the runtime (`tools/relay_run.py`, the file a project folder carries for CI):
+    /// the current workflow, unsaved edits included, is written as a project folder under the temp folder, with a
+    /// two-line module that builds the graph from it. Imported graphs run their own code. Setting `RELAY_RUN_MODE=codegen`
+    /// in the environment Relay starts in brings back the generated module (a way out should the two ever differ).
+    /// The `String` is a line for the run log about which of the two it is.
+    fn write_module(&mut self, now: f64) -> Option<(PathBuf, export::Plan, String)> {
         let cwd = std::env::current_dir().unwrap_or_default();
         let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
+        let mut how = String::new();
+        if self.graph.provenance.is_none() {
+            let slug = export::slug(&self.workflow_name);
+            let dir = std::env::temp_dir().join("relay-run");
+            if std::env::var("RELAY_RUN_MODE").is_ok_and(|m| m == "codegen") {
+                how = "generated Python module (RELAY_RUN_MODE=codegen)".to_string();
+            } else {
+                match self.write_definition(&dir.join(&slug)) {
+                    Ok(shim) => return Some((shim, plan, self.runtime_note())),
+                    Err(e) => how = format!("generated Python module (the workflow could not be written as a project: {e})"),
+                }
+            }
+        }
         let path: PathBuf = if self.graph.provenance.is_some() {
             plan.path.clone()
         } else {
@@ -1332,16 +1374,66 @@ impl App {
             self.show_toast(format!("Couldn't write {}: {e}", path.display()), now);
             return None;
         }
-        Some((path, plan))
+        Some((path, plan, how))
+    }
+
+    /// Write the current workflow as a project folder into `dir` and a module beside it that builds its graph.
+    fn write_definition(&self, dir: &Path) -> Result<PathBuf, String> {
+        let files = crate::projectdir::to_files(&self.graph, &self.workflow_name, &self.workspace)?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+        crate::projectdir::write_dir(dir, &files, &Default::default())?;
+        let py = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        let shim = format!(
+            "# Relay: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport relay_run\n\napp = relay_run.build_app(relay_run.load_definition(\"{}\"))\n",
+            py(&crate::runner::script_dir()),
+            py(&dir.join(crate::projectdir::MANIFEST))
+        );
+        let path = dir.join("relay_app.py");
+        std::fs::write(&path, shim).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+        Ok(path)
+    }
+
+    /// What the run log says about the runtime: the same one a project folder's runner is, or how it differs.
+    fn runtime_note(&self) -> String {
+        let ours = crate::runtime::embedded_version().unwrap_or(0);
+        let mut s = format!("builds the graph from the workflow definition with the runtime (version {ours}), the code CI runs");
+        if let Some(f) = &self.folder {
+            match std::fs::read_to_string(f.dir.join(crate::runtime::RUNNER_FILE)).ok().and_then(|t| crate::runtime::version_in(&t)) {
+                Some(v) if v != ours => s.push_str(&format!(" · this folder's runner is version {v}: Export > Update runner makes CI use the same")),
+                None => s.push_str(" · this folder has no runner/relay_run.py yet: Export > Update runner"),
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// The interpreter a run of this tab starts with and why: what the Run options say, else a virtual environment
+    /// of the project (or above it), else `python3`. The folder searched is the project's, not the one Relay was
+    /// launched from.
+    pub fn run_python(&self) -> crate::interp::Choice {
+        let source = self.graph.provenance.as_ref().and_then(|p| p.path.as_deref());
+        crate::interp::resolve(&self.run.python, &self.config.interpreter_of(&self.profile_id()), &project_dir(self.project_path.as_deref(), source), &self.config.interpreters)
     }
 
     /// The environment of a run and the folder Relay chose for the built-in tools (if it did).
     fn run_env(&self, plan_path: &Path, mock: bool) -> (Vec<(String, String)>, Option<PathBuf>) {
-        let mut env = crate::env::merge(&self.global_env, &self.graph.env);
+        let mut env = self.effective_env();
         // The built-in `bash` and `codegraph` tools work here. A value set in Environment wins.
         let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && self.graph.agents_use_project_dir()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
         if let Some(dir) = &tool_dir {
             env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));
+        }
+        // Package mode: build the tool package from the library for this run and put it on PYTHONPATH.
+        if !crate::toolpkg::package_tools(&self.graph).is_empty() {
+            let dir = crate::toolpkg::run_dir();
+            if crate::toolpkg::write(&dir, &crate::toolpkg::files(&self.library.tools)).is_ok() {
+                let mut path = dir.display().to_string();
+                let ours = env.iter().position(|(k, _)| k == "PYTHONPATH").map(|i| env.remove(i).1).or_else(|| std::env::var("PYTHONPATH").ok()).filter(|s| !s.is_empty());
+                if let Some(old) = ours {
+                    path = format!("{path}{}{old}", if cfg!(windows) { ';' } else { ':' });
+                }
+                env.push(("PYTHONPATH".to_string(), path));
+            }
         }
         if mock {
             // The offline model ignores the name, but `os.environ["VAR"]` must not fail.
@@ -1363,7 +1455,8 @@ impl App {
             None => Err("there is no folder for it".to_string()),
         };
         match saving {
-            Ok(rec) => {
+            Ok(mut rec) => {
+                rec.profile = self.config.profile(&self.profile_id()).map(|p| p.name.clone()).unwrap_or_default();
                 let line = format!("saved in {}", rec.dir.display());
                 self.run.rec = Some(rec);
                 line
@@ -1400,12 +1493,18 @@ impl App {
                 return false;
             }
         }
-        let Some((path, plan)) = self.write_module(now) else { return false };
+        let Some((path, plan, how)) = self.write_module(now) else { return false };
         let mock_now = self.run.mock;
         let (env, tool_dir) = self.run_env(&plan.path, mock_now);
+        let profile_vars = self.profile_vars();
+        let python = self.run_python();
+        let profile_id = self.profile_id();
+        let profile_name = self.config.profile(&profile_id).map(|p| p.name.clone()).unwrap_or_default();
+        let gaps = self.config.gaps(&profile_id);
+        let profile_line = format!("{profile_name} ({} variable{} from the profile)", profile_vars.len(), if profile_vars.len() == 1 { "" } else { "s" });
         let r = &mut self.run;
         r.reset();
-        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.global_env, &self.graph.env));
+        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env));
         r.input_open = false; // the log gets the room; the input stays one click away
         // The Responses API flag is a runner setting, not one of the user's variables: it stays out of the log's list.
         let mut spawn_env = env.clone();
@@ -1416,7 +1515,7 @@ impl App {
         if r.step_mode {
             extra.push("--step");
         }
-        match Handle::spawn_with(&r.python, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env, &extra) {
+        match Handle::spawn_with(&python.path, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env, &extra) {
             Ok(h) => {
                 r.handle = Some(h);
                 r.proc_mock = r.mock;
@@ -1425,17 +1524,25 @@ impl App {
                 r.finished = None;
                 let history_line = self.open_recorder(&plan.path);
                 let r = &mut self.run;
-                let how = if r.mock { "offline mock model" } else { "real models (API keys from your environment)" };
+                let model_how = if r.mock { "offline mock model" } else { "real models (API keys from your environment)" };
                 r.set_intro_summary(if r.mock { "offline mock model".to_string() } else { "real models".to_string() });
-                r.intro("Starting", format!("{} · {how}", path.display()));
+                r.intro("Starting", format!("{} · {model_how}", path.display()));
+                r.intro("Python", format!("{} ({})", python.path, python.why));
+                r.intro("Profile", profile_line.clone());
+                if !how.is_empty() {
+                    r.intro("Runtime", how.clone());
+                }
                 // Where the built-in tools work: Relay's choice, or the Environment value (unless it is a secret).
                 let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or_else(|| {
-                    let var = self.graph.env.iter().chain(&self.global_env).rfind(|v| v.name.trim() == PROJECT_DIR_VAR && !v.value.is_empty());
+                    let var = self.graph.env.iter().chain(&profile_vars).rfind(|v| v.name.trim() == PROJECT_DIR_VAR && !v.value.is_empty());
                     var.filter(|v| !v.secret && self.graph.agents_use_project_dir()).map(|v| format!("{} (from Environment)", v.value))
                 });
                 r.intro("Run history", history_line);
                 if r.responses_api && !r.mock {
                     r.intro("OpenAI Responses API", "on: OpenAI models made with init_chat_model use use_responses_api=True (models the code builds another way are unchanged)");
+                }
+                if let Some(need) = crate::toolpkg::needed_version(&self.graph) {
+                    r.intro("Tool package", format!("{} tool{} imported from relay_tools (needs {} ≥ {need}); built from the library on this computer: {}", crate::toolpkg::package_tools(&self.graph).len(), if crate::toolpkg::package_tools(&self.graph).len() == 1 { "" } else { "s" }, crate::toolpkg::DIST, crate::toolpkg::version(&self.library.tools)));
                 }
                 if let Some(dir) = work_dir {
                     r.intro("Project directory", format!("{} in {dir}", start_phrase(&self.graph.project_dir_tools())));
@@ -1449,7 +1556,12 @@ impl App {
                     r.intro("Environment", format!("{} variable{} set for this run: {}", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", ")));
                 }
                 if !r.mock {
-                    let missing = self.graph.missing_env(&self.global_env);
+                    let gaps: Vec<&String> = gaps.iter().filter(|g| !self.graph.env.iter().any(|v| v.name.trim() == g.as_str() && !v.value.is_empty())).collect();
+                    if !gaps.is_empty() {
+                        let list: Vec<&str> = gaps.iter().map(|g| g.as_str()).collect();
+                        r.note(LineKind::Waiting, "Not set in this profile", format!("{} — marked required, and neither the profile {profile_name} nor this workflow gives a value. Set them in Settings > Profiles.", list.join(", ")), now);
+                    }
+                    let missing = self.graph.missing_env(&profile_vars);
                     if !missing.is_empty() {
                         r.note(LineKind::Waiting, "Possibly missing", format!("{} — set them on the State & tools tab (Environment), or in the shell that launched Relay.", missing.join(", ")), now);
                     }
@@ -1512,13 +1624,13 @@ impl App {
             self.show_toast(format!("Can't run: {first}"), now);
             return false;
         }
-        let Some((_, plan)) = self.write_module(now) else { return false };
+        let Some((_, plan, _)) = self.write_module(now) else { return false };
         let (env, _) = self.run_env(&plan.path, self.run.mock);
         let mut old = std::mem::replace(&mut self.run, RunState::new());
         let handle = old.handle.take();
         let r = &mut self.run;
         r.keep_settings_of(&mut old);
-        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.global_env, &self.graph.env));
+        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env));
         r.proc_mock = old.proc_mock;
         r.controls = true;
         r.handle = handle;
@@ -1556,6 +1668,25 @@ impl App {
 mod tests {
     use super::*;
     use egui::{pos2, vec2, Rect};
+
+    #[test]
+    fn a_package_mode_run_builds_the_package_and_puts_it_on_pythonpath_in_front_of_the_users() {
+        let mut app = App::new();
+        app.library = crate::toollib::Library::load(vec![]);
+        let def = crate::model::ToolDef { name: "shout".into(), description: "d".into(), params: "x: str".into(), returns: "str".into(), code: "return x".into(), origin: None };
+        app.library.save("shout", &def, &[], 1).unwrap();
+        app.graph.tools = vec![app.library.get("shout").unwrap().snapshot()];
+        let (env, _) = app.run_env(Path::new("x.py"), true);
+        assert!(!env.iter().any(|(k, _)| k == "PYTHONPATH"), "Embed mode adds nothing");
+        app.graph.settings.package_tools = true;
+        app.graph.env.push(crate::env::EnvVar::new("PYTHONPATH", "/somewhere", false));
+        let (env, _) = app.run_env(Path::new("x.py"), true);
+        let path = &env.iter().find(|(k, _)| k == "PYTHONPATH").unwrap().1;
+        let dir = crate::toolpkg::run_dir();
+        assert!(path.starts_with(&dir.display().to_string()) && path.ends_with("/somewhere"), "{path}");
+        assert!(dir.join("relay_tools/shout.py").is_file());
+        assert_eq!(env.iter().filter(|(k, _)| k == "PYTHONPATH").count(), 1);
+    }
 
     #[test]
     fn preview_shows_values_as_text_skips_chat_history_and_shortens_long_output() {
@@ -1596,6 +1727,25 @@ mod tests {
 
     fn saved(r: &RunState) -> String {
         history::read_run(&r.rec.as_ref().unwrap().dir).unwrap()
+    }
+
+    /// The app was not drawing for a long while (window hidden, Mac asleep) and read the whole backlog in one
+    /// frame: durations must come from the runner's own clock, not show 0 s with every line at one timestamp.
+    #[test]
+    fn events_read_late_keep_the_time_the_runner_stamped_them_with() {
+        let (mut r, base) = recording_run("late", &[]);
+        ingest(&mut r, 101.0, r#"{"event":"start","graph":"app","t":0.5}"#);
+        // Nothing is read for 10 000 s, then everything arrives at once.
+        let late = 10_100.0;
+        ingest(&mut r, late, r#"{"event":"node_start","node":"tester","t":60.0}"#);
+        ingest(&mut r, late, r#"{"event":"node_end","node":"tester","ms":600000,"t":660.0}"#);
+        let g = r.groups.iter().find(|g| g.node == "tester").expect("tester group");
+        assert_eq!(g.start, 60.5, "start is the runner's time plus the startup offset (101 - 100 - 0.5)");
+        assert_eq!(g.end.map(|e| e - g.start), Some(600.0), "the node took ten minutes, not 0 s");
+        // A clock that runs ahead of the UI's is never believed.
+        ingest(&mut r, 10_101.0, r#"{"event":"node_start","node":"later","t":99999.0}"#);
+        assert!(r.groups.iter().find(|g| g.node == "later").unwrap().start <= 10_101.0 - 100.0);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

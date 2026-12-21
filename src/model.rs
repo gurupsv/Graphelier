@@ -241,6 +241,24 @@ pub struct ToolDef {
     pub returns: String,
     /// Function body.
     pub code: String,
+    /// The library tool this is a copy of (`toollib.rs`); `None` for a tool written here.
+    pub origin: Option<ToolOrigin>,
+}
+
+/// Where a workflow's copy of a tool came from: the library entry, its revision and the hash of the content as it
+/// was taken (what the copy is compared with to tell whether it was edited since).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolOrigin {
+    pub library: String,
+    pub version: u32,
+    pub hash: String,
+}
+
+impl ToolOrigin {
+    /// The copy is of one of Relay's own templates, not of a tool in the user's library.
+    pub fn is_starter(&self) -> bool {
+        self.library.starts_with(crate::tooltpl::SOURCE_PREFIX)
+    }
 }
 
 /// Graph-level options.
@@ -254,6 +272,10 @@ pub struct Settings {
     pub description: String,
     /// Model for agents and LLM routers that don't set their own (see `DEFAULT_MODEL_SPEC`).
     pub default_model: String,
+    /// Package mode (phase 5): tools that came from the tool library are imported from the `relay_tools` package
+    /// (`pip install relay-tools`, or built by Relay and put on `PYTHONPATH` for local runs) instead of being written
+    /// into the code. Saved as `"tool_source": "package"`; absent means the code is embedded.
+    pub package_tools: bool,
 }
 
 impl Default for Settings {
@@ -263,6 +285,7 @@ impl Default for Settings {
             recursion_limit: 25,
             description: String::new(),
             default_model: DEFAULT_MODEL_SPEC.into(),
+            package_tools: false,
         }
     }
 }
@@ -983,6 +1006,7 @@ impl Graph {
     /// a number when the workflow already has a tool of that name. Returns the name used.
     pub fn add_tool_preset(&mut self, preset: &str) -> String {
         let mut t = ToolDef::preset(preset);
+        t.origin = crate::tooltpl::origin_of(&t.name); // one of Relay's templates: the copy remembers which version it is
         let base = t.name.clone();
         let mut k = 2;
         while self.tools.iter().any(|x| x.name == t.name) {
@@ -1020,6 +1044,7 @@ impl ToolDef {
             params: "query: str, max_files: int = 0".into(),
             returns: "str".into(),
             code: crate::tooltpl::codegraph_code(),
+            origin: None,
         }
     }
 
@@ -1032,6 +1057,7 @@ impl ToolDef {
             params: "command: str, timeout: int = 60".into(),
             returns: "str".into(),
             code: BASH_CODE.into(),
+            origin: None,
         }
     }
 
@@ -1054,6 +1080,7 @@ impl ToolDef {
             params: params.into(),
             returns: "str".into(),
             code: code.into(),
+            origin: None,
         };
         match which {
             "Calculator" => t(

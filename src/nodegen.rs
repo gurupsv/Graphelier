@@ -476,6 +476,7 @@ mod tests {
             params: "a: int, b: int".into(),
             returns: "int".into(),
             code: "return a + b".into(),
+            origin: None,
         };
         assert_eq!(tool_def(&t), "@tool\ndef add(a: int, b: int) -> int:\n    \"\"\"Add two numbers\"\"\"\n    return a + b\n");
     }

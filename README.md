@@ -14,7 +14,7 @@ coordinates, sizes, colours and radii read from the Figma frame (node `2:2`).
 
 Several workflows can be open at once: each has its own **tab** above the canvas (graph, selection, zoom,
 unsaved state and run are per tab; a run keeps going while you work in another tab). `Ctrl/Cmd+N` or **+**
-opens a new tab, **Open** puts a file in a new tab (or replaces an untouched one, and switches to the tab if
+opens the New dialog (a name and a folder; **Without a folder** gives an untitled tab), **Open** puts a file or project folder in a new tab (or replaces an untouched one, and switches to the tab if
 the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save when it has changes), and
 `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle through them.
 
@@ -52,15 +52,30 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    commands that change files (`sed -i`, redirects, `cp`) are refused, API keys and tokens are not in the command's environment, and a long
    output keeps its start and end (progress lines dropped). Tune it in the Environment table: `RELAY_SHELL_TIMEOUT` (default 180 s),
    `RELAY_SHELL_MAX_TIMEOUT` (900 s), `RELAY_SHELL_KEEP_ENV` (variables the command may see), `RELAY_SHELL_DENY_EXTRA` (regexes to refuse),
-   `RELAY_SHELL_POLICY=off`. The policy is a guard rail for a model that makes mistakes, not a sandbox.
+   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3: from that many identical runs with identical output the result carries a "stop repeating" note, 0 = off).
+   A command with `\"` outside quotes (escaped twice by the model) is not run: the answer says to write plain quotes. A pipeline that hides an error behind `exit code 0` gets a note. The policy is a guard rail for a model that makes mistakes, not a sandbox.
    A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
    `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
    impact, which tests to run). They need the `codegraph` command and an index (`codegraph init` once in the project directory); Relay
    never builds it, but an existing index is brought up to date (`codegraph sync`, well under a second) before each query, so the
    answers include edits made by the file tools. The built-in `codegraph` tool is the same as **Code explore** without that sync.
-6. **Save** (`Ctrl/Cmd+S`) writes a `*.relay.json` project; **Export** writes a runnable LangGraph module.
+6. **Save** (`Ctrl/Cmd+S`) writes the workflow into its **project folder**; **Export** writes a runner project (below) or a runnable LangGraph module.
+   A project folder holds `relay.workflow.json` (the workflow; nodes are addressed by name), `relay.layout.json` (positions only), the prompts, notes
+   and tool code as text files (`prompts/`, `nodes/`, `tools/`) and `runner/relay_run.py`, a single-file runner that parses the workflow and runs it
+   with no Relay installed: `python runner/relay_run.py run relay.workflow.json` (also `validate` and `graph`; the workflow file is a required argument,
+   every variable it needs comes from the environment, and a human-input node stops the run with exit code 3 unless `--human file:answers.json` answers it).
+   Edit any of those files in your editor: Relay notices within a second and reloads them. When the tab has unsaved changes it asks: **Review changes…** shows every difference side by side (your tab on the left, the disk on the right). Changes only one side made are taken from that side already; where both changed the same place you choose, then **Apply**. The result is not written until you Save. Or take everything from the disk (*Reload from disk*) or keep your version (*Keep my changes*).
+   **Export > Save and update runner** replaces the runner by the one your Relay carries; `runner/requirements.txt` is only written when missing.
+   A new folder also gets `README.md`, `.env.example` (names only) and `.gitignore`, written once and then yours. The New dialog can add a **GitHub Actions
+   workflow** (`.github/workflows/<name>.yml` at the repository root): a `smoke` job validates and runs the workflow with the offline mock model and no secrets (safe on pull
+   requests), and a manually started `run` job receives the repository secrets and variables the workflow names and the text you type, passed as an environment
+   variable. Export > *Add GitHub Actions workflow* and *Add langgraph.json* (serves the graph with `langgraph dev`) do the same later; neither overwrites an existing file.
+   Run in Relay builds the graph with that same runner code (from the workflow on screen, unsaved edits included), so what you test is what CI runs; the Run tab says which runtime it used. Set `RELAY_RUN_MODE=codegen` in the environment Relay starts in to run the generated Python module instead.
+   `.relay.json` single files still open and save as before.
 7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, the **Mock | Live** switch and the run status sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
-   (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use). The **Run**
+   (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use; which Python is chosen in **Settings > Python**,
+   and the **Python (this tab)** option under Run > Options overrides it for one tab. Automatic, the default: a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`, and the
+   Run tab's "Python" line says which one and why). The **Run**
    tab shows each node's result live, asks you when a Human input block pauses, and badges the nodes
    on the canvas. The **Mock | Live** switch (Mock is the default) decides whether the run uses an offline fake
    model without an API key, or real models using the API keys from the Environment section (see below) or
@@ -69,7 +84,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    A strip of figures shows the model and tool calls, input tokens (with the cached part when the provider reports
    it), output tokens (with the reasoning part), where the time went and how fast the prompt grows. Under the
    header a row of node chips filters the log to one node. When one node keeps making similar tool calls, or a
-   model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Options) can end the run
+   model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Settings > Run) can end the run
    after 5, 8, 12 or 20 repeats. *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
    common key formats, `password=…` and private keys are replaced by `••••••` before they reach the log.
    **History, timeline and compare.** Every run is saved (after the scrubber) in a hidden `.relay/runs` folder next to
@@ -111,8 +126,34 @@ The **State & tools** tab has an **Environment** section with two lists:
   `$XDG_CONFIG_HOME/relay/settings.json` (Linux) or `%APPDATA%\Relay\settings.json` (Windows), readable only by
   you, and applied to **every run from every tab**. Use it for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...
 
-A workflow variable overrides a global one of the same name; both override the environment Relay was started
-from. "Add variable…" offers presets (OpenAI key + base URL, Anthropic, Groq, Gemini, `LLM_MODEL`). Mark a
+The **Settings** tab (the gear at the right end of the tab row, or `Ctrl/Cmd+,`) holds what belongs to this computer: where the
+settings file is (with *Reveal* and *Export without secrets*), the **Profiles** (variables, secrets, Mock / Live, Python per setup), the list of **Python** interpreters (add by path, *Detect*, *Verify*
+reads the version and whether langgraph and langchain are installed; Relay never installs anything), the auto-stop limit, what **new
+workflows** start with (default model, recursion limit, checkpointer) and a list of **Files** Relay keeps for you.
+
+The **Tool library** (Settings > Tool library) keeps tools on this computer, one file each, with a version that goes up on every save. *Add tool…* in State & tools offers them under "From my library": the
+workflow gets a **copy** (so it still runs without the library) that remembers where it came from, and its card says whether it is up to date, edited here, or has a newer version in the library, with
+*Update*, *Save to library*, *Revert*, *Show changes* and *Detach*. **Tool source** (State & tools): *Package (relay_tools)* makes the exports, CI and runs import those tools from a Python package
+instead of embedding their code; *Build tool package…* (Settings > Tool library) writes that package (`relay-tools`, one module per tool) for you to publish, and local runs build it for themselves. **Workflows** on the same page lists the saved workflows you opened or saved here, which of their tools are out of date, and *Update* / *Update all* replaces the copies nobody edited (a workflow open in a tab is updated from its tab). From a terminal or CI: `relay --check-tools PATH...` prints what is out of date and exits 1 when something is (a gate for a pipeline), `relay --update-tools PATH...` replaces the untouched copies and rewrites only the files that change; PATH is a project folder, a `.relay.json` file or a folder to search, `--library DIR` adds a library folder. The ready-made tools are the read-only *Starter tools*; duplicate one to make it yours. A folder you add under *Library folders* can live in git.
+
+The starter tools of *Add tool…* (the project file tools, `run_shell`, the code graph tools) are versioned too: a copy in a workflow remembers which version of Relay's template it is. When Relay's template changes, the tool's card says "v3 is available" with **Update to v3** and **Show changes**; a copy you have not edited is brought up to date when you open the workflow (the toast says which tools moved from which version to which; the tab is marked unsaved and nothing is written until you save, so a git diff shows the change, and closing without saving undoes it); a copy you edited is never replaced without a click (**Revert**, or **Save to library** to keep your version). Tools from your own library are not refreshed automatically: they show **Update**. A workflow saved before this existed is linked when it is opened, if its tools are exactly a version Relay shipped; a tool that has a template's name but differs gets **Link to Relay's template**.
+
+**Variables this workflow uses** (State & tools, below Environment) is the workflow's contract with production: the variables you declared plus the keys and
+model names its agents imply. Give a declared one a description and mark it *optional* (both are saved with the workflow, never a secret value). *Check against profile* shows,
+for each variable, whether that profile provides it, whether only the workflow has a default, or whether production has to set it; the buttons copy `.env.example` (with the
+descriptions), `requirements.txt` and the `env:` block of a CI job.
+
+**Profiles** (Settings > Profiles) are the sets of values a local run gets. *Default* holds the shared list of variables
+(name, secret flag, required flag) and its own values; **every other profile gives its own value to each one**, as a value, *Same as
+Default* (a link), *From shell*, or *Not set*. A variable that is new starts Not set in every profile but the one it was typed in, so nothing
+is inherited by accident; *Fill from Default* links the plain ones in one click (secrets one at a time), and *Copy of…* starts a profile
+from a snapshot of another. A profile can also have variables of its own, and *Share with all profiles* moves one to the shared list. A profile sets Mock
+or Live, the Responses API and a Python too. Each tab runs with the profile chosen next to **Mock | Live** (a new tab starts with the one chosen last), a
+real run warns about required variables that are Not set, and the Run log and History name the profile. *Effective environment* shows what a run
+would get and where each value comes from (secrets masked), and *Import a .env file…* fills a profile from one. A workflow's own
+value overrides the profile's, for every variable (`RELAY_PROJECT_DIR` belongs to the workflow, not a profile); the profile overrides the environment Relay was started
+from. The settings file is "version 2": an older file is read as Default's values and rewritten in the new format at the next save, and keys this version does not know
+are kept. Set `RELAY_CONFIG_DIR` to keep the file elsewhere. "Add variable…" offers presets (OpenAI key + base URL, Anthropic, Groq, Gemini, `LLM_MODEL`). Mark a
 variable **secret** to mask it: secret values are never written to the project file or to exported Python
 (the generated code only reads `os.environ`; the module docstring lists the variable *names*). "Copy
 .env.example" gives you the names for your own `.env`.
@@ -166,11 +207,11 @@ The analysis of what LangGraph offers and what is built is in
 | **Inspector** | Shown on the Graph tab only. Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
 | **State & tools** | Edit state fields and types, tools, workflow name/description, checkpointer, recursion limit; preview generated code. |
 | **Status bar** | Real validation: unconnected outputs, unreachable nodes, invalid or duplicate names, agents without model/output key, unknown tools, … |
-| **New / Open / Save** | New workflow; open `.py` (LangGraph code) or `.relay.json`; save a project. Unsaved-changes prompt. |
-| **Export** | A graph built here: writes a LangGraph module (asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
+| **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Unsaved-changes prompt. |
+| **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
 | **Run** | Runs the generated module in a Python child process, streams node updates, supports human input and breakpoints, Stop. |
 
-Shortcuts: `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
+Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
 
 ## Importing existing Python
 
@@ -237,14 +278,24 @@ src/
   library.rs    node library panel
   inspector.rs  node inspector: per-kind configuration forms, edge inspector
   settings_view.rs  "State & tools" tab: state schema, tools, settings, code preview
+  settings_tab.rs   the Settings tab (gear at the right end of the tab row, `Ctrl/Cmd+,`): General, Profiles, Tool library, Python, Run, New workflows, Files
+  profiles.rs       profiles: the profile of a tab, the Profiles page, `.env` import
+  toollib.rs / toolpage.rs / toolpkg.rs   the tool library: files, versions and states; its page and the library row of a tool card; the `relay_tools` package and Package mode
   runview.rs    run state + "Run" tab (input, live log, human replies)
   runner.rs     runs tools/relay_runner.py in a child process, streams JSON events
   ui_kit.rs     small form widgets
+  config.rs     the per-user settings file (`settings.json`, version 2: profiles with the Default one first), 0600
+  interp.rs     which Python a run uses and why (a virtual environment of the project or above it, else `python3`)
   chrome.rs     project bar, tabs, status bar
   nodegen.rs    Python for nodes built here (agents, routers, tools, imports, helpers)
   tooltpl.rs    the ready-made project file tools of "+ Add tool…" (Python in tooltpl/*.py)
   export.rs     LangGraph (Python) export; patches imported source
-  project.rs    *.relay.json save/load
+  project.rs    *.relay.json save/load (single-file format)
+  projectdir.rs project folder format (`relay.workflow.json` + text files)
+  ci.rs         README, .env.example, GitHub Actions workflow and langgraph.json written around a project folder
+  folder.rs     project folders in the app: New dialog, open, save, runner export, reload on outside edits
+  merge.rs      three-way merge (baseline, this tab, disk) behind "Review changes…"
+  runtime.rs    the runner shipped in every project folder (tools/relay_run.py)
   json.rs       dependency-free JSON reader/writer
   pysrc.rs      tolerant Python tokenizer + expression parser
   importer.rs   LangGraph builder code -> graph

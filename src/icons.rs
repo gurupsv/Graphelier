@@ -39,6 +39,7 @@ pub enum Icon {
     Dots,
     DragHandle,
     Alert,
+    Gear,
 }
 
 struct Ctx<'a> {
@@ -240,6 +241,14 @@ pub fn paint(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
             for y in [4.0, 8.0, 12.0] {
                 g.dot((6.0, y), 0.9);
                 g.dot((10.0, y), 0.9);
+            }
+        }
+        Icon::Gear => {
+            g.circle((8.0, 8.0), 2.2);
+            g.circle((8.0, 8.0), 4.6);
+            for k in 0..8 {
+                let a = (k as f32 * 45.0).to_radians();
+                g.line((8.0 + 4.6 * a.cos(), 8.0 + 4.6 * a.sin()), (8.0 + 6.6 * a.cos(), 8.0 + 6.6 * a.sin()));
             }
         }
         Icon::Alert => {

@@ -39,30 +39,31 @@ const CTL: char = '\u{1e}';
 /// Environment variable the runner reads to ask OpenAI models for the Responses API.
 pub const RESPONSES_API_VAR: &str = "RELAY_OPENAI_RESPONSES";
 
-fn script_path() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("relay-runner");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
-    let path = dir.join("relay_runner.py");
+/// Where the two scripts of a run live: the runner (the GUI protocol) and the runtime next to it, which it imports.
+pub fn script_dir() -> PathBuf {
+    std::env::temp_dir().join("relay-runner")
+}
+
+fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
+    let path = dir.join(name);
     // Other runs (other tabs, other Relay windows) may be starting from this file: leave it alone when it is
     // current, and replace it in one step otherwise, so nobody reads half a script.
-    if std::fs::read_to_string(&path).is_ok_and(|t| t == RUNNER_PY) {
+    if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
         return Ok(path);
     }
-    let tmp = dir.join(format!("relay_runner.{}.{}.tmp", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-    std::fs::write(&tmp, RUNNER_PY).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
+    let tmp = dir.join(format!("{name}.{}.{}.tmp", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+    std::fs::write(&tmp, text).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     Ok(path)
 }
 
-/// `python` to use: an explicit setting, else the project's `.venv`, else `python3`.
-pub fn default_python(cwd: &Path) -> String {
-    for rel in [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe"] {
-        let p = cwd.join(rel);
-        if p.exists() {
-            return p.display().to_string();
-        }
-    }
-    "python3".into()
+/// Write `relay_run.py` (the runtime, which the runner imports for the tracer and the offline model, and which
+/// builds the graph of a project) and `relay_runner.py`; returns the runner's path.
+fn script_path() -> Result<PathBuf, String> {
+    let dir = script_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    write_script(&dir, "relay_run.py", crate::runtime::RELAY_RUN_PY)?;
+    write_script(&dir, "relay_runner.py", RUNNER_PY)
 }
 
 impl Handle {
@@ -94,7 +95,7 @@ impl Handle {
             cmd.arg("--mock");
         }
         cmd.args(extra);
-        let mut child = cmd.spawn().map_err(|e| format!("couldn't start `{python}`: {e}. Set the Python path in the Run tab."))?;
+        let mut child = cmd.spawn().map_err(|e| format!("couldn't start `{python}`: {e}. Choose a Python in Settings > Python, or type one in the Run options."))?;
         let (tx, rx) = mpsc::channel();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
@@ -209,7 +210,7 @@ mod tests {
         let Some(py) = python() else { return }; // needs a Python with langgraph; skipped otherwise
         let text = std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap();
         let loaded = crate::project::from_json(&text).unwrap();
-        let dir = std::env::temp_dir().join("relay-test-run");
+        let dir = std::env::temp_dir().join(format!("relay-test-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("authoring_demo.py");
         std::fs::write(&module, crate::export::langgraph_python(&loaded.graph, &loaded.name)).unwrap();
@@ -256,7 +257,7 @@ mod tests {
     #[test]
     fn reports_python_errors_as_events() {
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join("relay-test-run");
+        let dir = std::env::temp_dir().join(format!("relay-test-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("broken.py");
         std::fs::write(&module, "raise ValueError('boom')\n").unwrap();
@@ -272,7 +273,7 @@ mod tests {
     #[test]
     fn environment_variables_reach_the_python_process() {
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join("relay-test-run");
+        let dir = std::env::temp_dir().join(format!("relay-test-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("reads_env.py");
         std::fs::write(&module, "import os\nraise ValueError(os.environ['RELAY_TEST_VAR'])\n").unwrap();
@@ -291,7 +292,7 @@ mod tests {
     /// set, it receives the node callbacks, and `flush` runs before the process exits.
     fn run_with_fake_langfuse(name: &str, env: &[(&str, &str)]) -> (Vec<Msg>, String) {
         let py = python().expect("checked by the caller");
-        let dir = std::env::temp_dir().join(format!("relay-test-langfuse-{name}"));
+        let dir = std::env::temp_dir().join(format!("relay-test-langfuse-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let pkg = dir.join("fake").join("langfuse");
         std::fs::create_dir_all(&pkg).unwrap();
@@ -349,7 +350,7 @@ mod tests {
     fn the_bash_tool_runs_commands_in_the_project_directory() {
         let Some(py) = python() else { return };
         let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join("relay-test-bash");
+        let dir = std::env::temp_dir().join(format!("relay-test-bash-{}", std::process::id()));
         let project = dir.join("project");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(project.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
@@ -380,7 +381,7 @@ print(json.dumps({
         assert_eq!(v.s("cat"), "alpha\nbeta\ngamma\n\n[exit code 0]");
         assert_eq!(v.s("pipe"), "1:AlphA\n2:betA\n3:gAmmA\n\n[exit code 0]");
         assert_eq!(v.s("echo"), "hi\n\n[exit code 0]");
-        assert!(v.s("cwd").ends_with("relay-test-bash/project\n\n[exit code 0]"), "{}", v.s("cwd"));
+        assert!(v.s("cwd").ends_with(&format!("relay-test-bash-{}/project\n\n[exit code 0]", std::process::id())), "{}", v.s("cwd"));
         let fail = v.s("fail");
         assert!(fail.contains("[stderr]") && !fail.contains("[exit code 0]"), "{fail}");
         assert_eq!(v.s("stdin"), "(no output)\n[exit code 0]", "stdin is closed, so `cat` cannot steal the runner's input");
@@ -398,7 +399,7 @@ print(json.dumps({
             return;
         }
         let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join("relay-test-llm-options");
+        let dir = std::env::temp_dir().join(format!("relay-test-llm-options-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("llm_options.py"), crate::export::langgraph_python(&g, "Llm options")).unwrap();
         let script = r##"
@@ -452,7 +453,7 @@ print(json.dumps(out))
         let cfg = &mut g.node_mut(id).unwrap().cfg;
         cfg.keep_tool_results = 2;
         cfg.clear_after = 1;
-        let dir = std::env::temp_dir().join("relay-test-clear");
+        let dir = std::env::temp_dir().join(format!("relay-test-clear-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("clearing.py"), crate::export::langgraph_python(&g, "Clearing")).unwrap();
         let script = r##"
@@ -494,7 +495,7 @@ print(json.dumps({"answer": out["answer"], "last": seen[-1], "calls": len(seen)}
         let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
         let cfg = &mut g.node_mut(id).unwrap().cfg;
         cfg.context_keys = vec!["preflight_report".into(), "review_report".into()];
-        let dir = std::env::temp_dir().join("relay-test-context");
+        let dir = std::env::temp_dir().join(format!("relay-test-context-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ctx.py"), crate::export::langgraph_python(&g, "Context")).unwrap();
         let script = r##"
@@ -532,7 +533,7 @@ print(json.dumps({"human": seen[0][-1]}))
             return;
         }
         let g = crate::project::from_json(include_str!("../fixtures/codegraph_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join("relay-test-codegraph");
+        let dir = std::env::temp_dir().join(format!("relay-test-codegraph-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (indexed, bare) = (dir.join("indexed"), dir.join("bare"));
         std::fs::create_dir_all(&indexed).unwrap();
