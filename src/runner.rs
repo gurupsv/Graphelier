@@ -1171,6 +1171,104 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Call limits and request options: the node's own value wins over the variable, the variable applies when the node
+    /// sets none, in the generated module and the runtime. The approval graph's agent makes two model calls (the tool
+    /// call, then the answer), so a limit of 1 ends it after the approved call with LangChain's "run limit (1/1)" note.
+    #[test]
+    fn call_limits_and_request_options_come_from_the_node_or_the_environment() {
+        let Some(py) = python() else { return };
+        let mut g = approval_graph();
+        let worker = g.nodes.iter().find(|n| n.ident == "worker").unwrap().id;
+        {
+            let c = &mut g.node_mut(worker).unwrap().cfg;
+            c.fallback_models.clear();
+            c.model = "openai:gpt-4o-mini".into();
+            c.max_tokens = 800;
+            c.top_p = Some(0.5);
+            c.seed = Some(7);
+            c.llm_max_retries = Some(0);
+            c.llm_timeout = 30.0;
+        }
+        let dir = std::env::temp_dir().join(format!("relay-test-limits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |g: &crate::model::Graph, tag: &str| {
+            std::fs::write(dir.join(format!("lim_{tag}.py")), crate::export::langgraph_python(g, "Limits")).unwrap();
+            for (path, text) in crate::projectdir::to_files(g, "Limits", "").unwrap() {
+                let p = dir.join(format!("rt_{tag}")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        };
+        write(&g, "env");
+        g.node_mut(worker).unwrap().cfg.max_model_calls = 1;
+        write(&g, "own");
+        let module = std::fs::read_to_string(dir.join("lim_own.py")).unwrap();
+        assert!(module.contains("**_llm_options(timeout=30, max_retries=0, max_tokens=800, top_p=0.5, seed=7)"), "{module}");
+        assert!(module.contains("+ _call_limits(1, 0)"), "{module}");
+
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+import langchain.chat_models as chat_models
+seen = []
+mock = chat_models.init_chat_model
+def spy(model=None, *a, **k):
+    seen.append({key: k[key] for key in ("timeout", "max_retries", "max_tokens", "top_p", "seed") if key in k})
+    return mock(model, *a, **k)
+chat_models.init_chat_model = spy
+from langgraph.types import Command
+os.environ["LLM_MAX_TOKENS"] = "100"  # the node's 800 wins
+out = {}
+def ask(app, thread):
+    cfg = {"configurable": {"thread_id": thread}}
+    asked = [i.value for chunk in app.stream({"input": "cats"}, cfg, stream_mode="updates") for i in chunk.get("__interrupt__", ())]
+    return app.invoke(Command(resume=relay_run.approval_answer(asked[0], "yes")), cfg)["reply"] if asked else None
+for tag in ("own", "env"):
+    if tag == "env":
+        os.environ["LLM_MAX_MODEL_CALLS"] = "1"
+    app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)), ignore_breakpoints=True)
+    out["rt_" + tag] = ask(app, tag)
+os.environ.pop("LLM_MAX_MODEL_CALLS")
+import lim_own
+out["gen"] = lim_own.app.invoke({"input": "cats"}, {"configurable": {"thread_id": "g"}})["reply"]
+out["seen"] = seen
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py)
+            .arg("-c")
+            .arg(script)
+            .arg(&dir)
+            .arg(&tools)
+            .env_remove("CHECKPOINT_URL")
+            .env_remove("LLM_MAX_MODEL_CALLS")
+            .env_remove("LLM_MAX_TOOL_CALLS")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for tag in ["rt_own", "rt_env"] {
+            assert!(v.s(tag).contains("run limit (1/1)"), "{tag}: the limit ends the agent after the approved call: {v:?}");
+        }
+        assert!(v.s("gen").starts_with("[mock openai:gpt-4o-mini]"), "{v:?}");
+        // every model the runtime and the module made got the node's options, not LLM_MAX_TOKENS
+        let seen = v.get("seen").unwrap().arr();
+        assert!(seen.len() >= 3, "{v:?}");
+        for s in seen {
+            assert_eq!(
+                (s.f("max_tokens", 0.0), s.f("top_p", 0.0), s.f("seed", 0.0), s.f("max_retries", -1.0), s.f("timeout", 0.0)),
+                (800.0, 0.5, 7.0, 0.0, 30.0),
+                "{v:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;
@@ -1394,7 +1492,7 @@ def gen(module):
 def rt(module):
     d = relay_run.load_definition(os.path.join(sys.argv[1], module + "_rt"))
     seen = []
-    relay_run.new_chat_model = lambda spec, temperature=None, reasoning="": seen.append(temperature) or Fake()
+    relay_run.new_chat_model = lambda spec, temperature=None, reasoning="", own=None: seen.append(temperature) or Fake()
     def run():
         return relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"], seen[-1]
     return run

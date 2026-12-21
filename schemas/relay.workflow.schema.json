@@ -145,6 +145,13 @@
         "summarize_after": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "0 = LLM_SUMMARIZE_AFTER, unset there too = no summarising" },
         "fallback_models": { "type": "array", "items": { "type": "string" }, "description": "Agents: models tried in turn when a model call fails (provider:model, $VAR, $VAR|fallback); empty = LLM_FALLBACK_MODELS" },
         "approve_tools": { "type": "array", "items": { "type": "string" }, "description": "Agents: tools whose calls wait for a person's approval (approve, edit or reject) before they run" },
+        "max_model_calls": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Agents: model calls one run may make; 0 = LLM_MAX_MODEL_CALLS, unset = no limit" },
+        "max_tool_calls": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Agents: tool calls one run may make; 0 = LLM_MAX_TOOL_CALLS, unset = no limit" },
+        "llm_timeout": { "type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds per model request; 0 = LLM_TIMEOUT" },
+        "llm_max_retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 100, "description": "Retries of a failed model call; null = LLM_MAX_RETRIES" },
+        "max_tokens": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "Longest answer in tokens; 0 = LLM_MAX_TOKENS" },
+        "top_p": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Nucleus sampling; null = LLM_TOP_P" },
+        "seed": { "type": ["integer", "null"], "minimum": 0, "description": "Sampling seed; null = LLM_SEED" },
         "summarize_keep": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "0 = LLM_SUMMARIZE_KEEP, else LangChain's default" },
         "code": { "$ref": "#/$defs/text", "description": "Tool nodes: the function body." },
         "updates": {

@@ -223,6 +223,8 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/relay_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_FALLBACK_HELPER), "tools/relay_run.py _model_fallback drifted from nodegen::MODEL_FALLBACK_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_APPROVAL_HELPER), "tools/relay_run.py _tool_approval drifted from nodegen::TOOL_APPROVAL_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::CALL_LIMITS_HELPER), "tools/relay_run.py _call_limits drifted from nodegen::CALL_LIMITS_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::LLM_OPTIONS_HELPER), "tools/relay_run.py _llm_options drifted from nodegen::LLM_OPTIONS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
@@ -368,6 +370,7 @@ mod tests {
             ];
             n.cfg.approve_tools = vec!["run_shell".into()];
             n.cfg.fallback_models = vec!["gpt-4o".into(), "$BACKUP_MODEL".into()];
+            n.cfg.top_p = Some(1.5);
         }
         for (x, y) in [(s, a), (a, e)] {
             g.edges.push(Edge { from: x, port: 0, to: y, to_port: 0, kind: EdgeKind::Static });
@@ -379,6 +382,7 @@ mod tests {
             "Judge: answer field “tags” has the type “dict”; use one of str, int, float, bool, list[str]",
             "Judge: asks for approval of “run_shell”, a tool it does not use",
             "Judge: fallback model “gpt-4o” is not provider:model or $VARIABLE",
+            "Judge: top_p must be between 0 and 1",
         ];
         assert!(!issues.iter().any(|i| i.contains("BACKUP_MODEL")), "{issues:?}");
         for text in expected {

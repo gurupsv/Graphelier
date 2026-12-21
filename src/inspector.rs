@@ -380,6 +380,7 @@ impl App {
         changed |= Self::temperature_picker(ui, &mut c.temperature, None);
         changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
         changed |= Self::fallback_models(ui, nid, &mut c.fallback_models);
+        changed |= Self::limits_and_options(ui, nid, c);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
             changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
@@ -515,6 +516,89 @@ impl App {
                 ui,
                 "Each one is a tool transfer_to_<node>(task): calling it ends this agent and the run continues at that node (LangGraph Command), with the task in this agent's output key. Say in the prompt when to hand off; mock runs follow the first handoff tool the prompt names.",
             );
+        });
+        changed
+    }
+
+    /// Call limits of one agent run and the request options of its model calls; each 0 / unset = its environment variable.
+    fn limits_and_options(ui: &mut Ui, nid: u32, c: &mut crate::model::NodeCfg) -> bool {
+        let mut changed = false;
+        let set = [c.max_model_calls > 0, c.max_tool_calls > 0, c.llm_timeout > 0.0, c.llm_max_retries.is_some(), c.max_tokens > 0, c.top_p.is_some(), c.seed.is_some()].iter().filter(|b| **b).count();
+        let title = if set == 0 { "Limits and request options (from the environment)".to_string() } else { format!("Limits and request options ({set} set here)") };
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
+            let mut whole = |ui: &mut Ui, label: &str, v: &mut u32, max: u32, var: &str| {
+                ui.horizontal(|ui| {
+                    kit::label(ui, label);
+                    if ui.add(egui::DragValue::new(v).range(0..=max).speed(0.2)).changed() {
+                        changed = true;
+                    }
+                    kit::hint(ui, &format!("0 = {var}"));
+                });
+            };
+            whole(ui, "Model calls per run", &mut c.max_model_calls, 100_000, "LLM_MAX_MODEL_CALLS (unset: no limit)");
+            whole(ui, "Tool calls per run", &mut c.max_tool_calls, 100_000, "LLM_MAX_TOOL_CALLS (unset: no limit)");
+            whole(ui, "Longest answer (tokens)", &mut c.max_tokens, 10_000_000, "LLM_MAX_TOKENS");
+            kit::hint(ui, "At the model-call limit the agent stops and answers that it reached it; past the tool-call limit further calls are refused (the model reads why).");
+            ui.horizontal(|ui| {
+                kit::label(ui, "Timeout");
+                if ui.add(egui::DragValue::new(&mut c.llm_timeout).range(0.0..=86_400.0).speed(1.0).suffix(" s")).changed() {
+                    changed = true;
+                }
+                kit::hint(ui, "0 = LLM_TIMEOUT");
+            });
+            // the optional ones: a tick box sets a value here, unticked = the environment's
+            let mut optional = |ui: &mut Ui, label: &str, on: bool, var: &str, edit: &mut dyn FnMut(&mut Ui, bool) -> bool| {
+                ui.horizontal(|ui| {
+                    let mut tick = on;
+                    if kit::check(ui, &mut tick, label) {
+                        changed = true;
+                    }
+                    changed |= edit(ui, tick);
+                    if !tick {
+                        kit::hint(ui, &format!("from {var}"));
+                    }
+                });
+            };
+            let on = c.llm_max_retries.is_some();
+            optional(ui, "Retries", on, "LLM_MAX_RETRIES", &mut |ui, tick| match (tick, c.llm_max_retries.as_mut()) {
+                (true, Some(r)) => ui.add(egui::DragValue::new(r).range(0..=100)).changed(),
+                (true, None) => {
+                    c.llm_max_retries = Some(2);
+                    true
+                }
+                (false, Some(_)) => {
+                    c.llm_max_retries = None;
+                    true
+                }
+                (false, None) => false,
+            });
+            let on = c.top_p.is_some();
+            optional(ui, "top_p", on, "LLM_TOP_P", &mut |ui, tick| match (tick, c.top_p.as_mut()) {
+                (true, Some(p)) => ui.add(egui::DragValue::new(p).range(0.0..=1.0).speed(0.01)).changed(),
+                (true, None) => {
+                    c.top_p = Some(1.0);
+                    true
+                }
+                (false, Some(_)) => {
+                    c.top_p = None;
+                    true
+                }
+                (false, None) => false,
+            });
+            let on = c.seed.is_some();
+            optional(ui, "Seed", on, "LLM_SEED", &mut |ui, tick| match (tick, c.seed.as_mut()) {
+                (true, Some(s)) => ui.add(egui::DragValue::new(s).speed(1.0)).changed(),
+                (true, None) => {
+                    c.seed = Some(0);
+                    true
+                }
+                (false, Some(_)) => {
+                    c.seed = None;
+                    true
+                }
+                (false, None) => false,
+            });
+            kit::hint(ui, "A value set here wins over the variable. A provider that does not know an option (seed, top_p) rejects the call.");
         });
         changed
     }

@@ -624,7 +624,7 @@ impl Config {
         if let Some(d) = v.get("defaults") {
             c.defaults = NewWorkflow {
                 default_model: d.get("default_model").and_then(Value::str).map(str::to_string).filter(|s| !s.trim().is_empty()),
-                recursion_limit: d.get("recursion_limit").and_then(Value::num).map(|n| n.clamp(1.0, 1000.0) as u32),
+                recursion_limit: d.get("recursion_limit").and_then(Value::num).map(|n| n.clamp(1.0, crate::model::MAX_RECURSION_LIMIT as f64) as u32),
                 checkpointer: d.get("checkpointer").and_then(Value::bool),
             };
         }

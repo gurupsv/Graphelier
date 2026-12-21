@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 16  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 19  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -99,6 +99,13 @@ CFG_DEFAULTS = {
     "handoffs": [],
     "fallback_models": [],
     "approve_tools": [],
+    "max_model_calls": 0,
+    "max_tool_calls": 0,
+    "llm_timeout": 0,
+    "llm_max_retries": None,
+    "max_tokens": 0,
+    "top_p": None,
+    "seed": None,
     "question": "Please review and reply.",
     "answer_key": "",
     "retry": 0,
@@ -266,15 +273,28 @@ def load_definition(arg):
             elif k in TEXT_FIELDS:
                 t = text(x, f"node “{ident}” {k}")
                 cfg[k], origins[k] = str(t), t.origin
-            elif k == "temperature":
+            elif k in ("temperature", "top_p"):
                 cfg[k] = float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+            elif k in ("llm_max_retries", "seed"):
+                cfg[k] = max(0, int(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+            elif k == "llm_timeout":
+                cfg[k] = max(0.0, min(86400.0, float(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
             elif k == "reasoning":
                 if x in REASONING_LEVELS or x == "":
                     cfg[k] = x
                 else:
                     d.warnings.append(f"node “{ident}”: reasoning effort “{x}” is not one of {', '.join(REASONING_LEVELS)}; the environment's is used")
-            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep"):
-                lo, hi = {"keep_tool_results": (0, 200), "clear_after": (0, 1000000), "retry": (0, 50), "summarize_after": (0, 10000000), "summarize_keep": (0, 10000)}[k]
+            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "max_model_calls", "max_tool_calls", "max_tokens"):
+                lo, hi = {
+                    "keep_tool_results": (0, 200),
+                    "clear_after": (0, 1000000),
+                    "retry": (0, 50),
+                    "summarize_after": (0, 10000000),
+                    "summarize_keep": (0, 10000),
+                    "max_model_calls": (0, 100000),
+                    "max_tool_calls": (0, 100000),
+                    "max_tokens": (0, 10000000),
+                }[k]
                 cfg[k] = max(lo, min(hi, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else CFG_DEFAULTS[k]
             elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after"):
                 cfg[k] = x is True
@@ -717,21 +737,65 @@ def _context_edits(keep=0, trigger=0):
     return [ContextEditingMiddleware(edits=[edit])]
 
 
-def _llm_options(reasoning=""):
-    """Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES
-    and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Same rules as the generated helper."""
-    options = {}
-    for name, key, cast in (("LLM_TIMEOUT", "timeout", float), ("LLM_MAX_RETRIES", "max_retries", int)):
+def _call_limits(model: int = 0, tools: int = 0) -> list:
+    """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
+    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls."""
+    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+
+    def count(name, own):
+        if own:
+            return own
         value = os.environ.get(name, "").strip()
-        if value:
-            try:
-                options[key] = cast(value)
-            except ValueError:
-                raise ValueError(f"{name} must be a number, got {value!r}") from None
+        if not value:
+            return 0
+        try:
+            number = int(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+        if number < 0:
+            raise ValueError(f"{name} must not be negative, got {value!r}")
+        return number
+
+    limits = []
+    tools = count("LLM_MAX_TOOL_CALLS", tools)
+    if tools:
+        limits.append(ToolCallLimitMiddleware(run_limit=tools))
+    model = count("LLM_MAX_MODEL_CALLS", model)
+    if model:
+        limits.append(ModelCallLimitMiddleware(run_limit=model, exit_behavior="end"))
+    return limits
+
+
+def _llm_options(reasoning: str = "", **own) -> dict:
+    """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
+    and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
+    LLM_MAX_RETRIES, LLM_MAX_TOKENS (output length), LLM_TOP_P (0 to 1), LLM_SEED, LLM_REASONING_EFFORT."""
+    options = {}
+    for name, key, cast in (
+        ("LLM_TIMEOUT", "timeout", float),
+        ("LLM_MAX_RETRIES", "max_retries", int),
+        ("LLM_MAX_TOKENS", "max_tokens", int),
+        ("LLM_TOP_P", "top_p", float),
+        ("LLM_SEED", "seed", int),
+    ):
+        if own.get(key) is not None:
+            options[key] = own[key]
+            continue
+        value = os.environ.get(name, "").strip()
+        if not value:
+            continue
+        try:
+            options[key] = cast(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a number, got {value!r}") from None
+        if key == "max_tokens" and options[key] < 1:
+            raise ValueError(f"LLM_MAX_TOKENS must be at least 1, got {value!r}")
+        if key == "top_p" and not 0 <= options[key] <= 1:
+            raise ValueError(f"LLM_TOP_P must be between 0 and 1, got {value!r}")
     effort = reasoning or os.environ.get("LLM_REASONING_EFFORT", "").strip().lower()
     if effort:
-        if effort not in REASONING_LEVELS:
-            raise ValueError(f"LLM_REASONING_EFFORT must be one of {', '.join(REASONING_LEVELS)}, got {effort!r}")
+        if effort not in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
+            raise ValueError(f"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}")
         options["reasoning_effort"] = effort
     return options
 
@@ -748,11 +812,17 @@ def context_label(key, own):
     return f"Your previous {words.lower()}" if own else (words[:1].upper() + words[1:])
 
 
-def new_chat_model(spec, temperature=None, reasoning=""):
+def own_options(c):
+    """The node's own request options for `_llm_options` (nodegen::own_options): only the ones it sets."""
+    own = {"timeout": c["llm_timeout"] or None, "max_retries": c["llm_max_retries"], "max_tokens": c["max_tokens"] or None, "top_p": c["top_p"], "seed": c["seed"]}
+    return {k: v for k, v in own.items() if v is not None}
+
+
+def new_chat_model(spec, temperature=None, reasoning="", own=None):
     import langchain.chat_models as chat_models  # looked up at call time so the offline mock can replace it
 
     kwargs = {} if temperature is None else {"temperature": temperature}
-    return chat_models.init_chat_model(resolve_model(spec), **kwargs, **_llm_options(reasoning))
+    return chat_models.init_chat_model(resolve_model(spec), **kwargs, **_llm_options(reasoning, **(own or {})))
 
 
 # ================================================================================================
@@ -901,12 +971,13 @@ def build_app(d, ignore_breakpoints=False):
             kwargs = {}
             if agent_tools:
                 kwargs["tools"] = agent_tools
-            # in order: summarising (rewrites the conversation), then clearing of old tool results (nodegen: same order)
-            make = lambda: new_chat_model(spec, c["temperature"], c["reasoning"])  # noqa: E731
+            # in order: summarising (rewrites the conversation), then clearing of old tool results, call limits (nodegen: same order)
+            make = lambda: new_chat_model(spec, c["temperature"], c["reasoning"], own_options(c))  # noqa: E731
             middleware = (
                 _summarization(make, c["summarize_after"], c["summarize_keep"])
-                + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"]), [m.strip() for m in c["fallback_models"] if m.strip()])
+                + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"], own_options(c)), [m.strip() for m in c["fallback_models"] if m.strip()])
                 + _context_edits(c["keep_tool_results"], c["clear_after"])
+                + _call_limits(c["max_model_calls"], c["max_tool_calls"])
                 + _tool_approval([t.strip() for t in c["approve_tools"] if t.strip()])
             )
             if middleware:
@@ -952,7 +1023,7 @@ def build_app(d, ignore_breakpoints=False):
         def llm():
             # the node's temperature, else LLM_ROUTER_TEMPERATURE, else the provider's default (nodegen::router_model_call)
             temperature = c["temperature"] if c["temperature"] is not None else _env_temperature(ROUTER_TEMPERATURE_VAR).get("temperature")
-            return new_chat_model(spec, temperature, c["reasoning"])
+            return new_chat_model(spec, temperature, c["reasoning"], own_options(c))
 
         def route(state):
             prompt = _fmt(c["router_prompt"], state) + "\n\nRoutes:\n" + "\n".join(f"- {a}: {b}" for a, b in routes)
@@ -1455,7 +1526,9 @@ def problems_of(d, check_env=True):
             for t in c["tools"]:
                 if not any(x.name == t for x in d.tools):
                     out.append(f"{n.name} uses the unknown tool “{t}”")
-            for t in (t.strip() for t in c["approve_tools"]):  # model.rs, same texts
+            if c["top_p"] is not None and not 0 <= c["top_p"] <= 1:  # model.rs, same texts
+                out.append(f"{n.name}: top_p must be between 0 and 1")
+            for t in (t.strip() for t in c["approve_tools"]):
                 if not any(x.strip() == t for x in c["tools"]):
                     out.append(f"{n.name}: asks for approval of “{t}”, a tool it does not use")
             for m in (m.strip() for m in c["fallback_models"]):

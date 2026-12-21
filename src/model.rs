@@ -182,6 +182,20 @@ pub struct NodeCfg {
     pub fallback_models: Vec<String>,
     /// Tools of this agent whose calls wait for a person's approval (approve / edit / reject) before they run.
     pub approve_tools: Vec<String>,
+    /// Model calls one agent run may make; 0 = `LLM_MAX_MODEL_CALLS`, unset there too = no limit (the agent ends at it).
+    pub max_model_calls: u32,
+    /// Tool calls one agent run may make; 0 = `LLM_MAX_TOOL_CALLS`, unset = no limit (later calls are refused).
+    pub max_tool_calls: u32,
+    /// Request timeout of this node's model calls in seconds; 0 = `LLM_TIMEOUT`, unset = the provider's.
+    pub llm_timeout: f32,
+    /// Retries of a failed model call; `None` = `LLM_MAX_RETRIES` (0 is a value: no retries).
+    pub llm_max_retries: Option<u32>,
+    /// Longest answer in tokens; 0 = `LLM_MAX_TOKENS`, unset = the provider's.
+    pub max_tokens: u32,
+    /// Nucleus sampling, 0 to 1; `None` = `LLM_TOP_P`.
+    pub top_p: Option<f32>,
+    /// Sampling seed; `None` = `LLM_SEED`.
+    pub seed: Option<u64>,
     // --- Tool (Python step) -----------------------------------------------------------------
     /// Function body. `state` is the graph state; return a dict of state updates.
     pub code: String,
@@ -243,6 +257,13 @@ impl Default for NodeCfg {
             summarize_keep: 0,
             fallback_models: vec![],
             approve_tools: vec![],
+            max_model_calls: 0,
+            max_tool_calls: 0,
+            llm_timeout: 0.0,
+            llm_max_retries: None,
+            max_tokens: 0,
+            top_p: None,
+            seed: None,
             code: String::new(),
             updates: vec![],
             llm_router: false,
@@ -308,12 +329,16 @@ impl ToolOrigin {
     }
 }
 
+/// Largest `recursion_limit` a workflow may set: the runtime (`tools/relay_run.py`) clamps to the same bound.
+pub const MAX_RECURSION_LIMIT: u32 = 10_000;
+
 /// Graph-level options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Compile with an in-memory checkpointer (needed for human input, breakpoints and memory).
     pub checkpointer: bool,
-    /// Maximum supersteps per run (LangGraph's `recursion_limit`); guards loops.
+    /// Maximum supersteps per run (LangGraph's `recursion_limit`); guards loops. Between 1 and
+    /// `MAX_RECURSION_LIMIT`, the range `tools/relay_run.py` accepts.
     pub recursion_limit: u32,
     /// Free-form description, written to the module docstring.
     pub description: String,
@@ -1134,6 +1159,9 @@ impl Graph {
                 for k in &c.context_keys {
                     key("context key", k);
                 }
+                if c.top_p.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
+                    out.push(format!("{}: top_p must be between 0 and 1", n.name));
+                }
                 // approval and fallback models: `relay_run.py` `problems_of` has the same texts
                 for t in c.approve_tools.iter().map(|t| t.trim()) {
                     if !c.tools.iter().any(|x| x.trim() == t) {
@@ -1770,6 +1798,13 @@ pub fn command_sample() -> (Graph, NodeId, NodeId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recursion_limit_bound_is_the_runtimes() {
+        // tools/relay_run.py clamps the value to this same bound (parity, AGENTS §4.2)
+        let py = include_str!("../tools/relay_run.py");
+        assert!(py.contains(&format!("min({MAX_RECURSION_LIMIT}, int(s.get(\"recursion_limit\"")), "relay_run.py clamps recursion_limit to {MAX_RECURSION_LIMIT}");
+    }
 
     #[test]
     fn connecting_replaces_edge_on_same_output_port() {

@@ -32,6 +32,7 @@ def cli(*args, cap=9000, timeout=60):
     incremental sync, well under a second for a few changed files): edits made by other tools would otherwise give wrong
     answers. The index is never built here: that is the user's decision."""
     cap = env_limit("RELAY_CODEGRAPH_CHARS", cap)
+    timeout = env_limit("RELAY_CODEGRAPH_TIMEOUT", timeout)  # seconds for the query (fallback: this template's)
     exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
     if not exe:
         return "error: the codegraph command is not installed on this computer. Use grep and read_file instead."
@@ -39,7 +40,7 @@ def cli(*args, cap=9000, timeout=60):
     if not os.path.isdir(index):
         return f"error: {root} has no CodeGraph index. Ask the user to run `codegraph init` in that folder, or use grep and read_file instead."
     with locked(index):  # two syncs at once fail with a lock error
-        code, out = exec_cli(exe, ["sync", root], 120)
+        code, out = exec_cli(exe, ["sync", root], env_limit("RELAY_CODEGRAPH_SYNC_TIMEOUT", 120))
         note = f"[note: the index could not be brought up to date ({out[:200]}); results may be out of date]\n" if code != 0 else ""
         code, out = exec_cli(exe, list(args), timeout)
     if code != 0:

@@ -93,10 +93,15 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("write_file", 2, "28d54a04f16275fd"),
     ("run_shell", 4, "41cd690675559a75"),
     ("code_explore", 3, "44b27ccf25f925dc"),
+    ("code_explore", 4, "1f0d9e0eb40b6ff4"),
     ("code_search", 3, "b8c51d57d153701b"),
+    ("code_search", 4, "dc78cefd06cfe4a3"),
     ("code_node", 2, "b68eebd5371cb80a"),
+    ("code_node", 3, "78dcc7090938e3f6"),
     ("code_calls", 3, "499d6ff3f4c9f25f"),
+    ("code_calls", 4, "6a37cc2716c4903f"),
     ("code_tests", 3, "efc59ca369207055"),
+    ("code_tests", 4, "6ef7c42853270efd"),
 ];
 
 /// A template as it is in this version of Relay.

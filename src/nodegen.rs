@@ -88,15 +88,49 @@ fn model_expr(spec: &str) -> String {
     }
 }
 
+#[cfg(test)]
 fn model_call(model: &str, temperature: Option<f32>, reasoning: &str) -> String {
     model_call_of(&model_expr(model), temperature, reasoning)
 }
 
+/// The node's own request options as keyword arguments of `_llm_options` (`max_tokens=800, seed=7`); empty when none is set.
+fn own_options(c: &crate::model::NodeCfg) -> String {
+    let mut v: Vec<String> = vec![];
+    if c.llm_timeout > 0.0 {
+        v.push(format!("timeout={}", fmt_f(c.llm_timeout)));
+    }
+    if let Some(r) = c.llm_max_retries {
+        v.push(format!("max_retries={r}"));
+    }
+    if c.max_tokens > 0 {
+        v.push(format!("max_tokens={}", c.max_tokens));
+    }
+    if let Some(p) = c.top_p {
+        v.push(format!("top_p={}", fmt_f(p)));
+    }
+    if let Some(s) = c.seed {
+        v.push(format!("seed={s}"));
+    }
+    v.join(", ")
+}
+
+/// `init_chat_model(..)` of a node with all its model settings (temperature, reasoning, `own_options`).
+fn node_model_call(name: &str, c: &crate::model::NodeCfg) -> String {
+    model_call_with(name, c.temperature, &c.reasoning, &own_options(c))
+}
+
 /// `init_chat_model(<name>, ..)` for a Python expression `name` (a fallback model is passed in by name).
+#[cfg(test)]
 fn model_call_of(name: &str, temperature: Option<f32>, reasoning: &str) -> String {
-    // `**_llm_options()`: request timeout, retries and reasoning effort from LLM_TIMEOUT / LLM_MAX_RETRIES /
-    // LLM_REASONING_EFFORT (nothing when unset); a node's own reasoning effort is passed in and wins.
-    let opts = if reasoning.is_empty() { "**_llm_options()".to_string() } else { format!("**_llm_options({})", py_str(reasoning)) };
+    model_call_with(name, temperature, reasoning, "")
+}
+
+/// `own`: the node's own request options as keyword arguments (`own_options`), passed to `_llm_options` where they win.
+fn model_call_with(name: &str, temperature: Option<f32>, reasoning: &str, own: &str) -> String {
+    // `**_llm_options(..)`: request options from LLM_TIMEOUT / LLM_MAX_RETRIES / LLM_MAX_TOKENS / LLM_TOP_P / LLM_SEED /
+    // LLM_REASONING_EFFORT (nothing when unset); the node's own reasoning effort and options are passed in and win.
+    let args: Vec<String> = [if reasoning.is_empty() { String::new() } else { py_str(reasoning) }, own.to_string()].into_iter().filter(|a| !a.is_empty()).collect();
+    let opts = format!("**_llm_options({})", args.join(", "));
     match temperature {
         Some(t) => format!("init_chat_model({name}, temperature={}, {opts})", fmt_f(t)),
         None => format!("init_chat_model({name}, {opts})"),
@@ -105,8 +139,17 @@ fn model_call_of(name: &str, temperature: Option<f32>, reasoning: &str) -> Strin
 
 /// The model of an LLM router. Temperature: the node's own, else `LLM_ROUTER_TEMPERATURE`, else none (the provider's
 /// default; some models reject an explicit temperature). It used to be a fixed 0.
+#[cfg(test)]
 fn router_model_call(model: &str, temperature: Option<f32>, reasoning: &str) -> String {
-    let call = model_call(model, temperature, reasoning);
+    router_call(model_call(model, temperature, reasoning), temperature)
+}
+
+/// An LLM router's model with all the node's settings.
+fn router_node_model_call(c: &crate::model::NodeCfg) -> String {
+    router_call(node_model_call(&model_expr(&c.router_model), c), c.temperature)
+}
+
+fn router_call(call: String, temperature: Option<f32>) -> String {
     match (temperature, call.strip_suffix(')')) {
         (None, Some(head)) => format!("{head}, **_env_temperature({}))", py_str(ROUTER_TEMPERATURE_VAR)),
         _ => call,
@@ -263,7 +306,7 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
          prompt = _fmt({prompt}, state) + \"\\n\\nRoutes:\\n\" + \"\\n\".join(f\"- {{n}}: {{d}}\" for n, d in routes)\n    \
          prompt += \"\\n\\nAnswer with exactly one of: \" + \", \".join(n for n, _ in routes)\n    \
          return _route(_text({cache}().invoke(prompt).content), routes, {router})\n",
-        model = router_model_call(&c.router_model, c.temperature, &c.reasoning),
+        model = router_node_model_call(c),
         router = py_str(name),
         doc = doc_escape(&n.name),
         routes = routes.join(", "),
@@ -293,14 +336,16 @@ pub fn node_def(n: &Node, state: &str) -> String {
             let approve: Vec<String> = c.approve_tools.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).map(py_str).collect();
             let approval = if approve.is_empty() { String::new() } else { format!(" + _tool_approval([{}])", approve.join(", ")) };
             let middleware = format!(
-                "        middleware=_summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {}){approval},\n",
-                model_call(&c.model, c.temperature, &c.reasoning),
+                "        middleware=_summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){approval},\n",
+                node_model_call(&model_expr(&c.model), c),
                 c.summarize_after,
                 c.summarize_keep,
-                model_call_of("name", c.temperature, &c.reasoning),
+                node_model_call("name", c),
                 fallbacks.join(", "),
                 c.keep_tool_results,
-                c.clear_after
+                c.clear_after,
+                c.max_model_calls,
+                c.max_tool_calls
             );
             let fields: Vec<String> = c
                 .answer_fields
@@ -314,7 +359,7 @@ pub fn node_def(n: &Node, state: &str) -> String {
             };
             let mut s = format!(
                 "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}{middleware}    )\n\n\n",
-                model_call(&c.model, c.temperature, &c.reasoning)
+                node_model_call(&model_expr(&c.model), c)
             );
             s.push_str(&head);
             s.push_str(&format!("    prompt = _fmt({}, state)\n", py_str(&c.prompt)));
@@ -389,6 +434,36 @@ pub const CHUNKED_CLEAR_HELPER: &str = "class _ChunkedClearToolUses(ClearToolUse
 
 /// Context editing of an agent; the node's numbers win, 0 = from the environment (design rule: no built-in values).
 const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: int = 0) -> list:\n    \"\"\"Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens.\n\n    Each number comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER. No `keep` = off,\n    no `trigger` = LangChain's own default.\n    \"\"\"\n\n    def setting(name, own):\n        if own:\n            return own\n        value = os.environ.get(name, \"\").strip()\n        if not value:\n            return 0\n        try:\n            number = int(value)\n        except ValueError:\n            raise ValueError(f\"{name} must be a whole number, got {value!r}\") from None\n        if number < 0:\n            raise ValueError(f\"{name} must not be negative, got {value!r}\")\n        return number\n\n    keep = setting(\"LLM_KEEP_TOOL_RESULTS\", keep)\n    if not keep:\n        return []\n    trigger = setting(\"LLM_CLEAR_AFTER\", trigger)\n    edit = _ChunkedClearToolUses(keep=keep, placeholder=CLEARED_PLACEHOLDER, **({\"trigger\": trigger} if trigger else {}))\n    return [ContextEditingMiddleware(edits=[edit])]\n";
+
+/// Limits on the model and tool calls of one agent run (`LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS`). Same text in `tools/relay_run.py`.
+pub const CALL_LIMITS_HELPER: &str = r#"def _call_limits(model: int = 0, tools: int = 0) -> list:
+    """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
+    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls."""
+    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+
+    def count(name, own):
+        if own:
+            return own
+        value = os.environ.get(name, "").strip()
+        if not value:
+            return 0
+        try:
+            number = int(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+        if number < 0:
+            raise ValueError(f"{name} must not be negative, got {value!r}")
+        return number
+
+    limits = []
+    tools = count("LLM_MAX_TOOL_CALLS", tools)
+    if tools:
+        limits.append(ToolCallLimitMiddleware(run_limit=tools))
+    model = count("LLM_MAX_MODEL_CALLS", model)
+    if model:
+        limits.append(ModelCallLimitMiddleware(run_limit=model, exit_behavior="end"))
+    return limits
+"#;
 
 /// `response_format=` of an agent with a structured answer (`NodeCfg::answer_fields`): the model fills the fields through
 /// a tool named after the node (`ToolStrategy`, so any model that calls tools can do it); the agent's output key gets
@@ -543,7 +618,40 @@ pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
     raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
 "#;
 
-const LLM_OPTIONS_HELPER: &str = "def _llm_options(reasoning: str = \"\") -> dict:\n    \"\"\"Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Unset: the provider's default.\"\"\"\n    options = {}\n    for name, key, cast in ((\"LLM_TIMEOUT\", \"timeout\", float), (\"LLM_MAX_RETRIES\", \"max_retries\", int)):\n        value = os.environ.get(name, \"\").strip()\n        if value:\n            try:\n                options[key] = cast(value)\n            except ValueError:\n                raise ValueError(f\"{name} must be a number, got {value!r}\") from None\n    effort = reasoning or os.environ.get(\"LLM_REASONING_EFFORT\", \"\").strip().lower()\n    if effort:\n        if effort not in (\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"):\n            raise ValueError(f\"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}\")\n        options[\"reasoning_effort\"] = effort\n    return options\n";
+/// `**_llm_options(..)` of every model call: the same text is in `tools/relay_run.py` (a `runtime` test compares them).
+pub const LLM_OPTIONS_HELPER: &str = r#"def _llm_options(reasoning: str = "", **own) -> dict:
+    """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
+    and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
+    LLM_MAX_RETRIES, LLM_MAX_TOKENS (output length), LLM_TOP_P (0 to 1), LLM_SEED, LLM_REASONING_EFFORT."""
+    options = {}
+    for name, key, cast in (
+        ("LLM_TIMEOUT", "timeout", float),
+        ("LLM_MAX_RETRIES", "max_retries", int),
+        ("LLM_MAX_TOKENS", "max_tokens", int),
+        ("LLM_TOP_P", "top_p", float),
+        ("LLM_SEED", "seed", int),
+    ):
+        if own.get(key) is not None:
+            options[key] = own[key]
+            continue
+        value = os.environ.get(name, "").strip()
+        if not value:
+            continue
+        try:
+            options[key] = cast(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a number, got {value!r}") from None
+        if key == "max_tokens" and options[key] < 1:
+            raise ValueError(f"LLM_MAX_TOKENS must be at least 1, got {value!r}")
+        if key == "top_p" and not 0 <= options[key] <= 1:
+            raise ValueError(f"LLM_TOP_P must be between 0 and 1, got {value!r}")
+    effort = reasoning or os.environ.get("LLM_REASONING_EFFORT", "").strip().lower()
+    if effort:
+        if effort not in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
+            raise ValueError(f"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}")
+        options["reasoning_effort"] = effort
+    return options
+"#;
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
 /// Tools the given agents use, in registry order.
@@ -655,6 +763,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(MODEL_FALLBACK_HELPER);
         out.push_str("\n\n");
     }
+    if code.contains("_call_limits(") && !existing.contains("def _call_limits(") {
+        out.push_str(CALL_LIMITS_HELPER);
+        out.push_str("\n\n");
+    }
     if code.contains("_tool_approval(") && !existing.contains("def _tool_approval(") {
         out.push_str(TOOL_APPROVAL_HELPER);
         out.push_str("\n\n");
@@ -741,7 +853,7 @@ mod tests {
         g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
         let off = node_def(g.node(id).unwrap(), "State");
         assert!(off.contains("tools=[lookup],\n        middleware=_summarization(lambda: init_chat_model("), "{off}");
-        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _context_edits(0, 0),\n"), "{off}");
+        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _context_edits(0, 0)\n        + _call_limits(0, 0),\n"), "{off}");
         assert!(!off.contains("_tool_approval"), "{off}");
         {
             let c = &mut g.node_mut(id).unwrap().cfg;
@@ -749,7 +861,7 @@ mod tests {
             c.clear_after = 15000;
         }
         let on = node_def(g.node(id).unwrap(), "State");
-        assert!(on.contains("        + _context_edits(6, 15000),"), "{on}");
+        assert!(on.contains("        + _context_edits(6, 15000)\n        + _call_limits(0, 0),"), "{on}");
         let support = support_for(&on, "");
         assert!(support.contains("def _context_edits(") && support.contains("class _ChunkedClearToolUses(") && support.contains("CLEARED_PLACEHOLDER = \"[earlier tool output cleared"), "{support}");
         assert!(support.contains("from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"), "{support}");
@@ -772,7 +884,7 @@ mod tests {
         }
         let f = node_def(g.node(id).unwrap(), "State");
         assert!(f.contains("+ _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [\"anthropic:claude-haiku-5-5\", os.environ.get(\"BACKUP_MODEL\", \"openai:gpt-4o-mini\")])"), "{f}");
-        assert!(f.contains("+ _context_edits(6, 15000) + _tool_approval([\"lookup\"]),\n"), "{f}");
+        assert!(f.contains("+ _context_edits(6, 15000)\n        + _call_limits(0, 0) + _tool_approval([\"lookup\"]),\n"), "{f}");
         let support = support_for(&f, "");
         assert!(support.contains("def _model_fallback(") && support.contains("def _tool_approval(") && support.contains("LLM_FALLBACK_MODELS"), "{support}");
         let ident = g.node(id).unwrap().ident.clone();

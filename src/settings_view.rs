@@ -78,7 +78,7 @@ impl App {
         ui.horizontal(|ui| {
             kit::label(ui, "Recursion limit");
             let mut n = s.recursion_limit;
-            if ui.add(egui::DragValue::new(&mut n).range(1..=1000)).changed() {
+            if ui.add(egui::DragValue::new(&mut n).range(1..=crate::model::MAX_RECURSION_LIMIT)).changed() {
                 s.recursion_limit = n;
                 changed = true;
             }

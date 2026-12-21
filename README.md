@@ -51,6 +51,13 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      goes to each listed model in turn (`provider:model` or `$VARIABLE`; LangChain `ModelFallbackMiddleware`). None on
      the node = `LLM_FALLBACK_MODELS` (comma separated; Add variable → *Fallback models*); unset = no fallback. In mock
      runs a model whose name contains `unavailable` fails, so the fallback can be tried offline.
+   * AI agent – **Limits and request options** (folded under the model): model calls and tool calls per run, longest
+     answer (tokens), timeout, retries, top_p and seed. A value set there wins; 0 / unticked reads the variable named next
+     to it (`LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_TOP_P`,
+     `LLM_SEED`); unset there too = no limit / the provider's default. LLM routers use the same request options.
+   * AI agent – **call limits**: `LLM_MAX_MODEL_CALLS` ends an agent's run after that many model calls; `LLM_MAX_TOOL_CALLS`
+     refuses tool calls past that many in one run (LangChain `ModelCallLimitMiddleware` / `ToolCallLimitMiddleware`). Unset = no limit
+     (Add variable → *Limit model and tool calls per run*). Complements the GUI loop auto-stop for CI runs.
    * AI agent – **ask first** next to a tool in *Tools the agent may call*: every call of that tool waits for your approval
      (LangChain `HumanInTheLoopMiddleware`). The Run tab asks "Approve the tool call …?": reply `approve` (or `yes`) to
      run it, `{"args": {...}}` to run it with other arguments, or anything else to reject it (the model reads your
@@ -207,6 +214,8 @@ meaning "read the model from the `LLM_MODEL` variable, else use Claude Sonnet". 
 field accepts `provider:model`, `$NAME` or `$NAME|fallback`. Before a real run Relay lists keys that look
 missing for the providers in use.
 
+**Output length, top_p and seed:** set `LLM_MAX_TOKENS` (output length), `LLM_TOP_P` (0 to 1) and `LLM_SEED` in the Environment table (Add variable → *Output length, top_p and seed*). A node can set its own (inspector: *Limits and request options*), which wins. Unset = the provider's default. Opt-in because not every provider accepts each option; a provider that rejects one fails the call with its own error.
+
 **Model timeout and retries:** set `LLM_TIMEOUT` (seconds per request) and `LLM_MAX_RETRIES` in the Environment table (Add variable →
 *Model timeout and retries*) and every model call, agents and LLM routers alike, is created with `timeout=` and `max_retries=`. Unset keeps
 the provider's own defaults. The generated Python reads them with a small `_llm_options()` helper, so exported code behaves the same
@@ -216,7 +225,7 @@ outside Relay. This is the model-call level; a node's *Retry attempts* in the in
 
 **Looping agents:** tick *Continue its own conversation when a loop comes back* on an agent that a loop sends back (a developer after a failed test): the next visit continues where it left off instead of re-reading the same files. Its conversation is kept in `state.<ident>_conversation`.
 
-**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_CODEGRAPH_CHARS` (per tool), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
+**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_CODEGRAPH_CHARS` (per tool), and the CodeGraph timeouts `RELAY_CODEGRAPH_TIMEOUT` (query, 120 s) / `RELAY_CODEGRAPH_SYNC_TIMEOUT` (index sync, 120 s) (the fallbacks are the template's; the timeouts are not output budgets, so this is the one place a timeout has a fallback), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
 
 **Reasoning effort:** `LLM_REASONING_EFFORT` (Add variable → *Reasoning effort*: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`
 or `max`) is passed to every model call as `reasoning_effort=`; an agent or LLM router can set its own in the inspector (*Reasoning

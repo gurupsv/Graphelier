@@ -87,6 +87,35 @@ def _model_fallback(make, models=()) -> list:
     return [ModelFallbackMiddleware(*[make(name) for name in names])]
 
 
+def _call_limits(model: int = 0, tools: int = 0) -> list:
+    """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
+    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls."""
+    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+
+    def count(name, own):
+        if own:
+            return own
+        value = os.environ.get(name, "").strip()
+        if not value:
+            return 0
+        try:
+            number = int(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+        if number < 0:
+            raise ValueError(f"{name} must not be negative, got {value!r}")
+        return number
+
+    limits = []
+    tools = count("LLM_MAX_TOOL_CALLS", tools)
+    if tools:
+        limits.append(ToolCallLimitMiddleware(run_limit=tools))
+    model = count("LLM_MAX_MODEL_CALLS", model)
+    if model:
+        limits.append(ModelCallLimitMiddleware(run_limit=model, exit_behavior="end"))
+    return limits
+
+
 def _summarization(model, after: int = 0, keep: int = 0) -> list:
     """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
     keeping the latest `keep` messages as they are.
@@ -164,16 +193,32 @@ def _checkpointer(needed: bool):
     raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
 
 
-def _llm_options(reasoning: str = "") -> dict:
-    """Request timeout (seconds), retry count and reasoning effort of a model call, from LLM_TIMEOUT, LLM_MAX_RETRIES and LLM_REASONING_EFFORT (a node's own reasoning effort wins). Unset: the provider's default."""
+def _llm_options(reasoning: str = "", **own) -> dict:
+    """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
+    and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
+    LLM_MAX_RETRIES, LLM_MAX_TOKENS (output length), LLM_TOP_P (0 to 1), LLM_SEED, LLM_REASONING_EFFORT."""
     options = {}
-    for name, key, cast in (("LLM_TIMEOUT", "timeout", float), ("LLM_MAX_RETRIES", "max_retries", int)):
+    for name, key, cast in (
+        ("LLM_TIMEOUT", "timeout", float),
+        ("LLM_MAX_RETRIES", "max_retries", int),
+        ("LLM_MAX_TOKENS", "max_tokens", int),
+        ("LLM_TOP_P", "top_p", float),
+        ("LLM_SEED", "seed", int),
+    ):
+        if own.get(key) is not None:
+            options[key] = own[key]
+            continue
         value = os.environ.get(name, "").strip()
-        if value:
-            try:
-                options[key] = cast(value)
-            except ValueError:
-                raise ValueError(f"{name} must be a number, got {value!r}") from None
+        if not value:
+            continue
+        try:
+            options[key] = cast(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a number, got {value!r}") from None
+        if key == "max_tokens" and options[key] < 1:
+            raise ValueError(f"LLM_MAX_TOKENS must be at least 1, got {value!r}")
+        if key == "top_p" and not 0 <= options[key] <= 1:
+            raise ValueError(f"LLM_TOP_P must be between 0 and 1, got {value!r}")
     effort = reasoning or os.environ.get("LLM_REASONING_EFFORT", "").strip().lower()
     if effort:
         if effort not in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
@@ -223,7 +268,8 @@ def _writer_agent():
         tools=[_handoff("editor", "draft")],
         middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
         + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
-        + _context_edits(0, 0),
+        + _context_edits(0, 0)
+        + _call_limits(0, 0),
     )
 
 
@@ -241,7 +287,8 @@ def _editor_agent():
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
         middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
         + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
-        + _context_edits(0, 0),
+        + _context_edits(0, 0)
+        + _call_limits(0, 0),
     )
 
 
