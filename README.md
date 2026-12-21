@@ -32,7 +32,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins.
    * Any block – retry attempts and pause-before/after breakpoints.
-5. **State & tools** tab: the state schema (with reducers such as chat messages), the tools agents may
+5. **State & tools** tab: the state schema (with reducers such as chat messages, lists that each node appends to, dicts that
+   merge, numbers that add up: any `Annotated[type, reducer]` type works; nodes that run in parallel and write one key need one, and
+   validation names them), the tools agents may
    call (`@tool` functions, with one editable row per parameter: name, type, default; a parameter without a default is required; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
    of the generated Python. The `bash` tool starts commands in the project directory (the folder of the saved
    `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). It is not a sandbox: it can

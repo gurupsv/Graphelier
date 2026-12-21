@@ -185,6 +185,11 @@ Layers (an arrow means "uses"):
   brackets, unterminated string, `=` instead of `==`, several statements; not a full parser). `relay_run.py`
   `problems_of` reports the same keys and branch order (`node_key_and_rule_problems`) and compiles every expression;
   **keep the two in step**. LLM routers are exempt from the branch rules (their branches are descriptions).
+  `parallel_write_issues` (runtime: `parallel_write_problems`, identical text) walks every fan-out (one output port with
+  several targets) step by step, as LangGraph's supersteps run: two nodes on different branches that write one key
+  (`Graph::node_writes`; tool nodes count as writing nothing) in the same step without a reducer (`model::has_reducer`:
+  `Annotated[type, reducer]`) are reported. Router destinations are alternatives, a join target merges branches.
+  A reducer field's initial value comes from `model::base_type` (same in `relay_run.default_input`).
   `Graph::connect` replaces an existing edge on the same output port only for
   Conditional sources (other nodes may fan out).
 * `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.

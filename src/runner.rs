@@ -645,6 +645,82 @@ print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in ca
         assert_eq!(list("route"), ["clean", "again", "again"]);
     }
 
+    /// Two parallel branches that write one key: real LangGraph refuses it without a reducer (so the check is right),
+    /// the runtime reports the same problem text as `Graph::issues`, and with a reducer both the generated module and the
+    /// runtime run and combine the values (an `Annotated[int, operator.add]` field starts at 0, not "").
+    #[test]
+    fn parallel_writes_need_a_reducer_and_run_with_one() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let build = |ty: Option<&str>| {
+            let mut g = crate::model::Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+            for (name, value) in [("Left", "1"), ("Right", "2")] {
+                let id = g.add_node(Kind::UpdateState, egui::pos2(0.0, 100.0));
+                let n = g.node_mut(id).unwrap();
+                n.name = name.into();
+                n.ident = name.to_lowercase();
+                n.cfg.updates = vec![("total".into(), value.into())];
+                assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+            }
+            if let Some(t) = ty {
+                g.state_fields = vec![("total".into(), t.into())];
+            }
+            g
+        };
+        let dir = std::env::temp_dir().join(format!("relay-test-reducer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut rust_issue = String::new();
+        for (module, ty) in [("plain", None), ("summed", Some("Annotated[int, operator.add]"))] {
+            let g = build(ty);
+            if ty.is_none() {
+                rust_issue = g.issues().join("\n");
+                assert!(rust_issue.contains("both write “total”"), "{rust_issue}");
+            } else {
+                assert!(g.issues().is_empty(), "{:?}", g.issues());
+            }
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{module}_mod.py")), crate::export::langgraph_python(&g, "Fan out")).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Fan out", "").unwrap() {
+                let p = dir.join(format!("{module}_rt")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run, plain_mod, summed_mod
+out = {}
+try:
+    plain_mod.app.invoke({"total": 0})
+    out["plain"] = "ran"
+except Exception as e:
+    out["plain"] = type(e).__name__
+plain = relay_run.load_definition(os.path.join(sys.argv[1], "plain_rt"))
+out["problems"] = [p for p in relay_run.problems_of(plain, check_env=False) if "parallel" in p]
+summed = relay_run.load_definition(os.path.join(sys.argv[1], "summed_rt"))
+start = relay_run.default_input(summed)
+out["start"] = start["total"]
+out["gen"] = summed_mod.app.invoke({"total": 0})["total"]
+out["rt"] = relay_run.build_app(summed, ignore_breakpoints=True).invoke(start)["total"]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert_eq!(v.s("plain"), "InvalidUpdateError", "LangGraph itself refuses the parallel write: {v:?}");
+        let problems: Vec<&str> = v.get("problems").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
+        assert_eq!(problems, [rust_issue.as_str()], "the runtime says exactly what Relay says");
+        assert_eq!(v.get("start").and_then(Value::num), Some(0.0));
+        assert_eq!(v.get("gen").and_then(Value::num), Some(3.0), "{v:?}");
+        assert_eq!(v.get("rt").and_then(Value::num), Some(3.0), "{v:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;

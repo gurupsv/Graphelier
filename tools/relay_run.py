@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 10  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 11  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -375,9 +375,32 @@ def all_state_fields(d):
     return fields
 
 
+def base_type(t):
+    """model::base_type: `Annotated[int, operator.add]` -> `int`, anything else as is."""
+    t = t.strip()
+    if not (t.startswith("Annotated[") and t.endswith("]")):
+        return t
+    inner, depth = t[len("Annotated["):-1], 0
+    for i, c in enumerate(inner):
+        if c in "[(":
+            depth += 1
+        elif c in "])":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return inner[:i].strip()
+    return inner.strip()
+
+
+def has_reducer(t):
+    """model::has_reducer: the type is `Annotated[type, reducer]`."""
+    t = t.strip()
+    return t.startswith("Annotated[") and base_type(t) != t[len("Annotated["):].rstrip("]").strip()
+
+
 def default_input(d):
     out = {}
     for k, t in all_state_fields(d):
+        t = base_type(t)  # `Annotated[int, operator.add]` starts at 0 like `int`
         if "list" in t or "List" in t or "Sequence" in t:
             out[k] = []
         elif "dict" in t or "Dict" in t:
@@ -1024,6 +1047,62 @@ def missing_env(d, env):
     return out
 
 
+def node_writes(n):
+    """model::Graph::node_writes: the state keys a node writes, as far as the definition tells (a tool node: none)."""
+    c = n.cfg
+    if n.kind == "agent":
+        out = [c["output_key"].strip()] + (["messages"] if c["use_history"] else []) + ([conversation_key(n.ident)] if c["resume"] else [])
+    elif n.kind == "human":
+        out = [c["answer_key"].strip()]
+    elif n.kind == "update_state":
+        out = [k.strip() for k, _ in c["updates"]]
+    else:
+        out = []
+    return [k for i, k in enumerate(out) if k and (i == 0 or out[i - 1] != k)]
+
+
+def parallel_write_problems(d):
+    """model::Graph::parallel_write_issues: nodes on different branches of a fan-out that write one key without a
+    reducer in the same step (LangGraph's InvalidUpdateError). The same step-by-step walk, the same messages."""
+    types = all_state_fields(d)
+    reduced = lambda k: any(f == k and has_reducer(t) for f, t in types)  # noqa: E731
+    seen = []
+    for src in d.nodes:
+        by_port = {}
+        for e in d.edges:
+            if e.src is src and e.kind != "dynamic":
+                targets = by_port.setdefault(e.port, [])
+                if e.dst not in targets:
+                    targets.append(e.dst)
+        for targets in (v for v in by_port.values() if len(v) > 1):
+            frontier = [(t, b) for b, t in enumerate(targets)]
+            for _ in range(len(d.nodes)):
+                writers = [(k, d.nodes.index(n), b) for n, b in frontier for k in node_writes(n)]
+                for i, (k, a, ba) in enumerate(writers):
+                    for k2, b, bb in writers[i + 1:]:
+                        if k == k2 and a != b and ba != bb and not reduced(k):
+                            item = (k, min(a, b), max(a, b))
+                            if item not in seen:
+                                seen.append(item)
+                nxt = []
+                for n, b in frontier:
+                    if n.kind == "end":
+                        continue
+                    for e in d.edges:
+                        if e.src is n and e.kind != "dynamic":
+                            step = (e.dst, -1 if e.kind == "join" else b)
+                            if step not in nxt:
+                                nxt.append(step)
+                if not nxt:
+                    break
+                frontier = nxt
+    out = []
+    for k, a, b in sorted(seen, key=lambda x: (x[1], x[2], x[0])):
+        out.append(f"“{d.nodes[a].name}” and “{d.nodes[b].name}” run in parallel and both write “{k}”: give “{k}” a reducer on State & tools "
+                   f"(for example “list (each node appends)”), or let only one of them write it")
+    return out
+
+
 def node_key_and_rule_problems(n):
     """src/model.rs `Graph::node_key_and_rule_issues`: state keys a node writes are Python names, and a rule-based
     router's default branch is last and only last (the last branch is returned unconditionally). Expression syntax is
@@ -1098,6 +1177,7 @@ def problems_of(d, check_env=True):
             if c["llm_router"] and not d.model_of(c["router_model"]):
                 out.append(f"{n.name} has no router model")
         out.extend(node_key_and_rule_problems(n))
+    out.extend(parallel_write_problems(d))
     declared = []
     for k, _ in d.state:
         k = k.strip()

@@ -10,7 +10,7 @@ use crate::model::{is_py_ident, ToolDef, BASH_TOOL, BUILTIN_TOOLS, MESSAGES_TYPE
 use crate::theme::*;
 use crate::ui_kit as kit;
 
-const TYPE_PRESETS: [(&str, &str); 8] = [
+const TYPE_PRESETS: [(&str, &str); 10] = [
     ("text", "str"),
     ("integer", "int"),
     ("number", "float"),
@@ -19,6 +19,8 @@ const TYPE_PRESETS: [(&str, &str); 8] = [
     ("dict", "dict"),
     ("chat messages (appended)", MESSAGES_TYPE),
     ("list (each node appends)", "Annotated[list, operator.add]"),
+    ("dict (each node merges its keys in)", "Annotated[dict, operator.or_]"),
+    ("integer (each node adds)", "Annotated[int, operator.add]"),
 ];
 
 impl App {

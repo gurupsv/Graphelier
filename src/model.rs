@@ -422,6 +422,28 @@ pub fn is_py_ident(s: &str) -> bool {
         && !PY_RESERVED[..35].contains(&s)
 }
 
+/// The value type of a state field: `Annotated[int, operator.add]` -> `int` (the first argument), anything else as is.
+pub fn base_type(t: &str) -> &str {
+    let t = t.trim();
+    let Some(inner) = t.strip_prefix("Annotated[").and_then(|r| r.strip_suffix(']')) else { return t };
+    let mut depth = 0;
+    for (i, c) in inner.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth -= 1,
+            ',' if depth == 0 => return inner[..i].trim(),
+            _ => {}
+        }
+    }
+    inner.trim()
+}
+
+/// Whether a state field's type has a reducer (`Annotated[type, reducer]`): several nodes may then write it in one step.
+pub fn has_reducer(t: &str) -> bool {
+    let t = t.trim();
+    t.starts_with("Annotated[") && base_type(t) != t.trim_start_matches("Annotated[").trim_end_matches(']').trim()
+}
+
 /// Distinct `state.<key>` references in `text` (rule expressions and `{state.key}` placeholders).
 pub fn state_refs(text: &str) -> Vec<String> {
     let mut keys: Vec<String> = vec![];
@@ -821,6 +843,7 @@ impl Graph {
                 declared.push(k);
             }
         }
+        self.parallel_write_issues(&mut out);
         out.extend(env::problems(&self.env, "Workflow"));
         let mut tool_names: Vec<&str> = vec![];
         for t in &self.tools {
@@ -855,6 +878,100 @@ impl Graph {
             }
         }
         out
+    }
+
+    /// The state keys a node built in Relay writes, as far as Relay can tell (a tool node's code may return any key: none).
+    pub fn node_writes(&self, n: &Node) -> Vec<String> {
+        if self.is_imported(n.id) {
+            return vec![];
+        }
+        let c = &n.cfg;
+        let mut out: Vec<String> = match n.kind {
+            Kind::Agent => {
+                let mut v = vec![c.output_key.trim().to_string()];
+                if c.use_history {
+                    v.push("messages".into());
+                }
+                if c.resume {
+                    v.push(conversation_key(&n.ident));
+                }
+                v
+            }
+            Kind::Human => vec![c.answer_key.trim().to_string()],
+            Kind::UpdateState => c.updates.iter().map(|(k, _)| k.trim().to_string()).collect(),
+            _ => vec![],
+        };
+        out.retain(|k| !k.is_empty());
+        out.dedup();
+        out
+    }
+
+    /// LangGraph runs the targets of a fan-out (a node with edges to several nodes) in the same step, and their
+    /// successors in step after step. Two of those nodes on different branches that write one key in the same step make
+    /// LangGraph stop with `InvalidUpdateError` unless the key has a reducer. This follows every fan-out step by step
+    /// (a join target waits for all its sources; a router's destinations stay on the router's branch, as only one of them
+    /// runs) and reports each such key once. `tools/relay_run.py` `parallel_write_problems` is the same walk.
+    fn parallel_write_issues(&self, out: &mut Vec<String>) {
+        let types = self.all_state_fields();
+        let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
+        let index = |id: NodeId| self.nodes.iter().position(|n| n.id == id).unwrap_or(usize::MAX);
+        let mut seen: Vec<(String, usize, usize)> = vec![];
+        for src in &self.nodes {
+            let mut by_port: Vec<(usize, Vec<NodeId>)> = vec![];
+            for e in self.edges.iter().filter(|e| e.from == src.id && e.kind != EdgeKind::Dynamic) {
+                match by_port.iter_mut().find(|(p, _)| *p == e.port) {
+                    Some((_, v)) if !v.contains(&e.to) => v.push(e.to),
+                    Some(_) => {}
+                    None => by_port.push((e.port, vec![e.to])),
+                }
+            }
+            for (_, targets) in by_port.into_iter().filter(|(_, v)| v.len() > 1) {
+                // (node, branch): the branch is the fan-out target it came from; usize::MAX after a join
+                let mut frontier: Vec<(NodeId, usize)> = targets.iter().enumerate().map(|(b, &t)| (t, b)).collect();
+                for _ in 0..self.nodes.len() {
+                    let mut writers: Vec<(String, usize, usize)> = vec![]; // (key, node index, branch)
+                    for &(id, branch) in &frontier {
+                        let Some(n) = self.node(id) else { continue };
+                        for k in self.node_writes(n) {
+                            writers.push((k, index(id), branch));
+                        }
+                    }
+                    for (i, (k, a, ba)) in writers.iter().enumerate() {
+                        for (k2, b, bb) in &writers[i + 1..] {
+                            if k == k2 && a != b && ba != bb && !reduced(k) {
+                                let (a, b) = ((*a).min(*b), (*a).max(*b));
+                                if !seen.iter().any(|(sk, sa, sb)| sk == k && *sa == a && *sb == b) {
+                                    seen.push((k.clone(), a, b));
+                                }
+                            }
+                        }
+                    }
+                    let mut next: Vec<(NodeId, usize)> = vec![];
+                    for &(id, branch) in &frontier {
+                        if self.node(id).is_some_and(|n| n.kind == Kind::End) {
+                            continue;
+                        }
+                        for e in self.edges.iter().filter(|e| e.from == id && e.kind != EdgeKind::Dynamic) {
+                            let step = (e.to, if e.kind == EdgeKind::Join { usize::MAX } else { branch });
+                            if !next.contains(&step) {
+                                next.push(step);
+                            }
+                        }
+                    }
+                    if next.is_empty() {
+                        break;
+                    }
+                    frontier = next;
+                }
+            }
+        }
+        seen.sort_by(|x, y| (x.1, x.2, &x.0).cmp(&(y.1, y.2, &y.0)));
+        for (k, a, b) in seen {
+            out.push(format!(
+                "“{}” and “{}” run in parallel and both write “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”), or let only one of them write it",
+                self.nodes[a].name, self.nodes[b].name
+            ));
+        }
     }
 
     /// Checks of a node built in Relay that `issues()` adds: the state keys it writes are Python names (the
@@ -1054,6 +1171,7 @@ impl Graph {
             .all_state_fields()
             .into_iter()
             .map(|(k, t)| {
+                let t = base_type(&t).to_string(); // `Annotated[int, operator.add]` starts at 0 like `int`
                 let v = if k == "input" {
                     string("Hello!")
                 } else if t.contains("list") || t.contains("List") || t.contains("Sequence") {
@@ -1452,6 +1570,97 @@ mod tests {
         let issues = g.issues().join("\n");
         assert!(issues.contains("update “n”: a bracket is not closed"), "{issues}");
         assert!(!issues.contains("update “cleared”"), "an empty value sets None: {issues}");
+    }
+
+    /// Start fans out to two Update-state nodes that each set `key`, both lead to End.
+    fn fan_out(key: &str) -> (Graph, NodeId, NodeId) {
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, pos2(0.0, 300.0));
+        let mut ids = vec![];
+        for (name, value) in [("Left", "1"), ("Right", "2")] {
+            let id = g.add_node(Kind::UpdateState, pos2(0.0, 100.0));
+            let n = g.node_mut(id).unwrap();
+            n.name = name.into();
+            n.ident = name.to_lowercase();
+            n.cfg.updates = vec![(key.into(), value.into())];
+            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+            ids.push(id);
+        }
+        (g, ids[0], ids[1])
+    }
+
+    #[test]
+    fn parallel_branches_that_write_one_key_need_a_reducer() {
+        let (mut g, _, _) = fan_out("total");
+        let issues = g.issues();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].starts_with("“Left” and “Right” run in parallel and both write “total”: give “total” a reducer"), "{issues:?}");
+        g.state_fields.push(("total".into(), "Annotated[int, operator.add]".into()));
+        assert!(g.issues().is_empty(), "a reducer settles it: {:?}", g.issues());
+        g.state_fields[0].1 = "Annotated[int]".into();
+        assert!(has(&g, "both write “total”"), "Annotated without a reducer is no reducer");
+    }
+
+    #[test]
+    fn only_nodes_that_can_run_in_the_same_step_conflict() {
+        // different keys: fine
+        let (mut g, _, right) = fan_out("total");
+        g.node_mut(right).unwrap().cfg.updates = vec![("other".into(), "2".into())];
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+
+        // one branch is a step longer: Left (step 1) and Later (step 2) never run together
+        let (mut g, _, right) = fan_out("total");
+        g.node_mut(right).unwrap().cfg.updates = vec![];
+        let later = g.add_node(Kind::UpdateState, pos2(0.0, 200.0));
+        g.node_mut(later).unwrap().cfg.updates = vec![("total".into(), "3".into())];
+        let end = g.nodes.iter().find(|n| n.kind == Kind::End).unwrap().id;
+        g.edges.retain(|e| !(e.from == right && e.to == end));
+        assert!(g.connect(right, 0, later, 0) && g.connect(later, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+
+        // a router's destinations are alternatives: only one runs
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let route = g.add_node(Kind::Conditional, pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, pos2(0.0, 300.0));
+        g.node_mut(route).unwrap().rules[0].expr = Some("state.input == \"a\"".into());
+        assert!(g.connect(start, 0, route, 0));
+        for port in 0..2 {
+            let id = g.add_node(Kind::UpdateState, pos2(0.0, 200.0));
+            g.node_mut(id).unwrap().cfg.updates = vec![("total".into(), "1".into())];
+            assert!(g.connect(route, port, id, 0) && g.connect(id, 0, end, 0));
+        }
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+
+        // after a join both branches are one again: the join target and a node after it do not conflict
+        let (mut g, left, right) = fan_out("a");
+        g.node_mut(right).unwrap().cfg.updates = vec![("b".into(), "2".into())];
+        let end = g.nodes.iter().find(|n| n.kind == Kind::End).unwrap().id;
+        let merge = g.add_node(Kind::UpdateState, pos2(0.0, 200.0));
+        g.node_mut(merge).unwrap().cfg.updates = vec![("total".into(), "3".into())];
+        g.edges.retain(|e| e.to != end);
+        for from in [left, right] {
+            g.edges.push(Edge { from, port: 0, to: merge, to_port: 0, kind: EdgeKind::Join });
+        }
+        assert!(g.connect(merge, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+    }
+
+    #[test]
+    fn a_reducer_field_starts_from_its_value_type() {
+        assert_eq!(base_type("Annotated[int, operator.add]"), "int");
+        assert_eq!(base_type("Annotated[list[dict[str, int]], operator.add]"), "list[dict[str, int]]");
+        assert_eq!(base_type(" str "), "str");
+        assert!(has_reducer("Annotated[dict, operator.or_]") && has_reducer(MESSAGES_TYPE));
+        assert!(!has_reducer("list") && !has_reducer("Annotated[int]"));
+        let g = Graph {
+            state_fields: vec![("n".into(), "Annotated[int, operator.add]".into()), ("d".into(), "Annotated[dict, operator.or_]".into())],
+            ..Default::default()
+        };
+        let v = crate::json::parse(&g.default_input_json()).unwrap();
+        assert_eq!(v.get("n").and_then(crate::json::Value::num), Some(0.0), "not \"\": 0 + 1 works");
+        assert!(matches!(v.get("d"), Some(crate::json::Value::Obj(_))));
     }
 
     #[test]
