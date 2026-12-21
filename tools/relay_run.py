@@ -44,7 +44,7 @@ import traceback
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 7  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 8  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -954,6 +954,39 @@ def missing_env(d, env):
     return out
 
 
+def node_key_and_rule_problems(n):
+    """src/model.rs `Graph::node_key_and_rule_issues`: state keys a node writes are Python names, and a rule-based
+    router's default branch is last and only last (the last branch is returned unconditionally). Expression syntax is
+    checked by compiling the code units (`units`), which `problems_of` does afterwards."""
+    out, c = [], n.cfg
+
+    def key(what, k):
+        k = k.strip()
+        if k and not is_py_ident(k):
+            out.append(f"{n.name}: {what} “{k}” is not a valid Python name")
+
+    if n.kind == "agent":
+        key("output key", c["output_key"])
+        for k in c["context_keys"]:
+            key("context key", k)
+    elif n.kind == "human":
+        key("answer key", c["answer_key"])
+    elif n.kind == "update_state":
+        for k, _ in c["updates"]:
+            key("update key", k)
+    if n.kind == "conditional":
+        if not n.rules:
+            out.append(f"{n.name} has no branches")
+        elif not c["llm_router"]:
+            last = len(n.rules) - 1
+            for i, (name, expr) in enumerate(n.rules):
+                if expr is None and i != last:
+                    out.append(f"{n.name}: branch “{name}” has no condition (only the last branch, the default, may have none)")
+                elif expr is not None and i == last:
+                    out.append(f"{n.name}: the last branch “{name}” has a condition, but the last branch is the default and its condition is ignored")
+    return out
+
+
 def problems_of(d, check_env=True):
     """What is wrong with the workflow (src/model.rs `Graph::issues` plus a syntax check of every piece of code)."""
     out = []
@@ -994,6 +1027,15 @@ def problems_of(d, check_env=True):
                     out.append(f"{n.name} has an unnamed branch")
             if c["llm_router"] and not d.model_of(c["router_model"]):
                 out.append(f"{n.name} has no router model")
+        out.extend(node_key_and_rule_problems(n))
+    declared = []
+    for k, _ in d.state:
+        k = k.strip()
+        if not is_py_ident(k):
+            out.append(f"State field “{k}” is not a valid Python name")
+        if k in declared:
+            out.append(f"Two state fields are named “{k}”")
+        declared.append(k)
     seen = []
     for t in d.tools:
         if not is_py_ident(t.name):

@@ -316,6 +316,15 @@ mod tests {
         d
     }
 
+    const CODE_TOOLS: [&str; 4] = ["code_explore", "code_search", "code_calls", "code_tests"];
+
+    /// The example pipeline with exactly its four code tools out of date (taken at version 1), the rest current.
+    fn old_pipeline() -> crate::model::Graph {
+        let mut g = project::from_json(PIPELINE).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &CODE_TOOLS);
+        g
+    }
+
     fn lib_with(tool: &str, code: &str, dir: &Path) -> Library {
         let mut lib = Library::load(vec![dir.to_path_buf()]);
         let def = ToolDef { name: tool.into(), description: "d".into(), params: "x: str".into(), returns: "str".into(), code: code.into(), origin: None };
@@ -328,7 +337,7 @@ mod tests {
         let root = temp("update");
         let lib = Library::load(vec![]);
         // a single file: four older code tools; one of them edited
-        let mut g = project::from_json(PIPELINE).unwrap().graph;
+        let mut g = old_pipeline();
         g.tools.iter_mut().find(|t| t.name == "code_search").unwrap().code.push_str("\n# mine");
         let file = root.join("flow.relay.json");
         std::fs::write(&file, project::to_json(&g, "Flow", "")).unwrap();
@@ -340,14 +349,14 @@ mod tests {
         assert_eq!(s.items.len(), 11);
         assert_eq!(s.outdated(), 4, "{s:?}");
         assert_eq!(s.updatable(), 3, "the edited code_search is a conflict, not an update");
-        assert_eq!(s.items.iter().find(|i| i.tool == "code_search").unwrap().state, State::BothChanged(2));
+        assert_eq!(s.items.iter().find(|i| i.tool == "code_search").unwrap().state, State::BothChanged(crate::tooltpl::rev("code_search")));
 
         let before_dir = projectdir::to_files(&g, "Flow", "").unwrap();
         for target in [&file, &dir] {
             let u = update(target, &lib).unwrap();
             let names: Vec<_> = u.changes.iter().map(|c| c.tool.as_str()).collect();
             assert_eq!(names, ["code_explore", "code_calls", "code_tests"], "{}", target.display());
-            assert!(u.changes.iter().all(|c| c.from == 1 && c.to == 2 && c.origin.starts_with("relay:")));
+            assert!(u.changes.iter().all(|c| c.from == 1 && c.to == crate::tooltpl::rev(&c.tool) && c.to > 1 && c.origin.starts_with("relay:")), "{:?}", u.changes);
             assert!(!u.written.is_empty());
             assert_eq!(u.after.outdated(), 1, "only the edited copy still has a newer version");
             // what is on disk now says the same, and a second update has nothing to do and writes nothing
@@ -443,7 +452,7 @@ mod tests {
     #[test]
     fn the_command_line_reports_and_sets_the_exit_code() {
         let root = temp("cli");
-        let g = project::from_json(PIPELINE).unwrap().graph;
+        let g = old_pipeline();
         let file = root.join("flow.relay.json");
         std::fs::write(&file, project::to_json(&g, "Flow", "")).unwrap();
         let args = |v: &[&std::path::Path]| v.iter().map(|p| p.as_os_str().to_os_string()).collect::<Vec<_>>();

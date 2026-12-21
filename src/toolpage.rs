@@ -821,9 +821,9 @@ mod tests {
         assert_eq!(templates.len(), 11, "the pipeline carries 11 of the project and code tools");
         for t in &templates {
             assert_eq!(t.origin.as_ref().map(|o| o.library.clone()), Some(format!("relay:{}", t.name)), "{}", t.name);
-            // the four code tools were taken before the shared helper got its `timeout`: the template has moved on to v2
-            let want = if t.name.starts_with("code_") { State::NewerInLibrary(2) } else { State::UpToDate };
-            assert_eq!(toollib::state(t, &lib), Some(want), "{}", t.name);
+            // untouched copies: current, or behind a template that has moved on since the example was saved
+            let st = toollib::state(t, &lib);
+            assert!(matches!(st, Some(State::UpToDate | State::NewerInLibrary(_))), "{}: {st:?}", t.name);
         }
         assert!(g.tools.iter().filter(|t| crate::tooltpl::starter_named(&t.name).is_none()).all(|t| t.origin.is_none()), "the built-in copies are not templates");
         // the same for a project folder, and an edited copy stays unlinked
@@ -842,8 +842,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let lib = Library::load(vec![]);
         let stale = |g: &crate::model::Graph| g.tools.iter().filter(|t| matches!(toollib::state(t, &lib), Some(State::NewerInLibrary(_)))).map(|t| t.name.clone()).collect::<Vec<_>>();
+        let code_tools = ["code_explore", "code_search", "code_calls", "code_tests"];
         let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
-        assert_eq!(stale(&g), ["code_explore", "code_search", "code_calls", "code_tests"], "the saved pipeline holds the four older code tools");
+        crate::tooltpl::with_old(&mut g.tools, &code_tools);
+        let old_json = crate::project::to_json(&g, "Flow", "");
+        assert_eq!(stale(&g), code_tools, "the pipeline holds the four older code tools");
         // a copy the user changed stays as it is, and is not offered a silent update either
         g.tools.iter_mut().find(|t| t.name == "code_search").unwrap().code.push_str("\n# mine");
         let edited = g.tools.iter().find(|t| t.name == "code_search").unwrap().clone();
@@ -857,21 +860,22 @@ mod tests {
         assert!(app.open_error.is_none(), "{:?}", app.open_error);
         assert!(stale(&app.graph).is_empty(), "the three untouched ones were refreshed");
         let kept = app.graph.tools.iter().find(|t| t.name == "code_search").unwrap();
-        assert_eq!(toollib::state(kept, &lib), Some(State::BothChanged(2)), "the edited one is for the user to compare");
+        assert_eq!(toollib::state(kept, &lib), Some(State::BothChanged(crate::tooltpl::rev("code_search"))), "the edited one is for the user to compare");
         assert_eq!(app.graph.tools.iter().find(|t| t.name == "code_search"), Some(&edited));
         for n in ["code_explore", "code_calls", "code_tests"] {
             let t = app.graph.tools.iter().find(|t| t.name == n).unwrap();
-            assert_eq!(t.origin.as_ref().map(|o| o.version), Some(2), "{n}");
+            assert_eq!(t.origin.as_ref().map(|o| o.version), Some(crate::tooltpl::rev(n)), "{n}");
             assert_eq!(t.code, crate::tooltpl::starter_named(n).unwrap().def.code, "{n}");
         }
         assert!(app.unsaved, "the refresh is a change the user can see in a diff, not a write behind their back");
         let toast = app.toast.clone().map(|(m, _)| m).unwrap_or_default();
-        assert!(toast.contains("code_explore v1 → v2") && toast.contains("code_tests v1 → v2") && toast.contains("(unsaved)"), "{toast}");
+        let moved = |n: &str| format!("{n} v1 → v{}", crate::tooltpl::rev(n));
+        assert!(toast.contains(&moved("code_explore")) && toast.contains(&moved("code_tests")) && toast.contains("(unsaved)"), "{toast}");
         assert_eq!(std::fs::read_to_string(dir.join(crate::projectdir::MANIFEST)).unwrap(), files[crate::projectdir::MANIFEST], "the file on disk is untouched until Save");
 
         // 2. a single .relay.json file
         let file = root.join("flow.relay.json");
-        std::fs::write(&file, include_str!("../workflows/dev_pipeline.relay.json")).unwrap();
+        std::fs::write(&file, &old_json).unwrap();
         let mut single = App::new();
         single.import_file(&file, 1.0);
         assert!(single.open_error.is_none() && single.unsaved && stale(&single.graph).is_empty(), "{:?}", single.open_error);
@@ -891,7 +895,8 @@ mod tests {
     fn the_library_page_lists_known_workflows_and_updates_them_in_one_go() {
         let root = std::env::temp_dir().join(format!("relay-wfcard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["code_explore", "code_search", "code_calls", "code_tests"]);
         let dir = root.join("proj");
         crate::projectdir::write_dir(&dir, &crate::projectdir::to_files(&g, "Pipeline", "").unwrap(), &Default::default()).unwrap();
         let mut app = App::new();
@@ -901,11 +906,11 @@ mod tests {
         let t = page_texts(&mut app);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         assert!(has(&t, "WORKFLOWS") && has(&t, "Update all (4)") && has(&t, "Pipeline") && has(&t, "4 out of date") && has(&t, "11 linked tools"), "{t:?}");
-        assert!(t.iter().any(|x| x.contains("code_explore: relay:code_explore has v2")), "{t:?}");
+        assert!(t.iter().any(|x| x.contains(&format!("code_explore: relay:code_explore has v{}", crate::tooltpl::rev("code_explore")))), "{t:?}");
         assert!(t.iter().any(|x| x.contains("gone") && x.contains("couldn't")) || t.iter().any(|x| x.contains("gone")), "a missing workflow is listed with its path: {t:?}");
         // one click
         app.update_workflows(std::slice::from_ref(&dir), 1.0);
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Updated 4 tools in 1 workflow") && m.contains("code_tests v1 → v2")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Updated 4 tools in 1 workflow") && m.contains(&format!("code_tests v1 → v{}", crate::tooltpl::rev("code_tests")))), "{:?}", app.toast);
         let t = page_texts(&mut app);
         assert!(!t.iter().any(|x| x.starts_with("Update all")) && has(&t, "up to date"), "{t:?}");
         // opening a workflow puts it first in the list, and an open one is not updated behind its tab's back

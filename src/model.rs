@@ -391,6 +391,68 @@ pub fn state_refs(text: &str) -> Vec<String> {
     keys
 }
 
+/// What is wrong with a rule condition or update value written in the inspector, when Relay can tell without
+/// Python: empty, unbalanced brackets, an unterminated string, a statement (`x = 1`, two lines) instead of one
+/// expression. `None` does not prove it is valid Python; the runtime compiles it before a run (`relay_run.py validate`).
+pub fn expr_problem(expr: &str) -> Option<&'static str> {
+    let e = expr.trim();
+    if e.is_empty() {
+        return Some("the condition is empty");
+    }
+    let cs: Vec<char> = e.chars().collect();
+    let mut stack: Vec<char> = vec![];
+    let mut i = 0;
+    while i < cs.len() {
+        let ch = cs[i];
+        match ch {
+            '"' | '\'' => {
+                let triple = cs.get(i + 1) == Some(&ch) && cs.get(i + 2) == Some(&ch);
+                let q = if triple { 3 } else { 1 };
+                i += q;
+                loop {
+                    match cs.get(i) {
+                        None => return Some("a string is not closed"),
+                        Some('\\') => i += 2,
+                        Some('\n') if !triple => return Some("a string is not closed"),
+                        Some(&x) if x == ch && (!triple || (cs.get(i + 1) == Some(&ch) && cs.get(i + 2) == Some(&ch))) => {
+                            i += q;
+                            break;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                continue;
+            }
+            '#' => return Some("a comment (#) is not allowed here"),
+            '(' | '[' | '{' => stack.push(ch),
+            ')' | ']' | '}' => {
+                let open = match ch {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if stack.pop() != Some(open) {
+                    return Some("brackets do not match");
+                }
+            }
+            '\n' | ';' if stack.is_empty() => return Some("write one expression, not several statements"),
+            '=' if stack.is_empty() => {
+                let prev = if i > 0 { cs[i - 1] } else { ' ' };
+                let next = cs.get(i + 1).copied().unwrap_or(' ');
+                if !matches!(prev, '=' | '!' | '<' | '>' | ':') && next != '=' {
+                    return Some("“=” assigns; use “==” to compare");
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if !stack.is_empty() {
+        return Some("a bracket is not closed");
+    }
+    None
+}
+
 /// Whether `expr` does arithmetic with a number (`state.n + 1`, `state.total * 2`).
 fn is_arithmetic(expr: &str) -> bool {
     let e = expr.trim();
@@ -695,6 +757,20 @@ impl Graph {
                 }
                 _ => {}
             }
+            self.node_key_and_rule_issues(n, &mut out);
+        }
+        if self.provenance.is_none() {
+            let mut declared: Vec<&str> = vec![];
+            for (k, _) in &self.state_fields {
+                let k = k.trim();
+                if !is_py_ident(k) {
+                    out.push(format!("State field “{k}” is not a valid Python name"));
+                }
+                if declared.contains(&k) {
+                    out.push(format!("Two state fields are named “{k}”"));
+                }
+                declared.push(k);
+            }
         }
         out.extend(env::problems(&self.env, "Workflow"));
         let mut tool_names: Vec<&str> = vec![];
@@ -730,6 +806,71 @@ impl Graph {
             }
         }
         out
+    }
+
+    /// Checks of a node built in Relay that `issues()` adds: the state keys it writes are Python names (the
+    /// generated `State` class declares them), a rule-based router's default branch is last and only last
+    /// (the generator returns the last branch unconditionally, so a condition there would be ignored), and
+    /// its conditions and update expressions are single, complete Python expressions.
+    /// `tools/relay_run.py` `problems_of` reports the same, with Python's own syntax check for expressions.
+    fn node_key_and_rule_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let c = &n.cfg;
+        let mut key = |what: &str, k: &str| {
+            let k = k.trim();
+            if !k.is_empty() && !is_py_ident(k) {
+                out.push(format!("{}: {what} “{k}” is not a valid Python name", n.name));
+            }
+        };
+        match n.kind {
+            Kind::Agent => {
+                key("output key", &c.output_key);
+                for k in &c.context_keys {
+                    key("context key", k);
+                }
+            }
+            Kind::Human => key("answer key", &c.answer_key),
+            Kind::UpdateState => {
+                for (k, _) in &c.updates {
+                    key("update key", k);
+                }
+            }
+            _ => {}
+        }
+        match n.kind {
+            Kind::UpdateState => {
+                for (k, e) in &c.updates {
+                    if k.trim().is_empty() || e.trim().is_empty() {
+                        continue; // an empty key is skipped, an empty value sets None
+                    }
+                    if let Some(p) = expr_problem(e) {
+                        out.push(format!("{}: update “{}”: {p}", n.name, k.trim()));
+                    }
+                }
+            }
+            Kind::Conditional if n.rules.is_empty() => out.push(format!("{} has no branches", n.name)),
+            Kind::Conditional if !c.llm_router => {
+                let last = n.rules.len() - 1;
+                for (i, r) in n.rules.iter().enumerate() {
+                    match &r.expr {
+                        None if i != last => out.push(format!(
+                            "{}: branch “{}” has no condition (only the last branch, the default, may have none)",
+                            n.name, r.name
+                        )),
+                        Some(_) if i == last => out.push(format!(
+                            "{}: the last branch “{}” has a condition, but the last branch is the default and its condition is ignored",
+                            n.name, r.name
+                        )),
+                        Some(e) => {
+                            if let Some(p) = expr_problem(e) {
+                                out.push(format!("{}: branch “{}”: {p}", n.name, r.name));
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The model spec an agent / router uses: its own, or the workflow default when it has none.
@@ -1181,6 +1322,87 @@ mod tests {
         assert_eq!(g.node(route).unwrap().rules.len(), 2);
         assert!(g.edges.iter().any(|e| e.from == route && e.port == 1));
         assert!(g.issues().is_empty());
+    }
+
+    fn has(g: &Graph, text: &str) -> bool {
+        g.issues().iter().any(|i| i.contains(text))
+    }
+
+    #[test]
+    fn state_keys_that_are_not_python_names_are_issues() {
+        let mut g = Graph::sample();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        g.state_fields.push(("class".into(), "str".into()));
+        g.state_fields.push(("my key".into(), "str".into()));
+        g.state_fields.push(("ok_key".into(), "str".into()));
+        g.state_fields.push(("ok_key".into(), "int".into()));
+        let agent = g.nodes.iter().position(|n| n.kind == Kind::Agent).unwrap();
+        g.nodes[agent].cfg.output_key = "2nd draft".into();
+        g.nodes[agent].cfg.context_keys = vec!["for".into()];
+        assert!(has(&g, "State field “class” is not a valid Python name"));
+        assert!(has(&g, "State field “my key” is not a valid Python name"));
+        assert!(has(&g, "Two state fields are named “ok_key”"));
+        assert!(has(&g, "output key “2nd draft” is not a valid Python name"));
+        assert!(has(&g, "context key “for” is not a valid Python name"));
+
+        let up = g.add_node(Kind::UpdateState, pos2(0.0, 0.0));
+        g.node_mut(up).unwrap().cfg.updates = vec![("total count".into(), "1".into()), ("".into(), "ignored".into())];
+        assert!(has(&g, "update key “total count” is not a valid Python name"));
+        let h = g.add_node(Kind::Human, pos2(0.0, 0.0));
+        g.node_mut(h).unwrap().cfg.answer_key = "with".into();
+        assert!(has(&g, "answer key “with” is not a valid Python name"));
+    }
+
+    #[test]
+    fn a_router_default_must_be_the_last_branch_and_only_the_last() {
+        let mut g = Graph::sample();
+        let route = g.nodes.iter().position(|n| n.ident == "route_ticket").unwrap();
+        // a condition on the last branch is ignored by the generated router
+        g.nodes[route].rules.last_mut().unwrap().expr = Some("state.x == 1".into());
+        assert!(has(&g, "has a condition, but the last branch is the default"));
+        // a branch without a condition before the end makes the later ones unreachable
+        g.nodes[route].rules.last_mut().unwrap().expr = None;
+        g.nodes[route].rules[0].expr = None;
+        assert!(has(&g, "has no condition (only the last branch"));
+        // an LLM router reads its branches as descriptions: no order or syntax rules
+        g.nodes[route].cfg.llm_router = true;
+        assert!(!has(&g, "has no condition"), "{:?}", g.issues());
+        g.nodes[route].rules.clear();
+        assert!(has(&g, "has no branches"));
+    }
+
+    #[test]
+    fn broken_conditions_and_update_values_are_issues() {
+        let mut g = Graph::sample();
+        let route = g.nodes.iter().position(|n| n.ident == "route_ticket").unwrap();
+        for (bad, why) in [
+            ("", "the condition is empty"),
+            ("state.x == (1", "a bracket is not closed"),
+            ("state.x == 1)", "brackets do not match"),
+            ("state.x == \"high", "a string is not closed"),
+            ("state.x = 1", "use “==” to compare"),
+            ("a == 1; b == 2", "not several statements"),
+        ] {
+            g.nodes[route].rules[0].expr = Some(bad.into());
+            assert!(has(&g, why), "{bad:?}: {:?}", g.issues());
+        }
+        for ok in [
+            "state.priority == \"high\"",
+            "status(state.report) == \"pass\"",
+            "state.n >= 3 and state.n != 7",
+            "len([x for x in state.items if x]) <= 2",
+            "f(a=1, b=\"x)\") == 'it''s'",
+            "(n := state.n) > 1",
+            "\"\"\"a \"quoted\" word\"\"\" in state.text",
+        ] {
+            assert_eq!(expr_problem(ok), None, "{ok}");
+        }
+        g.nodes[route].rules[0].expr = Some("state.priority == \"high\"".into());
+        let up = g.add_node(Kind::UpdateState, pos2(0.0, 0.0));
+        g.node_mut(up).unwrap().cfg.updates = vec![("n".into(), "state.n + (1".into()), ("cleared".into(), "".into())];
+        let issues = g.issues().join("\n");
+        assert!(issues.contains("update “n”: a bracket is not closed"), "{issues}");
+        assert!(!issues.contains("update “cleared”"), "an empty value sets None: {issues}");
     }
 
     #[test]

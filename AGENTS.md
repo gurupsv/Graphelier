@@ -173,7 +173,14 @@ Layers (an arrow means "uses"):
   * `Dynamic`: decided at run time (`Command(goto=..)`, `Send`, `destinations=`). Drawn dashed,
     **never exported** and not validated.
 * `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected
-  outputs, ...). `Graph::connect` replaces an existing edge on the same output port only for
+  outputs, ...). For nodes built in Relay, `node_key_and_rule_issues` also requires that declared state fields and the
+  keys nodes write (output / context / answer / update keys) are Python names, that a rule-based router's branch without
+  a condition is the last one and the last one has none (the generator returns the last branch unconditionally, so a
+  condition there was silently ignored), and that conditions and update values pass `model::expr_problem` (empty,
+  brackets, unterminated string, `=` instead of `==`, several statements; not a full parser). `relay_run.py`
+  `problems_of` reports the same keys and branch order (`node_key_and_rule_problems`) and compiles every expression;
+  **keep the two in step**. LLM routers are exempt from the branch rules (their branches are descriptions).
+  `Graph::connect` replaces an existing edge on the same output port only for
   Conditional sources (other nodes may fan out).
 * `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
 
@@ -528,7 +535,6 @@ Generated/exported code is deliberately free of Langfuse code.
 * Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
   No undo/redo. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
   structured output, middleware, durable checkpointers).
-* **State-field names are not validated by `Graph::issues()`**: node idents and tool names are (`is_py_ident`), but a state field called `class` or `my key` only gets a warning in State & tools (`settings_view.rs`), so a run can generate invalid Python. Fix: add the check to `issues()`.
 * **A conditional branch has exactly one destination** (`Graph::connect` replaces the existing edge on that port): LangGraph's multi-destination branch and `Send` lists cannot be authored. Dynamic edges are display-only and never exported.
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.
 * Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.

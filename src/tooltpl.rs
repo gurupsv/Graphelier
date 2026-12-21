@@ -129,6 +129,37 @@ pub fn starter_named(name: &str) -> Option<&'static Starter> {
     starters().iter().find(|s| s.def.name == name)
 }
 
+/// Tests only: makes `t`, a copy of a template, look like an untouched copy taken at version 1 (its text differs from
+/// today's template, and its origin records that text). The state machine then reports `NewerInLibrary(rev)` and an
+/// update brings it to the current revision, whatever revision the templates have reached. Tests of updates use this
+/// instead of relying on an example workflow being out of date: the examples are kept current.
+#[cfg(test)]
+fn age(t: &mut ToolDef) {
+    t.code.push_str("\n# taken at version 1");
+    let library = format!("{SOURCE_PREFIX}{}", t.name);
+    t.origin = Some(ToolOrigin { library, version: 1, hash: crate::toollib::hash(t) });
+}
+
+/// Tests only: every copy of a template in `tools` becomes today's template, then the ones named in `old` are aged
+/// (`age`). Gives a workflow with exactly those tools out of date, however the example it came from was saved.
+#[cfg(test)]
+pub fn with_old(tools: &mut [ToolDef], old: &[&str]) {
+    for t in tools.iter_mut() {
+        let Some(s) = starter_named(&t.name) else { continue };
+        *t = s.def.clone();
+        t.origin = origin_of(&t.name);
+        if old.contains(&t.name.as_str()) {
+            age(t);
+        }
+    }
+}
+
+/// Tests only: the current revision of the template `name`.
+#[cfg(test)]
+pub fn rev(name: &str) -> u32 {
+    starter_named(name).map(|s| s.rev).unwrap_or(0)
+}
+
 /// The origin a fresh copy of the template `name` gets.
 pub fn origin_of(name: &str) -> Option<ToolOrigin> {
     let s = starter_named(name)?;
