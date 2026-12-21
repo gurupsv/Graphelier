@@ -507,15 +507,8 @@ impl App {
         let default_model = self.graph.settings.default_model.clone();
         // Where each branch goes (read before the rules are borrowed mutably).
         let n_rules = self.graph.nodes[idx].rules.len();
-        let dests: Vec<Option<String>> = (0..n_rules)
-            .map(|i| {
-                self.graph
-                    .edges
-                    .iter()
-                    .find(|e| e.from == id && e.port == i)
-                    .and_then(|e| self.graph.node(e.to))
-                    .map(|n| n.ident.clone())
-            })
+        let dests: Vec<Vec<String>> = (0..n_rules)
+            .map(|i| self.graph.targets(id, i).into_iter().filter_map(|t| self.graph.node(t)).map(|n| n.ident.clone()).collect())
             .collect();
         let reads = self.graph.state_reads(&self.graph.nodes[idx]);
         let node = &mut self.graph.nodes[idx];
@@ -548,6 +541,7 @@ impl App {
             kit::chip(ui, &format!("{} branch{}", n_rules, if n_rules == 1 { "" } else { "es" }), PRIMARY, PRIMARY_SOFT);
         });
         kit::hint(ui, if llm { "Describe when each branch should be chosen." } else { "Rules run top to bottom. The first match wins." });
+        kit::hint(ui, "Hold Shift while dropping a connection to give a branch another destination: the branch then runs all of them in parallel.");
 
         let mut remove: Option<usize> = None;
         for (i, rule) in node.rules.iter_mut().enumerate() {
@@ -569,13 +563,12 @@ impl App {
                     }
                 }
                 ui.horizontal(|ui| {
-                    match &dests[i] {
-                        Some(d) => {
-                            ui.label(RichText::new("→").color(MUTED));
+                    if dests[i].is_empty() {
+                        ui.label(RichText::new("→ not connected").size(11.0).color(DANGER));
+                    } else {
+                        ui.label(RichText::new("→").color(MUTED));
+                        for d in &dests[i] {
                             kit::chip(ui, d, MUTED, WHITE);
-                        }
-                        None => {
-                            ui.label(RichText::new("→ not connected").size(11.0).color(DANGER));
                         }
                     }
                     if !is_default && kit::small_button(ui, "Remove", "Remove this branch") {

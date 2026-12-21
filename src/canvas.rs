@@ -504,7 +504,8 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             if !ui.input(|i| i.pointer.any_down()) {
                 if let Some(q) = q {
-                    self.finish_connection(cn, q, r, now);
+                    let also = ui.input(|i| i.modifiers.shift);
+                    self.finish_connection(cn, q, r, now, also);
                 }
                 self.connecting = None;
             }
@@ -513,7 +514,7 @@ impl App {
         self.canvas_overlays(ui, &p, r, now);
     }
 
-    fn finish_connection(&mut self, cn: Connecting, q: Pos2, r: Rect, now: f64) {
+    fn finish_connection(&mut self, cn: Connecting, q: Pos2, r: Rect, now: f64, also: bool) {
         if !r.contains(q) {
             return;
         }
@@ -535,7 +536,9 @@ impl App {
             }
         }
         if let Some((_, to, to_port)) = best {
-            if self.graph.connect(cn.from, cn.port, to, to_port) {
+            // Shift adds a destination to a router branch (it then runs them in parallel) instead of re-routing it
+            let made = if also { self.graph.connect_also(cn.from, cn.port, to, to_port) } else { self.graph.connect(cn.from, cn.port, to, to_port) };
+            if made {
                 self.mark_dirty(now);
             }
         }

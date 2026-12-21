@@ -864,6 +864,9 @@ impl<'a, 'b> B<'a, 'b> {
     }
 
     fn conditional(&mut self, source: NodeId, path: &Expr, map: Option<&Expr>, line: usize) {
+        // Relay's form of a branch with several destinations: `lambda state: {"a": ["a:x", "a:y"], ...}[router(state)]`
+        let fan_out = fan_out_path(path);
+        let path = fan_out.as_ref().map_or(path, |(router, _)| router);
         let fn_name = match path {
             Expr::Name(_) | Expr::Attr(..) => path.last_name().unwrap_or("router").to_string(),
             Expr::Call { func, .. } => func.last_name().unwrap_or("router").to_string(),
@@ -912,39 +915,57 @@ impl<'a, 'b> B<'a, 'b> {
             }
         }
 
+        // a fan-out path: one entry per destination, under the branch the router returns (rules are made per branch below)
+        if let Some((_, lists)) = &fan_out {
+            let by_key: Vec<(String, String)> = std::mem::take(&mut entries);
+            for (branch, keys) in lists {
+                for k in keys {
+                    match by_key.iter().find(|(key, _)| key == k) {
+                        Some((_, dest)) => entries.push((branch.clone(), dest.clone())),
+                        None => self.warn(line, format!("branch “{branch}” names the path_map key “{k}”, which isn't in the map; skipped")),
+                    }
+                }
+            }
+        }
+
         // 2. rules (with conditions when the router is a simple if/return chain)
         let decomposed = def.as_ref().and_then(|d| self.cx.decompose_router(d));
         let opaque = |key: &str| Rule {
             name: key.to_string(),
             expr: Some(format!("{fn_name}(state) == \"{key}\"")),
         };
-        let mut rules: Vec<(Rule, String)> = vec![];
+        // each rule with its destinations (several when a fan-out branch runs nodes in parallel)
+        let dests_of = |key: &str| entries.iter().filter(|(k, _)| k == key).map(|(_, d)| d.clone()).collect::<Vec<_>>();
+        let mut rules: Vec<(Rule, Vec<String>)> = vec![];
         match (&decomposed, entries.is_empty()) {
             (Some(d), false) => {
                 for (key, cond) in d {
-                    if let Some((_, dest)) = entries.iter().find(|(k, _)| k == key) {
-                        rules.push((Rule { name: key.clone(), expr: cond.clone() }, dest.clone()));
+                    let dests = dests_of(key);
+                    if !dests.is_empty() {
+                        rules.push((Rule { name: key.clone(), expr: cond.clone() }, dests));
                     }
                 }
-                for (k, dest) in &entries {
+                for (k, _) in &entries {
                     if !rules.iter().any(|(r, _)| &r.name == k) {
-                        rules.push((opaque(k), dest.clone()));
+                        rules.push((opaque(k), dests_of(k)));
                     }
                 }
             }
             (Some(d), true) => {
                 for (key, cond) in d {
-                    rules.push((Rule { name: key.clone(), expr: cond.clone() }, key.clone()));
+                    rules.push((Rule { name: key.clone(), expr: cond.clone() }, vec![key.clone()]));
                 }
             }
             (None, _) => {
-                for (k, dest) in &entries {
-                    rules.push((opaque(k), dest.clone()));
+                for (k, _) in &entries {
+                    if !rules.iter().any(|(r, _)| &r.name == k) {
+                        rules.push((opaque(k), dests_of(k)));
+                    }
                 }
             }
         }
         // 3. node (reused when the same router with the same destinations appears twice)
-        let sig = rules.iter().map(|(r, d)| format!("{}>{}", r.name, d)).collect::<Vec<_>>().join("|");
+        let sig = rules.iter().map(|(r, d)| format!("{}>{}", r.name, d.join("+"))).collect::<Vec<_>>().join("|");
         if let Some(&existing) = self.routers_seen.get(&(fn_name.clone(), sig.clone())) {
             self.add_edge(source, 0, existing, EdgeKind::Static);
             return;
@@ -963,13 +984,16 @@ impl<'a, 'b> B<'a, 'b> {
                 callable: path.dotted().unwrap_or_else(|| fn_name.clone()),
                 def_span: def.as_ref().map(|d| d.span.clone()),
                 rules: rule_list,
-                had_map: map.is_some(),
+                // a fan-out is always written with its map (and its lambda) again
+                had_map: map.is_some() || fan_out.is_some(),
             },
         );
         self.add_edge(source, 0, id, EdgeKind::Static);
-        for (i, (_, dest)) in rules.iter().enumerate() {
-            let to = self.endpoint(dest);
-            self.add_edge(id, i, to, EdgeKind::Static);
+        for (i, (_, dests)) in rules.iter().enumerate() {
+            for dest in dests {
+                let to = self.endpoint(dest);
+                self.add_edge(id, i, to, EdgeKind::Static);
+            }
         }
     }
 }
@@ -1488,6 +1512,32 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
     })
 }
 
+/// `lambda state: {"a": ["a:x", "a:y"], "b": ["b"]}[router(state)]` (`export::fan_out_lambda`): the router expression
+/// and, per branch it returns, the path_map keys it fans out to. Anything else: None.
+/// Per branch a router returns, the path_map keys it fans out to.
+type FanOut = Vec<(String, Vec<String>)>;
+
+fn fan_out_path(path: &Expr) -> Option<(Expr, FanOut)> {
+    let Expr::Other(raw) = path else { return None };
+    let rest = raw.trim().strip_prefix("lambda")?;
+    let (param, body) = rest.split_once(':')?;
+    let param = param.trim();
+    let mut toks = pysrc::lex(body);
+    toks.retain(|t| !matches!(t.tok, pysrc::Tok::Newline));
+    let Some(Expr::Subscript(table, call)) = pysrc::parse_expr(body, &toks) else { return None };
+    let (Expr::Dict(pairs), Expr::Call { func, args, .. }) = (*table, *call) else { return None };
+    if !matches!(args.as_slice(), [Expr::Name(a)] if a == param) {
+        return None;
+    }
+    let mut lists = vec![];
+    for (k, v) in pairs {
+        let (Expr::Str(branch), Expr::List(items)) = (k, v) else { return None };
+        let keys = items.into_iter().map(|i| if let Expr::Str(s) = i { Some(s) } else { None }).collect::<Option<Vec<_>>>()?;
+        lists.push((branch, keys));
+    }
+    Some((*func, lists))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1498,6 +1548,7 @@ mod tests {
     const COMMAND: &str = include_str!("../fixtures/command_routing.py");
     const FUNCTION: &str = include_str!("../fixtures/function_builder.py");
     const FANOUT: &str = include_str!("../fixtures/fanout_join.py");
+    const BRANCH_FAN_OUT: &str = include_str!("../fixtures/branch_fan_out.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
@@ -1639,9 +1690,61 @@ mod tests {
         assert_eq!(router.rules[0].expr.as_deref(), Some("state.priority == \"high\""));
     }
 
+    /// A router branch with two destinations (`Graph::connect_also`) exports as a lambda over the router and imports
+    /// back to the same branch with both destinations; the re-import exports byte-identically.
+    #[test]
+    fn a_branch_with_several_destinations_round_trips() {
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let route = g.add_node(Kind::Conditional, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+        g.node_mut(route).unwrap().ident = "route".into();
+        g.node_mut(route).unwrap().rules[0].expr = Some("state.input == \"both\"".into());
+        let mut ids = vec![];
+        for name in ["left", "right", "solo"] {
+            let id = g.add_node(Kind::UpdateState, egui::pos2(0.0, 200.0));
+            let n = g.node_mut(id).unwrap();
+            n.ident = name.into();
+            n.cfg.updates = vec![(format!("{name}_done"), "True".into())];
+            assert!(g.connect(id, 0, end, 0));
+            ids.push(id);
+        }
+        assert!(g.connect(start, 0, route, 0));
+        assert!(g.connect(route, 0, ids[0], 0) && g.connect_also(route, 0, ids[1], 0));
+        assert!(g.connect(route, 1, ids[2], 0) && g.connect_also(route, 1, end, 0));
+        assert_eq!(g.targets(route, 0), [ids[0], ids[1]]);
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let code = export::langgraph_python(&g, "Fan");
+        assert!(
+            code.contains(r#"graph.add_conditional_edges(START, lambda state: {"branch_1": ["branch_1:left", "branch_1:right"], "default": ["default:solo", "default:__end__"]}[route(state)], {"branch_1:left": "left", "branch_1:right": "right", "default:solo": "solo", "default:__end__": END})"#),
+            "{code}"
+        );
+        let i = imp(&code);
+        let r = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert_eq!(r.rules.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["branch_1", "default"], "{:?}", i.warnings);
+        assert_eq!(r.rules[0].expr.as_deref(), Some("state.input == \"both\""));
+        let names = |port| i.graph.targets(r.id, port).iter().map(|t| i.graph.node(*t).unwrap().ident.clone()).collect::<Vec<_>>();
+        assert_eq!(names(0), ["left", "right"]);
+        assert_eq!(names(1).len(), 2);
+        assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+        let p = i.graph.provenance.as_deref().unwrap();
+        assert_eq!(export::patch(&i.graph, p).unwrap(), code, "an untouched re-import exports identically");
+    }
+
+    #[test]
+    fn the_fan_out_fixture_imports_with_both_destinations_on_one_branch() {
+        let i = imp(BRANCH_FAN_OUT);
+        assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+        let r = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert_eq!(r.rules[0].expr.as_deref(), Some("state.input == \"both\""));
+        let names: Vec<_> = i.graph.targets(r.id, 0).iter().map(|t| i.graph.node(*t).unwrap().ident.clone()).collect();
+        assert_eq!(names, ["left", "right"]);
+        assert_eq!(i.graph.targets(r.id, 1).len(), 1);
+    }
+
     #[test]
     fn untouched_graph_exports_identically() {
-        for src in [REACT, FANOUT, TRIAGE] {
+        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT] {
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);
@@ -1650,7 +1753,7 @@ mod tests {
 
     #[test]
     fn exported_files_import_back_to_the_same_graph() {
-        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE] {
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT] {
             let a = imp(src);
             let plan = export::plan(&a.graph, &a.name, Path::new("."));
             let b = imp(&plan.code);

@@ -27,7 +27,10 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * **AI agent** – model (`provider:model`), system prompt, user message with `{state.key}`
      placeholders, temperature, tools, conversation history, the state key that receives the answer.
    * **Conditional** – branches named and ordered by you, decided either by Python rules over
-     `state.key` or by a model that reads each branch's description.
+     `state.key` or by a model that reads each branch's description. A branch may have several destinations:
+     hold **Shift** while dropping a connection on its port to add one (a plain drop re-routes the branch); the
+     chosen branch then runs all of them in parallel (exported as a `lambda` over the router that lists their
+     `path_map` keys, `branch:node`, which Relay reads back on import).
    * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask.
    * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins.

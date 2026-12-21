@@ -191,7 +191,12 @@ Layers (an arrow means "uses"):
   `Annotated[type, reducer]`) are reported. Router destinations are alternatives, a join target merges branches.
   A reducer field's initial value comes from `model::base_type` (same in `relay_run.default_input`).
   `Graph::connect` replaces an existing edge on the same output port only for
-  Conditional sources (other nodes may fan out).
+  Conditional sources (other nodes may fan out); **`Graph::connect_also`** (Shift-drop on the canvas) adds a destination to a
+  branch instead, and `Graph::targets(from, port)` lists them in edge order. A branch with several destinations is exported as
+  `add_conditional_edges(src, lambda state: {"b": ["b:x", "b:y"], ...}[router(state)], {"b:x": "x", ...})`
+  (`export::branch_keys` / `fan_out_lambda`; `relay_run.branch_keys` is the same rule): the router function stays unchanged,
+  a single-destination branch keeps its name as key (so routers without a fan-out export byte-identically as before), and
+  the importer reads the lambda back (`fan_out_path`, fixture `branch_fan_out.py`). Their writes are checked by `parallel_write_issues`.
 * `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
 
 ### Project formats (`project.rs` vs `projectdir.rs`)
@@ -548,7 +553,7 @@ Generated/exported code is deliberately free of Langfuse code.
 * Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
   Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
   structured output, middleware, durable checkpointers).
-* **A conditional branch has exactly one destination** (`Graph::connect` replaces the existing edge on that port): LangGraph's multi-destination branch and `Send` lists cannot be authored. Dynamic edges are display-only and never exported.
+* `Send` lists (map-reduce over a list, item 1.1 of `IMPROVEMENTS_21DEC.md`) cannot be authored. Dynamic edges are display-only and never exported.
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.
 * Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.
 

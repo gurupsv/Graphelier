@@ -721,6 +721,86 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A router branch with two destinations runs both in parallel, in the generated module and in the runtime; the
+    /// other branch still runs its single node. Two of those destinations writing one key is the parallel-write problem.
+    #[test]
+    fn a_branch_with_several_destinations_runs_them_in_parallel() {
+        use crate::model::Kind;
+        let Some(py) = python() else { return };
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let route = g.add_node(Kind::Conditional, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+        g.node_mut(route).unwrap().ident = "route".into();
+        g.node_mut(route).unwrap().rules[0].expr = Some("state.input == \"both\"".into());
+        let mut ids = vec![];
+        for name in ["left", "right", "solo"] {
+            let id = g.add_node(Kind::UpdateState, egui::pos2(0.0, 200.0));
+            let n = g.node_mut(id).unwrap();
+            n.ident = name.into();
+            n.name = name.into();
+            n.cfg.updates = vec![(format!("{name}_done"), "True".into())];
+            assert!(g.connect(id, 0, end, 0));
+            ids.push(id);
+        }
+        assert!(g.connect(start, 0, route, 0) && g.connect(route, 0, ids[0], 0) && g.connect_also(route, 0, ids[1], 0) && g.connect(route, 1, ids[2], 0));
+        g.state_fields = vec![("input".into(), "str".into())];
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+
+        // the same key on both destinations of the branch: they run in one step
+        let mut clash = crate::project::from_json(&crate::project::to_json(&g, "Fan", "")).unwrap().graph;
+        for id in [ids[0], ids[1]] {
+            clash.node_mut(id).unwrap().cfg.updates = vec![("done".into(), "True".into())];
+        }
+        assert!(clash.issues().iter().any(|i| i.contains("“left” and “right” run in parallel and both write “done”")), "{:?}", clash.issues());
+
+        let dir = std::env::temp_dir().join(format!("relay-test-fanout-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("fan_mod.py"), crate::export::langgraph_python(&g, "Fan")).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Fan", "").unwrap() {
+            let p = dir.join("fan_rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run, fan_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "fan_rt"))
+rt = relay_run.build_app(d, ignore_breakpoints=True)
+done = lambda s: sorted(k for k in ("left_done", "right_done", "solo_done") if s.get(k) is True)  # noqa: E731
+out = {}
+for name, app in (("gen", fan_mod.app), ("rt", rt)):
+    for word in ("both", "other"):
+        by_step = {}
+        for ev in app.stream({"input": word}, stream_mode="debug"):
+            if ev.get("type") == "task":
+                by_step.setdefault(ev["step"], []).append(ev["payload"]["name"])
+        steps = list(by_step.values())
+        out[f"{name}_{word}"] = {"done": done(app.invoke({"input": word})), "steps": steps}
+out["problems"] = relay_run.problems_of(d, check_env=False)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let strs = |v: &Value| v.arr().iter().filter_map(Value::str).map(str::to_string).collect::<Vec<_>>();
+        for name in ["gen", "rt"] {
+            let both = v.get(&format!("{name}_both")).unwrap();
+            assert_eq!(strs(both.get("done").unwrap()), ["left_done", "right_done"], "{name}: {v:?}");
+            // one superstep ran both nodes: they ran in parallel
+            let steps: Vec<Vec<String>> = both.get("steps").unwrap().arr().iter().map(strs).collect();
+            assert!(steps.iter().any(|s| s.len() == 2 && s.contains(&"left".to_string()) && s.contains(&"right".to_string())), "{name}: {steps:?}");
+            let other = v.get(&format!("{name}_other")).unwrap();
+            assert_eq!(strs(other.get("done").unwrap()), ["solo_done"], "{name}: {v:?}");
+        }
+        assert!(v.get("problems").unwrap().arr().is_empty(), "{v:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A workflow that stops at a human question: Start -> "Approve?" (answer key `approval`) -> End.
     fn human_graph() -> crate::model::Graph {
         use crate::model::Kind;

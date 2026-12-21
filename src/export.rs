@@ -83,21 +83,15 @@ fn wiring_lines(
             continue; // written with the conditional's incoming edge
         }
         if to.kind == Kind::Conditional {
-            let mapping: Vec<String> = to
-                .rules
-                .iter()
-                .enumerate()
-                .filter_map(|(i, r)| {
-                    let edge = g.edges.iter().find(|x| x.from == to.id && x.port == i && x.kind != EdgeKind::Dynamic)?;
-                    Some(format!("{}: {}", py_str(&r.name), node_ref(g, edge.to, consts)))
-                })
-                .collect();
-            let map = if with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
-            lines.push(format!(
-                "{builder}.add_conditional_edges({}, {}{map})",
-                node_ref(g, from.id, consts),
-                router_name(to),
-            ));
+            let keys = branch_keys(g, to);
+            let fan_out = keys.iter().any(|(_, k)| k.len() > 1);
+            let mapping: Vec<String> =
+                keys.iter().flat_map(|(_, k)| k.iter().map(|(key, t)| format!("{}: {}", py_str(key), node_ref(g, *t, consts)))).collect();
+            // a branch with several destinations: the router still returns its branch name, a lambda turns it into the
+            // list of path_map keys and LangGraph runs those nodes in parallel (`fan_out_lambda`, read back by the importer)
+            let path = if fan_out { fan_out_lambda(&keys, &router_name(to)) } else { router_name(to) };
+            let map = if fan_out || with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
+            lines.push(format!("{builder}.add_conditional_edges({}, {path}{map})", node_ref(g, from.id, consts)));
         } else if e.kind == EdgeKind::Join {
             if !joined.insert(e.to) {
                 continue;
@@ -118,6 +112,41 @@ fn wiring_lines(
         }
     }
     lines
+}
+
+/// The path_map keys of a router, per branch: `(branch, [(key, destination)])`. A branch with one destination keeps its
+/// name as the key (the form Relay always wrote); one with several gets `branch:destination` keys, since a path_map key
+/// names one node. A branch with no destination has none. `tools/relay_run.py` `branch_keys` is the same rule.
+pub fn branch_keys(g: &Graph, router: &Node) -> Vec<(String, Vec<(String, NodeId)>)> {
+    router
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let targets = g.targets(router.id, i);
+            let keys = if targets.len() == 1 {
+                vec![(r.name.clone(), targets[0])]
+            } else {
+                targets
+                    .iter()
+                    .map(|&t| {
+                        let dest = g.node(t).map_or(String::new(), |n| if n.kind == Kind::End { "__end__".into() } else { n.ident.clone() });
+                        (format!("{}:{dest}", r.name), t)
+                    })
+                    .collect()
+            };
+            (r.name.clone(), keys)
+        })
+        .collect()
+}
+
+/// `lambda state: {"a": ["a:x", "a:y"], "b": ["b"]}[router(state)]`: the path of a router with a branch that fans out.
+fn fan_out_lambda(keys: &[(String, Vec<(String, NodeId)>)], router: &str) -> String {
+    let lists: Vec<String> = keys
+        .iter()
+        .map(|(branch, k)| format!("{}: [{}]", py_str(branch), k.iter().map(|(key, _)| py_str(key)).collect::<Vec<_>>().join(", ")))
+        .collect();
+    format!("lambda state: {{{}}}[{router}(state)]", lists.join(", "))
 }
 
 /// Does the compiled graph need a checkpointer (human input, breakpoints, or asked for)?

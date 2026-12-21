@@ -45,7 +45,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 11  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 12  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -961,12 +961,13 @@ def build_app(d, ignore_breakpoints=False):
         if e.kind == "dynamic" or e.src.kind == "conditional":
             continue
         if e.dst.kind == "conditional":
-            mapping = {}
-            for i, (name, _) in enumerate(e.dst.rules):
-                out = next((x for x in d.edges if x.src is e.dst and x.port == i and x.kind != "dynamic"), None)
-                if out is not None:
-                    mapping[name] = ref(out.dst)
-            graph.add_conditional_edges(ref(e.src), funcs[e.dst.ident], mapping)
+            keys = branch_keys(d, e.dst)
+            mapping = {key: ref(t) for _, ks in keys for key, t in ks}
+            path = funcs[e.dst.ident]
+            if any(len(ks) > 1 for _, ks in keys):  # a branch with several destinations runs them in parallel
+                lists = {branch: [key for key, _ in ks] for branch, ks in keys}
+                path = (lambda route, lists: lambda state: lists[route(state)])(path, lists)
+            graph.add_conditional_edges(ref(e.src), path, mapping)
         elif e.kind == "join":
             if e.dst.ident in joined:
                 continue
@@ -1044,6 +1045,28 @@ def missing_env(d, env):
             need(d.model_of(n.cfg["model"]))
         elif n.kind == "conditional" and n.cfg["llm_router"]:
             need(d.model_of(n.cfg["router_model"]))
+    return out
+
+
+def targets(d, src, port):
+    """model::Graph::targets: destinations of one output port, in edge order."""
+    out = []
+    for e in d.edges:
+        if e.src is src and e.port == port and e.kind != "dynamic" and e.dst not in out:
+            out.append(e.dst)
+    return out
+
+
+def branch_keys(d, router):
+    """export::branch_keys: [(branch, [(path_map key, destination)])]; a branch with several destinations gets
+    `branch:destination` keys (a key names one node), one with a single destination keeps its name."""
+    out = []
+    for i, (name, _) in enumerate(router.rules):
+        ts = targets(d, router, i)
+        if len(ts) == 1:
+            out.append((name, [(name, ts[0])]))
+        else:
+            out.append((name, [(f"{name}:{'__end__' if t.kind == 'end' else t.ident}", t) for t in ts]))
     return out
 
 

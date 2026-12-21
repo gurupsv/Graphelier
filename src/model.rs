@@ -706,6 +706,27 @@ impl Graph {
 
     /// Connect an output port to an input port. Each output port has at most one edge.
     pub fn connect(&mut self, from: NodeId, port: usize, to: NodeId, to_port: usize) -> bool {
+        self.connect_with(from, port, to, to_port, false)
+    }
+
+    /// Like `connect`, but a conditional branch keeps the destinations it has: the branch then runs all of them in
+    /// parallel (Shift while dropping a connection on the canvas).
+    pub fn connect_also(&mut self, from: NodeId, port: usize, to: NodeId, to_port: usize) -> bool {
+        self.connect_with(from, port, to, to_port, true)
+    }
+
+    /// Destinations of output `port` of `from`, in edge order (several for a branch that fans out).
+    pub fn targets(&self, from: NodeId, port: usize) -> Vec<NodeId> {
+        let mut out = vec![];
+        for e in self.edges.iter().filter(|e| e.from == from && e.port == port && e.kind != EdgeKind::Dynamic) {
+            if !out.contains(&e.to) {
+                out.push(e.to);
+            }
+        }
+        out
+    }
+
+    fn connect_with(&mut self, from: NodeId, port: usize, to: NodeId, to_port: usize, keep: bool) -> bool {
         if from == to || self.out_port(from, port).is_none() || self.in_port(to, to_port).is_none()
         {
             return false;
@@ -717,13 +738,15 @@ impl Graph {
             to_port,
             kind: EdgeKind::Static,
         };
-        if self.edges.contains(&new) {
-            return false;
-        }
-        // A conditional branch routes to exactly one place; other nodes may fan out.
-        if self.node(from).is_some_and(|n| n.kind == Kind::Conditional) {
+        // A conditional branch is re-routed unless asked to add a destination (a drop on a destination it already has
+        // makes that the only one); other nodes may fan out.
+        let before = self.edges.len();
+        if !keep && self.node(from).is_some_and(|n| n.kind == Kind::Conditional) {
             self.edges
-                .retain(|e| !(e.from == from && e.port == port && e.kind != EdgeKind::Dynamic));
+                .retain(|e| e == &new || !(e.from == from && e.port == port && e.kind != EdgeKind::Dynamic));
+        }
+        if self.edges.contains(&new) {
+            return self.edges.len() != before;
         }
         self.edges.push(new);
         true
@@ -1469,6 +1492,14 @@ mod tests {
         let before = g.edges.len();
         assert!(g.connect(route, 0, end, 0));
         assert_eq!(g.edges.len(), before); // replaced, not added
+        // Shift-drop: the branch keeps its destination and gains one (they run in parallel)
+        let other = g.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
+        assert!(g.connect_also(route, 0, other, 0));
+        assert_eq!(g.edges.len(), before + 1);
+        assert_eq!(g.targets(route, 0), [end, other]);
+        assert!(!g.connect_also(route, 0, other, 0), "no duplicate edge");
+        assert!(g.connect(route, 0, end, 0), "dropping on a destination it has drops the others");
+        assert_eq!(g.targets(route, 0), [end], "a plain drop re-routes the whole branch again");
         assert!(!g.connect(route, 0, route, 0)); // no self loops
     }
 
