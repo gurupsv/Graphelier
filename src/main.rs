@@ -18,6 +18,7 @@ mod interp;
 mod profiles;
 mod toollib;
 mod toolpage;
+mod toolparams;
 mod toolpkg;
 mod toolsync;
 mod layout;

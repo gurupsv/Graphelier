@@ -1,0 +1,62 @@
+{
+  "$schema": "./relay.workflow.schema.json",
+  "format": "relay-project",
+  "version": 2,
+  "runtime": 4,
+  "name": "Untitled workflow",
+  "workspace": "Engineering",
+  "settings": {
+    "checkpointer": false,
+    "recursion_limit": 25,
+    "description": "",
+    "default_model": "$LLM_MODEL|anthropic:claude-sonnet-5-5"
+  },
+  "env": [],
+  "state": {
+    "input": "str"
+  },
+  "tools": [
+    {
+      "name": "my_tool",
+      "description": "Describe what this tool does and when the model should use it.",
+      "params": "query: str",
+      "returns": "str",
+      "code": {
+        "file": "tools/my_tool.py"
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "ident": "__start__",
+      "kind": "start",
+      "name": "Start"
+    },
+    {
+      "ident": "__end__",
+      "kind": "end",
+      "name": "End"
+    },
+    {
+      "ident": "ai_agent_1",
+      "kind": "agent",
+      "name": "AI agent 1",
+      "cfg": {
+        "system_prompt": {
+          "file": "prompts/ai_agent_1.system.md"
+        },
+        "output_key": "ai_agent_1_output"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "__start__",
+      "to": "ai_agent_1"
+    },
+    {
+      "from": "ai_agent_1",
+      "to": "__end__"
+    }
+  ]
+}

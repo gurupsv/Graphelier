@@ -428,15 +428,8 @@ impl App {
                     acts.push((i, a));
                 }
                 changed |= kit::field(ui, "Description (the model reads this)", &mut t.description, false);
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(300.0);
-                        changed |= kit::field(ui, "Parameters", &mut t.params, true);
-                    });
-                    ui.vertical(|ui| {
-                        changed |= kit::field(ui, "Returns", &mut t.returns, true);
-                    });
-                });
+                changed |= crate::toolparams::ui(ui, i, &mut t.params);
+                changed |= kit::field(ui, "Returns", &mut t.returns, true);
                 changed |= kit::area(ui, "Body", &mut t.code, 6, true);
                 ui.horizontal(|ui| {
                     if kit::small_button(ui, "Remove tool", "Delete this tool") {

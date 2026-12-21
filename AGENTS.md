@@ -15,9 +15,10 @@ Read this file first. `README.md` is the user-facing description; this file is t
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native "open file" dialog). Nothing else: the Python parser is hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
-| Test | `cargo test` (321 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
+| Test | `cargo test` (~330 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
-| Headless | `relay --dump file.py`, `relay --export file.py` (see section 6) |
+| Headless | `relay --dump file.py`, `relay --export file.py\|dir`, `--export-project`, `--validate-project`, `--check-tools`, `--update-tools` (see section 6) |
+| Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (see README, "Production builds") |
 | Ground-truth check | `python tools/check_langgraph.py` (needs `pip install langgraph`) |
 
 Definition of done for any change: `cargo test` passes, `cargo clippy --all-targets` is clean, and,
@@ -29,10 +30,12 @@ generation or `tools/relay_run.py` changed, `python tools/check_authoring.py` ex
 
 ```
 Cargo.toml / Cargo.lock
+build_production.sh    release binaries + archives for macOS / Linux / Windows into dist/ (bash 3.2 compatible; cross builds via cargo-zigbuild / cargo-xwin; stripping is set through
+                       `CARGO_PROFILE_RELEASE_STRIP`, not Cargo.toml; macOS apps are stripped with `strip -x` and signed in `package_app`)
 README.md              user documentation
 AGENTS.md              this file
 src/
-  main.rs       entry point, window options, CLI modes (--dump, --export, <file.py>)
+  main.rs       entry point, window options, CLI modes (--dump, --export, --export-project, --validate-project, --check-tools / --update-tools, <file.py>)
   app.rs        App state, top-level frame layout, shortcuts, toast, import confirm modal,
                 import notes card, drag-and-drop, Import entry points
   theme.rs      colour tokens (from Figma), text helpers: text(), measure(), cr(), rgb(), W weights
@@ -55,7 +58,7 @@ src/
                 `edit_file`, `write_file`, `run_shell`, plus the CodeGraph group (`CODE_LABELS`, `ToolDef::CODE_PRESETS`): `code_explore`, `code_search`, `code_node`, `code_calls`,
                 `code_tests`. Python bodies in `tooltpl/*.py` (`prelude.py`, `finder.py`, `lock.py`, `writer.py` and `cg.py` are shared, each tool file ends in `def run():`, `TAIL` calls it
                 and turns every failure into an `error: ...` text); `tooltpl/check.py` is the end-to-end test. See section 3, Project file tools
-  project.rs    `*.relay.json` save/load (single-file format v1; still read, source of truth for graphs built in Relay until the folder format is wired into the app)
+  project.rs    **legacy single-file** `*.relay.json` reader/writer (format v1). Still used by tabs opened from a single file, `--dump` / CLI and the fixture tests; Save / Open of a project use the folder format in `projectdir.rs` / `folder.rs` (see "Project formats" in section 3)
   ci.rs         (phase 3: `contract(g)` lists the variables a workflow needs from production, declared first then implied by its models; `check(..)` is the Production check against a profile; `env_lines` is the CI `env:` block) the files around a project folder: `readme`, `env_example`, `gitignore`, `workflow_yaml` (GitHub Actions: a `smoke` job with `--mock` and no secrets, a manual `run` job whose input goes through
                 the `WORKFLOW_INPUT` environment variable and is never pasted into a `run:` line, secrets / variables from `needs(g)`), `workflow_path` (repository root = nearest `.git`, else the folder),
                 `langgraph_files` (`langgraph.json` + `runner/graph.py`, which builds the graph from the definition and drops the in-memory checkpointer). `Extras { ci, langgraph }`. All of them are
@@ -98,24 +101,24 @@ src/
                 (never the folder Relay was launched from: `/` from the Dock), else `python3`. `detect` lists interpreters that exist as files (project venv, PATH, pyenv, conda, uv) and executes nothing; `verify` (explicit click, worker thread) runs `<python> -E -c <fixed script>` without a shell, in an empty temp folder, 20 s limit, and reads the version and the packages (`-E` rather than `-I`: `-I` would hide `pip install --user` packages that a real run finds). `App::run_python` -> `Choice { path, why }`, shown in Run options and as the run log's "Python" line
   docs.rs       document tabs: `Doc` (everything per workflow), `App::docs` / `active`, switch/open/close
   json.rs       dependency-free JSON; also parses the runner's event lines
+                `to_string_readable`: lays results out for people (reports as indented text, not `\n` escapes); `RunState::node_out` / `final_state` and the log's result line use it, `final_json` (Copy) stays real JSON
   runtime.rs    the standalone runtime that ships in every project folder: embeds `tools/relay_run.py` (`RELAY_RUN_PY`), `runner_files(g)` (runner/relay_run.py +
                 runner/requirements.txt from the providers of the models in use). The runtime is data-driven: it reads `relay.workflow.json` and builds the LangGraph at start-up
                 (exit codes 0 ok / 1 failed / 2 bad definition / 3 human input needed / 4 timeout; `run`, `validate`, `graph`). Its node semantics are a Python port of `nodegen.rs` /
-                `export.rs` / the state inference of `model.rs`: **change one, change the other**, `tools/check_authoring.py` (section 4) fails when they drift. Bump `RUNTIME_VERSION`
+                `export.rs` / the state inference of `model.rs`: **change one, change the other**, `tools/check_authoring.py` (sections 1 and 6) fails when they drift. Bump `RUNTIME_VERSION`
                 in the file together with `projectdir::RUNTIME` for every change (a test compares them); definitions record the oldest runtime they need
   runner.rs     spawns tools/relay_runner.py (embedded with include_str!), JSON-lines events, stdin replies
   runlog.rs     the "Run" tab UI: status headline, input pane (the Mock | Live switch and Run / Stop live in `chrome::run_controls`), draggable split, grouped log
                 (node headers, one-line turn rows, code blocks, filters, search), Result view. Painted headers/tags/times;
                 egui layout only for text blocks. `status_line` / `totals_line` are also used by the status bar
+                **Result tab:** `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier runs folded) with the whole final state folded at the end
+                **Folding:** prompt and result lines (`LineKind::Prompt` / `Update`) fold under their title (`fold_title`, `RunState::line_open`, open by default; Collapse all folds them, Expand all opens them; a search keeps them open)
   scrub.rs      `Scrubber`: removes secrets (exact values of secret variables, key shapes, `password=` assignments, JSON fields with secret-like
                 names, PEM private keys) from every runner event and stderr line before the UI stores it
-  runlog Result tab: `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier runs folded) with the whole final state folded at the end
-  json.rs (note)  `to_string_readable` lays results out for people (reports as indented text, not `\n` escapes); `RunState::node_out` / `final_state` and the log's result line use it, `final_json` (Copy) stays real JSON
   history.rs    run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.relay/runs/run-<unix>/`, a `meta.json` once it ended, a `.gitignore`
                 with `*` in `.relay/`), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`, `Outcome`, the record builders, UTC date / age text. Keeps `KEEP_RUNS` (30) runs, caps a file at 64 MB
   runreport.rs  pure functions of `RunState`: `timeline` (lanes, bars, call marks), `summary` / `compare_totals` / `compare_nodes` / `compare_state`, `trace_json`
   runpanes.rs   Run tab panes of phase 3: `timeline_view`, `compare_view`, `App::history_list` (tick boxes, Select all, two-step Delete: `App::hist_sel` / `hist_confirm`, UI only; `delete_past` never touches `RunState::recording_id`), `outcome_band` / `outcome_row`, `open_past`, `compare_past`, `export_trace`
-  runlog (folding) prompt and result lines (`LineKind::Prompt` / `Update`) fold under their title (`fold_title`, `RunState::line_open`, open by default; Collapse all folds them, Expand all opens them; a search keeps them open)
   runturn.rs    pure log logic, no egui: turns (a model call plus the tool calls after it), folding of earlier turns
                 (`plan`), one-line tool input, `[exit code N]` outcome
   runview.rs    RunState, start/stop/answer/poll, event handling (`apply_event`), log groups, per-node run status for canvas badges (`node_run`, plus `node_count` / `node_preview` for the badge tooltip)
@@ -126,20 +129,30 @@ src/
                 interpreter = the active profile's `interpreter` or Auto; list with Verify / Remove; Add by path; Detect), Run (auto-stop, moved from the Run options), New workflows (`Config::defaults` -> `App::new_graph`, used by New, the + tab,
                 the last-tab-closed blank and New project), Files (`collect_files`: settings file, run history of every open project's `.relay/`, runner scripts, temp project folders; sizes are counted when the page opens or on Refresh).
                 Edits are written at once through `config::save`. Verify runs `interp::verify` on a worker thread (result by channel, polled each frame). Profiles is phase 2 (`profiles.rs`); later phases add the Tool library, Models and History pages
+  toolparams.rs  the parameter rows of a tool card (State & tools, and the library editor in `toolpage.rs`): `parse` / `join` / `problems` are pure, `ui` draws one row per parameter (name, type + type menu, default, up / down / remove, + Add parameter). `ToolDef::params` stays **one Python parameter list**, the only thing exporter, runtime, library and project files read; the rows are an editing view. The rows are remembered in egui memory (`Memory`, so a row with no name yet survives) and the text is rewritten **only on an edit**, so showing a list never changes it; a text that differs from what the rows last wrote (library update, revert) is read again. A list `parse` cannot show (`*args`, `**kwargs`, `/`, `*`, unbalanced brackets) falls back to the single text field
   settings_view.rs  "State & tools" tab (state fields, tools, settings, generated-code preview); a tool card folds to one line (`App::tools_folded`, by name, `built-in:<name>` for built-ins; UI only, not saved)
   ui_kit.rs     plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
-fixtures/       sample LangGraph files; used by importer tests (include_str!) and tools/
+fixtures/       sample LangGraph files and `*.relay.json` projects; used by importer tests (include_str!) and tools/
+workflows/      tracked example workflows: `dev_pipeline.relay.json` (also a test input and scanned by check_authoring.py: do not rename) and two trace JSONs; `WeatherHelper/` is an example project folder
+schemas/        `relay.workflow.schema.json` (embedded by `projectdir.rs`)
 tools/
   check_langgraph.py   compares importer/exporter against real LangGraph
-  check_authoring.py   exports fixtures/*.relay.json, compiles with real LangGraph, runs with the mock model
+  check_authoring.py   exports fixtures/*.relay.json and workflows/*.relay.json, compiles with real LangGraph, runs with the mock model
+  relay_run.py         the standalone runtime that ships in every project (embedded by `runtime.rs`); ignores pause / step / breakpoints by design
   relay_runner.py      the run harness (JSON events on stdout; user prints go to stderr)
 docs/
   LANGGRAPH_CAPABILITIES.md   what LangGraph offers vs. what Relay builds
+  EXPORT_RUNNER_PLAN.md       project folder / runner export plan and decisions
+  SETTINGS_WINDOW_DESIGN.md   Settings tab, profiles and tool library plan
 ```
 
 Module dependencies (no cycles except the deliberate `model` -> `importer::Provenance` type import):
-`main` -> `app` -> {`canvas`, `library`, `inspector`, `chrome`} -> `model`, `theme`, `icons`;
-`importer` -> `pysrc`, `model`, `layout`; `export` -> `model`, `importer`.
+Layers (an arrow means "uses"):
+* Core, no UI: `model`, `pysrc`, `importer` -> `pysrc`, `model`, `layout`; `export` -> `model`, `importer`, `nodegen`; `json`, `env`.
+* Project and persistence: `projectdir` (folder v2), `project` (single file v1), `folder` -> `projectdir`, `merge`, `ci`, `runtime`; `docs`; `config` -> `env`.
+* Run pipeline: `runview` -> `runner`, `runtime`, `scrub`, `history`, `interp`; `runlog`, `runpanes` -> `runview`, `runreport`, `runturn`.
+* Settings and tools: `settings_tab`, `profiles`, `toolpage`, `toolparams` -> `config`, `toollib`, `tooltpl`, `toolpkg`, `toolsync`.
+* UI: `main` -> `app` -> {`canvas`, `library`, `inspector`, `chrome`, `settings_view`, `settings_tab`, `runlog`, ...} -> `model`, `theme`, `icons`, `ui_kit`.
 
 ## 3. Core data model (`src/model.rs`)
 
@@ -163,6 +176,14 @@ Module dependencies (no cycles except the deliberate `model` -> `importer::Prove
   outputs, ...). `Graph::connect` replaces an existing edge on the same output port only for
   Conditional sources (other nodes may fan out).
 * `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
+
+### Project formats (`project.rs` vs `projectdir.rs`)
+
+| | `project.rs` | `projectdir.rs` |
+| --- | --- | --- |
+| Format | single `*.relay.json` (v1) | folder `relay-project` v2: `relay.workflow.json`, `relay.layout.json`, `prompts/`, `notes/`, `nodes/`, `tools/`, schema |
+| Used by | tabs opened from a single file, `--dump` / CLI, fixture tests | New, Open folder, Save, the external-change watcher, merge (`folder.rs`) |
+| Imported graphs | still saved as the single file | refused |
 
 ### Document tabs (`src/docs.rs`)
 
@@ -352,11 +373,17 @@ Known unsupported (reported): node names or edges built in loops/comprehensions/
 cargo run --release -- fixtures/command_routing.py     # open a file at startup
 cargo run -- --dump fixtures/react_agent.py            # print nodes/edges the importer found
 cargo run -- --export fixtures/react_agent.py          # print the code Export would write (path on stderr)
+cargo run -- --export fixtures/x.relay.json            # same for a project: file, folder or manifest
+cargo run -- --export-project in.relay.json out_dir    # single file -> project folder
+cargo run -- --validate-project dir                    # list what is wrong with a project folder
+cargo run -- --check-tools [--library DIR]... PATH...  # linked tools out of date? (--update-tools updates them)
 cargo test
 cargo clippy --all-targets
 python -m venv .venv && .venv/bin/pip install langgraph
 .venv/bin/python tools/check_langgraph.py              # needs `cargo build` first
 ```
+
+`tools/relay_run.py`'s `run` command (what CI runs) **ignores pause / step / breakpoints by design**: it calls `build_app(d, ignore_breakpoints=True)` and warns on stderr when a node has pause before / after (nobody is there to continue); only the generated `runner/graph.py` for LangGraph tooling (`ci.rs`) passes `ignore_breakpoints=False`. Pause, step and retry exist only in `tools/relay_runner.py` + `runview.rs` (the in-app run); human input in the runtime ends with exit code 3.
 
 `--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
 (routers are flattened to `source -> destination`), `warn <message>`.
@@ -480,10 +507,11 @@ Generated/exported code is deliberately free of Langfuse code.
 * Importer: edges added in `for` loops, f-string node names, and dynamically built graphs are skipped
   with a warning. Possible enhancement: expand `for x in (literal, ...)` loops.
 * Export comments between wiring statements are dropped; constants become strings.
-* The old "Run history" tab is now "Run": it shows the current/last run only (no persisted history).
-  Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
+* Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
   No undo/redo. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
   structured output, middleware, durable checkpointers).
+* **State-field names are not validated by `Graph::issues()`**: node idents and tool names are (`is_py_ident`), but a state field called `class` or `my key` only gets a warning in State & tools (`settings_view.rs`), so a run can generate invalid Python. Fix: add the check to `issues()`.
+* **A conditional branch has exactly one destination** (`Graph::connect` replaces the existing edge on that port): LangGraph's multi-destination branch and `Send` lists cannot be authored. Dynamic edges are display-only and never exported.
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.
 * Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.
 

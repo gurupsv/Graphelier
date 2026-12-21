@@ -661,15 +661,8 @@ impl App {
         kit::card(ui, |ui| {
             ui.label(RichText::new(format!("Editing {} (saving makes v{next})", d.id)).size(12.0).strong().color(INK));
             kit::field(ui, "Description (the model reads this)", &mut d.def.description, false);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    kit::field(ui, "Parameters", &mut d.def.params, true);
-                });
-                ui.vertical(|ui| {
-                    kit::field(ui, "Returns", &mut d.def.returns, true);
-                });
-            });
+            crate::toolparams::ui(ui, "draft", &mut d.def.params);
+            kit::field(ui, "Returns", &mut d.def.returns, true);
             kit::area(ui, "Body", &mut d.def.code, 8, true);
             kit::field(ui, "Environment variables it reads (comma separated)", &mut d.requires, true);
             ui.horizontal(|ui| {

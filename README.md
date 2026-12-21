@@ -33,7 +33,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default).
    * Any block – retry attempts and pause-before/after breakpoints.
 5. **State & tools** tab: the state schema (with reducers such as chat messages), the tools agents may
-   call (`@tool` functions; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
+   call (`@tool` functions, with one editable row per parameter: name, type, default; a parameter without a default is required; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
    of the generated Python. The `bash` tool starts commands in the project directory (the folder of the saved
    `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). It is not a sandbox: it can
    reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
@@ -261,8 +261,31 @@ the same graph.
   downloaded while building, so icons are drawn with the egui painter (`src/icons.rs`) and text uses egui's
   bundled fonts with weight approximated by overdraw. Layout, colours and metrics match the design;
   glyph shapes and type rendering do not match pixel for pixel.
-* "Run workflow" validates the graph but is not connected to a runtime.
 * The "Top to bottom" orientation control is display-only; left-to-right layout isn't implemented.
+
+## Production builds
+
+`build_production.sh` builds optimised, stripped binaries and packages them into `dist/`
+(`relay-<version>-<platform>.zip` / `.tar.gz` and a `SHA256SUMS` file).
+
+```
+./build_production.sh                  # this machine's platform
+./build_production.sh macos            # Relay.app, universal (arm64 + x86_64), ad-hoc signed, zipped
+./build_production.sh linux windows    # linux-x64, linux-arm64, windows-x64, windows-arm64
+./build_production.sh --install-deps all
+./build_production.sh --help           # targets, options, environment
+```
+
+* **macOS** targets need a Mac. **Linux** targets are built with `cargo` on a Linux machine of the same
+  architecture, otherwise with `cargo-zigbuild` (needs `zig`; glibc 2.17 floor, `LINUX_GLIBC` changes it).
+  **Windows** targets are built with `cargo` on Windows, otherwise with `cargo-xwin` (MSVC; the first run
+  downloads Microsoft's CRT and SDK). `WINDOWS_ABI=gnu` uses zig for `windows-x64` instead.
+* `--install-deps` installs the missing Rust targets, `cargo-zigbuild`, `cargo-xwin` and `zig`
+  (Homebrew or `pip install ziglang`). `--check` runs `cargo test` and clippy first; `--dry-run` prints the commands.
+* `CODESIGN_IDENTITY` signs `Relay.app` with a Developer ID (hardened runtime); the default is an ad-hoc
+  signature. Notarisation is not part of the script.
+* A target that fails is reported at the end and the others still build; the exit status is then 1.
+* Linux needs the usual desktop libraries at run time (X11 or Wayland, OpenGL, `libxkbcommon`).
 
 ## Layout
 
@@ -278,6 +301,7 @@ src/
   library.rs    node library panel
   inspector.rs  node inspector: per-kind configuration forms, edge inspector
   settings_view.rs  "State & tools" tab: state schema, tools, settings, code preview
+  toolparams.rs     the parameter rows of a tool card (name, type, default; add, move, remove)
   settings_tab.rs   the Settings tab (gear at the right end of the tab row, `Ctrl/Cmd+,`): General, Profiles, Tool library, Python, Run, New workflows, Files
   profiles.rs       profiles: the profile of a tab, the Profiles page, `.env` import
   toollib.rs / toolpage.rs / toolpkg.rs   the tool library: files, versions and states; its page and the library row of a tool card; the `relay_tools` package and Package mode
