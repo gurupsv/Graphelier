@@ -337,7 +337,7 @@ Layers (an arrow means "uses"):
   `Graph::available_tools()` / `find_tool()` add them to every workflow, `nodegen::tools_for` writes a built-in's `@tool` only when an agent enables it, and a
   tool of the workflow with the same name (State & tools -> "Customize…") shadows it. Commands run through
   `subprocess.run(shell=True, cwd=root, stdin=DEVNULL, timeout)` with `root = $RELAY_PROJECT_DIR or os.getcwd()`, output
-  capped at 10 000 characters, ends with `[exit code N]`. `runview::project_dir` (saved `.relay.json` folder, else the
+  capped at 10 000 characters, ends with `[exit code N]`. `bash` passes an allowlist of variables only (like `run_shell`'s `child_env`, plus `RELAY_BASH_KEEP_ENV`). `runview::project_dir` (saved `.relay.json` folder, else the
   imported source's folder, else the working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses
   `bash`, unless the Environment table already sets it. It is a default directory, **not a sandbox**; the generated
   module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human replies.

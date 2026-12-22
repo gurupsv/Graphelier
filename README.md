@@ -100,7 +100,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    validation names them), the tools agents may
    call (`@tool` functions, with one editable row per parameter: name, type, default; a parameter without a default is required; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
    of the generated Python. The `bash` tool starts commands in the project directory (the folder of the saved
-   `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). It is not a sandbox: it can
+   `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). Its commands see only basic variables (`PATH`, `HOME`, locale, toolchain paths),
+   never API keys; name any other they need in `RELAY_BASH_KEEP_ENV` (comma separated). It is not a sandbox: it can
    reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
    the code from the project's CodeGraph index (`codegraph init` once in
    the project directory; Relay never builds the index).

@@ -38,7 +38,7 @@ pub fn looks_secret(name: &str) -> bool {
 }
 
 /// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 16] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 17] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
@@ -50,6 +50,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 16] = [
     ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false), ("LLM_CLEAR_TOOL_INPUTS", false)]),
     ("Summarise long conversations", &[("LLM_SUMMARIZE_AFTER", false), ("LLM_SUMMARIZE_KEEP", false)]),
     ("Fallback models", &[("LLM_FALLBACK_MODELS", false)]),
+    ("Variables the bash tool may see", &[("RELAY_BASH_KEEP_ENV", false)]),
     ("Output length, top_p and seed", &[("LLM_MAX_TOKENS", false), ("LLM_TOP_P", false), ("LLM_SEED", false)]),
     ("Limit model and tool calls per run", &[("LLM_MAX_MODEL_CALLS", false), ("LLM_MAX_TOOL_CALLS", false)]),
     ("CodeGraph limits (output, timeouts)", &[("RELAY_CODEGRAPH_CHARS", false), ("RELAY_CODEGRAPH_TIMEOUT", false), ("RELAY_CODEGRAPH_SYNC_TIMEOUT", false)]),

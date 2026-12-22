@@ -2001,7 +2001,7 @@ impl ToolDef {
     pub fn bash() -> ToolDef {
         ToolDef {
             name: BASH_TOOL.into(),
-            description: "Run a shell command (cat, ls, grep, sed, awk, echo, python3, git, ...) in the project directory and return its output, error output and exit code. Use it to read, search and change files in the project. Each call starts a new shell, so `cd` does not carry over.".into(),
+            description: "Run a shell command (cat, ls, grep, sed, awk, echo, python3, git, ...) in the project directory and return its output, error output and exit code. Use it to read, search and change files in the project. Each call starts a new shell, so `cd` does not carry over. The shell sees only basic environment variables (PATH, HOME, ...), no API keys.".into(),
             params: "command: str, timeout: int = 60".into(),
             returns: "str".into(),
             code: BASH_CODE.into(),
@@ -2056,11 +2056,16 @@ impl ToolDef {
     }
 }
 
-const BASH_CODE: &str = r#"import subprocess
+const BASH_CODE: &str = r#"import re
+import subprocess
 import sys
 
 root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
-env = dict(os.environ)
+# An allowlist, so API keys and tokens never reach the command. RELAY_BASH_KEEP_ENV=NAME1,NAME2 adds variables.
+allow = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "TERM", "TZ", "CI", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "VIRTUAL_ENV", "PYENV_ROOT", "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY", "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE"}
+secret = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|DSN|DATABASE_URL)", re.I)
+keep = {k.strip() for k in os.environ.get("RELAY_BASH_KEEP_ENV", "").split(",")}
+env = {k: v for k, v in os.environ.items() if k in keep or ((k in allow or k.startswith(("LC_", "XDG_"))) and not secret.search(k))}
 if sys.prefix != sys.base_prefix:  # inside a virtualenv: `python` means this interpreter
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
 limit = max(1, min(timeout, 600))

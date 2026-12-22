@@ -430,11 +430,17 @@ print(json.dumps({
     "slow": run("sleep 5", timeout=1),
     "big": run("yes | head -c 30000"),
     "py": run("python3 -c 'print(6*7)'"),
+    "env": run('echo "$OPENAI_API_KEY|$PLAIN_SETTING|$KEPT_SETTING|${PATH:+path}"'),
 }))
 "##;
-        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).env("RELAY_PROJECT_DIR", &project).stdin(Stdio::null()).output().unwrap();
+        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).env("RELAY_PROJECT_DIR", &project)
+            .envs([("OPENAI_API_KEY", "sk-test"), ("PLAIN_SETTING", "plain"), ("KEPT_SETTING", "kept"), ("RELAY_BASH_KEEP_ENV", "KEPT_SETTING")])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        assert_eq!(v.s("env"), "||kept|path\n\n[exit code 0]", "only allowed and named variables reach the command");
         assert_eq!(v.s("cat"), "alpha\nbeta\ngamma\n\n[exit code 0]");
         assert_eq!(v.s("pipe"), "1:AlphA\n2:betA\n3:gAmmA\n\n[exit code 0]");
         assert_eq!(v.s("echo"), "hi\n\n[exit code 0]");
