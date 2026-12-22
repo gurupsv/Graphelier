@@ -267,6 +267,18 @@ Layers (an arrow means "uses"):
     * Checks: "a timeout does not apply to a human input node", "only a Python step can have async code".
     * Test: `runner::tests::async_python_steps_run_and_slow_nodes_time_out`, which also checks the process exits
       promptly.
+* **Sub-agents** (`NodeCfg::subagents` on the caller, `ask_description` on the asked agent; `docs/AGENT_AS_TOOL_DESIGN.md`):
+  one `ask_<ident>(task)` tool each, running that agent with its own settings and an empty conversation; it returns the
+  text (answer fields as JSON) and writes nothing to state. An asked agent with no edges, handoff or "on failure" into it
+  is a **helper** (`Graph::is_helper` = `relay_run.is_helper`): no `add_node`, no output key needed, no state writes.
+  Generated code reuses the `_<ident>_agent()` factory; the caller runs inside `_tools_see(state)`. Checks
+  (`subagent_issues` / `subagent_problems`, same texts): no cycles; an asked agent has a description and no handoffs or
+  "ask first" tools. `Graph::set_ident` keeps callers pointing at a renamed node. **Run log:** the `ask_*` tool carries
+  `metadata = {"relay_agent": ident}` (generated code and runtime), so the tracer adds `agent` and `via` (the ask call's
+  id) to the `llm_*` / `tool_*` events below it; `CallInfo` keeps them, `runturn::nest` groups those lines and `runlog`
+  draws them under the call (in an opened turn; flat below the group while the call still runs). Turns, their tokens and
+  `llm_token` are the node's own: sub-agents do not stream, their cold prompt cache is not counted against the node, and
+  repeated-call detection is per ask call. Node and run totals include them. Test: `runner::tests::agents_ask_other_agents_as_tools_in_the_module_and_the_runtime`.
 * **Agent handoffs** (`NodeCfg::handoffs`, idents): one `_handoff(node, output_key)` tool each (`nodegen::HANDOFF_HELPER`, the
   same text in `relay_run.py`), returning `Command(goto=node, graph=Command.PARENT, update={output_key: task})`; this works
   although the agent's graph is invoked inside the node function (LangGraph re-targets the parent command to the outer

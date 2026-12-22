@@ -1045,6 +1045,128 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Agent as a tool, in the generated module and the runtime: “Lead” asks “Researcher” (only asked, so not a node of
+    /// the graph), which asks “Checker” (also the node after Lead). Only the answers come back; a helper writes no state.
+    /// The checks have the same texts in Relay and the runtime.
+    #[test]
+    fn agents_ask_other_agents_as_tools_in_the_module_and_the_runtime() {
+        use crate::model::{Graph, Kind};
+        let Some(py) = python() else { return };
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+        let lead = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        let checker = g.add_node(Kind::Agent, egui::pos2(0.0, 200.0));
+        let researcher = g.add_node(Kind::Agent, egui::pos2(300.0, 100.0));
+        for (id, name, key, prompt) in [
+            (lead, "lead", "summary", "Ask ask_researcher about {state.topic}."),
+            (checker, "checker", "verdict", "Check {state.topic}."),
+            (researcher, "researcher", "", "Research {state.topic}; confirm with ask_checker."),
+        ] {
+            let n = g.node_mut(id).unwrap();
+            n.name = name.into();
+            n.ident = name.into();
+            n.cfg.output_key = key.into();
+            n.cfg.prompt = prompt.into();
+            n.cfg.model = "openai:gpt-4o-mini".into();
+        }
+        g.node_mut(lead).unwrap().cfg.subagents = vec!["researcher".into()];
+        g.node_mut(researcher).unwrap().cfg.subagents = vec!["checker".into()];
+        g.node_mut(researcher).unwrap().cfg.ask_description = "Finds facts.".into();
+        g.node_mut(checker).unwrap().cfg.ask_description = "Checks a claim.".into();
+        g.node_mut(checker).unwrap().cfg.answer_fields = vec![("ok".into(), "bool".into(), String::new())];
+        assert!(g.connect(start, 0, lead, 0) && g.connect(lead, 0, checker, 0) && g.connect(checker, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let helper = g.node(researcher).unwrap();
+        assert!(g.is_helper(helper) && g.node_writes(helper).is_empty());
+        assert!(!g.is_helper(g.node(checker).unwrap()));
+
+        let code = crate::export::langgraph_python(&g, "Ask");
+        assert!(code.contains(r#"@tool("ask_researcher", description="Finds facts.")"#), "{code}");
+        assert!(!code.contains("def researcher(") && !code.contains(r#"add_node("researcher""#), "{code}");
+        assert!(code.contains("def checker(state: State)") && code.contains("def ask_checker(task: str)"), "{code}");
+
+        let dir = std::env::temp_dir().join(format!("relay-test-ask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ask_mod.py"), &code).unwrap();
+        // a broken variant: a cycle, a handoff on an asked agent, no description
+        let mut bad = g.clone_for_run();
+        bad.node_mut(checker).unwrap().cfg.subagents = vec!["researcher".into(), "nobody".into()];
+        bad.node_mut(researcher).unwrap().cfg.ask_description.clear();
+        bad.node_mut(researcher).unwrap().cfg.handoffs = vec!["checker".into()];
+        for (name, graph) in [("ask_rt", &g), ("ask_bad", &bad)] {
+            for (path, text) in crate::projectdir::to_files(graph, "Ask", "").unwrap() {
+                let p = dir.join(name).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+import ask_mod
+from langchain_core.callbacks import BaseCallbackHandler
+
+class Tools(BaseCallbackHandler):
+    def __init__(self):
+        self.seen = []
+    def on_tool_start(self, serialized, input_str, **kwargs):
+        self.seen.append(serialized.get("name"))
+
+d = relay_run.load_definition(os.path.join(sys.argv[1], "ask_rt"))
+bad = relay_run.load_definition(os.path.join(sys.argv[1], "ask_bad"))
+out = {"problems": relay_run.problems_of(d, check_env=False), "bad": relay_run.problems_of(bad, check_env=False)}
+for name, app in (("gen", ask_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    t = Tools()
+    final = app.invoke({"topic": "rivers"}, {"callbacks": [t]})
+    out[name] = {"tools": t.seen, "keys": sorted(k for k, v in final.items() if v), "summary": final.get("summary", "")}
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert!(v.get("problems").unwrap().arr().is_empty(), "{v:?}");
+        for name in ["gen", "rt"] {
+            let r = v.get(name).unwrap();
+            let seen: Vec<&str> = r.get("tools").unwrap().arr().iter().filter_map(Value::str).collect();
+            assert_eq!(seen, ["ask_researcher", "ask_checker"], "{name}: {v:?}");
+            let keys: Vec<&str> = r.get("keys").unwrap().arr().iter().filter_map(Value::str).collect();
+            assert_eq!(keys, ["summary", "topic", "verdict"], "{name}: {v:?}");
+            assert!(r.s("summary").starts_with("[mock"), "{name}: {v:?}");
+        }
+        let theirs: Vec<&str> = v.get("bad").unwrap().arr().iter().filter_map(Value::str).collect();
+        let mine = bad.issues();
+        assert!(mine.iter().any(|m| m.contains("cycle")) && mine.iter().any(|m| m.contains("cannot hand off")), "{mine:?}");
+        for m in mine.iter().filter(|m| m.contains("ask")) {
+            assert!(theirs.contains(&m.as_str()), "the runtime does not say “{m}”: {theirs:?}");
+        }
+        // the events nest: what a sub-agent does carries its name and the id of the call that runs it
+        let o = Command::new(&py)
+            .arg(tools.join("relay_run.py"))
+            .args(["run", "--mock", "--quiet", "--input", r#"{"topic": "x"}"#, "--events"])
+            .arg(dir.join("events.jsonl"))
+            .arg(dir.join("ask_rt").join(crate::projectdir::MANIFEST))
+            .env_remove("CHECKPOINT_URL")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let events: Vec<Value> = std::fs::read_to_string(dir.join("events.jsonl")).unwrap().lines().filter_map(|l| json::parse(l).ok()).collect();
+        let call = |tool: &str| events.iter().find(|e| e.s("event") == "tool_end" && e.s("tool") == tool).unwrap_or_else(|| panic!("no {tool}: {events:?}"));
+        let (outer, inner) = (call("ask_researcher"), call("ask_checker"));
+        assert_eq!((outer.s("via"), inner.s("agent"), inner.s("via")), (String::new(), "researcher".into(), outer.s("id")), "{events:?}");
+        for (agent, via) in [("researcher", outer.s("id")), ("checker", inner.s("id"))] {
+            assert!(events.iter().any(|e| e.s("event") == "llm_end" && e.s("agent") == agent && e.s("via") == via), "no model call of {agent}: {events:?}");
+            assert!(events.iter().any(|e| e.s("event") == "llm_start" && e.s("via") == via && !e.s("user").is_empty()), "{agent} does not report what it was asked: {events:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Structured answers and summarising, in the generated module and the runtime, with the mock model: “Judge”
     /// answers with fields (`response_format`), so its output key holds a dict of them; “Chat” gets a long history and
     /// a low `summarize_after`, so its own conversation ends up with a summary in place of the older messages. With

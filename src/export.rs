@@ -127,7 +127,8 @@ fn wiring_lines(
 ) -> Vec<String> {
     let mut lines = vec![];
     for n in &g.nodes {
-        if !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional) {
+        // an agent that is only asked is a tool, not a node of the graph
+        if !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional) && !g.is_helper(n) {
             lines.push(format!("{builder}.add_node({})", node_args(n)));
         }
     }

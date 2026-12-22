@@ -840,6 +840,25 @@ mod smoke_tests {
     }
 
     #[test]
+    fn sub_agents_render_on_the_canvas_and_in_the_inspector() {
+        let mut app = demo();
+        let caller = app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).map(|n| n.id).unwrap();
+        let asked = app.graph.add_node(Kind::Agent, pos2(700.0, 100.0));
+        let ident = app.graph.node(asked).unwrap().ident.clone();
+        app.graph.node_mut(caller).unwrap().cfg.subagents = vec![ident];
+        assert!(app.graph.is_helper(app.graph.node(asked).unwrap()));
+        app.tab = Tab::Graph;
+        for id in [caller, asked] {
+            app.sel = Sel::Node(id);
+            app.insp_tab = 0;
+            frame(&mut app, |a, ui, r| {
+                a.canvas_ui(ui, Rect::from_min_max(pos2(248.0, 118.0), pos2(r.right() - 306.0, r.bottom() - 34.0)));
+                a.inspector_ui(ui, Rect::from_min_max(pos2(r.right() - 306.0, 118.0), pos2(r.right(), r.bottom() - 34.0)));
+            });
+        }
+    }
+
+    #[test]
     fn inspector_renders_for_every_node_and_tab() {
         let mut app = demo();
         let ids: Vec<_> = app.graph.nodes.iter().map(|n| (n.id, n.kind)).collect();

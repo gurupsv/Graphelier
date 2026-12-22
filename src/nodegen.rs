@@ -233,8 +233,11 @@ pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
         return subgraph_def(g, n, state);
     }
     if !n.commands() {
-        let sees = n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state));
-        return node_def_with(n, state, sees, &g.mcp_servers);
+        // a sub-agent reads the state its caller sees, so the caller provides it too
+        let sees = n.kind == Kind::Agent && (n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state)) || n.cfg.subagents.iter().any(|s| !s.trim().is_empty()));
+        // by id: an exporter may have renamed `n` to a free function name
+        let asked = g.node(n.id).filter(|o| g.is_asked(o)).map(|o| if g.is_helper(o) { Asked::Only } else { Asked::AlsoNode });
+        return node_def_with(n, state, sees, &g.mcp_servers, asked);
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -326,12 +329,19 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
 /// The function for a non-router node.
 #[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
-    node_def_with(n, state, false, &[])
+    node_def_with(n, state, false, &[], None)
+}
+
+/// How other agents use an agent: as a tool besides its node, or only as a tool (no node function).
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    AlsoNode,
+    Only,
 }
 
 /// `tools_see_state`: one of the agent's tools reads the workflow state, so the agent runs inside `_tools_see(state)`.
 /// `mcp`: the workflow's MCP servers, for the agent's `mcp:<server>` entries.
-fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer]) -> String {
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>) -> String {
     let c = &n.cfg;
     let asy = if n.kind == Kind::Tool && c.code_async { "async " } else { "" };
     let head = format!("{asy}def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
@@ -341,6 +351,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             for h in c.handoffs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()) {
                 listed.push(format!("_handoff({}, {})", py_str(h), py_str(c.output_key.trim())));
             }
+            listed.extend(c.subagents.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| format!("ask_{s}")));
             // MCP servers: `[a, b] + _mcp_tools("server", {..})`
             let servers: Vec<String> = c
                 .tools
@@ -388,8 +399,10 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 "@lru_cache(maxsize=None)\ndef {runner}():\n    return create_agent(\n        {},\n{tools}{middleware}    )\n\n\n",
                 node_model_call(&model_expr(&c.model), c)
             );
+            let factory_len = s.len();
             s.push_str(&head);
-            s.push_str(&format!("    prompt = _fmt({}, state)\n", py_str(&c.prompt)));
+            let prompt_line = format!("    prompt = _fmt({}, state)\n", py_str(&c.prompt));
+            s.push_str(&prompt_line);
             let mentioned: Vec<String> = [&c.prompt, &c.system_prompt].iter().flat_map(|t| state_refs(t)).collect();
             let sections: Vec<String> = c
                 .context_keys
@@ -400,6 +413,33 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 .collect();
             if !sections.is_empty() {
                 s.push_str(&format!("    prompt += _sections(state, [{}])\n", sections.join(", ")));
+            }
+            let ask = asked.map(|_| {
+                let name = format!("ask_{}", n.ident);
+                let mut t = format!(
+                    "@tool({}, description={})\ndef {name}(task: str) -> str:\n    state = _state()\n{prompt_line}",
+                    py_str(&name),
+                    py_str(c.ask_description.trim())
+                );
+                if !sections.is_empty() {
+                    t.push_str(&format!("    prompt += _sections(state, [{}])\n", sections.join(", ")));
+                }
+                t.push_str("    prompt += \"\\n\\n## Task\\n\" + task\n");
+                let system = if c.system_prompt.trim().is_empty() { String::new() } else { format!("SystemMessage(_fmt({}, state)), ", py_str(&c.system_prompt)) };
+                t.push_str(&format!("    result = {runner}().invoke({{\"messages\": [{system}HumanMessage(prompt)]}})\n"));
+                if c.answer_fields.is_empty() {
+                    t.push_str("    return _text(result[\"messages\"][-1].content)\n");
+                } else {
+                    t.push_str("    return json.dumps(result[\"structured_response\"], ensure_ascii=False)\n");
+                }
+                // lets a tracer nest what the sub-agent does under the call
+                t.push_str(&format!("\n\n{name}.metadata = {{\"relay_agent\": {}}}\n", py_str(&n.ident)));
+                t
+            });
+            if asked == Some(Asked::Only) {
+                s.truncate(factory_len);
+                s.push_str(ask.as_deref().unwrap_or_default());
+                return s;
             }
             let mut msgs: Vec<String> = vec![];
             if !c.system_prompt.trim().is_empty() {
@@ -431,6 +471,10 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 s.push_str(&format!("    return {{{key}: reply, \"messages\": [HumanMessage(prompt), AIMessage({said})]{own}}}\n"));
             } else {
                 s.push_str(&format!("    return {{{key}: reply{own}}}\n"));
+            }
+            if let Some(ask) = ask {
+                s.push_str("\n\n");
+                s.push_str(&ask);
             }
             s
         }
@@ -1078,12 +1122,13 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 30] = [
+const IMPORTS: [(&str, &str); 31] = [
     ("os.environ", "import os"),
     ("contextvars.", "import contextvars"),
     ("contextlib.", "import contextlib"),
     ("Annotated[Any,", "from typing import Any"),
     ("json.dumps(reply", "import json"),
+    ("json.dumps(result[", "import json"),
     ("], json.loads(", "import json"),
     ("re.sub(", "import re"),
     ("re.match(", "import re"),

@@ -220,7 +220,7 @@ impl App {
             self.graph.nodes[idx].name = name.clone();
             if auto {
                 let ident = self.graph.unique_ident(&slug_ident(&name), Some(id));
-                self.graph.nodes[idx].ident = ident;
+                self.graph.set_ident(id, ident);
             }
             changed = true;
         }
@@ -448,7 +448,21 @@ impl App {
             .filter(|t| t.id != nid && !matches!(t.kind, Kind::Start | Kind::End | Kind::Conditional))
             .map(|t| (t.ident.clone(), t.name.clone()))
             .collect();
+        // agents this one may ask: the other agents built in Relay
+        let agents: Vec<(String, String)> = self
+            .graph
+            .nodes
+            .iter()
+            .filter(|t| t.id != nid && t.kind == Kind::Agent && !self.graph.is_imported(t.id))
+            .map(|t| (t.ident.clone(), t.name.clone()))
+            .collect();
+        let asked = self.graph.is_asked(&self.graph.nodes[idx]);
         let c = &mut self.graph.nodes[idx].cfg;
+        if asked {
+            changed |= kit::field(ui, "When to ask it", &mut c.ask_description, false);
+            kit::hint(ui, "Other agents ask this one. They read this to decide when; its answer goes back to them and nothing is written to state. With no edges it exists only for them.");
+            ui.add_space(4.0);
+        }
         changed |= Self::model_picker(ui, ("model", nid), &mut c.model, &default_model);
         ui.add_space(4.0);
         changed |= Self::temperature_picker(ui, &mut c.temperature, None);
@@ -574,6 +588,25 @@ impl App {
                 });
             }
             kit::hint(ui, "“ask first”: each call of the tool waits for your approval. Reply approve (or yes) to run it, {\"args\": {...}} to run it with other arguments, or anything else to reject it; the model reads your reason. Runs from the command line stop with exit code 3 unless --human answers.");
+        });
+        ui.add_space(4.0);
+        let asking = c.subagents.len();
+        egui::CollapsingHeader::new(RichText::new(format!("Agents it may ask ({asking})")).size(11.5).strong().color(INK)).id_salt(("agent_subagents", nid)).default_open(asking > 0).show(ui, |ui| {
+            for (ident, name) in &agents {
+                let mut on = c.subagents.iter().any(|s| s.trim() == ident);
+                if kit::check(ui, &mut on, &format!("{name}  (ask_{ident})")) {
+                    if on {
+                        c.subagents.push(ident.clone());
+                    } else {
+                        c.subagents.retain(|s| s.trim() != ident);
+                    }
+                    changed = true;
+                }
+            }
+            kit::hint(
+                ui,
+                "Each one is a tool ask_<agent>(task): that agent starts with an empty conversation, does the task and returns only its answer, so its reading stays out of this conversation. Say in the prompt when to ask; mock runs ask the first one the prompt names.",
+            );
         });
         ui.add_space(4.0);
         let handing = c.handoffs.len();

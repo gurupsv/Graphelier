@@ -38,6 +38,11 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask. An Update-state node
      can also **pick the next node itself** (LangGraph `Command(update=…, goto=…)`): tick *Pick the next node here*, add
      branches with conditions (checked on the state before its update; the last is the default) and connect each output.
+   * **Sub-agents (agent as a tool)**: *Agents it may ask* on an agent gives it one `ask_<agent>(task)` tool per chosen
+     agent. The asked agent starts with an empty conversation, returns only its answer and writes nothing to state, so its
+     reading stays out of the caller's context. Give it a *When to ask it* text; one that only gets asked needs no edges.
+     It can ask further agents (no cycles), but cannot hand off or have “ask first” tools. In the run log, open the turn with the `ask_` call to see
+     the sub-agent's own model and tool calls nested under it. In mock runs an agent whose prompt names an `ask_` tool calls the first one named.
    * **Agent handoffs**: *Can hand off to* on an agent gives it one `transfer_to_<node>(task)` tool per chosen node. Calling
      it ends the agent and the run continues at that node, with the task in the agent's output key (`Command(goto=…,
      graph=Command.PARENT)`); a node reached only by handoffs needs no edge. Tell the agent in its prompt when to hand off.

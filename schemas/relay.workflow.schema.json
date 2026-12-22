@@ -220,6 +220,8 @@
         "router_instruction": { "type": "string", "description": "LLM routers: what the model is told after the routes; {routes} = the route names. Empty = \"Answer with exactly one of: {routes}\"." },
         "router_structured": { "type": "boolean", "description": "LLM routers: answer through a tool whose route must be one of the names (with_structured_output) instead of text." },
         "map_over": { "type": "string", "description": "Rule routers: a state key holding a list. Set = the first branch's nodes run once per item, in parallel (LangGraph Send); the default branch is taken for an empty list." },
+        "subagents": { "type": "array", "items": { "type": "string" }, "description": "Agents: other agents (by ident) this agent may ask, one ask_<ident>(task) tool each. The asked agent starts with an empty conversation and returns only its answer." },
+        "ask_description": { "type": "string", "description": "Asked agents: when to ask it (the tool's description)." },
         "handoffs": { "type": "array", "items": { "type": "string" }, "description": "Agents: nodes (by ident) this agent may hand the run over to, one transfer_to_<ident>(task) tool each (Command with graph=Command.PARENT); the task goes into the agent's output key." },
         "map_as": { "type": "string", "description": "The key each run of a map branch finds its item under (default item)." },
         "question": { "$ref": "#/$defs/text" },

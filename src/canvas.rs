@@ -339,6 +339,20 @@ impl App {
                 p.add(Shape::line(de.pts.clone(), stroke));
             }
         }
+        // "asks" lines: an agent to the agents it may ask (display only)
+        for a in self.graph.nodes.iter().filter(|n| n.kind == Kind::Agent && !self.graph.is_imported(n.id)) {
+            for s in &a.cfg.subagents {
+                let Some(b) = self.graph.nodes.iter().find(|b| b.id != a.id && b.kind == Kind::Agent && b.ident == s.trim()) else { continue };
+                let (sa, sb) = (a.kind.size(), b.kind.size());
+                // side to side, from whichever sides face each other
+                let right = a.pos.x + sa.x * 0.5 <= b.pos.x + sb.x * 0.5;
+                let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * 0.5));
+                let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * 0.5));
+                let stroke = Stroke::new(1.2 * z.max(0.7), EDGE_COND);
+                p.extend(Shape::dashed_line(&[from, to], stroke, 2.0 * z.max(0.7), 4.0 * z.max(0.7)));
+                p.circle_filled(to, 3.0 * z.max(0.7), EDGE_COND);
+            }
+        }
         for de in &drawn {
             if let Some((name, c)) = &de.label {
                 let tw = measure(&p, name, 10.5 * z, true) + 14.0 * z;

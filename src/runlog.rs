@@ -969,7 +969,9 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                     toggles.push(Toggle::Retry(gi));
                 }
                 if open {
-                    let items = runturn::build(&run.lines, &kids);
+                    let nested = runturn::nest(&run.lines, &kids);
+                    let mut items = runturn::build(&run.lines, &nested.top);
+                    runturn::mark_inner_failures(&mut items, &run.lines, &nested);
                     for row in runturn::plan(&items, &run.lines, run.turns_all.contains(&gi)) {
                         match row {
                             Row::Line(li) => {
@@ -990,13 +992,15 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
                                 }
                                 if open {
                                     for li in t.line_indexes() {
-                                        if child_row(ui, li, &run.lines[li], run.wrap, 44.0, run.line_is_open(li) || searching) {
-                                            toggles.push(Toggle::Line(li, !run.line_is_open(li)));
-                                        }
+                                        nested_row(ui, run, &nested, li, 44.0, searching, &mut toggles);
                                     }
                                 }
                             }
                         }
+                    }
+                    // sub-agents whose call has not ended yet
+                    for &li in &nested.loose {
+                        nested_row(ui, run, &nested, li, 44.0, searching, &mut toggles);
                     }
                     if g.state == GroupState::Running {
                         if let Some(text) = run.streaming.get(&g.node).filter(|t| !t.is_empty()) {
@@ -1022,6 +1026,17 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
         ui.vertical_centered(|ui| kit::hint(ui, "Nothing in the log matches the filter or search."));
     }
     toggles
+}
+
+/// A line with what the sub-agent it asked did, indented below it.
+fn nested_row(ui: &mut Ui, run: &RunState, nested: &runturn::Nested, li: usize, indent: f32, searching: bool, toggles: &mut Vec<Toggle>) {
+    let l = &run.lines[li];
+    if child_row(ui, li, l, run.wrap, indent, run.line_is_open(li) || searching) {
+        toggles.push(Toggle::Line(li, !run.line_is_open(li)));
+    }
+    for &k in nested.under.get(&l.call.id).into_iter().flatten() {
+        nested_row(ui, run, nested, k, indent + 18.0, searching, toggles);
+    }
 }
 
 /// The Mock | Live switch. Returns true when the choice changed. Live is amber so it is never missed.
@@ -1777,6 +1792,21 @@ mod tests {
         assert!((input_label.1 - title.1).abs() < 1.0 && (output_label.1 - title.1).abs() < 1.0, "and share a left edge");
         let short = t.iter().find(|(x, _, y)| x == "a.txt [exit code 0]" && (*y - output_label.2).abs() < 6.0);
         assert!(short.is_some(), "a short output sits on the line of its label, without a box: {:?}", t.iter().filter(|(_, _, y)| *y > output_label.2 - 4.0 && *y < output_label.2 + 20.0).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_sub_agents_calls_are_indented_under_the_call_that_asked_it() {
+        let mut run = two_node_run();
+        feed(&mut run, 130.0, r#"{"event":"node_start","node":"lead"}"#);
+        feed(&mut run, 131.0, r#"{"event":"llm_end","node":"lead","model":"m","ms":10,"text":""}"#);
+        feed(&mut run, 132.0, r#"{"event":"tool_end","node":"lead","tool":"grep","id":"t1","ms":5,"output":"hit","agent":"scout","via":"a1"}"#);
+        feed(&mut run, 133.0, r#"{"event":"tool_end","node":"lead","tool":"ask_scout","id":"a1","ms":9,"output":"found"}"#);
+        let gi = run.groups.len() - 1;
+        run.turn_open.insert((gi, 1), true);
+        let t = render_texts(run);
+        let find = |s: &str| t.iter().find(|(x, _, _)| x.starts_with(s)).unwrap_or_else(|| panic!("no {s:?} in {:?}", t.iter().map(|(x, _, _)| x.as_str()).collect::<Vec<_>>()));
+        let (ask, inner) = (find("ask_scout · 9ms"), find("scout · grep"));
+        assert!(inner.2 > ask.2 && inner.1 > ask.1 + 10.0, "below and to the right of its call: {ask:?} {inner:?}");
     }
 
     #[test]

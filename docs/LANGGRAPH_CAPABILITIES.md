@@ -28,11 +28,11 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Router that asks a model | LLM classifies the input and picks a route | Decision block mode "By asking a model" | **Done** |
 | `init_chat_model("provider:model")` | One entry point for Anthropic, OpenAI, Groq, … | Model field with suggestions; any `provider:model` string | **Done** |
 | `create_agent(model, tools=…)` | Tool-calling agent loop (the successor of `create_react_agent`) | AI agent block: model, system prompt, user message, temperature, tools, history | **Done** |
-| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes; built-in `bash` (shell commands) and `codegraph` (code search) tools, both working in the project directory; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model | **Done** (no async tools, no artifacts / content blocks) |
+| `@tool` functions | Python the model may call | Tools list (blank / calculator / time / fetch URL), per-agent checkboxes; built-in `bash` (shell commands) and `codegraph` (code search) tools, both working in the project directory; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model | **Done** (no artifacts / content blocks) |
 | Prompt templating | Insert state into prompts | `{state.key}` placeholders (resolved by a small generated helper) | **Done** |
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
-| Checkpointer (`InMemorySaver`) + `thread_id` | Saves progress; required for the two rows above | Workflow setting (forced on when needed) | **Done** (in memory) |
+| Checkpointer (`InMemorySaver`) + `thread_id` | Saves progress; required for the two rows above | Workflow setting (forced on when needed); in memory unless `CHECKPOINT_URL` is set | **Done** |
 | `RetryPolicy`, `CachePolicy`, `defer`, `error_handler` | Retry with backoff, reuse results, run last, recover from a failure | Inspector "Reliability & debugging": attempts, waits, backoff, jitter, retry-on exceptions; cache + lifetime; run last; on failure go to a node with the error in a state key | **Done** (timeouts are Relay's own `_bounded`, not `TimeoutPolicy`: graphs stay synchronous) |
 | Async nodes (`async def`) | Steps that await async clients | Python step option "Async code" | **Done** (run through a synchronous entry, so `app.invoke()` still works) |
 | `init_chat_model(.., timeout=, max_retries=)` | Request timeout and provider-level retries of every model call | `LLM_TIMEOUT` / `LLM_MAX_RETRIES` in the Environment table | **Done** (workflow wide) |
@@ -40,32 +40,34 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
 | Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |
 | Async tools (`async def` + `@tool`) | Tools that await async clients | Tool option "Async body" | **Done** (agents call them through a synchronous entry) |
-| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `RELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; async nodes and custom stream events still to do) |
+| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `RELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
 | Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (runs from Relay only) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
 | Subgraphs (a compiled graph as a node) | Reuse and nest workflows | "Subgraph" block running another project folder, with key mapping; embedded in exported Python, loaded by the runtime; compiled subgraphs recognised on import | **Done** (no drill-down view of a subgraph's own steps in the run log; checkpoints of a subgraph are not separately namespaced) |
+| Custom stream events (`get_stream_writer`) | A node publishes its own progress | `event · …` lines in the Run tab; printed by the runtime | **Done** |
 | `response_format` / structured output | Typed model replies | "Answer with fields" on the agent (str, int, float, bool, list[str]); the output key holds a dict | **Yes** (flat fields only) |
-| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, human approval of tool calls, model fallback | Summarisation, model fallback, approval of tool calls ("ask first") and clearing of old tool results on the agent (node → `LLM_*` variable → off) | **Partial** (no guardrails, call limits, PII redaction yet) |
+| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, call limits, human approval of tool calls, model fallback | Summarisation, model fallback, approval of tool calls ("ask first"), model and tool call limits, and clearing of old tool results (node → `LLM_*` variable → off) | **Partial** (no guardrails or PII redaction) |
 | `BaseStore` (long-term memory) | Cross-thread memory | Store setting + read/write blocks | **Not yet** |
-| Durable checkpointers (SQLite / Postgres) | Resume after a restart | Setting with a path/URL | **Not yet** |
-| `cache_policy`, `TimeoutPolicy`, `error_handler`, `defer=True` | Per-node caching, time limits, fallbacks, deferred execution | Extra rows in "Reliability" | **Not yet** |
+| Durable checkpointers (SQLite / Postgres) | Resume after a restart | `CHECKPOINT_URL` in the Environment table; the runtime resumes with `--thread-id` / `--resume` | **Done** (in-app runs never write checkpoints to disk) |
 | `input_schema` / output schema / `context_schema` | Narrow what a node sees; runtime context | State tab sections | **Not yet** |
 | `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | Agent "expanded" view | **Not yet** (agents embed the loop via `create_agent`) |
 | MCP servers as tools | Tools from external servers | MCP servers (stdio / streamable HTTP) in State & tools, enabled per agent; `langchain-mcp-adapters` | **Done** (tools only: no MCP resources, prompts or sampling; no server-side OAuth flow) |
-| Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Templates built from the blocks above | **Not yet** (the blocks already express a supervisor: LLM router → agents → back) |
-| Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Run history with checkpoints | **Not yet** |
-| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Settings + export targets | **Not yet** |
+| Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Hand-offs on the agent; a supervisor can be wired as LLM router → agents → back; no templates | **Partial** |
+| Agent as a tool (sub-agents) | An agent calls another agent and gets only its result | "Agents it may ask" on the agent: `ask_<agent>(task)` tools | **Done** (no approval inside a sub-agent) |
+| `max_concurrency` | Cap how many parallel branches run at once | Workflow setting | **Not yet** |
+| Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Saved run history (view, compare); retry from a node while an in-app run's process is alive | **Partial** (no forking or editing state from a saved run) |
+| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (no LangSmith settings in Relay) |
 
 ## 2. Design decisions
 
 * **Generated code is plain LangGraph.** Nothing in the exported file imports Relay. Agents are
   `create_agent(init_chat_model(...))` inside a node function, so every LangChain provider works and
   the code is what a person would write.
-* **The project file is the source of truth for graphs built in Relay** (`*.relay.json`). Python is
-  generated from it. For graphs *imported* from Python, the Python stays the source of truth and Relay
+* **The project is the source of truth for graphs built in Relay** (a project folder; older
+  single `*.relay.json` files still open). Python is generated from it. For graphs *imported* from Python, the Python stays the source of truth and Relay
   only patches the wiring (unchanged behaviour).
 * **A decision block is a router function between two nodes**, as before. It now has two modes: rules
   (Python conditions over `state.key`) or a model that must answer with a branch name.
@@ -81,10 +83,11 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 
 ## 3. Suggested next steps (in order of value)
 
-1. More agent middleware: tool / model call limits, guardrails, PII redaction.
-2. Subgraph block and project templates (supervisor, RAG, reflection loop).
-3. Time travel over saved runs (durable checkpointers are done: `CHECKPOINT_URL`).
-4. Auto-layout button for authored graphs, left-to-right orientation.
+1. Guardrails and PII redaction middleware.
+2. Project templates (supervisor, RAG, reflection loop).
+3. `max_concurrency`, long-term memory (`BaseStore`), input / output / context schemas.
+4. Time travel over saved runs (fork from a durable checkpoint).
+5. Auto-layout button for authored graphs, left-to-right orientation.
 
 ## 4. Known limits of the current implementation
 
@@ -94,4 +97,5 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
 * Imported graphs: settings (checkpointer, recursion limit) are not applied, because Relay keeps the
   original `compile()` call; new nodes added to an imported graph are generated with their imports.
-* No undo/redo; saving an imported graph as `.relay.json` stores the structure only.
+* Undo / redo covers the graph only and is not saved with the project; saving an imported graph as
+  `.relay.json` stores the structure only.

@@ -229,6 +229,12 @@ pub struct NodeCfg {
     /// Idents of nodes this agent may hand the run over to: one `transfer_to_<ident>(task)` tool each, which ends the
     /// agent and continues at that node (`Command(goto=.., graph=Command.PARENT)`), the task in the agent's output key.
     pub handoffs: Vec<String>,
+    // --- Sub-agents (agent as a tool) -------------------------------------------------------
+    /// Idents of agents this agent may ask: one `ask_<ident>(task)` tool each. The asked agent starts with an empty
+    /// conversation, returns only its answer and writes nothing to state.
+    pub subagents: Vec<String>,
+    /// On the asked agent: when to ask it (the tool's description).
+    pub ask_description: String,
     // --- Human input ------------------------------------------------------------------------
     pub question: String,
     pub answer_key: String,
@@ -316,6 +322,8 @@ impl Default for NodeCfg {
             map_over: String::new(),
             map_as: "item".into(),
             handoffs: vec![],
+            subagents: vec![],
+            ask_description: String::new(),
             question: "Please review and reply.".into(),
             answer_key: String::new(),
             subgraph: String::new(),
@@ -1162,10 +1170,11 @@ impl Graph {
             let handed = self.nodes.iter().any(|a| {
                 (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)) || (!self.is_imported(a.id) && a.cfg.on_error.trim() == n.ident)
             });
-            if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed {
+            let helper = self.is_helper(n);
+            if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed && !helper {
                 out.push(format!("{} has no incoming edge", n.name));
             }
-            for p in 0..self.output_count(n) {
+            for p in 0..if helper { 0 } else { self.output_count(n) } {
                 if !self.edges.iter().any(|e| e.from == n.id && e.port == p) {
                     out.push(format!("{} has an unconnected output", n.name));
                     break;
@@ -1185,7 +1194,7 @@ impl Graph {
                     if self.model_of(&n.cfg.model).trim().is_empty() {
                         out.push(format!("{} has no model (set one, or a default model on the State & tools tab)", n.name));
                     }
-                    if n.cfg.output_key.trim().is_empty() {
+                    if n.cfg.output_key.trim().is_empty() && !helper {
                         out.push(format!("{} has no output key", n.name));
                     }
                     for t in &n.cfg.tools {
@@ -1284,7 +1293,7 @@ impl Graph {
 
     /// The state keys a node built in Relay writes, as far as Relay can tell (a tool node's code may return any key: none).
     pub fn node_writes(&self, n: &Node) -> Vec<String> {
-        if self.is_imported(n.id) {
+        if self.is_imported(n.id) || self.is_helper(n) {
             return vec![];
         }
         let c = &n.cfg;
@@ -1497,7 +1506,10 @@ impl Graph {
             Kind::Conditional if n.rules.is_empty() => out.push(format!("{} has no branches", n.name)),
             Kind::Conditional if n.maps() => self.map_issues(n, out),
             Kind::Conditional if !c.llm_router => Self::branch_rule_issues(n, out),
-            Kind::Agent => self.handoff_issues(n, out),
+            Kind::Agent => {
+                self.handoff_issues(n, out);
+                self.subagent_issues(n, out);
+            }
             _ => {}
         }
         if !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional) {
@@ -1603,6 +1615,88 @@ impl Graph {
                 Some(_) => {}
             }
             seen.push(h);
+        }
+    }
+
+    /// An agent of this workflow asks `n` (`NodeCfg::subagents`).
+    pub fn is_asked(&self, n: &Node) -> bool {
+        n.kind == Kind::Agent
+            && !self.is_imported(n.id)
+            && self.nodes.iter().any(|a| a.kind == Kind::Agent && !self.is_imported(a.id) && a.cfg.subagents.iter().any(|s| s.trim() == n.ident))
+    }
+
+    /// An asked agent that is not part of the graph: no edges, and no handoff or "on failure" leads to it. It exists
+    /// only as a tool. `relay_run.py` `is_helper` is the same rule.
+    pub fn is_helper(&self, n: &Node) -> bool {
+        self.is_asked(n)
+            && !self.edges.iter().any(|e| e.from == n.id || e.to == n.id)
+            && !self.nodes.iter().any(|a| a.cfg.on_error.trim() == n.ident || (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)))
+    }
+
+    /// `from` asks `to`, directly or through other agents.
+    fn asks(&self, from: &str, to: &str, seen: &mut Vec<String>) -> bool {
+        let Some(n) = self.nodes.iter().find(|n| n.kind == Kind::Agent && n.ident == from) else { return false };
+        n.cfg.subagents.iter().map(|s| s.trim()).any(|s| {
+            if s == to {
+                return true;
+            }
+            if seen.iter().any(|x| x == s) {
+                return false;
+            }
+            seen.push(s.to_string());
+            self.asks(s, to, seen)
+        })
+    }
+
+    /// Sub-agent mistakes of agent `n`, as a caller and as an asked agent; `relay_run.py` `subagent_problems` has the
+    /// same rules and texts.
+    fn subagent_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let mut seen: Vec<&str> = vec![];
+        for s in n.cfg.subagents.iter().map(|s| s.trim()) {
+            match self.nodes.iter().find(|t| t.ident == s) {
+                _ if seen.contains(&s) => out.push(format!("{}: asks “{s}” twice", n.name)),
+                None => out.push(format!("{}: asks “{s}”, which is not a node of this workflow", n.name)),
+                Some(t) if t.id == n.id => out.push(format!("{}: cannot ask itself", n.name)),
+                Some(t) if t.kind != Kind::Agent => out.push(format!("{}: asks “{s}”, which is not an AI agent", n.name)),
+                Some(_) if self.asks(s, &n.ident, &mut vec![]) => out.push(format!("{}: asks “{s}”, which asks it back (a cycle)", n.name)),
+                Some(_) => {}
+            }
+            if self.find_tool(&format!("ask_{s}")).is_some() {
+                out.push(format!("{}: the tool “ask_{s}” has the name Relay gives the sub-agent “{s}”", n.name));
+            }
+            seen.push(s);
+        }
+        if !self.is_asked(n) {
+            return;
+        }
+        let c = &n.cfg;
+        if c.ask_description.trim().is_empty() {
+            out.push(format!("{}: other agents ask it, so say when to ask it", n.name));
+        }
+        if c.handoffs.iter().any(|h| !h.trim().is_empty()) {
+            out.push(format!("{}: an agent that is asked cannot hand off", n.name));
+        }
+        if c.approve_tools.iter().any(|t| !t.trim().is_empty()) {
+            out.push(format!("{}: an agent that is asked cannot have “ask first” tools", n.name));
+        }
+        let settings = c.retry > 0 || c.cache || c.defer || c.timeout > 0.0 || !c.on_error.trim().is_empty() || c.pause_before || c.pause_after;
+        if settings && self.is_helper(n) {
+            out.push(format!("{}: retry, cache, timeout, failure and pause settings do not apply to an agent that is only asked", n.name));
+        }
+    }
+
+    /// Give a node another Python name; the agents that ask it follow.
+    pub fn set_ident(&mut self, id: NodeId, ident: String) {
+        let Some(old) = self.node(id).map(|n| n.ident.clone()) else { return };
+        if !old.is_empty() {
+            for n in &mut self.nodes {
+                for s in n.cfg.subagents.iter_mut().filter(|s| s.trim() == old) {
+                    s.clone_from(&ident);
+                }
+            }
+        }
+        if let Some(n) = self.node_mut(id) {
+            n.ident = ident;
         }
     }
 
@@ -1722,6 +1816,17 @@ impl Graph {
             }
             let c = &n.cfg;
             match n.kind {
+                // an agent that is only asked writes nothing; what its prompts read is still state
+                Kind::Agent if self.is_helper(n) => {
+                    for text in [&c.prompt, &c.system_prompt] {
+                        for k in state_refs(text) {
+                            add(&k, "str");
+                        }
+                    }
+                    for k in &c.context_keys {
+                        add(k, "str");
+                    }
+                }
                 Kind::Agent => {
                     add(&c.output_key, if c.answer_fields.is_empty() { "str" } else { "dict" });
                     for text in [&c.prompt, &c.system_prompt] {

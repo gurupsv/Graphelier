@@ -48,7 +48,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 34  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 35  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -102,6 +102,8 @@ CFG_DEFAULTS = {
     "map_over": "",
     "map_as": "item",
     "handoffs": [],
+    "subagents": [],
+    "ask_description": "",
     "fallback_models": [],
     "approve_tools": [],
     "max_model_calls": 0,
@@ -363,7 +365,7 @@ def load_definition(arg):
                 cfg[k] = max(0, min(31536000, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
             elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured", "retry_no_jitter", "cache", "defer", "code_async"):
                 cfg[k] = x is True
-            elif k in ("tools", "context_keys", "handoffs", "fallback_models", "approve_tools", "retry_on"):
+            elif k in ("tools", "context_keys", "handoffs", "subagents", "fallback_models", "approve_tools", "retry_on"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
             elif k == "answer_fields":
                 cfg[k] = [(str(f.get("name", "")), str(f.get("type", "")), str(f.get("description", ""))) for f in x if isinstance(f, dict)] if isinstance(x, list) else []
@@ -452,7 +454,13 @@ def all_state_fields(d):
                 for k in state_refs(expr or ""):
                     add(k, "str")
         c = n.cfg
-        if n.kind == "agent":
+        if n.kind == "agent" and is_helper(d, n):  # writes nothing; what its prompts read is still state
+            for text in (c["prompt"], c["system_prompt"]):
+                for k in state_refs(text):
+                    add(k, "str")
+            for k in c["context_keys"]:
+                add(k, "str")
+        elif n.kind == "agent":
             add(c["output_key"], "dict" if c["answer_fields"] else "str")  # model::Graph::all_state_fields
             for text in (c["prompt"], c["system_prompt"]):
                 for k in state_refs(text):
@@ -1159,11 +1167,13 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         fn.__doc__ = f"{next((n.name for n in d.nodes if n.ident == ident), ident)} ({KIND_LABELS.get(next((n.kind for n in d.nodes if n.ident == ident), ''), '')})"
         return fn
 
-    def agent_node(n):
+    def agent_parts(n):
+        """The agent of node `n`: its cached runner and the function that builds its user prompt from the state."""
         c = n.cfg
         spec = d.model_of(c["model"])
         agent_tools = tools_of(c["tools"], f"agent “{n.name}”")
         agent_tools += [_handoff(h.strip(), c["output_key"].strip()) for h in c["handoffs"] if h.strip()]
+        agent_tools += [ask_tool(s.strip(), (n.ident,)) for s in c["subagents"] if s.strip()]
         approve = {t.strip() for t in c["approve_tools"] if t.strip()}
         # tools that wait for approval are marked (on a copy) so the offline mock model calls one, to show the approval step
         agent_tools = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) if t.name in approve else t for t in agent_tools]
@@ -1193,10 +1203,46 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         mentioned = state_refs(c["prompt"]) + state_refs(c["system_prompt"])
         sections = [(context_label(k.strip(), k.strip() == c["output_key"].strip()), k.strip()) for k in c["context_keys"] if k.strip() and k.strip() not in mentioned]
 
-        def node(state):
+        def user_prompt(state):
             prompt = _fmt(c["prompt"], state)
             if sections:
                 prompt += _sections(state, sections)
+            return prompt
+
+        return runner, user_prompt
+
+    asked = {}
+
+    def ask_tool(ident, callers):
+        """The tool `ask_<ident>(task)` (nodegen: the same function): that agent with an empty conversation; its answer."""
+        from langchain_core.tools import tool
+
+        if ident not in asked:
+            n = next((x for x in d.nodes if x.kind == "agent" and x.ident == ident), None)
+            if n is None or ident in callers or any(_asks(d, ident, a, set()) for a in callers):
+                raise DefinitionError(f"“{callers[-1]}” cannot ask “{ident}”: it must be another AI agent, without a cycle")
+            c = n.cfg
+            runner, user_prompt = agent_parts(n)
+
+            def ask(task: str) -> str:
+                state = _state()
+                prompt = user_prompt(state) + "\n\n## Task\n" + task
+                msgs = [SystemMessage(_fmt(c["system_prompt"], state))] if c["system_prompt"].strip() else []
+                result = runner().invoke({"messages": msgs + [HumanMessage(prompt)]})
+                if c["answer_fields"]:
+                    return json.dumps(result["structured_response"], ensure_ascii=False)
+                return _text(result["messages"][-1].content)
+
+            asked[ident] = tool(f"ask_{ident}", description=c["ask_description"].strip())(ask)
+            asked[ident].metadata = {"relay_agent": ident}  # the run log nests what it does under the call
+        return asked[ident]
+
+    def agent_node(n):
+        c = n.cfg
+        runner, user_prompt = agent_parts(n)
+
+        def node(state):
+            prompt = user_prompt(state)
             msgs = []
             if c["system_prompt"].strip():
                 msgs.append(SystemMessage(_fmt(c["system_prompt"], state)))
@@ -1287,7 +1333,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
     graph = StateGraph(State)
     funcs = {}
     for n in d.nodes:
-        if n.kind in ("start", "end"):
+        if n.kind in ("start", "end") or is_helper(d, n):
             continue
         if n.kind == "agent":
             funcs[n.ident] = agent_node(n)
@@ -1310,7 +1356,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             fn.__name__ = n.ident
             funcs[n.ident] = fn
     for n in d.nodes:
-        if n.kind not in ("start", "end", "conditional"):
+        if n.kind not in ("start", "end", "conditional") and not is_helper(d, n):
             kw = reliability_options(d, n, CachePolicy, RetryPolicy)
             # where the node may send the run besides its edges: Command routing, agent handoffs (export::add_node_args)
             dests = []
@@ -1857,6 +1903,63 @@ def reliability_problems(d, n):
     return out
 
 
+def is_asked(d, n):
+    """model::Graph::is_asked: an agent of this workflow asks `n`."""
+    return n.kind == "agent" and any(a.kind == "agent" and n.ident in (s.strip() for s in a.cfg["subagents"]) for a in d.nodes)
+
+
+def is_helper(d, n):
+    """model::Graph::is_helper: asked, and no edge, handoff or "on failure" leads to or from it: only a tool."""
+    return (is_asked(d, n)
+            and not any(e.src is n or e.dst is n for e in d.edges)
+            and not any(a.cfg["on_error"].strip() == n.ident or (a.kind == "agent" and n.ident in (h.strip() for h in a.cfg["handoffs"])) for a in d.nodes))
+
+
+def _asks(d, start, target, seen):
+    n = next((x for x in d.nodes if x.kind == "agent" and x.ident == start), None)
+    for s in (s.strip() for s in (n.cfg["subagents"] if n else [])):
+        if s == target:
+            return True
+        if s not in seen:
+            seen.add(s)
+            if _asks(d, s, target, seen):
+                return True
+    return False
+
+
+def subagent_problems(d, n):
+    """model::Graph::subagent_issues: same rules and texts."""
+    out, seen = [], []
+    for s in (s.strip() for s in n.cfg["subagents"]):
+        t = next((x for x in d.nodes if x.ident == s), None)
+        if s in seen:
+            out.append(f"{n.name}: asks “{s}” twice")
+        elif t is None:
+            out.append(f"{n.name}: asks “{s}”, which is not a node of this workflow")
+        elif t is n:
+            out.append(f"{n.name}: cannot ask itself")
+        elif t.kind != "agent":
+            out.append(f"{n.name}: asks “{s}”, which is not an AI agent")
+        elif _asks(d, s, n.ident, set()):
+            out.append(f"{n.name}: asks “{s}”, which asks it back (a cycle)")
+        if any(x.name == f"ask_{s}" for x in d.tools):
+            out.append(f"{n.name}: the tool “ask_{s}” has the name Relay gives the sub-agent “{s}”")
+        seen.append(s)
+    if not is_asked(d, n):
+        return out
+    c = n.cfg
+    if not c["ask_description"].strip():
+        out.append(f"{n.name}: other agents ask it, so say when to ask it")
+    if any(h.strip() for h in c["handoffs"]):
+        out.append(f"{n.name}: an agent that is asked cannot hand off")
+    if any(t.strip() for t in c["approve_tools"]):
+        out.append(f"{n.name}: an agent that is asked cannot have “ask first” tools")
+    settings = c["retry"] > 0 or c["cache"] or c["defer"] or c["timeout"] > 0 or c["on_error"].strip() or c["pause_before"] or c["pause_after"]
+    if settings and is_helper(d, n):
+        out.append(f"{n.name}: retry, cache, timeout, failure and pause settings do not apply to an agent that is only asked")
+    return out
+
+
 def handoff_problems(d, n):
     """model::Graph::handoff_issues: an agent hands off to other nodes that do work, each once."""
     out, seen = [], []
@@ -2026,9 +2129,10 @@ def problems_of(d, check_env=True):
     for n in d.nodes:
         # a handoff, or another node's "on failure, go on at", is a way in
         handed = any((a.kind == "agent" and n.ident in (h.strip() for h in a.cfg["handoffs"])) or a.cfg["on_error"].strip() == n.ident for a in d.nodes)
-        if n.inputs() > 0 and not any(e.dst is n for e in d.edges) and not handed:
+        helper = is_helper(d, n)
+        if n.inputs() > 0 and not any(e.dst is n for e in d.edges) and not handed and not helper:
             out.append(f"{n.name} has no incoming edge")
-        for p in range(n.outputs()):
+        for p in range(0 if helper else n.outputs()):
             if not any(e.src is n and e.port == p for e in d.edges):
                 out.append(f"{n.name} has an unconnected output")
                 break
@@ -2040,7 +2144,7 @@ def problems_of(d, check_env=True):
         if n.kind == "agent":
             if not d.model_of(c["model"]):
                 out.append(f"{n.name} has no model (set one, or settings.default_model)")
-            if not c["output_key"].strip():
+            if not c["output_key"].strip() and not helper:
                 out.append(f"{n.name} has no output key")
             for t in c["tools"]:
                 if t.startswith("mcp:"):
@@ -2075,6 +2179,7 @@ def problems_of(d, check_env=True):
             out.extend(map_problems(d, n))
         if n.kind == "agent":
             out.extend(handoff_problems(d, n))
+            out.extend(subagent_problems(d, n))
         if n.kind not in ("start", "end", "conditional"):
             out.extend(reliability_problems(d, n))
         if commands(n) and any(e.src is n and e.kind == "join" for e in d.edges):
@@ -2371,7 +2476,8 @@ def make_tracer():
 
     Work is attributed to the top-level graph node it happened in: a chain whose name equals its
     `langgraph_node` metadata and that has no node ancestor is a node; everything below it (also the
-    inner graph of an agent) belongs to that node. Never raises: a bug here must not break a run.
+    inner graph of an agent) belongs to that node. What a sub-agent does inside an `ask_*` call also carries
+    `agent` (its ident) and `via` (the id of that tool call). Never raises: a bug here must not break a run.
     """
     from langchain_core.callbacks import BaseCallbackHandler
 
@@ -2384,6 +2490,8 @@ def make_tracer():
             self.prompted = set()  # nodes whose current execution already reported its system / user prompts
             self.cleared = {}  # run_id of a model call -> tool results the context editing replaced in what it was sent
             self.streamed = {}  # run_id of a model call -> text that arrived and was not sent yet (llm_token)
+            self.sub = {}  # run_id -> {"agent", "via"} of the sub-agent it runs in ({} outside one)
+            self.asking = {}  # run_id of an ask_* call -> what runs below it gets
 
         def _begin(self, run_id, parent_run_id, kind, name=""):
             owner = self.owner.get(parent_run_id)
@@ -2391,12 +2499,15 @@ def make_tracer():
             self.started[run_id] = time.monotonic()
             self.kind[run_id] = kind
             self.names[run_id] = name
+            self.sub[run_id] = self.asking.get(parent_run_id) or self.sub.get(parent_run_id) or {}
             return owner
 
         def _end(self, run_id):
             t0 = self.started.pop(run_id, None)
             owner = self.owner.pop(run_id, None)
             self.kind.pop(run_id, None)
+            self.sub.pop(run_id, None)
+            self.asking.pop(run_id, None)
             name = self.names.pop(run_id, "")
             return owner, name, (round((time.monotonic() - t0) * 1000) if t0 is not None else None)
 
@@ -2409,7 +2520,7 @@ def make_tracer():
                 self._begin(run_id, parent_run_id, "node" if is_node else "chain", name if is_node else "")
                 if is_node:
                     self.owner[run_id] = name
-                    self.prompted.discard(name)
+                    self.prompted -= {p for p in self.prompted if p[0] == name}
                     emit(event="node_start", node=name)
             except Exception:  # noqa: BLE001
                 pass
@@ -2440,11 +2551,13 @@ def make_tracer():
         def _llm_start(self, serialized, run_id, parent_run_id, metadata, prompt, kwargs, given=None):
             model = (metadata or {}).get("ls_model_name") or ((serialized or {}).get("kwargs") or {}).get("model") or ((serialized or {}).get("kwargs") or {}).get("model_name") or ""
             owner = self._begin(run_id, parent_run_id, "llm", model)
+            sub = self.sub.get(run_id, {})
+            seen = (owner, sub.get("via"))  # each sub-agent call reports what it was asked, once
             extra = {}
-            if given and owner is not None and owner not in self.prompted:
-                self.prompted.add(owner)
+            if given and owner is not None and seen not in self.prompted:
+                self.prompted.add(seen)
                 extra = {k: _clip(v, 20000) for k, v in given.items() if v}
-            emit(event="llm_start", node=owner, model=model, prompt=_clip(prompt), **extra)
+            emit(event="llm_start", node=owner, model=model, prompt=_clip(prompt), **extra, **sub)
 
         def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, metadata=None, **kwargs):
             try:
@@ -2475,7 +2588,7 @@ def make_tracer():
             `messages` mode). Sent in small batches as `llm_token`; the whole answer still comes with `llm_end`."""
             try:
                 text = token if isinstance(token, str) else ""
-                if not text or run_id not in self.started:
+                if not text or run_id not in self.started or self.sub.get(run_id):  # parallel sub-agents would interleave
                     return
                 buf = self.streamed.get(run_id, "") + text
                 if len(buf) >= 12 or "\n" in text:
@@ -2488,8 +2601,9 @@ def make_tracer():
         def on_llm_end(self, response, *, run_id, **kwargs):
             try:
                 self.streamed.pop(run_id, None)
+                sub = self.sub.get(run_id, {})
                 owner, model, ms = self._end(run_id)
-                info = {}
+                info = dict(sub)
                 cleared = self.cleared.pop(run_id, 0)
                 if cleared:
                     info["cleared"] = cleared
@@ -2519,8 +2633,9 @@ def make_tracer():
             try:
                 self.cleared.pop(run_id, None)
                 self.streamed.pop(run_id, None)
+                sub = self.sub.get(run_id, {})
                 owner, model, ms = self._end(run_id)
-                emit(event="llm_error", node=owner, model=model, ms=ms, message=f"{type(error).__name__}: {error}")
+                emit(event="llm_error", node=owner, model=model, ms=ms, message=f"{type(error).__name__}: {error}", **sub)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -2529,25 +2644,31 @@ def make_tracer():
             try:
                 name = kwargs.get("name") or (serialized or {}).get("name") or "tool"
                 owner = self._begin(run_id, parent_run_id, "tool", name)
-                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str))
+                sub = self.sub.get(run_id, {})
+                asked = (kwargs.get("metadata") or {}).get("relay_agent")
+                if asked:
+                    self.asking[run_id] = {"agent": asked, "via": str(run_id)}
+                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str), **sub)
             except Exception:  # noqa: BLE001
                 pass
 
         def on_tool_end(self, output, *, run_id, **kwargs):
             try:
+                sub = self.sub.get(run_id, {})
                 owner, name, ms = self._end(run_id)
                 out = getattr(output, "content", output)
                 out = _content_text(out) if isinstance(out, list) else out
                 full = out if isinstance(out, str) else _clip(out, 10**9)
                 # `chars`: the size of the whole result the model reads (the event carries only its start)
-                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(out), chars=len(full.strip()), truncated=len(full.strip()) > 600)
+                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(out), chars=len(full.strip()), truncated=len(full.strip()) > 600, **sub)
             except Exception:  # noqa: BLE001
                 pass
 
         def on_tool_error(self, error, *, run_id, **kwargs):
             try:
+                sub = self.sub.get(run_id, {})
                 owner, name, ms = self._end(run_id)
-                emit(event="tool_error", node=owner, tool=name, id=str(run_id), ms=ms, message=f"{type(error).__name__}: {error}")
+                emit(event="tool_error", node=owner, tool=name, id=str(run_id), ms=ms, message=f"{type(error).__name__}: {error}", **sub)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -2583,7 +2704,7 @@ def install_mock_llm():
             approval = {"name": marked[0]["name"], "properties": (marked[0].get("parameters") or {}).get("properties") or {}} if marked else {}
             routing = next((f for f in specs if f["name"] == "choose_route"), None)
             route_names = list(((routing or {}).get("parameters") or {}).get("properties", {}).get("route", {}).get("enum") or [])
-            return self.model_copy(update={"handoffs": [n for n in names if n.startswith("transfer_to_")], "answer": answer, "approval": approval, "route_names": route_names})
+            return self.model_copy(update={"handoffs": [f["name"] for f in specs if f["name"].startswith("transfer_to_") or (f["name"].startswith("ask_") and list((f.get("parameters") or {}).get("properties") or {}) == ["task"])], "answer": answer, "approval": approval, "route_names": route_names})
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             if "unavailable" in self.label:  # a way to try model fallbacks offline
@@ -2593,9 +2714,9 @@ def install_mock_llm():
                 last = " ".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in last)
             marker = "Answer with exactly one of:"
             # an agent whose prompt names one of its handoff tools hands off to the first one named (deterministic)
-            named = sorted((last.find(h), h) for h in self.handoffs if h in last)
+            named = sorted((last.find(h), h) for h in self.handoffs if h in last)  # transfer_to_* and ask_* tools
             if named and messages[-1].type == "human":
-                call = {"name": named[0][1], "args": {"task": f"[mock handoff] {last.strip()[:120]}"}, "id": "mock-handoff", "type": "tool_call"}
+                call = {"name": named[0][1], "args": {"task": f"[mock {'handoff' if named[0][1].startswith('transfer_to_') else 'task'}] {last.strip()[:120]}"}, "id": "mock-handoff", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
             fill = {"string": lambda f: f"[mock {f}]", "integer": lambda f: 0, "number": lambda f: 0.0, "boolean": lambda f: False, "array": lambda f: []}
             if self.approval and messages[-1].type == "human":  # a tool that waits for approval: call it once

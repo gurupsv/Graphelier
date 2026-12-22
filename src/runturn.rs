@@ -16,6 +16,8 @@ pub struct Turn {
     pub tools: Vec<usize>,
     /// Failed model or tool calls of the turn.
     pub errors: Vec<usize>,
+    /// A call failed inside a sub-agent that one of the turn's tool calls ran.
+    pub inner_failed: bool,
 }
 
 impl Turn {
@@ -24,7 +26,7 @@ impl Turn {
     }
 
     pub fn failed(&self) -> bool {
-        !self.errors.is_empty()
+        !self.errors.is_empty() || self.inner_failed
     }
 
     /// Milliseconds spent in the model and in tools.
@@ -89,6 +91,43 @@ pub fn build(lines: &[RunLine], kids: &[usize]) -> Vec<Item> {
         items.push(Item::Turn(t));
     }
     items
+}
+
+/// Lines of one node execution split by sub-agent: `top` are the node's own, `under[id]` those of the `ask_*` call
+/// with that id. A sub-agent line whose call is not among `kids` (still running, or filtered out) is in `loose`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Nested {
+    pub top: Vec<usize>,
+    pub under: std::collections::HashMap<String, Vec<usize>>,
+    pub loose: Vec<usize>,
+}
+
+pub fn nest(lines: &[RunLine], kids: &[usize]) -> Nested {
+    let calls: std::collections::HashSet<&str> = kids.iter().map(|&i| lines[i].call.id.as_str()).filter(|s| !s.is_empty()).collect();
+    let mut out = Nested::default();
+    for &i in kids {
+        let via = lines[i].call.via.as_str();
+        if via.is_empty() {
+            out.top.push(i);
+        } else if calls.contains(via) {
+            out.under.entry(via.to_string()).or_default().push(i);
+        } else {
+            out.loose.push(i);
+        }
+    }
+    out
+}
+
+/// Turns whose sub-agents had a failed call count as failed: they open by default and never fold away.
+pub fn mark_inner_failures(items: &mut [Item], lines: &[RunLine], nested: &Nested) {
+    fn failed(i: usize, lines: &[RunLine], nested: &Nested) -> bool {
+        nested.under.get(&lines[i].call.id).into_iter().flatten().any(|&k| lines[k].kind == LineKind::Error || failed(k, lines, nested))
+    }
+    for item in items {
+        if let Item::Turn(t) = item {
+            t.inner_failed = t.tools.iter().any(|&i| failed(i, lines, nested));
+        }
+    }
 }
 
 /// Turns that stay visible at the end of a long node execution.
@@ -186,7 +225,7 @@ pub fn exit_code(output: &str) -> Option<i32> {
 
 /// How a turn ended: its tool calls, as `(ok, text)`.
 pub fn outcome(t: &Turn, lines: &[RunLine]) -> Option<(bool, String)> {
-    if t.failed() {
+    if !t.errors.is_empty() {
         return Some((false, "failed".to_string()));
     }
     let last = *t.tools.last()?;
@@ -226,6 +265,24 @@ mod tests {
             line(LineKind::Update, None, 4.0),
             line(LineKind::Tool, Some(10), 5.0),
         ]
+    }
+
+    #[test]
+    fn a_sub_agents_lines_go_under_the_call_that_runs_it() {
+        let mut lines = sample();
+        // 1 is an ask call; 2 and 3 ran inside it, 4 inside a call that has no line yet
+        lines[1].call.id = "a".into();
+        lines[2].call.via = "a".into();
+        lines[3].call.via = "a".into();
+        lines[4].call.via = "b".into();
+        let n = nest(&lines, &[0, 1, 2, 3, 4]);
+        assert_eq!((n.top.clone(), n.under.get("a").cloned(), n.loose.clone()), (vec![0, 1], Some(vec![2, 3]), vec![4]));
+        let mut items = build(&lines, &n.top);
+        mark_inner_failures(&mut items, &lines, &n);
+        assert!(!matches!(&items[0], Item::Turn(t) if t.failed()), "nothing failed under the ask call");
+        lines[3].kind = LineKind::Error;
+        mark_inner_failures(&mut items, &lines, &n);
+        assert!(matches!(&items[0], Item::Turn(t) if t.failed()), "a failure inside the sub-agent shows on the turn");
     }
 
     #[test]
@@ -309,14 +366,14 @@ mod tests {
         assert_eq!(exit_code("no code here"), None);
         assert_eq!(exit_code(""), None);
         let mut lines = vec![line(LineKind::Llm, Some(1), 0.0), line(LineKind::Tool, Some(41), 0.0)];
-        let t = Turn { n: 1, llm: Some(0), tools: vec![1], errors: vec![] };
+        let t = Turn { n: 1, llm: Some(0), tools: vec![1], errors: vec![], inner_failed: false };
         lines[1].body = "ok\n[exit code 0]".into();
         assert_eq!(outcome(&t, &lines), Some((true, "exit 0 · 41ms".to_string())));
         lines[1].body = "bad\n[exit code 1]".into();
         assert_eq!(outcome(&t, &lines), Some((false, "exit 1 · 41ms".to_string())));
         lines[1].body = "plain output".into();
         assert_eq!(outcome(&t, &lines), Some((true, "41ms".to_string())));
-        assert_eq!(outcome(&Turn { n: 1, llm: Some(0), tools: vec![], errors: vec![] }, &lines), None, "no tool: no outcome");
+        assert_eq!(outcome(&Turn { n: 1, llm: Some(0), tools: vec![], errors: vec![], inner_failed: false }, &lines), None, "no tool: no outcome");
         assert!(is_short("ok\n[exit code 0]") && !is_short(&"x".repeat(101)) && !is_short("a\nb\nc"));
     }
 }

@@ -192,6 +192,11 @@ pub struct CallInfo {
     pub reasoning: u64,
     /// Tools: how many similar calls this node made among its last few (1 = a first time).
     pub repeat: u32,
+    /// Tools: the call's run id.
+    pub id: String,
+    /// Inside a sub-agent: its ident, and the `id` of the `ask_*` call that runs it.
+    pub agent: String,
+    pub via: String,
 }
 
 impl RunLine {
@@ -586,14 +591,13 @@ impl RunState {
     /// A line that happened in `node`: inside its latest group when it has one, else a plain line that
     /// names the node.
     fn push_in_node(&mut self, node: &str, kind: LineKind, title: String, body: String, detail: String, at: f64) {
-        let group = self.active_group.get(node).copied();
-        let title = if group.is_none() && !node.is_empty() { format!("{node} · {title}") } else { title };
-        self.add(RunLine::new(kind, title, body, detail, at, node, group));
+        self.push_call(node, kind, title, body, detail, at, CallInfo::default());
     }
 
-    /// Like `push_in_node`, for a model or tool call, with its numbers.
+    /// Like `push_in_node`, for a model or tool call, with its numbers. A sub-agent's line is named after it.
     #[allow(clippy::too_many_arguments)]
     fn push_call(&mut self, node: &str, kind: LineKind, title: String, body: String, detail: String, at: f64, call: CallInfo) {
+        let title = if call.agent.is_empty() { title } else { format!("{} · {title}", call.agent) };
         let group = self.active_group.get(node).copied();
         let title = if group.is_none() && !node.is_empty() { format!("{node} · {title}") } else { title };
         let mut line = RunLine::new(kind, title, body, detail, at, node, group);
@@ -910,10 +914,12 @@ impl RunState {
                 let model = e.s("model");
                 let what = if model.is_empty() { "calling the model".to_string() } else { format!("calling {model}") };
                 r.set_what(&node, what, now);
-                r.pending.entry(format!("{node}\u{0}llm")).or_default().push_back(e.s("prompt"));
+                let (agent, via) = (e.s("agent"), e.s("via"));
+                r.pending.entry(format!("{node}\u{0}llm{via}")).or_default().push_back(e.s("prompt"));
                 let (system, user) = (e.s("system"), e.s("user"));
                 if !node.is_empty() && !(system.is_empty() && user.is_empty()) {
-                    r.push_in_node(&node, LineKind::Prompt, "prompts given to the model".to_string(), user, system, at);
+                    let call = CallInfo { agent, via, ..CallInfo::default() };
+                    r.push_call(&node, LineKind::Prompt, "prompts given to the model".to_string(), user, system, at, call);
                 }
             }
             "llm_end" => {
@@ -931,7 +937,10 @@ impl RunState {
                 st.llm_calls += 1;
                 st.tokens_in += tin;
                 st.tokens_out += tout;
-                st.recent_cache.push((tin, cached.min(tin)));
+                // a sub-agent starts cold every time: it says nothing about the node's own cache
+                if e.s("via").is_empty() {
+                    st.recent_cache.push((tin, cached.min(tin)));
+                }
                 if st.recent_cache.len() > CACHE_WINDOW {
                     st.recent_cache.remove(0);
                 }
@@ -941,7 +950,7 @@ impl RunState {
                     g.tokens_out += tout;
                 }
                 r.set_what(&node, "running".into(), now);
-                let prompt = r.take_pending(&format!("{node}\u{0}llm"));
+                let prompt = r.take_pending(&format!("{node}\u{0}llm{}", e.s("via")));
                 let mut title = format!("model{}", if model.is_empty() { String::new() } else { format!(" {model}") });
                 title.push_str(&took);
                 if tin + tout > 0 {
@@ -962,7 +971,7 @@ impl RunState {
                     }
                     body.push_str(&format!("→ calls {}", calls.join(", ")));
                 }
-                let call = CallInfo { ms, tokens_in: tin, tokens_out: tout, name: model, cached, reasoning, repeat: 0 };
+                let call = CallInfo { ms, tokens_in: tin, tokens_out: tout, name: model, cached, reasoning, agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
                 r.push_call(&node, LineKind::Llm, title, body, prompt, at, call);
             }
             "tool_start" => {
@@ -981,8 +990,8 @@ impl RunState {
                 let input = r.take_pending(&tool_key(&node, &tool, &e.s("id")));
                 r.tool_ms += ms.unwrap_or(0);
                 r.record(CallPoint { llm: false, ms: ms.unwrap_or(0), tokens_in: 0, cached: 0 });
-                let repeat = r.note_call(&node, &tool, &input);
-                let call = CallInfo { ms, name: tool.clone(), repeat, ..CallInfo::default() };
+                let repeat = r.note_call(&node, &e.s("via"), &tool, &input);
+                let call = CallInfo { ms, name: tool.clone(), repeat, id: e.s("id"), agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
                 // `chars` is the size of the whole result (what the model read); the event text is only its start.
                 let chars = e.f("chars", 0.0) as u64;
                 let size = if e.b("truncated") { format!(" · {} chars, start shown", crate::runlog::tokens(chars)) } else { String::new() };
@@ -994,13 +1003,15 @@ impl RunState {
                 }
                 r.set_what(&node, "running".into(), now);
                 let what = if ev == "llm_error" {
-                    r.take_pending(&format!("{node}\u{0}llm"));
+                    r.take_pending(&format!("{node}\u{0}llm{}", e.s("via")));
                     "model call".to_string()
                 } else {
                     r.take_pending(&tool_key(&node, &e.s("tool"), &e.s("id")));
                     format!("tool {}", e.s("tool"))
                 };
-                r.push_in_node(&node, LineKind::Error, format!("{what} failed{took}"), e.s("message"), String::new(), at);
+                let id = if ev == "tool_error" { e.s("id") } else { String::new() };
+                let call = CallInfo { id, agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
+                r.push_call(&node, LineKind::Error, format!("{what} failed{took}"), e.s("message"), String::new(), at, call);
             }
             "update" => {
                 let upd = e.get("update").cloned().unwrap_or(Value::Null);
@@ -1083,9 +1094,9 @@ impl RunState {
 
     /// Remember a tool call of `node` and count how many similar ones it made lately. At `LOOP_ALERT_AT` the
     /// hint is raised, and at the user's limit (`loop_stop`) the run is ended.
-    fn note_call(&mut self, node: &str, tool: &str, input: &str) -> u32 {
+    fn note_call(&mut self, node: &str, via: &str, tool: &str, input: &str) -> u32 {
         let sig = call_sig(tool, input);
-        let recent = self.recent_calls.entry(node.to_string()).or_default();
+        let recent = self.recent_calls.entry(format!("{node}{via}")).or_default();
         recent.push_back(sig);
         if recent.len() > 64 {
             recent.pop_front();
@@ -1880,6 +1891,28 @@ mod tests {
         let back = RunState::replay(&text).unwrap();
         assert_eq!(back.lines.iter().filter(|l| l.title.contains("event ·")).count(), 3, "saved with the run");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_sub_agents_calls_are_named_tied_to_their_ask_and_kept_apart() {
+        let (mut r, base) = recording_run("sub-agents", &[]);
+        ingest(&mut r, 101.0, r#"{"event":"start","graph":"app"}"#);
+        ingest(&mut r, 102.0, r#"{"event":"node_start","node":"lead"}"#);
+        ingest(&mut r, 102.1, r#"{"event":"llm_start","node":"lead","model":"m","prompt":"mine"}"#);
+        ingest(&mut r, 102.2, r#"{"event":"llm_start","node":"lead","model":"m","prompt":"theirs","user":"Task","agent":"scout","via":"a1"}"#);
+        ingest(&mut r, 102.3, r#"{"event":"llm_end","node":"lead","model":"m","text":"x","input_tokens":30000,"cached_tokens":0,"agent":"scout","via":"a1"}"#);
+        // two sub-agent calls doing the same thing are not one agent looping
+        for (i, via) in ["a1", "a2", "a1", "a2"].iter().enumerate() {
+            ingest(&mut r, 102.4, &format!(r#"{{"event":"tool_end","node":"lead","tool":"read","id":"t{i}","output":"ok","agent":"scout","via":"{via}"}}"#));
+        }
+        ingest(&mut r, 103.0, r#"{"event":"tool_end","node":"lead","tool":"ask_scout","id":"a1","output":"done"}"#);
+        assert!(r.loop_alert.is_none(), "counted per sub-agent call");
+        assert!(r.node_stats["lead"].recent_cache.is_empty(), "a sub-agent's cold cache is not the node's");
+        let asked = r.lines.iter().find(|l| l.call.name == "ask_scout").unwrap();
+        assert_eq!((asked.call.id.as_str(), asked.call.via.as_str()), ("a1", ""));
+        let inner = r.lines.iter().find(|l| l.kind == LineKind::Llm).unwrap();
+        assert!(inner.title.starts_with("scout · model") && inner.call.via == "a1" && inner.detail == "theirs", "{} / {}", inner.title, inner.detail);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
