@@ -239,6 +239,13 @@ fn main() -> eframe::Result {
             .with_title("Relay · Support ops")
             .with_inner_size([1440.0, 920.0])
             .with_min_inner_size([1100.0, 640.0]),
+        // winit's default macOS menu quits with `terminate:`, which ends the process without a close request, so unsaved
+        // work would be lost. Without the menu, Cmd+Q arrives as a key and `App::app_ui` closes the window.
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS;
+            builder.with_default_menu(false);
+        })),
         ..Default::default()
     };
     let result = eframe::run_native(

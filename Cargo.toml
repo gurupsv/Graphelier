@@ -9,6 +9,10 @@ eframe = "0.38.1"
 egui = "0.38.1"
 rfd = "0.18.0"
 
+# Only to switch off the default macOS menu (`main.rs`); eframe already depends on this version.
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30", default-features = false }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

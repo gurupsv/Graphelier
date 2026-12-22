@@ -45,6 +45,8 @@ pub enum Tool {
 pub enum Pending {
     /// Close tab `i`, which has unsaved changes.
     Close(usize),
+    /// Close the window while some tabs have unsaved changes.
+    Quit,
 }
 
 pub struct NodeDrag {
@@ -104,6 +106,8 @@ pub struct App {
     pub unsaved: bool,
     /// An action waiting for the "discard changes?" confirmation.
     pub pending: Option<Pending>,
+    /// The user chose to discard unsaved changes and quit: the next close request goes through.
+    pub quit_confirmed: bool,
     /// Where the project (`*.relay.json`) is saved, once it has been.
     pub project_path: Option<PathBuf>,
     /// Where a graph built in Relay is exported (asked once, then remembered).
@@ -176,6 +180,7 @@ impl App {
             pending_fit: None,
             unsaved: false,
             pending: None,
+            quit_confirmed: false,
             project_path: None,
             export_path: None,
             folder: None,
@@ -548,6 +553,16 @@ impl App {
 
         ui.painter().rect_filled(screen, 0.0, WHITE);
 
+        // macOS has no default menu here (see `main.rs`), so Cmd+Q is ours: it closes the window like the red button.
+        if cfg!(target_os = "macos") && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Closing the window with unsaved tabs asks first (Quit in the Dock ends the app without a close request).
+        if ui.input(|i| i.viewport().close_requested()) && !self.quit_confirmed && !self.unsaved_titles().is_empty() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Pending::Quit);
+        }
+
         // Autosave indicator: an edit counts as "saved" after a short idle period.
         if let Some(t) = self.last_edit {
             if now - t > 0.9 {
@@ -677,6 +692,7 @@ impl App {
         self.toast_ui(ui, canvas, now);
         self.menu_ui(ui, now);
         self.import_modal(ui, now);
+        self.quit_modal(ui);
         self.error_modal(ui);
         self.new_dialog_ui(ui, now);
         self.external_modal(ui, now);
@@ -710,6 +726,49 @@ impl App {
         });
         if close {
             self.open_error = None;
+        }
+    }
+
+    /// Names of the tabs with unsaved changes, in tab order.
+    fn unsaved_titles(&self) -> Vec<String> {
+        (0..self.doc_count()).map(|i| self.doc_title(i)).filter(|(_, unsaved)| *unsaved).map(|(title, _)| title).collect()
+    }
+
+    fn quit_modal(&mut self, ui: &Ui) {
+        if !matches!(self.pending, Some(Pending::Quit)) {
+            return;
+        }
+        let titles = self.unsaved_titles();
+        if titles.is_empty() {
+            self.pending = None; // saved in the meantime
+            return;
+        }
+        const SHOWN: usize = 10;
+        let mut discard = false;
+        let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
+        egui::Modal::new(Id::unique("quit_confirm")).show(ui.ctx(), |ui| {
+            ui.set_width(380.0);
+            ui.label(egui::RichText::new("Quit Relay?").size(16.0).strong());
+            ui.add_space(6.0);
+            ui.label("These workflows have changes that haven't been saved:");
+            for title in titles.iter().take(SHOWN) {
+                ui.label(format!("• {title}"));
+            }
+            if titles.len() > SHOWN {
+                ui.label(format!("and {} more", titles.len() - SHOWN));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                discard = ui.button("Discard and quit").clicked();
+                cancel |= ui.button("Cancel").clicked();
+            });
+        });
+        if discard {
+            self.pending = None;
+            self.quit_confirmed = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if cancel {
+            self.pending = None;
         }
     }
 
@@ -1293,6 +1352,92 @@ mod smoke_tests {
         }
         let mut out = ctx.run_ui(input, |ui| app.app_ui(ui));
         out.textures_delta.clear();
+    }
+
+    /// One window frame: the commands it sent to the window, and where each text was drawn.
+    fn window_frame(app: &mut App, ctx: &egui::Context, close: bool, events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, Vec<(String, Pos2)>) {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0)));
+        let mut input = egui::RawInput { screen_rect: screen, events, ..Default::default() };
+        if close {
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        }
+        let mut out = ctx.run_ui(input, |ui| app.app_ui(ui));
+        out.textures_delta.clear();
+        let mut texts = vec![];
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut texts));
+        (out.viewport_output.remove(&egui::ViewportId::ROOT).map_or(vec![], |v| v.commands), texts)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn window_frame_with(app: &mut App, ctx: &egui::Context, modifiers: Modifiers, mut events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, Vec<(String, Pos2)>) {
+        events.insert(0, egui::Event::ModifiersChanged(modifiers));
+        window_frame(app, ctx, false, events)
+    }
+
+    /// Lay the prompt out, then click the button labelled `label`.
+    fn click_button(app: &mut App, ctx: &egui::Context, label: &str) -> Vec<egui::ViewportCommand> {
+        window_frame(app, ctx, false, vec![]);
+        let (_, texts) = window_frame(app, ctx, false, vec![]);
+        let pos = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("no {label} in {texts:?}")).1;
+        let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut sent = window_frame(app, ctx, false, vec![egui::Event::PointerMoved(pos), press(true)]).0;
+        sent.extend(window_frame(app, ctx, false, vec![press(false)]).0);
+        sent
+    }
+
+    #[test]
+    fn closing_the_window_with_unsaved_tabs_lists_them_and_asks() {
+        use egui::ViewportCommand::{CancelClose, Close};
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        let (sent, _) = window_frame(&mut app, &ctx, true, vec![]);
+        assert!(!sent.contains(&CancelClose) && app.pending.is_none(), "nothing unsaved: the window closes");
+
+        // the unsaved tab is not the one in front
+        app.open_graph(crate::docs::blank_graph(), "Edited".into(), false);
+        app.mark_dirty(0.0);
+        app.open_graph(crate::docs::blank_graph(), "Untouched".into(), false);
+        let (sent, _) = window_frame(&mut app, &ctx, true, vec![]);
+        assert!(sent.contains(&CancelClose));
+        assert!(matches!(app.pending, Some(Pending::Quit)));
+        window_frame(&mut app, &ctx, false, vec![]);
+        let (_, texts) = window_frame(&mut app, &ctx, false, vec![]);
+        assert!(texts.iter().any(|(t, _)| t == "• Edited"), "{texts:?}");
+        assert!(!texts.iter().any(|(t, _)| t == "• Untouched"), "{texts:?}");
+
+        let sent = click_button(&mut app, &ctx, "Cancel");
+        assert!(app.pending.is_none() && !app.quit_confirmed && !sent.contains(&Close));
+        assert_eq!(app.doc_count(), 3);
+
+        window_frame(&mut app, &ctx, true, vec![]);
+        let escape = egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        window_frame(&mut app, &ctx, false, vec![escape]);
+        assert!(app.pending.is_none() && !app.quit_confirmed, "Escape cancels");
+
+        window_frame(&mut app, &ctx, true, vec![]);
+        let sent = click_button(&mut app, &ctx, "Discard and quit");
+        assert!(sent.contains(&Close), "{sent:?}");
+        let (sent, _) = window_frame(&mut app, &ctx, true, vec![]);
+        assert!(!sent.contains(&CancelClose), "the confirmed close goes through");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn cmd_q_asks_the_window_to_close() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        let q = |modifiers| egui::Event::Key { key: Key::Q, physical_key: None, pressed: true, repeat: false, modifiers };
+        let (sent, _) = window_frame_with(&mut app, &ctx, Modifiers::NONE, vec![q(Modifiers::NONE)]);
+        assert!(!sent.contains(&egui::ViewportCommand::Close), "Q alone does nothing");
+        let (sent, _) = window_frame_with(&mut app, &ctx, Modifiers::COMMAND, vec![q(Modifiers::COMMAND)]);
+        assert!(sent.contains(&egui::ViewportCommand::Close), "{sent:?}");
     }
 
     #[test]

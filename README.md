@@ -364,7 +364,7 @@ The analysis of what LangGraph offers and what is built is in
 | **Inspector** | Shown on the Graph tab only. Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
 | **State & tools** | Edit state fields and types, tools, workflow name/description, checkpointer, recursion limit; preview generated code. |
 | **Status bar** | Real validation: unconnected outputs, unreachable nodes, invalid or duplicate names, agents without model/output key, unknown tools, … |
-| **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Unsaved-changes prompt. |
+| **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Closing a tab or the window with unsaved changes asks first (`Cmd+Q` on macOS too; Quit in the Dock does not ask). |
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
 | **Run** | Runs the workflow in a Python child process, streams node updates, supports human input, breakpoints, pause / step / retry from a checkpoint (IDE only, see *Debugging in Relay, running in CI*), Stop. |
 
