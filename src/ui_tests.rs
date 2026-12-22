@@ -112,6 +112,33 @@ impl Window {
         self.settle();
     }
 
+    /// Scroll the wheel over a point, `steps` times: negative `dy` moves the content up, i.e. shows
+    /// what is below (egui's sign). egui smooths the wheel, so the frames have to advance for the delta
+    /// to land.
+    fn wheel(&mut self, pos: Pos2, dy: f32, steps: usize) {
+        for _ in 0..steps {
+            self.frame(
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, dy),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                Modifiers::NONE,
+            );
+            self.settle();
+        }
+    }
+
+    /// How far the node library's list is scrolled down, in points (0.0 when it is at the top).
+    fn lib_scroll(&self) -> f32 {
+        self.app.lib_scroll
+    }
+
     /// The middle of a node's card on screen.
     fn node(&self, id: NodeId) -> Pos2 {
         let n = self.app.graph.node(id).unwrap();
@@ -126,6 +153,77 @@ fn two_agents() -> (Window, NodeId, NodeId) {
     let a = app.graph.add_node(Kind::Agent, pos2(96.0, 208.0));
     let b = app.graph.add_node(Kind::Agent, pos2(400.0, 208.0));
     (Window::new(app), a, b)
+}
+
+/// A wheel notch that shows what is further down.
+const DOWN: f32 = -100.0;
+
+#[test]
+fn the_node_library_scrolls_so_a_short_window_reaches_the_last_cards() {
+    let mut app = App::new();
+    app.workflow_name = "Scroll".into();
+    let mut w = Window::sized(app, 1440.0, 640.0);
+    // the panel is 640 - 64 - 54 - 38 - 34 = 450 px tall, the list ~900 px: the last cards start off-screen
+    assert!(!w.shows("Subgraph"), "the card is below the panel before scrolling");
+    let over = pos2(124.0, 400.0);
+    w.wheel(over, DOWN, 20);
+    assert!(w.lib_scroll() > 0.0, "the wheel over the panel scrolls it");
+    assert!(w.shows("Subgraph"), "the last card is reachable after scrolling");
+    // and it is clickable where it now shows
+    w.click(w.at("Subgraph"));
+    let kinds: Vec<Kind> = w.app.graph.nodes.iter().map(|n| n.kind).collect();
+    assert!(kinds.contains(&Kind::Subgraph), "clicking a scrolled-to card adds it: {kinds:?}");
+}
+
+#[test]
+fn the_node_library_scrolls_to_the_hint_and_back() {
+    let mut app = App::new();
+    app.workflow_name = "Scroll".into();
+    let mut w = Window::sized(app, 1440.0, 640.0);
+    let over = pos2(124.0, 400.0);
+    w.wheel(over, DOWN, 20);
+    assert!(w.shows("Connect nodes"), "the hint card is the last thing in the list");
+    w.wheel(over, -DOWN, 20);
+    assert!(w.shows("Node library"), "the heading is back at the top");
+    assert!(!w.shows("Connect nodes"), "the hint is scrolled away again");
+}
+
+#[test]
+fn dragging_a_library_card_from_a_scrolled_position_adds_the_node() {
+    let mut app = App::new();
+    app.workflow_name = "Scroll".into();
+    let mut w = Window::sized(app, 1440.0, 640.0);
+    let over = pos2(124.0, 400.0);
+    w.wheel(over, DOWN, 20);
+    let from = w.at("Subgraph");
+    let to = w.app.canvas_rect.center();
+    w.drag(from, to, Modifiers::NONE);
+    let kinds: Vec<Kind> = w.app.graph.nodes.iter().map(|n| n.kind).collect();
+    assert!(kinds.contains(&Kind::Subgraph), "the drop lands on the canvas: {kinds:?}");
+}
+
+#[test]
+fn a_new_library_search_starts_at_the_top_of_its_results() {
+    let mut app = App::new();
+    app.workflow_name = "Scroll".into();
+    let mut w = Window::sized(app, 1440.0, 640.0);
+    w.wheel(pos2(124.0, 400.0), DOWN, 20);
+    assert!(w.lib_scroll() > 0.0);
+    // every card matches "e" or nearly so: the list is still long, but it starts at its first card
+    w.app.search = "e".into();
+    w.settle();
+    assert_eq!(w.lib_scroll(), 0.0);
+}
+
+#[test]
+fn library_cards_keep_the_panel_margin() {
+    let mut app = App::new();
+    app.workflow_name = "Scroll".into();
+    let w = Window::new(app);
+    // section titles are painted letter by letter in the list: they start where the heading does
+    let left = |text: &str| w.painted.iter().find(|p| p.text == text && p.shown.left() < 248.0).unwrap().shown.left();
+    let (heading, section) = (left("Node library"), left("F"));
+    assert!((heading - section).abs() < 2.0, "heading at {heading}, list at {section}");
 }
 
 #[test]

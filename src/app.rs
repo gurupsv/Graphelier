@@ -108,6 +108,10 @@ pub struct App {
     pub node_drag: Option<NodeDrag>,
     pub connecting: Option<Connecting>,
     pub lib_drag: Option<Kind>,
+    /// How far down the node library's list is scrolled, in points, and the search it was last drawn
+    /// for, so a new search starts at the top (UI only, not saved).
+    pub lib_scroll: f32,
+    pub lib_query: String,
     pub toast: Option<(String, f64)>,
     pub last_edit: Option<f64>,
     /// Undo / redo of the active tab's graph (per tab: `Doc::history`).
@@ -191,6 +195,8 @@ impl App {
             node_drag: None,
             connecting: None,
             lib_drag: None,
+            lib_scroll: 0.0,
+            lib_query: String::new(),
             toast: None,
             last_edit: None,
             history: Default::default(),

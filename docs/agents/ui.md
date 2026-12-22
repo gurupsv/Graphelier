@@ -18,6 +18,18 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   `Shape::dashed_line`.
 * The inspector rules section is drawn in a clipped child `Ui` and scrolled by `App::insp_scroll`.
   `MAX_RULES` (inspector.rs) is 8.
+* Scrolling a painted panel with egui's `ScrollArea` (the node library, `library.rs`, is the example):
+  * Put it in `ui.new_child(UiBuilder::new().max_rect(body))`, with `set_clip_rect(body.intersect(ui.clip_rect()))`.
+    `spacing_mut().scroll = egui::style::ScrollStyle::solid()` gives the bar its own gutter; give the area an `id_salt`.
+  * Painted shapes take no space, so add up the content height and `allocate_exact_size` it inside `show`, or there is
+    nothing to scroll. A new row or block must be counted there.
+  * Inside `show`, take the painter from that `ui` (`ui.painter()`) and place everything from the allocated rect, so it
+    moves and clips with the scroll.
+  * `vertical_scroll_offset(0.0)` jumps to the top (set it only on the frame that needs it). The position now is
+    `output.state.clamped_offset().y`; the library copies it to `App::lib_scroll` for tests.
+  * Tests (`ui_tests.rs`, `Window::wheel`): send `Event::PointerMoved` over the panel, then `Event::MouseWheel`, and
+    let frames pass, as egui smooths the delta. A negative `y` scrolls down.
+  * The source is `containers/scroll_area.rs` in the egui crate.
 * `App.unsaved` becomes true on edits (`mark_dirty`, node drags) and is cleared by Save (and by a reload from
   disk); **Export never clears it**, as the exported module is not the workflow. Closing a tab or the window with it set asks first,
   and
