@@ -870,8 +870,36 @@ pub const SUMMARIZATION_HELPER: &str = r#"def _summarization(model, after: int =
         return []
     from langchain.agents.middleware import SummarizationMiddleware
 
+    class _KeepTaskSummarization(SummarizationMiddleware):
+        """SummarizationMiddleware that cannot lose the task.
+
+        The plain one sends the summary model only the last 4000 tokens of the older messages, starting at a user
+        message. An agent's only user message is its task, at the start: with large tool results nothing is left, and
+        the history, task included, is replaced by "too long to summarize" without a model call. Here the model reads
+        all older messages, the latest user message stays word for word, and no summary is an error.
+        """
+
+        def before_model(self, state, runtime):
+            update = super().before_model(state, runtime)
+            if update is None:
+                return None
+
+            def asked(m):
+                return m.type == "human" and m.additional_kwargs.get("lc_source") != "summarization"
+
+            clear, *messages = update["messages"]
+            if not any(map(asked, messages)):
+                messages = [m for m in state["messages"] if asked(m)][-1:] + messages
+            return {"messages": [clear, *messages]}
+
+        def _create_summary(self, messages):
+            summary = super()._create_summary(messages)
+            if not summary.strip() or summary == "Previous conversation was too long to summarize.":
+                raise RuntimeError("summarising gave no summary; unset LLM_SUMMARIZE_AFTER (or the node's setting) to turn it off")
+            return summary
+
     keep = setting("LLM_SUMMARIZE_KEEP", keep)
-    return [SummarizationMiddleware(model=model(), trigger=("tokens", after), **({"keep": ("messages", keep)} if keep else {}))]
+    return [_KeepTaskSummarization(model=model(), trigger=("tokens", after), trim_tokens_to_summarize=None, **({"keep": ("messages", keep)} if keep else {}))]
 "#;
 
 /// Model fallback (`ModelFallbackMiddleware`): the node's own models, else `LLM_FALLBACK_MODELS`, else off. Same text in

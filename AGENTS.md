@@ -467,8 +467,9 @@ Layers (an arrow means "uses"):
   in-app runner): `runner::tests::a_failing_model_falls_back_and_a_tool_call_waits_for_approval`.
 * **Summarising** (`NodeCfg::summarize_after` / `summarize_keep`; 0 = `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP`, unset = off /
   LangChain's keep): `_summarization(lambda: <model>, after, keep)` (`nodegen::SUMMARIZATION_HELPER`, same text in `relay_run.py`)
-  returns `[SummarizationMiddleware(model=.., trigger=("tokens", after), keep=("messages", keep))]` or `[]`; the model is built only
-  when it is on. Middleware order is fixed: `_summarization(..) + _model_fallback(..) + _context_edits(..)` and, with
+  returns `[_KeepTaskSummarization(model=.., trigger=("tokens", after), keep=("messages", keep), trim_tokens_to_summarize=None)]` or `[]`; the model is built only
+  when it is on. The subclass exists because LangChain's default (summarise the last 4000 tokens, starting at a user message) dropped the task without a model call
+  once tool results were large: keep all older messages in the summary call, the latest user message verbatim, and an error instead of an empty summary. Middleware order is fixed: `_summarization(..) + _model_fallback(..) + _context_edits(..)` and, with
   approval, `+ _tool_approval(..)`. Test (both features, module and runtime):
   `runner::tests::agents_answer_with_fields_and_long_conversations_are_summarised`.
 * `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there too = off / LangChain's trigger default): every generated agent gets `middleware=_summarization(..) + _model_fallback(..) + _context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,

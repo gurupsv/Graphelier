@@ -1231,6 +1231,26 @@ for setting in ("", "60"):
         final = app.invoke({"input": "rate this", "messages": history})
         conv = [m.content for m in final["chat_conversation"]]
         out[f"{name}{setting}"] = {"judgement": final["judgement"], "summary": any("summary of the conversation" in str(c) for c in conv), "kept": len(conv)}
+
+# large tool results push the task, the only user message, far back: it must survive summarising again and again
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+def turn(i):
+    return [AIMessage(content="", tool_calls=[{"name": "read", "args": {}, "id": f"c{i}"}]), ToolMessage(content="x" * 25000, tool_call_id=f"c{i}")]
+for name, module in (("gen", as_mod), ("rt", relay_run)):
+    replies = iter([AIMessage(content=f"SUMMARY {n}") for n in range(3)] + [AIMessage(content="")])
+    middleware = module._summarization(lambda: GenericFakeChatModel(messages=replies), 100, 4)[0]
+    messages, kept, next_id = [HumanMessage(content="THE TASK")], [], 0
+    for _ in range(4):
+        for _ in range(4):
+            messages, next_id = messages + turn(next_id), next_id + 1
+        try:
+            messages = middleware.before_model({"messages": messages}, None)["messages"][1:]
+        except RuntimeError as e:
+            kept.append(str(e)[:26])
+            break
+        kept.append(",".join(m.content.split("\n\n")[-1] for m in messages if m.type == "human"))
+    out[f"{name}_rounds"] = ";".join(kept)
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -1246,6 +1266,9 @@ print(json.dumps(out))
             .unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for name in ["gen_rounds", "rt_rounds"] {
+            assert_eq!(v.s(name), "THE TASK,SUMMARY 0;THE TASK,SUMMARY 1;THE TASK,SUMMARY 2;summarising gave no summar", "{name}: {v:?}");
+        }
         for name in ["gen", "rt", "gen60", "rt60"] {
             let r = v.get(name).unwrap();
             let j = r.get("judgement").unwrap();
