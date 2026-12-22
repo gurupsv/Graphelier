@@ -221,6 +221,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
             ]
             .into_iter()
             .chain(g.settings.package_tools.then(|| ("tool_source", string("package"))))
+            .chain(g.settings.left_to_right.then(|| ("layout", string("left-to-right"))))
             .collect()),
         ),
         // Secret values stay out of the project file: only their names are saved.
@@ -274,6 +275,7 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
             description: s.s("description"),
             default_model: s.get("default_model").and_then(Value::str).map_or(d.default_model, str::to_string),
             package_tools: s.s("tool_source") == "package",
+            left_to_right: s.s("layout") == "left-to-right",
         };
     }
     g.env = env::from_json(v.get("env"));
@@ -388,7 +390,7 @@ mod tests {
             ..Default::default()
         });
         g.state_fields.push(("topic".into(), "str".into()));
-        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true };
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true };
         g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
         g
     }

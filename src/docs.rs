@@ -21,6 +21,7 @@ pub struct Doc {
     pub workspace: String,
     pub insp_tab: usize,
     pub sel: Sel,
+    pub group: Vec<crate::model::NodeId>,
     pub tab: Tab,
     pub pan: Vec2,
     pub zoom: f32,
@@ -52,6 +53,7 @@ impl Doc {
             workspace: "Workspace".into(),
             insp_tab: 0,
             sel: Sel::None,
+            group: vec![],
             tab: Tab::Graph,
             pan: Vec2::ZERO,
             zoom: 1.0,
@@ -89,6 +91,7 @@ impl App {
             workspace: std::mem::take(&mut self.workspace),
             insp_tab: self.insp_tab,
             sel: self.sel,
+            group: std::mem::take(&mut self.group),
             tab: self.tab,
             pan: self.pan,
             zoom: self.zoom,
@@ -114,6 +117,7 @@ impl App {
         self.workspace = d.workspace;
         self.insp_tab = d.insp_tab;
         self.sel = d.sel;
+        self.group = d.group;
         self.tab = d.tab;
         self.pan = d.pan;
         self.zoom = d.zoom;
@@ -133,6 +137,8 @@ impl App {
         self.node_drag = None;
         self.connecting = None;
         self.lib_drag = None;
+        self.box_from = None;
+        self.find = None;
     }
 
     pub fn doc_count(&self) -> usize {
@@ -215,6 +221,21 @@ impl App {
                 same(&self.docs[i].project_path, &self.docs[i].graph)
             }
         })
+    }
+
+    /// Moves tab `from` to position `to`; the tab in front stays in front.
+    pub fn move_doc(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.docs.len() || to >= self.docs.len() {
+            return;
+        }
+        let d = self.docs.remove(from);
+        self.docs.insert(to, d);
+        self.active = if self.active == from {
+            to
+        } else {
+            let a = self.active - usize::from(from < self.active);
+            a + usize::from(to <= a)
+        };
     }
 
     /// Close tab `i`, asking first when it has unsaved changes.
@@ -335,6 +356,24 @@ mod tests {
         named(&mut app, "C");
         assert_eq!(app.find_doc_by_path(Path::new("/tmp/b.relay.json")), Some(1));
         assert_eq!(app.find_doc_by_path(Path::new("/tmp/other.json")), None);
+    }
+
+    #[test]
+    fn moving_a_tab_reorders_and_keeps_the_front_one_in_front() {
+        let mut app = App::new();
+        named(&mut app, "B");
+        named(&mut app, "C");
+        app.switch_to(1);
+        app.move_doc(0, 2);
+        assert_eq!((titles(&app), app.workflow_name.as_str(), app.active), (vec!["B".into(), "C".into(), "Untitled workflow".into()], "B", 0));
+        app.move_doc(0, 2); // the front tab itself
+        assert_eq!((titles(&app), app.active), (vec!["C".to_string(), "Untitled workflow".into(), "B".into()], 2));
+        app.move_doc(1, 0);
+        assert_eq!((titles(&app), app.active), (vec!["Untitled workflow".to_string(), "C".into(), "B".into()], 2));
+        app.switch_to(1);
+        assert_eq!(app.workflow_name, "C", "the parked tabs moved with their titles");
+        app.move_doc(7, 0);
+        assert_eq!(app.active, 1);
     }
 
     #[test]

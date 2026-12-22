@@ -153,10 +153,7 @@ Larger items, not started unless said.
 | P18 | Import `match` / dict-lookup / helper routers, f-strings, comprehensions | They become opaque rules or are skipped | `src/importer.rs` | Each pattern has a fixture and test, `check_langgraph.py` passes, untouched imports stay byte-identical. |
 | P19 | `max_concurrency` setting | Parallel branches cannot be capped | `src/model.rs`, `src/settings_view.rs`, runners | — |
 | P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
-| P21 | Auto-layout button, left-to-right orientation | Layout runs only on import; the orientation control does nothing | `src/layout.rs`, `src/canvas.rs` | — |
-| P22 | Reorder tabs by dragging | Convenience | `src/docs.rs`, `src/chrome.rs` | — |
-| P23 | Copy / paste / duplicate, multi-select, find node, edge waypoints | Everyday editing is slow without them | `src/canvas.rs`, `src/app.rs` | — |
-| P24 | Wider UI and layout tests | Tests only show that screens draw | `src/app.rs` smoke tests | — |
+| P23 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |
 
 ## Accepted limits (not pending)
 

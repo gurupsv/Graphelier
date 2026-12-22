@@ -399,13 +399,41 @@ impl App {
 
         let mut switch: Option<usize> = None;
         let mut close: Option<usize> = None;
+        let mut moved: Option<(usize, usize)> = None;
+        // where a dragged tab would land: after every other tab whose middle the pointer has passed
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        let drop_at = |from: usize, x: f32| {
+            let mut left = r.left() + 12.0;
+            let mut to = 0;
+            for (i, w) in widths.iter().enumerate() {
+                if i != from && x > left + w / 2.0 {
+                    to += 1;
+                }
+                left += w + gap;
+            }
+            to
+        };
         let mut x = r.left() + 12.0;
         let mut active_span = (0.0, 0.0);
         let top_round = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
         for (i, (title, dirty)) in titles.iter().enumerate() {
             let tab = Rect::from_min_size(pos2(x, r.top() + 6.0), vec2(widths[i], r.height() - 6.0));
             let active = i == self.active && !self.settings_tab.active && !self.rundash.active;
-            let resp = button(ui, tab, &format!("doc_{i}"));
+            let resp = ui.interact(tab, ui.scope_id().with(format!("doc_{i}")), egui::Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if let Some(q) = pointer {
+                if resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    let to = drop_at(i, q.x);
+                    if to != i {
+                        // the gap before the tab now at `to`, or after it when moving right
+                        let at = r.left() + 12.0 + widths.iter().take(to + usize::from(to > i)).map(|w| w + gap).sum::<f32>() - gap / 2.0;
+                        p.line_segment([pos2(at, r.top() + 6.0), pos2(at, r.bottom())], Stroke::new(2.0, PRIMARY));
+                    }
+                }
+                if resp.drag_stopped() {
+                    moved = Some((i, drop_at(i, q.x)));
+                }
+            }
             if active {
                 active_span = (tab.left(), tab.right());
                 p.rect_filled(tab, top_round, WHITE);
@@ -555,6 +583,8 @@ impl App {
             self.request_close(i);
         } else if let Some(i) = switch {
             self.switch_to(i);
+        } else if let Some((from, to)) = moved {
+            self.move_doc(from, to);
         }
     }
 }

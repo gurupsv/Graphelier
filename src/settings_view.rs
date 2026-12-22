@@ -228,7 +228,7 @@ impl App {
             let name = self.config.profile(&id).map_or(String::new(), |p| p.name.clone());
             (name, self.profile_vars().len(), self.config.gaps(&id))
         };
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             kit::chip(ui, &name, PRIMARY, PRIMARY_SOFT);
             ui.label(RichText::new(format!("gives a run {set} variable{}", if set == 1 { "" } else { "s" })).size(11.5).color(MUTED));
             if kit::small_button(ui, "Edit profiles…", "Open Settings > Profiles") {

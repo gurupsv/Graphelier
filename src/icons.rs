@@ -28,6 +28,7 @@ pub enum Icon {
     Database,
     Connector,
     TopToBottom,
+    LeftToRight,
     Cursor,
     Pan,
     Plus,
@@ -201,6 +202,10 @@ pub fn paint(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
         Icon::TopToBottom => {
             g.line((8.0, 3.0), (8.0, 13.0));
             g.path(&[(4.5, 9.5), (8.0, 13.0), (11.5, 9.5)], false);
+        }
+        Icon::LeftToRight => {
+            g.line((3.0, 8.0), (13.0, 8.0));
+            g.path(&[(9.5, 4.5), (13.0, 8.0), (9.5, 11.5)], false);
         }
         Icon::Cursor => g.path(
             &[(4.0, 2.8), (4.0, 12.8), (6.6, 10.4), (8.6, 14.2), (10.4, 13.3), (8.5, 9.6), (12.0, 9.4)],

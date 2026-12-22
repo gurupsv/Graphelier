@@ -161,6 +161,8 @@ Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/
 | `theme.rs` | colours and text helpers |
 | `icons.rs` | painted icons |
 | `ui_kit.rs` | form widgets |
+| `select.rs` | multi-selection, copy / paste / duplicate, find node |
+| `ui_tests.rs` | tests that click, drag and type in the whole window; layout checks |
 | `doc_check.rs` | tests that keep this file and `docs/agents/` true |
 
 | Elsewhere | What it is |

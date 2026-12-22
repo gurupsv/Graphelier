@@ -8,7 +8,7 @@ use egui::{
 use crate::app::{button, App, Connecting, NodeDrag, Sel, Tab, Tool, GRID};
 use crate::icons::{self, Icon};
 use crate::library::{draw_tile, snap_pos};
-use crate::model::{port_offsets, EdgeKind, Kind, Node, NodeId};
+use crate::model::{EdgeKind, Kind, Node, NodeId};
 use crate::runview::NodeRun;
 use crate::theme::*;
 
@@ -42,6 +42,22 @@ fn elbow(a: Pos2, b: Pos2, z: f32) -> (Vec<Pos2>, f32) {
     quad(pos2(b.x - sx * r, ymid), pos2(b.x, ymid), pos2(b.x, ymid + sy * r));
     pts.push(b);
     (pts, ymid)
+}
+
+/// `p` with its axes swapped: left-to-right routing is top-to-bottom routing seen through this.
+fn swap(p: Pos2) -> Pos2 {
+    pos2(p.y, p.x)
+}
+
+/// The connector from output `a` to input `b` in either direction of flow, and where its label goes.
+fn forward_edge(a: Pos2, b: Pos2, z: f32, lr: bool) -> (Vec<Pos2>, Pos2) {
+    if lr {
+        let (pts, xmid) = elbow(swap(a), swap(b), z);
+        (pts.into_iter().map(swap).collect(), pos2(xmid, a.y + (b.y - a.y) * 0.56))
+    } else {
+        let (pts, ymid) = elbow(a, b, z);
+        (pts, pos2(a.x + (b.x - a.x) * 0.56, ymid))
+    }
 }
 
 /// A polyline through `pts` with the corners rounded to radius `r`.
@@ -263,7 +279,11 @@ impl App {
             Tool::AddNode => ui.ctx().set_cursor_icon(CursorIcon::Crosshair),
             _ => {}
         }
-        if bg.dragged() {
+        // Shift+drag on the background draws a selection box; a plain drag pans.
+        if bg.drag_started() && self.tool != Tool::Pan && ui.input(|i| i.modifiers.shift) {
+            self.box_from = ui.input(|i| i.pointer.press_origin());
+        }
+        if bg.dragged() && self.box_from.is_none() {
             self.pan += bg.drag_delta();
         }
 
@@ -292,6 +312,7 @@ impl App {
             cond: bool,
             dashed: bool,
         }
+        let lr = self.graph.settings.left_to_right;
         let mut drawn: Vec<DrawnEdge> = vec![];
         let mut loops = 0.0_f32;
         for e in &self.graph.edges {
@@ -303,18 +324,25 @@ impl App {
             let from = self.graph.node(e.from);
             let cond = from.is_some_and(|n| n.kind == Kind::Conditional);
             let dashed = e.kind == EdgeKind::Dynamic;
-            let backward = b.y < a.y - 4.0 * z;
+            let backward = if lr { b.x < a.x - 4.0 * z } else { b.y < a.y - 4.0 * z };
             let (pts, label_at) = if backward {
-                let right_of = |id: NodeId| {
-                    self.graph.node(id).map_or(0.0, |n| origin.x + (n.pos.x + n.kind.size().x) * z)
+                // a loop runs around the far side of both cards: their right, or their bottom when flowing sideways
+                let far = |id: NodeId| {
+                    self.graph.node(id).map_or(0.0, |n| {
+                        let end = n.pos + n.kind.size();
+                        if lr { origin.y + end.y * z } else { origin.x + end.x * z }
+                    })
                 };
-                let right = right_of(e.from).max(right_of(e.to)) + (34.0 + loops) * z;
+                let far = far(e.from).max(far(e.to)) + (34.0 + loops) * z;
                 loops += 14.0;
-                let (pts, mid) = back_edge(a, b, right, z);
-                (pts, mid)
+                if lr {
+                    let (pts, mid) = back_edge(swap(a), swap(b), far, z);
+                    (pts.into_iter().map(swap).collect(), swap(mid))
+                } else {
+                    back_edge(a, b, far, z)
+                }
             } else {
-                let (pts, ymid) = elbow(a, b, z);
-                (pts, pos2(a.x + (b.x - a.x) * 0.56, ymid))
+                forward_edge(a, b, z, lr)
             };
             let label = if cond {
                 from.and_then(|n| n.rules.get(e.port)).map(|rule| (rule.name.clone(), label_at))
@@ -364,7 +392,7 @@ impl App {
         }
 
         // Edge picking via background click
-        if bg.clicked() {
+        if bg.clicked() && !ui.input(|i| i.modifiers.shift) {
             ui.memory_mut(|m| m.stop_text_input());
             if let Some(q) = bg.interact_pointer_pos() {
                 match self.tool {
@@ -386,6 +414,7 @@ impl App {
         }
 
         // Nodes (selected last so it renders on top)
+        let chosen = self.selection();
         let mut order: Vec<NodeId> = self.graph.nodes.iter().map(|n| n.id).collect();
         if let Some(sel) = self.selected_node() {
             order.retain(|i| *i != sel);
@@ -396,14 +425,15 @@ impl App {
         let mut port_hot: Vec<(Pos2, bool)> = vec![];
 
         for id in &order {
-            let Some(n) = self.graph.node(*id) else { continue };
+            let Some(n) = self.graph.node(*id).cloned() else { continue };
+            let n = &n;
             let rect = Rect::from_min_size(to_screen(n.pos), n.kind.size() * z);
             let hit = rect.intersect(r);
             if hit.width() <= 0.0 || hit.height() <= 0.0 {
                 continue;
             }
             let resp = ui.interact(hit, ui.scope_id().with(("node", *id)), Sense::click_and_drag());
-            let selected = self.sel == Sel::Node(*id);
+            let selected = chosen.contains(id);
             if resp.hovered() && connecting.is_none() {
                 ui.ctx().set_cursor_icon(match self.tool {
                     Tool::Connect => CursorIcon::Crosshair,
@@ -426,7 +456,14 @@ impl App {
             }
 
             if resp.clicked() || resp.drag_started() {
-                self.sel = Sel::Node(*id);
+                let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+                if resp.clicked() && adding {
+                    self.toggle_selected(*id);
+                } else if resp.drag_started() && self.selection().contains(id) {
+                    self.sel = Sel::Node(*id); // dragging one of a group keeps the group
+                } else {
+                    self.set_selection(vec![*id]);
+                }
                 ui.memory_mut(|m| m.stop_text_input());
             }
             if resp.drag_started() {
@@ -442,7 +479,9 @@ impl App {
                     }
                     Tool::Pan => {}
                     _ => {
-                        self.node_drag = Some(NodeDrag { id: *id, start: n.pos, acc: Vec2::ZERO });
+                        let others = self.selection().into_iter().filter(|x| x != id).filter_map(|x| self.graph.node(x).map(|n| (x, n.pos))).collect();
+                        let start = self.graph.node(*id).map_or(Pos2::ZERO, |n| n.pos);
+                        self.node_drag = Some(NodeDrag { id: *id, start, acc: Vec2::ZERO, others });
                     }
                 }
             }
@@ -456,9 +495,11 @@ impl App {
                     } else {
                         d.acc
                     };
-                    let target = d.start + acc;
-                    if let Some(node) = self.graph.node_mut(*id) {
-                        node.pos = target;
+                    let moves: Vec<(NodeId, Pos2)> = std::iter::once((d.id, d.start)).chain(d.others.iter().copied()).map(|(id, from)| (id, from + acc)).collect();
+                    for (id, pos) in moves {
+                        if let Some(node) = self.graph.node_mut(id) {
+                            node.pos = pos;
+                        }
                     }
                     self.last_edit = Some(now);
                 }
@@ -472,18 +513,14 @@ impl App {
         for id in &order {
             let Some(n) = self.graph.node(*id) else { continue };
             let selected = self.sel == Sel::Node(*id);
-            let ins = port_offsets(n.kind.inputs(), n.kind.size().x);
-            let outs = port_offsets(self.graph.output_count(n), n.kind.size().x);
-            let rect = Rect::from_min_size(to_screen(n.pos), n.kind.size() * z);
-            for (j, off) in ins.iter().enumerate() {
-                let c = pos2(rect.center().x + off * z, rect.top());
+            let ins: Vec<Pos2> = (0..n.kind.inputs()).filter_map(|j| self.graph.in_port(*id, j)).map(to_screen).collect();
+            let outs: Vec<Pos2> = (0..self.graph.output_count(n)).filter_map(|j| self.graph.out_port(*id, j)).map(to_screen).collect();
+            for &c in &ins {
                 let hot = connecting.is_some_and(|cn| cn.from != *id);
                 draw_port(&p, c, z, if selected { SELECTED } else { EDGE }, hot);
                 port_hot.push((c, hot));
-                let _ = j;
             }
-            for (j, off) in outs.iter().enumerate() {
-                let c = pos2(rect.center().x + off * z, rect.bottom());
+            for (j, &c) in outs.iter().enumerate() {
                 if !r.contains(c) {
                     continue;
                 }
@@ -511,7 +548,7 @@ impl App {
             let q = ui.input(|i| i.pointer.latest_pos());
             if let (Some(q), Some(a)) = (q, self.graph.out_port(cn.from, cn.port)) {
                 let a = to_screen(a);
-                let (pts, _) = elbow(a, q, z);
+                let (pts, _) = forward_edge(a, q, z, lr);
                 p.add(Shape::line(pts, Stroke::new(1.5 * z.max(0.7), PRIMARY)));
                 p.circle_filled(q, 3.5, PRIMARY);
             }
@@ -525,7 +562,44 @@ impl App {
             }
         }
 
+        // The selection box being dragged
+        if let Some(from) = self.box_from {
+            let to = ui.input(|i| i.pointer.latest_pos()).unwrap_or(from);
+            let area = Rect::from_two_pos(from, to);
+            p.rect_filled(area, 0.0, Color32::from_rgba_unmultiplied(89, 57, 202, 18));
+            p.rect_stroke(area, 0.0, Stroke::new(1.0, PRIMARY), StrokeKind::Inside);
+            if !ui.input(|i| i.pointer.any_down()) {
+                let world = Rect::from_two_pos(self.screen_to_world(r, from), self.screen_to_world(r, to));
+                self.select_in(world);
+                self.box_from = None;
+            }
+        }
+        let count = self.selection().len();
+        if count > 1 {
+            let key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+            let hint = format!("{count} nodes selected · {key}C copy · {key}D duplicate · Del delete");
+            let w = measure(&p, &hint, 11.0, false) + 24.0;
+            let pill = Rect::from_center_size(pos2(r.center().x, r.top() + 90.0), vec2(w, 26.0));
+            p.rect_filled(pill, cr(6.0), PRIMARY_SOFT);
+            text(&p, pill.center(), Align2::CENTER_CENTER, &hint, 11.0, W::Medium, false, PRIMARY);
+        }
+
         self.canvas_overlays(ui, &p, r, now);
+        self.canvas_rect = r;
+        self.find_ui(ui, r);
+    }
+
+    /// The pointer as a point of the graph, while it is over the canvas.
+    pub fn pointer_in_world(&self, ui: &Ui) -> Option<Pos2> {
+        ui.input(|i| i.pointer.latest_pos()).filter(|q| self.canvas_rect.contains(*q)).map(|q| self.screen_to_world(self.canvas_rect, q))
+    }
+
+    /// Lays every node out again and fits the result in view; one undo step.
+    pub fn auto_arrange(&mut self, now: f64) {
+        crate::layout::auto_layout(&mut self.graph);
+        self.node_drag = None;
+        self.pending_fit = Some(1.0);
+        self.mark_dirty(now);
     }
 
     fn finish_connection(&mut self, cn: Connecting, q: Pos2, r: Rect, now: f64, also: bool) {
@@ -541,8 +615,8 @@ impl App {
             }
             let rect = Rect::from_min_size(pos2(origin.x + n.pos.x * z, origin.y + n.pos.y * z), n.kind.size() * z);
             let inside = rect.expand(6.0).contains(q);
-            for (j, off) in port_offsets(n.kind.inputs(), n.kind.size().x).iter().enumerate() {
-                let c = pos2(rect.center().x + off * z, rect.top());
+            for j in 0..n.kind.inputs() {
+                let Some(c) = self.graph.in_port(n.id, j).map(|c| pos2(origin.x + c.x * z, origin.y + c.y * z)) else { continue };
                 let d = (c - q).length();
                 if (inside || d < 26.0) && best.is_none_or(|b| d < b.0) {
                     best = Some((d, n.id, j));
@@ -565,15 +639,26 @@ impl App {
         text_tracked(p, pos2(tb.left(), tb.top() + 7.5), "WORKFLOW / 01", 10.0, W::Medium, true, 1.15, PRIMARY);
         text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &self.workflow_name, 25.0, W::Bold, false, INK);
 
-        // Orientation pill
+        // Direction of flow (click to switch) and auto-layout
+        let lr = self.graph.settings.left_to_right;
         let pill = Rect::from_min_size(pos2(r.right() - 19.0 - 115.0, r.top() + 27.0), vec2(115.0, 27.0));
         let resp = button(ui, pill, "orientation");
         p.rect_filled(pill, cr(6.0), if resp.hovered() { SURFACE } else { WHITE });
         p.rect_stroke(pill, cr(6.0), Stroke::new(1.0, NODE_BORDER), StrokeKind::Inside);
-        icons::paint(p, Icon::TopToBottom, pill.left_center() + vec2(9.0 + 7.0, 0.0), 14.0, MUTED);
-        text(p, pill.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, "Top to bottom", 11.0, W::Medium, false, MUTED);
-        if resp.on_hover_text("Left-to-right layout isn't available yet").clicked() {
-            self.show_toast("Only top-to-bottom layout is available right now.", now);
+        icons::paint(p, if lr { Icon::LeftToRight } else { Icon::TopToBottom }, pill.left_center() + vec2(9.0 + 7.0, 0.0), 14.0, MUTED);
+        text(p, pill.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, if lr { "Left to right" } else { "Top to bottom" }, 11.0, W::Medium, false, MUTED);
+        let tip = if lr { "Switch to top to bottom (lays the graph out again)" } else { "Switch to left to right (lays the graph out again)" };
+        if resp.on_hover_text(tip).clicked() {
+            self.graph.settings.left_to_right = !lr;
+            self.auto_arrange(now);
+        }
+        let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - 92.0, pill.top()), vec2(92.0, 27.0));
+        let resp = button(ui, arrange, "auto_layout");
+        p.rect_filled(arrange, cr(6.0), if resp.hovered() { SURFACE } else { WHITE });
+        p.rect_stroke(arrange, cr(6.0), Stroke::new(1.0, NODE_BORDER), StrokeKind::Inside);
+        text(p, arrange.center(), Align2::CENTER_CENTER, "Auto-layout", 11.0, W::Medium, false, MUTED);
+        if resp.on_hover_text("Arrange all nodes (Undo puts them back)").clicked() {
+            self.auto_arrange(now);
         }
 
         // Tool palette
@@ -681,6 +766,7 @@ impl App {
         for n in &self.graph.nodes {
             bb = bb.union(Rect::from_min_size(n.pos, n.kind.size()));
         }
+        let chosen = self.selection();
         let z = self.zoom;
         let vis = Rect::from_min_size(pos2(-self.pan.x / z, -self.pan.y / z), r.size() / z);
         if !bb.is_positive() {
@@ -694,7 +780,7 @@ impl App {
         for n in &self.graph.nodes {
             let a = map(n.pos);
             let rect = Rect::from_min_size(a, n.kind.size() * scale);
-            let sel = self.sel == Sel::Node(n.id);
+            let sel = chosen.contains(&n.id);
             mp.rect_filled(rect, cr(1.5), if sel { PRIMARY } else { rgb(0xcfc4f4) });
         }
         let vr = Rect::from_min_max(map(vis.min), map(vis.max));

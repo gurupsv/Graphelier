@@ -18,15 +18,24 @@ const V_GAP: f32 = 56.0;
 const COND_EXTRA: f32 = 40.0;
 const TOP: f32 = 100.0;
 const CENTER_X: f32 = 443.0;
+/// Left to right: room between layers (for edge labels) and between the nodes of one layer.
+const LR_LAYER_GAP: f32 = 90.0;
+const LR_NODE_GAP: f32 = 36.0;
+const LR_LEFT: f32 = 40.0;
+const LR_CENTER_Y: f32 = 300.0;
 
+/// Lays the graph out in the direction its settings say. Left to right is the same algorithm with the two axes swapped:
+/// "width" runs down a layer and "height" along the flow.
 pub fn auto_layout(g: &mut Graph) {
     let n = g.nodes.len();
     if n == 0 {
         return;
     }
     let idx: HashMap<NodeId, usize> = g.nodes.iter().enumerate().map(|(i, nd)| (nd.id, i)).collect();
-    let w: Vec<f32> = g.nodes.iter().map(|nd| nd.kind.size().x).collect();
-    let h: Vec<f32> = g.nodes.iter().map(|nd| nd.kind.size().y).collect();
+    let lr = g.settings.left_to_right;
+    let w: Vec<f32> = g.nodes.iter().map(|nd| if lr { nd.kind.size().y } else { nd.kind.size().x }).collect();
+    let h: Vec<f32> = g.nodes.iter().map(|nd| if lr { nd.kind.size().x } else { nd.kind.size().y }).collect();
+    let (node_gap, layer_gap, top, centre) = if lr { (LR_NODE_GAP, LR_LAYER_GAP, LR_LEFT, LR_CENTER_Y) } else { (H_GAP, V_GAP, TOP, CENTER_X) };
 
     let mut out: Vec<Vec<usize>> = vec![vec![]; n];
     let mut has_in = vec![false; n];
@@ -159,18 +168,18 @@ pub fn auto_layout(g: &mut Graph) {
     // ---- x: pack each layer, then pull towards parents / children ----
     let mut cx = vec![0.0f32; n];
     for l in &layers {
-        let total: f32 = l.iter().map(|&v| w[v]).sum::<f32>() + H_GAP * (l.len().saturating_sub(1)) as f32;
+        let total: f32 = l.iter().map(|&v| w[v]).sum::<f32>() + node_gap * (l.len().saturating_sub(1)) as f32;
         let mut x = -total / 2.0;
         for &v in l {
             cx[v] = x + w[v] / 2.0;
-            x += w[v] + H_GAP;
+            x += w[v] + node_gap;
         }
     }
     let place = |l: &[usize], desired: &[f32], cx: &mut Vec<f32>| {
         let mut prev_right = f32::NEG_INFINITY;
         let mut placed = vec![];
         for (k, &v) in l.iter().enumerate() {
-            let x = desired[k].max(prev_right + H_GAP + w[v] / 2.0);
+            let x = desired[k].max(prev_right + node_gap + w[v] / 2.0);
             prev_right = x + w[v] / 2.0;
             placed.push(x);
         }
@@ -215,11 +224,11 @@ pub fn auto_layout(g: &mut Graph) {
     // ---- y ----
     let layer_h: Vec<f32> = layers.iter().map(|l| l.iter().map(|&v| h[v]).fold(0.0, f32::max)).collect();
     let mut cy = vec![0.0f32; n_layers];
-    let mut y = TOP + layer_h[0] / 2.0;
+    let mut y = top + layer_h[0] / 2.0;
     for li in 0..n_layers {
         if li > 0 {
-            let extra = if layers[li - 1].iter().any(|&v| g.nodes[v].kind == Kind::Conditional) { COND_EXTRA } else { 0.0 };
-            y += layer_h[li - 1] / 2.0 + V_GAP + extra + layer_h[li] / 2.0;
+            let extra = if !lr && layers[li - 1].iter().any(|&v| g.nodes[v].kind == Kind::Conditional) { COND_EXTRA } else { 0.0 };
+            y += layer_h[li - 1] / 2.0 + layer_gap + extra + layer_h[li] / 2.0;
         }
         cy[li] = y;
     }
@@ -227,9 +236,10 @@ pub fn auto_layout(g: &mut Graph) {
     // ---- centre horizontally and write back ----
     let min_x = (0..n).map(|i| cx[i] - w[i] / 2.0).fold(f32::INFINITY, f32::min);
     let max_x = (0..n).map(|i| cx[i] + w[i] / 2.0).fold(f32::NEG_INFINITY, f32::max);
-    let shift = CENTER_X - (min_x + max_x) / 2.0;
+    let shift = centre - (min_x + max_x) / 2.0;
     for i in 0..n {
-        g.nodes[i].pos = pos2((cx[i] + shift - w[i] / 2.0).round(), (cy[layer[i]] - h[i] / 2.0).round());
+        let (across, along) = ((cx[i] + shift - w[i] / 2.0).round(), (cy[layer[i]] - h[i] / 2.0).round());
+        g.nodes[i].pos = if lr { pos2(along, across) } else { pos2(across, along) };
     }
 }
 
@@ -293,6 +303,18 @@ mod tests {
         assert!(!rects_overlap(&g));
         let end = g.nodes.iter().find(|n| n.kind == Kind::End).unwrap();
         assert!(g.nodes.iter().all(|n| n.pos.y <= end.pos.y));
+    }
+
+    #[test]
+    fn left_to_right_flows_along_x_without_overlap() {
+        let mut g = chain(&[Kind::Start, Kind::Agent, Kind::Tool, Kind::End]);
+        g.settings.left_to_right = true;
+        auto_layout(&mut g);
+        let xs: Vec<f32> = g.nodes.iter().map(|n| n.pos.x).collect();
+        assert!(xs.windows(2).all(|w| w[0] < w[1]), "{xs:?}");
+        assert!(!rects_overlap(&g));
+        let (a, b) = (g.nodes[0].id, g.nodes[1].id);
+        assert!(g.out_port(a, 0).unwrap().x < g.in_port(b, 0).unwrap().x, "ports are on the facing sides");
     }
 
     #[test]

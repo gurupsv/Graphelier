@@ -53,6 +53,8 @@ pub struct NodeDrag {
     pub id: NodeId,
     pub start: Pos2,
     pub acc: Vec2,
+    /// The other selected nodes, moving with it, and where they started.
+    pub others: Vec<(NodeId, Pos2)>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,6 +77,16 @@ pub struct App {
     pub workspace: String,
     pub insp_tab: usize,
     pub sel: Sel,
+    /// The selection when it is more than the node in `sel` (see `select.rs`).
+    pub group: Vec<NodeId>,
+    /// What was copied last (any tab can paste it).
+    pub clip: Option<crate::select::Clip>,
+    /// Where a Shift+drag selection box started (screen).
+    pub box_from: Option<Pos2>,
+    /// Where the canvas was drawn last (to place a paste under the pointer).
+    pub canvas_rect: Rect,
+    /// The "Find node" box over the canvas, while it is open: what is typed in it.
+    pub find: Option<String>,
     pub tab: Tab,
     pub tool: Tool,
     /// Canvas pan in screen pixels, relative to the canvas top-left.
@@ -158,6 +170,11 @@ impl App {
             workspace: "Workspace".to_string(),
             insp_tab: 0,
             sel: Sel::None,
+            group: vec![],
+            clip: None,
+            box_from: None,
+            canvas_rect: Rect::NOTHING,
+            find: None,
             tab: Tab::Graph,
             tool: Tool::Select,
             pan: Vec2::ZERO,
@@ -521,6 +538,15 @@ impl App {
     }
 
     pub fn delete_selection(&mut self, now: f64) {
+        let ids = self.selection();
+        if ids.len() > 1 {
+            for id in ids {
+                self.graph.remove_node(id);
+            }
+            self.sel = Sel::None;
+            self.mark_dirty(now);
+            return;
+        }
         match self.sel {
             Sel::Node(id) => self.graph.remove_node(id),
             Sel::Edge(i) if i < self.graph.edges.len() => {
@@ -530,6 +556,47 @@ impl App {
         }
         self.sel = Sel::None;
         self.mark_dirty(now);
+    }
+}
+
+impl App {
+    /// Select all, copy, cut, paste, duplicate and Escape on the Graph tab. The system turns the copy, cut and paste keys
+    /// into events of their own rather than key presses.
+    fn clipboard_shortcuts(&mut self, ui: &mut Ui, now: f64) {
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+            self.select_all();
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            self.find = Some(String::new());
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::D)) {
+            self.duplicate_selection(now);
+        }
+        // only when there is something to clear: Escape is left for whoever else wants it
+        if (self.sel != Sel::None || self.find.is_some()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.find = None;
+            self.sel = Sel::None;
+        }
+        let events = ui.input(|i| i.events.clone());
+        for event in events {
+            match event {
+                egui::Event::Copy => {
+                    if let Some(text) = self.copy_selection(now) {
+                        ui.ctx().copy_text(text);
+                    }
+                }
+                egui::Event::Cut => {
+                    if let Some(text) = self.copy_selection(now) {
+                        ui.ctx().copy_text(text);
+                        self.delete_selection(now);
+                    }
+                }
+                egui::Event::Paste(text) if self.clip.as_ref().is_some_and(|c| c.marker() == text.trim()) => {
+                    self.paste(self.pointer_in_world(ui), now);
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -547,7 +614,7 @@ impl eframe::App for App {
 
 impl App {
     /// The whole window: top bar, tabs, the active tab's panels and the status bar.
-    fn app_ui(&mut self, ui: &mut Ui) {
+    pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
         let screen = ui.max_rect();
         let now = ui.input(|i| i.time);
 
@@ -633,6 +700,10 @@ impl App {
 
         // Global shortcuts (only when no text field is being edited).
         if !ui.ctx().egui_wants_keyboard_input() && !self.overlay_active() {
+            let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.external.is_some() || self.menu.is_some();
+            if self.tab == Tab::Graph && !asking {
+                self.clipboard_shortcuts(ui, now);
+            }
             let del = ui.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Delete)
                     || i.consume_key(Modifiers::NONE, Key::Backspace)

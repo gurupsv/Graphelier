@@ -21,6 +21,7 @@
         "recursion_limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most steps a run may take; guards loops." },
         "description": { "$ref": "#/$defs/text" },
         "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the relay_tools package instead of being written into the code. Default (absent): embed." },
+        "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
         "default_model": { "type": "string", "description": "provider:model, $VAR, or $VAR|provider:model. Used by agents and routers with no model of their own." }
       }
     },

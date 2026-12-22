@@ -54,6 +54,14 @@ painter-drawn icons (stand-ins for the Figma SVGs), 16x16 grid scaled at draw ti
 canvas: dot grid, edges (elbow + loop routing, dashed), nodes, ports, minimap, zoom/pan, fit_to_view, State-schema tab
 view
 
+Flow direction is `Settings::left_to_right` (saved as `settings.layout`): `Graph::out_port` / `in_port` pick the card
+sides, routing reuses the top-to-bottom code with the axes swapped, and `layout::auto_layout` does the same.
+
+### `src/select.rs`
+
+`App::sel` is the node in the inspector; `App::group` is the whole selection and counts only while it contains `sel`, so
+read it through `App::selection()`. Copy, cut and paste arrive as `egui::Event::Copy` / `Cut` / `Paste`, not as keys.
+
 ### `src/library.rs`
 
 left "Node library" panel + drag-from-library logic

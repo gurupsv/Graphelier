@@ -497,6 +497,9 @@ pub struct Settings {
     /// (`pip install relay-tools`, or built by Relay and put on `PYTHONPATH` for local runs) instead of being written
     /// into the code. Saved as `"tool_source": "package"`; absent means the code is embedded.
     pub package_tools: bool,
+    /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
+    /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
+    pub left_to_right: bool,
 }
 
 impl Default for Settings {
@@ -507,6 +510,7 @@ impl Default for Settings {
             description: String::new(),
             default_model: DEFAULT_MODEL_SPEC.into(),
             package_tools: false,
+            left_to_right: false,
         }
     }
 }
@@ -980,16 +984,25 @@ impl Graph {
 
     pub fn out_port(&self, id: NodeId, port: usize) -> Option<Pos2> {
         let n = self.node(id)?;
-        let offs = port_offsets(self.output_count(n), n.kind.size().x);
-        let r = Rect::from_min_size(n.pos, n.kind.size());
-        Some(pos2(r.center().x + offs.get(port).copied()?, r.bottom()))
+        self.port_on(n, self.output_count(n), port, true)
     }
 
     pub fn in_port(&self, id: NodeId, port: usize) -> Option<Pos2> {
         let n = self.node(id)?;
-        let offs = port_offsets(n.kind.inputs(), n.kind.size().x);
+        self.port_on(n, n.kind.inputs(), port, false)
+    }
+
+    /// Where port `port` of `count` sits: along the bottom (out) or top (in) edge of the card, or along the right or
+    /// left edge when the canvas flows left to right.
+    fn port_on(&self, n: &Node, count: usize, port: usize, out: bool) -> Option<Pos2> {
         let r = Rect::from_min_size(n.pos, n.kind.size());
-        Some(pos2(r.center().x + offs.get(port).copied()?, r.top()))
+        Some(if self.settings.left_to_right {
+            let off = port_offsets(count, r.height()).get(port).copied()?;
+            pos2(if out { r.right() } else { r.left() }, r.center().y + off)
+        } else {
+            let off = port_offsets(count, r.width()).get(port).copied()?;
+            pos2(r.center().x + off, if out { r.bottom() } else { r.top() })
+        })
     }
 
     /// Insert a node that already has an id (project loading); later ids stay unique.

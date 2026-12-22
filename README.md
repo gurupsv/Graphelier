@@ -381,11 +381,12 @@ The analysis of what LangGraph offers and what is built is in
 | Area | Behaviour |
 | --- | --- |
 | **Node library** | Shown on the Graph tab only. Live search (`/` focuses it). Drag a card onto the canvas, or click it to drop a node at the centre of the view. |
-| **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). Nodes show run badges (green = finished, amber = paused); hover a badge to see what the node produced, and how many times it ran in a loop. |
-| **Nodes & edges** | Drag nodes. Drag from an output port to another node's input port to connect (the Connect tool lets you drag from anywhere on a node). Click an edge to select it. `Delete` removes the selection. |
+| **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). *Auto-layout* arranges all nodes; the *Top to bottom / Left to right* button turns the flow and arranges again (saved with the workflow, no effect on the code). Nodes show run badges (green = finished, amber = paused); hover a badge to see what the node produced, and how many times it ran in a loop. |
+| **Nodes & edges** | Drag nodes. Drag from an output port to another node's input port to connect (the Connect tool lets you drag from anywhere on a node). Click an edge to select it. `Delete` removes the selection. Select several nodes with Shift/Cmd+click or Shift+drag on the background and move or delete them together; copy, cut, paste (also into another tab) and duplicate them; `Ctrl/Cmd+F` finds a node by name. |
 | **Inspector** | Shown on the Graph tab only. Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
 | **State & tools** | Edit state fields and types, tools, workflow name/description, checkpointer, recursion limit; preview generated code. |
 | **Status bar** | Real validation: unconnected outputs, unreachable nodes, invalid or duplicate names, agents without model/output key, unknown tools, … |
+| **Tabs** | Drag a document tab to reorder. |
 | **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Closing a tab or the window with unsaved changes asks first (`Cmd+Q` on macOS too; Quit in the Dock does not ask). |
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
 | **Debugging** | Pause, step and *Retry from here* on a run (IDE only). |
@@ -394,7 +395,7 @@ The analysis of what LangGraph offers and what is built is in
 | **Tool library** | Versioned tools on this computer, a `relay_tools` package mode, and team sharing of tools and MCP servers. |
 | **Run** | Runs the workflow in a Python child process, streams node updates, supports human input, breakpoints, pause / step / retry from a checkpoint (IDE only, see *Debugging in Relay, running in CI*), Stop. |
 
-Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `Z` undo (`Shift+Z` or `Ctrl+Y` redo) · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
+Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `Z` undo (`Shift+Z` or `Ctrl+Y` redo) · `C` / `X` / `V` copy, cut, paste · `D` duplicate · `A` select all · `F` find node · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
 
 ## Debugging in Relay, running in CI
 
@@ -473,7 +474,6 @@ the same graph.
   downloaded while building, so icons are drawn with the egui painter (`src/icons.rs`) and text uses egui's
   bundled fonts with weight approximated by overdraw. Layout, colours and metrics match the design;
   glyph shapes and type rendering do not match pixel for pixel.
-* The "Top to bottom" orientation control is display-only; left-to-right layout isn't implemented.
 
 ## Production builds
 

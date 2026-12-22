@@ -25,6 +25,8 @@ mod toolparams;
 mod toolpkg;
 mod toolsync;
 mod undo;
+#[cfg(test)]
+mod ui_tests;
 mod venv;
 mod layout;
 mod library;
@@ -44,6 +46,7 @@ mod runturn;
 mod runview;
 mod safefs;
 mod scrub;
+mod select;
 mod settings_tab;
 mod settings_view;
 mod share;

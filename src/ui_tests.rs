@@ -1,0 +1,281 @@
+//! Tests that drive the whole window with a pointer and keys, and layout checks over every screen.
+
+use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Rect};
+
+use crate::app::{App, Sel, Tab};
+use crate::model::{Kind, NodeId};
+use crate::settings_tab::Page;
+
+/// One painted line of text and the part of it that shows.
+struct Painted {
+    text: String,
+    shown: Rect,
+}
+
+struct Window {
+    app: App,
+    ctx: egui::Context,
+    size: egui::Vec2,
+    time: f64,
+    painted: Vec<Painted>,
+    copied: Option<String>,
+}
+
+impl Window {
+    fn new(app: App) -> Self {
+        Self::sized(app, 1440.0, 920.0)
+    }
+
+    fn sized(app: App, w: f32, h: f32) -> Self {
+        let mut win = Self { app, ctx: egui::Context::default(), size: vec2(w, h), time: 1.0, painted: vec![], copied: None };
+        win.settle();
+        win
+    }
+
+    fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+        self.time += 0.1;
+        let events = std::iter::once(Event::ModifiersChanged(modifiers)).chain(events).collect();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() };
+        let app = &mut self.app;
+        let mut out = self.ctx.run_ui(input, |ui| app.app_ui(ui));
+        fn walk(shape: &egui::Shape, clip: Rect, into: &mut Vec<Painted>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    let shown = t.galley.rect.translate(t.pos.to_vec2()).intersect(clip);
+                    if shown.width() > 0.0 && shown.height() > 0.0 && !t.galley.text().trim().is_empty() {
+                        into.push(Painted { text: t.galley.text().to_string(), shown });
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, into)),
+                _ => {}
+            }
+        }
+        self.painted.clear();
+        for s in &out.shapes {
+            walk(&s.shape, s.clip_rect, &mut self.painted);
+        }
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
+        out.textures_delta.clear();
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..3 {
+            self.frame(vec![], Modifiers::NONE);
+        }
+    }
+
+    fn at(&self, text: &str) -> Pos2 {
+        self.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("'{text}' is not on screen")).shown.center()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.painted.iter().any(|p| p.text.contains(text))
+    }
+
+    fn button(&mut self, pos: Pos2, pressed: bool, m: Modifiers) {
+        self.frame(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: m }], m);
+    }
+
+    fn click_with(&mut self, pos: Pos2, m: Modifiers) {
+        self.frame(vec![Event::PointerMoved(pos)], m);
+        self.button(pos, true, m);
+        self.button(pos, false, m);
+        self.settle();
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        self.click_with(pos, Modifiers::NONE);
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, m: Modifiers) {
+        self.frame(vec![Event::PointerMoved(from)], m);
+        self.button(from, true, m);
+        for i in 1..=4 {
+            self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 4.0))], m);
+        }
+        self.button(to, false, m);
+        self.settle();
+    }
+
+    fn key(&mut self, key: Key, m: Modifiers) {
+        self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }], m);
+        self.frame(vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: m }], m);
+        self.settle();
+    }
+
+    fn send(&mut self, e: Event) {
+        self.frame(vec![e], Modifiers::NONE);
+        self.settle();
+    }
+
+    /// The middle of a node's card on screen.
+    fn node(&self, id: NodeId) -> Pos2 {
+        let n = self.app.graph.node(id).unwrap();
+        let origin = self.app.canvas_rect.min + self.app.pan;
+        origin + (n.pos.to_vec2() + n.kind.size() / 2.0) * self.app.zoom
+    }
+}
+
+/// A blank workflow with two agents in open canvas space.
+fn two_agents() -> (Window, NodeId, NodeId) {
+    let mut app = App::new();
+    let a = app.graph.add_node(Kind::Agent, pos2(96.0, 208.0));
+    let b = app.graph.add_node(Kind::Agent, pos2(400.0, 208.0));
+    (Window::new(app), a, b)
+}
+
+#[test]
+fn clicks_select_one_node_or_several_and_a_drag_moves_them_together() {
+    let (mut w, a, b) = two_agents();
+    w.click(w.node(a));
+    assert_eq!(w.app.selection(), [a]);
+    w.click_with(w.node(b), Modifiers::SHIFT);
+    assert_eq!(w.app.selection(), [a, b]);
+    assert!(w.shows("2 nodes selected"));
+    let before = [a, b].map(|id| w.app.graph.node(id).unwrap().pos);
+    let from = w.node(a);
+    w.drag(from, from + vec2(64.0, 48.0), Modifiers::NONE);
+    let after = [a, b].map(|id| w.app.graph.node(id).unwrap().pos);
+    assert!(after[0] != before[0] && after[0] - before[0] == after[1] - before[1], "{before:?} -> {after:?}");
+    assert_eq!(w.app.selection().len(), 2);
+    w.click(w.node(b));
+    assert_eq!(w.app.selection(), [b]);
+}
+
+#[test]
+fn a_shift_drag_selects_everything_in_the_box() {
+    let (mut w, a, b) = two_agents();
+    let pan = w.app.pan;
+    let (from, to) = (w.node(a) - vec2(150.0, 70.0), w.node(b) + vec2(20.0, 20.0));
+    w.drag(from, to, Modifiers::SHIFT);
+    let chosen = w.app.selection();
+    assert!(chosen.contains(&a) && chosen.contains(&b), "{chosen:?}");
+    assert_eq!(w.app.pan, pan, "it did not pan");
+}
+
+#[test]
+fn copy_cut_paste_duplicate_and_delete_from_the_keyboard() {
+    let (mut w, a, _) = two_agents();
+    w.click(w.node(a));
+    w.send(Event::Copy);
+    let marker = w.copied.clone().expect("something went on the clipboard");
+    let count = w.app.graph.nodes.len();
+    w.send(Event::Paste("some other text".into()));
+    assert_eq!(w.app.graph.nodes.len(), count, "only Relay's own copy pastes nodes");
+    w.send(Event::Paste(marker.clone()));
+    assert_eq!(w.app.graph.nodes.len(), count + 1);
+    w.key(Key::D, Modifiers::COMMAND);
+    assert_eq!(w.app.graph.nodes.len(), count + 2);
+    w.send(Event::Cut);
+    assert_eq!(w.app.graph.nodes.len(), count + 1);
+    w.key(Key::A, Modifiers::COMMAND);
+    assert_eq!(w.app.selection().len(), w.app.graph.nodes.len());
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(w.app.graph.nodes.is_empty());
+}
+
+#[test]
+fn find_opens_from_the_keyboard_and_goes_to_the_node() {
+    let (mut w, _, b) = two_agents();
+    let name = w.app.graph.node(b).unwrap().name.clone();
+    w.key(Key::F, Modifiers::COMMAND);
+    assert!(w.app.find.is_some());
+    w.send(Event::Text(name));
+    assert!(w.shows("1 match"));
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.sel, Sel::Node(b));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.find.is_none());
+}
+
+#[test]
+fn the_canvas_buttons_arrange_the_graph_and_turn_it_sideways() {
+    let (mut w, a, b) = two_agents();
+    let (start, end) = (w.app.graph.nodes[0].id, w.app.graph.nodes[1].id);
+    w.app.graph.connect(start, 0, a, 0);
+    w.app.graph.connect(a, 0, b, 0);
+    w.app.graph.connect(b, 0, end, 0);
+    w.settle();
+    let y = |w: &Window, id| w.app.graph.node(id).unwrap().pos.y;
+    let x = |w: &Window, id| w.app.graph.node(id).unwrap().pos.x;
+    w.click(w.at("Auto-layout"));
+    assert!(y(&w, start) < y(&w, a) && y(&w, a) < y(&w, b) && y(&w, b) < y(&w, end));
+    w.click(w.at("Top to bottom"));
+    assert!(w.app.graph.settings.left_to_right && w.app.unsaved);
+    assert!(x(&w, start) < x(&w, a) && x(&w, a) < x(&w, b) && x(&w, b) < x(&w, end));
+    assert!(w.shows("Left to right"));
+}
+
+#[test]
+fn dragging_a_tab_reorders_the_tabs() {
+    let mut app = App::new();
+    app.workflow_name = "First".into();
+    app.open_graph(crate::docs::blank_graph(), "Second".into(), false);
+    app.open_graph(crate::docs::blank_graph(), "Third".into(), false);
+    let mut w = Window::new(app);
+    let titles = |w: &Window| (0..w.app.doc_count()).map(|i| w.app.doc_title(i).0).collect::<Vec<_>>();
+    // the tab strip is the first place each name is painted from the top after the top bar
+    let tab = |w: &Window, name: &str| {
+        w.painted.iter().filter(|p| p.text == name && p.shown.center().y < 110.0).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center()
+    };
+    let (first, third) = (tab(&w, "First"), tab(&w, "Third"));
+    w.drag(first, third + vec2(40.0, 0.0), Modifiers::NONE);
+    assert_eq!(titles(&w), ["Second", "Third", "First"]);
+    assert_eq!(w.app.workflow_name, "Third", "the tab in front stays in front");
+}
+
+type SetUp = Box<dyn Fn(&mut App)>;
+
+/// Every screen at the smallest window and at the design size: no line of text is painted across another one.
+#[test]
+fn no_screen_paints_text_over_text() {
+    let demo = || {
+        let mut app = App::new();
+        let text = std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap();
+        app.graph = crate::project::from_json(&text).unwrap().graph;
+        app
+    };
+    let mut screens: Vec<(String, SetUp)> = vec![];
+    for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
+        screens.push((format!("{tab:?}"), Box::new(move |a| a.tab = tab)));
+    }
+    for kind in [Kind::Agent, Kind::Tool, Kind::Conditional] {
+        screens.push((
+            format!("inspector {kind:?}"),
+            Box::new(move |a| {
+                if let Some(n) = a.graph.nodes.iter().find(|n| n.kind == kind) {
+                    a.sel = Sel::Node(n.id);
+                }
+            }),
+        ));
+    }
+    for page in [Page::General, Page::Profiles, Page::Tools, Page::Share, Page::Python, Page::Run, Page::NewWorkflows, Page::Files] {
+        screens.push((format!("settings {page:?}"), Box::new(move |a| a.open_settings(Some(page)))));
+    }
+    let mut problems = vec![];
+    for (w, h) in [(1100.0, 640.0), (1440.0, 920.0)] {
+        for (name, set_up) in &screens {
+            let mut app = demo();
+            set_up(&mut app);
+            let win = Window::sized(app, w, h);
+            // canvas cards may sit under each other or under the floating panels: that is the user's arrangement
+            let canvas = if name.starts_with("inspector") || name == "Graph" { win.app.canvas_rect } else { Rect::NOTHING };
+            let lines: Vec<&Painted> = win.painted.iter().filter(|p| !canvas.contains(p.shown.center())).collect();
+            for (i, a) in lines.iter().enumerate() {
+                for b in &lines[i + 1..] {
+                    let both = a.shown.intersect(b.shown);
+                    // heavier weights are drawn by painting the same line again a fraction of a pixel along
+                    let same = a.text == b.text && (a.shown.min - b.shown.min).length() < 2.0;
+                    if !same && both.width() > 2.0 && both.height() > 3.0 {
+                        problems.push(format!("{w}x{h} {name}: {:?} over {:?} at {:?}", a.text, b.text, both.min));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

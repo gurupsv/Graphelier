@@ -176,12 +176,18 @@ loop.
 **Use.** Drag a card from the library (Graph tab; `/` searches) or click it. Drag from an output port to an input port
 to connect (the Connect tool drags from anywhere on a node). Click an edge to choose *as soon as the source finishes*
 or *after all joined sources finish*. Pan by dragging the background or with the Pan tool; zoom with Ctrl+scroll,
-pinch or the zoom box; fit-to-view; snap to grid; minimap. `Delete` removes the selection; undo and redo. The
+pinch or the zoom box; fit-to-view; snap to grid; minimap. `Delete` removes the selection; undo and redo.
+*Auto-layout* (top right) arranges every node; the button next to it switches between *Top to bottom* and *Left to
+right* and arranges again. The direction is saved with the workflow and changes nothing in the code.
+Shift- or Cmd/Ctrl-click adds a node to the selection and Shift+drag on the background selects a box; selected nodes
+move and are deleted together. Copy, cut, paste and duplicate keep the connections between the copied nodes and bring
+the tools and MCP servers their agents use into the other tab. Find a node by name or function name (Enter for the next
+match). Drag a document tab to reorder it. The
 inspector holds each block's settings, name, connections, last output and notes. The status bar lists validation
 problems (unconnected outputs, unreachable nodes, bad or duplicate names, missing model or output key, unknown tools).
 **Shortcuts.** `Ctrl/Cmd+,` Settings, `N` new tab, `W` close, `O` open, `S` save (`Shift+S` save as), `Enter` run,
-`Z` undo (`Shift+Z` or `Ctrl+Y` redo); `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
-**Limits.** "Top to bottom" orientation is display-only.
+`Z` undo (`Shift+Z` or `Ctrl+Y` redo); `C` copy, `X` cut, `V` paste, `D` duplicate, `A` select all, `F` find node; `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
+**Limits.** Start, End and nodes of an imported file cannot be copied. Edges are routed automatically (no waypoints).
 
 ## Block types
 
