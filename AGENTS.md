@@ -15,7 +15,7 @@ Read this file first. `README.md` is the user-facing description; this file is t
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native "open file" dialog). Nothing else: the Python parser is hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
-| Test | `cargo test` (~390 tests, incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
+| Test | `cargo test` (incl. headless UI smoke tests and a real Python run when `langgraph` is installed) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `relay --show-settings` (settings without secret values; **never print `settings.json` itself**), `relay --dump file.py`, `relay --export file.py\|dir`, `--export-project`, `--validate-project`, `--check-tools`, `--update-tools` (see section 6) |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (see README, "Production builds") |
@@ -35,8 +35,8 @@ build_production.sh    release binaries + archives for macOS / Linux / Windows i
 README.md              user documentation
 AGENTS.md              this file
 src/
-  main.rs       entry point, window options, CLI modes (--dump, --export, --export-project, --validate-project, --check-tools / --update-tools, <file.py>)
-  app.rs        App state, top-level frame layout, shortcuts, toast, import confirm modal,
+  main.rs       entry point, window options, CLI modes (--dump, --export, --export-project, --validate-project, --show-settings, --check-tools / --update-tools, <file.py>)
+  app.rs        App state, top-level frame layout, shortcuts, toast, unsaved-close and open-error modals,
                 import notes card, drag-and-drop, Import entry points
   theme.rs      colour tokens (from Figma), text helpers: text(), measure(), cr(), rgb(), W weights
   icons.rs      painter-drawn icons (stand-ins for the Figma SVGs), 16x16 grid scaled at draw time
@@ -65,7 +65,7 @@ src/
                 written **only when missing** (`folder::write_missing`), never owned, never deleted
   folder.rs     project folders in the app (`App::folder`: `Folder { dir, baseline, owned }`, bound with `project_path` = the manifest, so `runview::project_dir` is the folder): New dialog
                 (`NewDialog`, `create_project`: folder + blank workflow + runner), `open_folder`, `save_to_folder` / `write_folder`, `export_runner`, `update_runner` (writes `relay_run.py`, `requirements.txt`
-                only when missing), the Open / Export drop-downs (`Menu`), and `watch_folder` (once a second, `App::ui`): compares the baseline (text of every file as last read or written) with
+                only when missing), the Open / Export drop-downs (`Menu`; Open also lists up to `RECENT_OPEN` = 10 workflows of `Config::projects` that still exist), and `watch_folder` (once a second, `App::ui`): compares the baseline (text of every file as last read or written) with
                 the disk; a clean tab reloads (`adopt`), a tab with unsaved changes sets `App::external` and the modal offers Reload from disk / Keep my changes; **Review changes…** in that modal opens the comparison (`App::open_merge`, `Folder::merge`, `merge_dialog` / `hunk_ui`): every change between this tab's files (`to_files`, schema left out) and the disk, side by side, with the side to keep per change (conflicts must be chosen first); **Apply** (`apply_merge`) re-reads the disk (changed again: the comparison is rebuilt, nothing applied), loads the combined files with `from_files` (a combination that does not load keeps the dialog open with the reason), makes them the open workflow with the disk as the new baseline, and leaves it unsaved when it differs from the disk (Save writes it); a file that does not parse is reported once and the open
                 version stays; **Save never writes over an unseen outside edit**. Only files in `owned` are ever deleted. Imported (`provenance`) graphs and tabs opened from a single `.relay.json` still save as that file
   projectdir.rs project folder (`relay-project` v2; a `{"file": ..}` reference may only point into `prompts/` `notes/` `nodes/` `tools/` or `description.md`, nothing hidden, no key files (`check_ref`, same rule in `relay_run.py`); `owned_of` = only the files Relay itself would write are ever deleted by a Save, a file a manifest merely refers to under another name is read but never owned): `to_files` / `from_files` (pure, map of relative path -> text), `read_dir` / `write_dir`, `problems`. Definition `relay.workflow.json`
@@ -120,7 +120,7 @@ src/
   runtime.rs    the standalone runtime that ships in every project folder: embeds `tools/relay_run.py` (`RELAY_RUN_PY`), `runner_files(g)` (runner/relay_run.py +
                 runner/requirements.txt from the providers of the models in use). The runtime is data-driven: it reads `relay.workflow.json` and builds the LangGraph at start-up
                 (exit codes 0 ok / 1 failed / 2 bad definition / 3 human input needed / 4 timeout; `run`, `validate`, `graph`). Its node semantics are a Python port of `nodegen.rs` /
-                `export.rs` / the state inference of `model.rs`: **change one, change the other**, `tools/check_authoring.py` (sections 1 and 6) fails when they drift. Bump `RUNTIME_VERSION`
+                `export.rs` / the state inference of `model.rs`: **change one, change the other**, `tools/check_authoring.py` (section 4, runtime parity) fails when they drift. Bump `RUNTIME_VERSION`
                 in the file together with `projectdir::RUNTIME` for every change (a test compares them); definitions record the oldest runtime they need
   runner.rs     spawns tools/relay_runner.py (embedded with include_str!), JSON-lines events, stdin replies
   runlog.rs     the "Run" tab UI: status headline, input pane (the Mock | Live switch and Run / Stop live in `chrome::run_controls`), draggable split, grouped log
@@ -168,15 +168,21 @@ tools/
   check_authoring.py   exports fixtures/*.relay.json and workflows/*.relay.json, compiles with real LangGraph, runs with the mock model
   relay_run.py         the standalone runtime that ships in every project (embedded by `runtime.rs`); ignores pause / step / breakpoints by design
   relay_runner.py      the run harness (JSON events on stdout; user prints go to stderr)
+  relay_obs_langfuse.py  Langfuse source of the Run viewer (embedded by `rundash/langfuse.rs`)
 docs/
   LANGGRAPH_CAPABILITIES.md   what LangGraph offers vs. what Relay builds
   EXPORT_RUNNER_PLAN.md       project folder / runner export plan and decisions
   SETTINGS_WINDOW_DESIGN.md   Settings tab, profiles and tool library plan
+  ACTIVITY_VIEWER_DESIGN.md   Activity view of the Run viewer
+  AGENT_AS_TOOL_DESIGN.md     sub-agents (agent as a tool)
+IMPROVEMENTS_21DEC.md  checklist of LangGraph gaps and follow-ups
 ```
 
-Module dependencies (no cycles except the deliberate `model` -> `importer::Provenance` type import):
+Module dependencies (there are cycles, for example `model` <-> `nodegen`, `model` <-> `tooltpl` and `export` <-> `nodegen`;
+do not assume a module can be taken out on its own).
 Layers (an arrow means "uses"):
-* Core, no UI: `model`, `pysrc`, `importer` -> `pysrc`, `model`, `layout`; `export` -> `model`, `importer`, `nodegen`; `json`, `env`.
+* Core: `pysrc` and `json` use no other module; `importer` -> `pysrc`, `model`, `layout`; `model` -> `env`, `mcp`, `nodegen`, `tooltpl`, `toolparams`,
+  `importer` (the `Provenance` type) and, for the look of each node kind, the UI modules `icons` and `theme`; `export` -> `model`, `importer`, `nodegen`, `toolpkg`, `env`, `json`.
 * Project and persistence: `projectdir` (folder v2), `project` (single file v1), `folder` -> `projectdir`, `merge`, `ci`, `runtime`; `docs`; `config` -> `env`.
 * Run pipeline: `runview` -> `runner`, `runtime`, `scrub`, `history`, `interp`; `runlog`, `runpanes` -> `runview`, `runreport`, `runturn`.
 * Settings and tools: `settings_tab`, `profiles`, `toolpage`, `toolparams` -> `config`, `toollib`, `tooltpl`, `toolpkg`, `toolsync`.
@@ -184,10 +190,10 @@ Layers (an arrow means "uses"):
 
 ## 3. Core data model (`src/model.rs`)
 
-* `Graph { nodes: Vec<Node>, edges: Vec<Edge>, state_fields, provenance }`. Node ids are `u32`
+* `Graph { nodes, edges, state_fields, tools, settings, env, mcp_servers, base_dir, provenance }`. Node ids are `u32`
   allocated by the graph (`add_node`, `push_node`); never reuse or renumber them: `Provenance` maps
   ids to source text.
-* `Kind`: `Start, Conditional, Merge, End, Agent, Tool, UpdateState`. `Kind::label()` is the
+* `Kind`: `Start, Conditional, Merge, End, Agent, Tool, UpdateState, Human, Subgraph`. `Kind::label()` is the
   human label (e.g. `"AI agent"`); the exporter writes it into stub docstrings
   (`"""Priority agent (AI agent)"""`) and the importer reads it back (`parse_marker`), so **changing a
   label breaks round-tripping of previously exported files**.
@@ -341,7 +347,8 @@ Layers (an arrow means "uses"):
   2. *Precedence: the node's own setting, then the variable, then nothing.* A per-node field (`NodeCfg`) uses an "unset" value (0 / empty) that means "from the
      environment"; a value set on the node wins. Unset everywhere = the feature is off or the provider / library keeps its own default: never a Relay default.
   3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a fallback in the template, read through
-     `env_limit("RELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header comment / README. Nothing else gets a fallback.
+     `env_limit("RELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header comment / README. Nothing else gets a fallback,
+     except the built-in `bash` tool, whose output cap (10 000 characters) and longest timeout (600 s) are fixed in its code with no variable.
   4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/relay_run.py` read the same variables with the same precedence and the same
      `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern: `clearing_settings_come_from_the_environment_unless_the_node_sets_them`).
   5. *Make it discoverable:* an `env::PRESETS` entry (Add variable), a hint in the inspector naming the variable ("0 = LLM_…"), the schema `description`, a README line.
@@ -433,7 +440,7 @@ Layers (an arrow means "uses"):
   `response_format=_answer_format("<ident>_answer", [..])` (`nodegen::ANSWER_FORMAT_HELPER`, the same text in `relay_run.py`):
   a `ToolStrategy` over a JSON schema, so any tool-calling model can answer; the node returns `result["structured_response"]`
   (a dict) under its output key, whose state type is then `dict` (`all_state_fields`, runtime `fields`). Answer-field checks have
-  the same texts in `issues()` and `problems_of` (`runtime::tests::answer_field_mistakes_read_the_same_in_relay_and_the_runtime`).
+  the same texts in `issues()` and `problems_of` (`runtime::tests::agent_setting_mistakes_read_the_same_in_relay_and_the_runtime`).
   The mock model answers through the bound `*_answer` tool with a placeholder per field.
 * **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `relay_run.py`): `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit), per agent run; the model limit ends the agent with LangChain's "run limit (n/n)" message, the tool limit refuses further calls. Middleware order: summarising, fallback, clearing, call limits, approval. Test (limits and request options, module and runtime): `runner::tests::call_limits_and_request_options_come_from_the_node_or_the_environment`.
 * **Tool options** (`ToolDef::arg_docs` / `reads_state` / `errors_to_model`; `toolparams::options_ui` on both tool editors; files
@@ -593,8 +600,8 @@ has a "Runtime" line saying so (and when the folder's own `runner/relay_run.py` 
 "Python module (.py)"). `tools/relay_runner.py` keeps only the GUI protocol (events, pause / step / retry, stdin) and **imports the tracer, the offline model, the Responses API switch and Langfuse from
 `relay_run.py`**, which `runner::script_path` writes next to it; `relay_run.emit` is replaced by the runner's `emit`. There is one copy of those: change them in `relay_run.py` (and bump `RUNTIME_VERSION`).
 The runner's module name for the runtime is the same in the process, so an in-app run always uses Relay's own copy of the runtime, never the folder's. The runner protocol (events `start`, `update`,
-`interrupt`, `breakpoint`, `done`, `error`; replies as one line on stdin) is documented at the top of
-`tools/relay_runner.py`. `--mock` replaces `init_chat_model` with an offline fake: an LLM router picks its
+`interrupt`, `breakpoint`, `checkpoint`, `paused`, `restart`, `done`, `error` and the detail events; replies as one line on stdin) is documented at the top of
+`tools/relay_runner.py`, except `llm_token` and `custom` (see "Streamed replies" and "Custom events" above). `--mock` replaces `init_chat_model` with an offline fake: an LLM router picks its
 first route. Never run workflow code inside the editor process.
 
 **Custom events (4.3d)**: the runner and `relay_run.py run` stream `custom` mode and call `relay_run.custom_event(chunk)`,
@@ -652,12 +659,11 @@ never prompts or tool output. Tests: `runview::tests` (replay, secrets), `runrep
 Run tab figures: `RunState::tok` (`Tokens`: input, of which cached, output, of which reasoning; `llm_end` carries `cached_tokens` /
 `reasoning_tokens` when the provider reports them), `history` (`CallPoint`), `model_ms` / `tool_ms`; `runlog::kpis` turns them into the tile strip
 (no prices: they change too often to keep right). `RunState::note_call` counts similar tool calls per node (same tool and input apart from
-digits and spacing, within the latest 8 calls): a hint at `LOOP_ALERT_AT` (4), and at `loop_stop` (the Auto-stop option, saved in
-`env::Prefs` with the Mock / Live choice) `stop_why` makes `poll` end the run. `runlog::alert` also reports a model call waiting far
+digits and spacing, within the latest 8 calls): a hint at `LOOP_ALERT_AT` (4), and at `loop_stop` (Settings > Run, saved as `Config::loop_stop`) `stop_why` makes `poll` end the run. `runlog::alert` also reports a model call waiting far
 longer than the average (`stalled_model_call`) and a node whose **prompt cache stopped matching** (`RunState::cache_collapse`: its latest 3 calls each read 20k+ tokens with under 20% cached after an earlier call of it was at least half cached; `NodeStats::recent_cache`).
 Cache and size figures: `llm_end` carries `cached_tokens` also when 0 and `cleared` (old tool results context editing replaced in what was sent, counted by the tracer from the placeholder); a model line's title shows "N% cached" and "N old tool results cleared";
 `tool_end` carries `chars` (size of the whole result) and `truncated`, shown as "12.3k chars, start shown"; `meta.json` has `tokens_cached`; the Input tokens tile shows the cached share. `RunState::rail` lists the workflow's nodes with their state; `node_filter` limits the
-log to one of them. **Responses API option** (Run tab -> Options, `RunState::responses_api`, remembered in `env::Prefs`): `start_run` adds `RELAY_OPENAI_RESPONSES=1`
+log to one of them. **Responses API option** (Run tab -> Options, `RunState::responses_api`, remembered in the tab's profile, as Mock / Live is): `start_run` adds `RELAY_OPENAI_RESPONSES=1`
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list); `relay_runner.py`
 `install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless the code sets it.
 Live runs only; models built another way (`ChatOpenAI(...)` directly) are not touched, and generated code stays free of it.
@@ -685,7 +691,7 @@ Generated/exported code is deliberately free of Langfuse code.
 
 ## 7. UI conventions and egui 0.38 gotchas
 
-* Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `LIBRARY_W=248`,
+* Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `DOCTABS_H=38`, `LIBRARY_W=248`,
   `INSPECTOR_W=306`, `GRID=16`. Regions are positioned from the Figma coordinates; keep pixel values
   from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
 * Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
@@ -698,9 +704,9 @@ Generated/exported code is deliberately free of Langfuse code.
   `Shape::dashed_line`.
 * The inspector rules section is drawn in a clipped child `Ui` and scrolled by `App::insp_scroll`.
   `MAX_RULES` (inspector.rs) is 8.
-* `App.unsaved` becomes true on edits (`mark_dirty`, node drags) and is cleared by import/export; it
-  triggers the "Replace the current graph?" modal on import. `last_edit` only drives the fake
-  autosave label.
+* `App.unsaved` becomes true on edits (`mark_dirty`, node drags) and is cleared by Save (and by a reload from
+  disk); **Export never clears it**, as the exported module is not the workflow. Closing a tab with it set asks first, and
+  the folder watcher asks instead of reloading. `last_edit` drives the fake autosave label and groups edits for undo.
 * API specifics of egui 0.38 that differ from older tutorials: `App::ui(&mut self, ui, frame)`;
   `TextEdit::frame(egui::Frame::NONE)`; `ui.scope_id()` instead of `ui.id()`; `Id::unique` instead of
   `Id::new` (but `LayerId::new` is still right); `Panel` replaced `SidePanel`; `.align()` replaced
@@ -718,8 +724,8 @@ Generated/exported code is deliberately free of Langfuse code.
   with a warning. Possible enhancement: expand `for x in (literal, ...)` loops.
 * Export comments between wiring statements are dropped; constants become strings.
 * Document tabs cannot be reordered by dragging, and closing the window does not prompt about unsaved tabs.
-  Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for the roadmap (Send, Command authoring, subgraphs,
-  structured output, middleware, durable checkpointers).
+  Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for what is next (guardrails and PII redaction, project templates,
+  `max_concurrency`, long-term memory, input / output / context schemas, time travel, auto-layout).
 * Agent handoffs are not drawn on the canvas (the inspector lists them; an import of the exported code shows them dashed).
 * Only Relay's own map router form is read back as a map router; hand-written `Send` code imports as dashed dynamic edges (display-only, never exported).
 * UI changes are covered by headless smoke tests (`app::smoke_tests`); layout has not been compared pixel-wise.

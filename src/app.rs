@@ -391,8 +391,8 @@ impl App {
         }
         let shown = plan.path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
         let msg = match crate::safefs::write_atomic(&plan.path, plan.code.as_bytes(), None) {
+            // Not a save: the exported module is not what Relay reopens as this workflow, so `unsaved` stays.
             Ok(()) => {
-                self.unsaved = false;
                 let dir = plan.path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(String::new(), |d| format!(" in {}", d.display()));
                 if plan.note.is_empty() {
                     format!("Exported {shown}{dir}")
@@ -1988,5 +1988,33 @@ mod smoke_tests {
         assert!(app.run.final_state.as_ref().is_some_and(|f| f.to_string().contains("from the runtime")), "{:?}", app.run.final_state);
         let manifest = crate::safefs::runtime_dir().unwrap().join("run").join("runtime_check_relay_test").join("relay.workflow.json");
         assert!(manifest.is_file(), "the definition of the run is written as a project: {}", manifest.display());
+    }
+
+    #[test]
+    fn exporting_python_does_not_mark_the_workflow_as_saved() {
+        let dir = std::env::temp_dir().join(format!("relay-test-export-unsaved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Built in Relay: the .py is not the project, so closing the tab must still ask.
+        let mut app = App::new();
+        app.mark_dirty(0.0);
+        app.export_path = Some(dir.join("built.py"));
+        app.export_code(0.0);
+        assert!(dir.join("built.py").is_file());
+        assert!(app.unsaved);
+        app.request_close(app.active);
+        assert!(app.pending.is_some(), "closing after an export must ask");
+
+        // Imported: the .relay.py carries no layout or Environment table, so it is not a save either.
+        let source = dir.join("agent.py");
+        let imported = crate::importer::import_python(include_str!("../fixtures/react_agent.py"), Some(&source)).unwrap();
+        let mut app = App::new();
+        app.open_graph(imported.graph, imported.name, true);
+        app.mark_dirty(0.0);
+        app.export_code(0.0);
+        assert!(dir.join("agent.relay.py").is_file());
+        assert!(app.unsaved);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

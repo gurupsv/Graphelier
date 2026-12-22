@@ -68,6 +68,8 @@ pub enum Menu {
 enum Act {
     OpenFile,
     OpenFolder,
+    /// One of the recently opened workflows: the index into the rows `menu_items` appended for `config.projects`.
+    OpenRecent(usize),
     ExportRunner,
     UpdateRunner,
     AddCi,
@@ -79,7 +81,7 @@ impl Act {
     fn icon(self) -> Icon {
         match self {
             Act::OpenFile | Act::ExportPython => Icon::File,
-            Act::OpenFolder | Act::ExportRunner => Icon::Folder,
+            Act::OpenFolder | Act::ExportRunner | Act::OpenRecent(_) => Icon::Folder,
             Act::UpdateRunner => Icon::Export,
             Act::AddCi => Icon::Play,
             Act::AddLanggraph => Icon::Graph,
@@ -122,6 +124,9 @@ fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool) -
     }
     resp.clicked()
 }
+
+/// How many recently opened workflows the Open menu lists.
+const RECENT_OPEN: usize = 10;
 
 /// The "New workflow" dialog.
 pub struct NewDialog {
@@ -296,6 +301,16 @@ fn list(files: &[String]) -> String {
 
 fn dir_name(dir: &Path) -> String {
     dir.file_name().and_then(|f| f.to_str()).unwrap_or("folder").to_string()
+}
+
+/// A recently opened workflow as one menu row: the name of the project folder (or of the file), then its path, which
+/// `menu_row` draws in grey. The popup is 300 px wide, so a long path is cut short from the left, keeping the end.
+fn recent_label(path: &Path) -> String {
+    let name = if App::is_project_path(path) { dir_name(&projectdir::folder_of(path)) } else { path.file_name().and_then(|f| f.to_str()).unwrap_or("workflow").to_string() };
+    let full = path.display().to_string();
+    let n = full.chars().count();
+    let tail = if n > 44 { format!("…{}", full.chars().skip(n - 44).collect::<String>()) } else { full };
+    format!("{name}  {tail}")
 }
 
 impl App {
@@ -650,10 +665,27 @@ impl App {
 
     fn menu_items(&self, kind: Menu) -> Vec<(String, bool, Act)> {
         match kind {
-            Menu::Open => vec![
-                ("File…  (.py or .json)".to_string(), true, Act::OpenFile),
-                ("Folder…  (Relay project)".to_string(), true, Act::OpenFolder),
-            ],
+            Menu::Open => {
+                let mut v = vec![
+                    ("File…  (.py or .json)".to_string(), true, Act::OpenFile),
+                    ("Folder…  (Relay project)".to_string(), true, Act::OpenFolder),
+                ];
+                // The workflows opened here before, most recent first. A path that is gone (forgotten on the Tool
+                // library page, moved or deleted) is skipped rather than offered.
+                let mut n = 0;
+                for p in &self.config.projects {
+                    if n == RECENT_OPEN {
+                        break;
+                    }
+                    let path = Path::new(p);
+                    if !path.exists() {
+                        continue;
+                    }
+                    v.push((recent_label(path), true, Act::OpenRecent(n)));
+                    n += 1;
+                }
+                v
+            }
             Menu::Export => {
                 let imported = self.graph.provenance.is_some();
                 let mut v = vec![];
@@ -694,6 +726,12 @@ impl App {
                     ui.set_width(width - 12.0);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (i, (label, enabled, act)) in items.iter().enumerate() {
+                        // The recent workflows start after a thin line, so they read as their own group.
+                        if matches!(act, Act::OpenRecent(0)) {
+                            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                            ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, BORDER));
+                            ui.add_space(3.0);
+                        }
                         if menu_row(ui, label, act.icon(), *enabled, picked.is_some_and(|(p, _)| p == i)) && picked.is_none() {
                             clicked = Some(i);
                         }
@@ -716,6 +754,14 @@ impl App {
             match items[i].2 {
                 Act::OpenFile => self.pick_and_import(now),
                 Act::OpenFolder => self.pick_and_open_folder(now),
+                Act::OpenRecent(n) => {
+                    // The rows are the first `RECENT_OPEN` existing entries of the list, in order.
+                    let path = self.config.projects.iter().filter(|p| Path::new(p).exists()).nth(n).cloned();
+                    match path {
+                        Some(p) => self.import_file(Path::new(&p), now),
+                        None => self.show_toast("That workflow is no longer on this computer", now),
+                    }
+                }
                 Act::ExportRunner => self.export_runner(now),
                 Act::UpdateRunner => self.update_runner(now),
                 Act::AddCi => self.add_ci(now),
@@ -1353,6 +1399,66 @@ mod tests {
         assert_eq!(d.target().unwrap(), root.join("fresh_one"));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&hidden);
+    }
+
+    #[test]
+    fn the_open_menu_offers_the_recent_workflows() {
+        let root = scratch("recent");
+        let mut app = App::new();
+        // most recent first, one path gone, and more than the menu shows
+        let dirs: Vec<PathBuf> = (0..12).map(|i| root.join(format!("flow{i}"))).collect();
+        for d in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let gone = root.join("gone");
+        app.config.projects = dirs.iter().map(|d| d.display().to_string()).take(6).chain(std::iter::once(gone.display().to_string())).chain(dirs.iter().skip(6).map(|d| d.display().to_string())).collect();
+        let items = app.menu_items(Menu::Open);
+        assert_eq!(items[0].2, Act::OpenFile);
+        assert_eq!(items[1].2, Act::OpenFolder);
+        let recent: Vec<usize> = items.iter().filter_map(|(_, _, a)| if let Act::OpenRecent(n) = a { Some(*n) } else { None }).collect();
+        // the missing path is skipped, the list stops at ten, and the row numbers stay in order
+        assert_eq!(recent, (0..10).collect::<Vec<_>>(), "{items:?}");
+        assert_eq!(items.len(), 12);
+        // a row is named after the project folder and carries its path
+        assert!(items[2].0.starts_with("flow0  "), "{:?}", items[2].0);
+        assert!(items[2].0.ends_with("flow0"), "{:?}", items[2].0);
+        // a long path is cut from the left, so the popup keeps its 300 px
+        let long = std::env::temp_dir().join("a-long-folder-name-never-typically-exists");
+        let label = recent_label(&long);
+        assert!(label.starts_with("a-long-folder-name-never-typically-exists  …"), "{label:?}");
+        assert!(label.chars().count() < 90, "{label:?}");
+        // clicking one opens that workflow, through the same path as File… and Folder…
+        let (mut app2, dir, _) = project("recent-open");
+        app2.import_file(&dir, 1.0);
+        app2.folder = None;
+        app2.project_path = None;
+        app2.config.projects = vec![gone.display().to_string(), dir.display().to_string()];
+        let items = app2.menu_items(Menu::Open);
+        assert_eq!(items.len(), 3, "the gone path is not offered");
+        assert_eq!(items[2].2, Act::OpenRecent(0));
+        // the same row the menu resolves: the first existing entry of the list
+        let path = app2.config.projects.iter().find(|p| Path::new(p).exists()).cloned().unwrap();
+        app2.import_file(Path::new(&path), 2.0);
+        assert_eq!(app2.folder.as_ref().unwrap().dir, dir);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A recent row is named after the project folder, so a remembered manifest reads as its folder, not the file.
+    #[test]
+    fn a_recent_manifest_row_shows_its_project_folder_name() {
+        let (mut app, dir, _) = project("recent-manifest");
+        let manifest = dir.join(projectdir::MANIFEST);
+        app.config.projects = vec![manifest.display().to_string()];
+        let items = app.menu_items(Menu::Open);
+        assert_eq!(items.len(), 3, "the manifest is offered");
+        assert_eq!(items[2].2, Act::OpenRecent(0));
+        assert!(items[2].0.starts_with("flow  "), "{:?}", items[2].0);
+        assert!(items[2].0.ends_with(projectdir::MANIFEST), "{:?}", items[2].0);
+        // the row and the click dispatch resolve the same entry
+        let resolved = app.config.projects.iter().find(|p| Path::new(p).exists()).cloned().unwrap();
+        assert_eq!(Path::new(&resolved), manifest);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
