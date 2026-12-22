@@ -141,16 +141,19 @@ impl App {
         run.responses_api = config.responses_api_of(&config.active);
         let profile = config.active.clone();
         let library = crate::toollib::Library::load(crate::toollib::dirs(&config));
+        // Startup is a blank workflow (Start, End and the `input` field) with what Settings -> New workflows says
+        // new ones start with, the same thing File -> New puts in a tab.
+        let graph = Self::blank_graph(&config);
         Self {
             docs: vec![Doc::empty()],
             active: 0,
             profile,
             config,
-            graph: Graph::sample(),
-            workflow_name: "Support ticket triage".to_string(),
-            workspace: "Support ops".to_string(),
+            graph,
+            workflow_name: "Untitled workflow".to_string(),
+            workspace: "Workspace".to_string(),
             insp_tab: 0,
-            sel: Sel::Node(2),
+            sel: Sel::None,
             tab: Tab::Graph,
             tool: Tool::Select,
             pan: Vec2::ZERO,
@@ -243,8 +246,13 @@ impl App {
 
     /// A blank workflow with what Settings -> New workflows says new ones start with.
     pub fn new_graph(&self) -> Graph {
+        Self::blank_graph(&self.config)
+    }
+
+    /// The same, for a caller that has the config but no `App` yet (startup).
+    fn blank_graph(config: &crate::config::Config) -> Graph {
         let mut g = blank_graph();
-        let d = &self.config.defaults;
+        let d = &config.defaults;
         if let Some(m) = &d.default_model {
             g.settings.default_model = m.clone();
         }
@@ -1083,6 +1091,8 @@ mod smoke_tests {
         let mut app = demo();
         app.config.set_default_vars(&[]);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+        // the inspector shows the node that is selected; startup leaves nothing selected
+        app.sel = Sel::Node(app.graph.nodes[0].id);
         let graph = window_texts(&mut app, Tab::Graph);
         assert!(has(&graph, "Node library") && has(&graph, "Grid: 16 px") && has(&graph, "Graph valid"), "{graph:?}");
         assert!(has(&graph, "Run data"), "the inspector shows the selected node on the Graph tab: {graph:?}");
@@ -1096,6 +1106,56 @@ mod smoke_tests {
         assert!(has(&run, "Ready") && !has(&run, "Graph valid"), "the status bar tells about the run: {run:?}");
         app.run.mock = false;
         assert!(window_texts(&mut app, Tab::RunHistory).iter().any(|x| x == "Live models"));
+    }
+
+    #[test]
+    fn the_startup_workflow_carries_the_new_workflow_defaults() {
+        // regression: startup used to seed Graph::sample() (the demo); it must honour Settings -> New workflows defaults
+        let mut cfg = crate::config::Config::default();
+        cfg.defaults.default_model = Some("gpt-startup".into());
+        cfg.defaults.recursion_limit = Some(7);
+        cfg.defaults.checkpointer = Some(true);
+        let g = App::blank_graph(&cfg);
+        assert_eq!(g.settings.default_model.as_str(), "gpt-startup");
+        assert_eq!(g.settings.recursion_limit, 7);
+        assert!(g.settings.checkpointer);
+        assert_eq!((g.nodes.len(), g.state_fields.len()), (2, 1), "defaults change settings only");
+    }
+
+    #[test]
+    fn startup_opens_a_blank_workflow() {
+        let app = App::new();
+        assert_eq!(app.workflow_name, "Untitled workflow");
+        assert_eq!(app.workspace, "Workspace");
+        assert_eq!(app.sel, Sel::None);
+        assert!(!app.unsaved, "a fresh app is not dirty");
+        assert_eq!(app.doc_count(), 1);
+        let kinds: Vec<Kind> = app.graph.nodes.iter().map(|n| n.kind).collect();
+        assert_eq!(kinds, vec![Kind::Start, Kind::End], "only Start and End, no demo nodes");
+        assert_eq!(app.graph.state_fields, vec![("input".to_string(), "str".to_string())]);
+        assert!(app.is_pristine(), "opening a file replaces the startup tab");
+    }
+
+    #[test]
+    fn startup_workflow_follows_the_new_workflow_defaults() {
+        let mut app = App::new();
+        app.config.defaults.default_model = Some("gpt-test".into());
+        app.config.defaults.recursion_limit = Some(11);
+        app.config.defaults.checkpointer = Some(true);
+        let g = app.new_graph();
+        assert_eq!(g.settings.default_model.as_str(), "gpt-test");
+        assert_eq!(g.settings.recursion_limit, 11);
+        assert!(g.settings.checkpointer);
+        assert_eq!((g.nodes.len(), g.state_fields.len()), (2, 1), "the defaults change settings only");
+    }
+
+    #[test]
+    fn the_startup_window_renders_the_blank_workflow() {
+        let mut app = App::new();
+        let texts = window_texts(&mut app, Tab::Graph);
+        let has = |s: &str| texts.iter().any(|x| x == s);
+        assert!(has("Untitled workflow"), "the tab is titled with the workflow name: {texts:?}");
+        assert!(!has("Support ticket triage"), "the demo workflow is not shown at startup: {texts:?}");
     }
 
     #[test]

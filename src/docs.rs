@@ -157,7 +157,7 @@ impl App {
         }
     }
 
-    /// An untouched document (the startup sample or a blank workflow): opening something replaces it.
+    /// An untouched document (the startup workflow or a blank one): opening something replaces it.
     pub fn is_pristine(&self) -> bool {
         !self.unsaved && self.project_path.is_none() && self.graph.provenance.is_none() && !self.run.active() && self.run.lines.is_empty()
     }
@@ -277,7 +277,7 @@ mod tests {
         app.zoom = 1.7;
         app.mark_dirty(0.0);
         named(&mut app, "C");
-        assert_eq!(titles(&app), ["Support ticket triage", "B", "C"]);
+        assert_eq!(titles(&app), ["Untitled workflow", "B", "C"]);
         assert_eq!(app.active, 2);
         assert_eq!(app.graph.nodes.len(), 2);
 
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(app.workflow_name, "B");
         assert_eq!((app.graph.nodes.len(), app.sel, app.zoom, app.unsaved), (3, Sel::Node(1), 1.7, true));
         app.switch_to(0);
-        assert_eq!(app.graph.nodes.len(), 6); // the sample graph, untouched
+        assert_eq!(app.graph.nodes.len(), 2); // the startup blank workflow, untouched
         assert!(!app.unsaved);
         assert_eq!(app.doc_title(1), ("B".to_string(), true));
     }
@@ -343,7 +343,7 @@ mod tests {
         named(&mut app, "B");
         named(&mut app, "C");
         app.next_doc(1);
-        assert_eq!(app.workflow_name, "Support ticket triage");
+        assert_eq!(app.workflow_name, "Untitled workflow");
         app.next_doc(-1);
         assert_eq!(app.workflow_name, "C");
     }

@@ -1910,7 +1910,9 @@ impl Graph {
         to_string_pretty(&Value::Obj(kv))
     }
 
-    /// Demo graph from the Figma frame ("Support ticket triage").
+    /// Demo graph from the Figma frame ("Support ticket triage"). No longer shown at startup; the export, model and
+    /// project tests build their fixtures from it.
+    #[cfg(test)]
     pub fn sample() -> Self {
         let mut g = Graph::default();
         let start = g.add_node(Kind::Start, pos2(368.0, 100.0));
