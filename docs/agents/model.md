@@ -84,6 +84,9 @@ Start at [AGENTS.md](../../AGENTS.md).
   * A missing folder or a cycle becomes a `raise` in the generated function, with the same text as the runtime's
     `DefinitionError` (`build_app(.., nested=..)`, which compiles a nested definition without a checkpointer or
     breakpoints). `issues()` does no IO: it reports only an empty path and bad keys.
+  * `runtime::requirements` reads the children (`runtime::subgraphs`, nested ones too, each once) for model providers,
+    MCP and the tool package; one it cannot read becomes a comment line.
+    Test: `runtime::tests::requirements_include_what_subgraphs_need`.
   * The importer marks `add_node("x", name)` as a subgraph when `name = something.compile()`, and also
     `add_node("x", b.compile())` (fixture `subgraph_compiled.py`); its code stays in the source.
   * Test: `runner::tests::a_subgraph_node_runs_another_project_and_a_cycle_is_refused`.

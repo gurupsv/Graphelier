@@ -413,17 +413,12 @@ impl App {
         let lookup = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok());
         // `Graph` is not `Clone`: the variables' values go into a list of extra packages instead.
         let mut packages: Vec<&str> = vec![];
-        for n in &self.graph.nodes {
-            let spec = match n.kind {
-                crate::model::Kind::Agent | crate::model::Kind::Model => Some(&n.cfg.model),
-                crate::model::Kind::Conditional if n.cfg.llm_router => Some(&n.cfg.router_model),
-                _ => None,
-            };
-            if let Some(spec) = spec {
-                let model = crate::env::resolve_model(self.graph.model_of(spec), &lookup);
-                if let Some(p) = model.split_once(':').and_then(|(provider, _)| crate::runtime::provider_package(provider)) {
-                    packages.push(p);
-                }
+        let (children, _) = crate::runtime::subgraphs(&self.graph);
+        let graphs: Vec<&crate::model::Graph> = std::iter::once(&self.graph).chain(&children).collect();
+        for spec in crate::runtime::model_specs(&graphs, &lookup("LLM_FALLBACK_MODELS").unwrap_or_default()) {
+            let model = crate::env::resolve_model(&spec, &lookup);
+            if let Some(p) = model.split_once(':').and_then(|(provider, _)| crate::runtime::provider_package(provider)) {
+                packages.push(p);
             }
         }
         if env.iter().any(|(n, v)| n == "LANGFUSE_PUBLIC_KEY" && !v.is_empty()) {

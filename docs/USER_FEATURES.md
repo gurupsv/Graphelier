@@ -248,7 +248,7 @@ dropping on its port), which run in parallel.
 **Human input** pauses the run and asks in the Run tab (checkpointer required, set up for you).
 **Subgraph:** *Choose folder…* (relative to this workflow), *Open in a tab*. *Passed in* / *Taken back* map keys; with
 no rows, shared keys go both ways. Exported Python embeds it; the runner loads the folder at run start. Ship the folder
-with the project and add its model packages to `requirements.txt`.
+with the project. `requirements.txt` lists what subgraphs need too; an existing one is kept, so add new packages to it.
 
 ## Reliability and debugging (any block)
 

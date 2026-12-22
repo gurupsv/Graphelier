@@ -103,7 +103,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | What is missing or deliberately left out | [docs/agents/gaps.md](docs/agents/gaps.md) |
 
 Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Relay), the design notes in `docs/*_DESIGN.md` and
-`docs/EXPORT_RUNNER_PLAN.md`, and `IMPROVEMENTS_21DEC.md` (checklist of gaps).
+`docs/EXPORT_RUNNER_PLAN.md`.
 
 ## File map
 

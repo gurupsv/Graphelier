@@ -98,7 +98,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      ways. The subgraph starts from its own initial values and shares the run's checkpointer. Exported Python embeds
      the subgraph's generated module, so the file stays standalone. The runtime loads the folder when the run starts,
      and refuses a missing folder or a subgraph that leads back to the workflow (a cycle). Ship the subgraph's folder
-     with the project, and add the model packages it needs to `requirements.txt` yourself.
+     with the project. `requirements.txt` lists what subgraphs need too; an existing file is never overwritten, so add
+     new packages to it yourself.
    * Any block – *Reliability & debugging*:
      * retry attempts; with them, the first wait, the backoff, the longest wait, exact waits (no jitter), and which
        exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default);
@@ -387,6 +388,10 @@ The analysis of what LangGraph offers and what is built is in
 | **Status bar** | Real validation: unconnected outputs, unreachable nodes, invalid or duplicate names, agents without model/output key, unknown tools, … |
 | **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Closing a tab or the window with unsaved changes asks first (`Cmd+Q` on macOS too; Quit in the Dock does not ask). |
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
+| **Debugging** | Pause, step and *Retry from here* on a run (IDE only). |
+| **Run history** | Saved runs with timeline, compare, delete; a Run viewer for one run's steps (see *Run viewer and activity*). |
+| **Profiles** | Per-setup variables, secrets, Mock / Live and Python, chosen per tab; *Use Responses API* for OpenAI models. |
+| **Tool library** | Versioned tools on this computer, a `relay_tools` package mode, and team sharing of tools and MCP servers. |
 | **Run** | Runs the workflow in a Python child process, streams node updates, supports human input, breakpoints, pause / step / retry from a checkpoint (IDE only, see *Debugging in Relay, running in CI*), Stop. |
 
 Shortcuts: `Ctrl/Cmd+,` Settings · `Ctrl/Cmd+N` new tab · `W` close tab · `Ctrl+Tab` next tab · `O` open · `S` save (`Shift+S` save as) · `Enter` run · `Z` undo (`Shift+Z` or `Ctrl+Y` redo) · `V` select · `H` pan · `C` connect · `A` add node · `/` search · `Del` delete.
@@ -502,6 +507,9 @@ src/
   app.rs        state, layout, shortcuts, toasts
   docs.rs       open workflows (document tabs): Doc, switch / open / close
   undo.rs       undo / redo of graph edits, one history per tab
+  env.rs        environment variables: presets, what a run gets
+  safefs.rs     safe reads and writes of project, library and history files
+  doc_check.rs  tests that keep AGENTS.md and docs/agents/ true
   theme.rs      design tokens + text helpers
   icons.rs      painter-drawn icons
   model.rs      graph model (nodes, rules, edges, validation)
@@ -515,7 +523,17 @@ src/
   profiles.rs       profiles: the profile of a tab, the Profiles page, `.env` import
   toollib.rs / toolpage.rs / toolpkg.rs   the tool library: files, versions and states; its page and the library row of a tool card; the `relay_tools` package and Package mode
   runview.rs    run state + "Run" tab (input, live log, human replies)
+  runlog.rs     the Run tab's log
+  runturn.rs    model-call turns in the log
+  runreport.rs  timeline, comparison and trace data
+  runpanes.rs   timeline, compare and history panes
+  history.rs    saved runs on disk
+  scrub.rs      secret removal from run output
+  rundash/      the Run viewer and activity view
   runner.rs     runs tools/relay_runner.py in a child process, streams JSON events
+  venv.rs       Relay's own Python environment
+  mcp.rs        MCP servers
+  toolsync.rs   updating linked tools in saved workflows
   ui_kit.rs     small form widgets
   config.rs     the per-user settings file (`settings.json`, version 2: profiles with the Default one first), 0600
   interp.rs     which Python a run uses and why (a virtual environment of the project or above it, else `python3`)
@@ -534,8 +552,9 @@ src/
   importer.rs   LangGraph builder code -> graph
   layout.rs     layered auto-layout used after an import
 fixtures/       sample LangGraph files and a Relay project (authoring_demo.relay.json) used by the tests
-tools/          check_langgraph.py, check_authoring.py (ground truth vs. real LangGraph), relay_runner.py
-docs/           LANGGRAPH_CAPABILITIES.md
+tools/          check_langgraph.py, check_authoring.py (ground truth vs. real LangGraph), relay_run.py (standalone
+                runtime), relay_runner.py (in-app runs), relay_obs_langfuse.py (Langfuse source of the Run viewer)
+docs/           USER_FEATURES.md, LANGGRAPH_CAPABILITIES.md, agents/ (developer guides), design notes
 ```
 
 ## Swapping in the real assets

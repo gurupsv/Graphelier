@@ -39,25 +39,79 @@ pub fn provider_package(provider: &str) -> Option<&'static str> {
     })
 }
 
+/// The workflows `g`'s subgraph nodes run, theirs too, each project once (so a cycle ends), and the paths that could
+/// not be read.
+pub fn subgraphs(g: &Graph) -> (Vec<Graph>, Vec<String>) {
+    let mut seen: Vec<std::path::PathBuf> = g.base_dir.iter().filter_map(|b| b.canonicalize().ok()).collect();
+    let (mut children, mut unread): (Vec<Graph>, Vec<String>) = (vec![], vec![]);
+    let mut next = 0; // index into `children` of the next graph to look into
+    loop {
+        let from = match next {
+            0 => g,
+            i => match children.get(i - 1) {
+                Some(c) => c,
+                None => break,
+            },
+        };
+        let paths: Vec<(String, std::path::PathBuf)> = from
+            .nodes
+            .iter()
+            .filter(|n| n.kind == Kind::Subgraph && !n.cfg.subgraph.trim().is_empty())
+            .map(|n| (n.cfg.subgraph.trim().to_string(), crate::model::subgraph_dir(from.base_dir.as_deref(), &n.cfg.subgraph)))
+            .collect();
+        for (rel, dir) in paths {
+            let canon = dir.canonicalize().unwrap_or(dir);
+            if seen.contains(&canon) {
+                continue;
+            }
+            match crate::projectdir::read_dir(&canon) {
+                Ok(o) => children.push(o.loaded.graph),
+                Err(_) => unread.push(rel),
+            }
+            seen.push(canon);
+        }
+        next += 1;
+    }
+    (children, unread)
+}
+
+/// Every model these workflows name: agents, model nodes, LLM routers and agents' fallbacks. An agent without fallbacks
+/// of its own takes `shared_fallbacks` (the value of `LLM_FALLBACK_MODELS`, comma separated).
+pub fn model_specs(graphs: &[&Graph], shared_fallbacks: &str) -> Vec<String> {
+    let mut out = vec![];
+    for g in graphs {
+        for n in &g.nodes {
+            match n.kind {
+                Kind::Agent | Kind::Model => out.push(g.model_of(&n.cfg.model).to_string()),
+                Kind::Conditional if n.cfg.llm_router => out.push(g.model_of(&n.cfg.router_model).to_string()),
+                _ => {}
+            }
+            if n.kind == Kind::Agent {
+                let own: Vec<&str> = n.cfg.fallback_models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).collect();
+                let used = if own.is_empty() { shared_fallbacks.split(',').map(str::trim).filter(|m| !m.is_empty()).collect() } else { own };
+                out.extend(used.into_iter().map(str::to_string));
+            }
+        }
+    }
+    out
+}
+
 /// `runner/requirements.txt`: LangGraph, LangChain, the SQLite checkpointer (any run may set `CHECKPOINT_URL` to a
-/// SQLite file) and the provider packages of the models the workflow names.
+/// SQLite file) and the provider packages of the models the workflow and its subgraphs name, fallbacks included.
 /// A model that comes from a variable without a fallback can't be known here; the file says so.
 pub fn requirements(g: &Graph) -> String {
     let mut packages: Vec<&'static str> = vec![];
     let mut unknown: Vec<String> = vec![];
-    let mut specs: Vec<&str> = vec![];
-    for n in &g.nodes {
-        match n.kind {
-            Kind::Agent | Kind::Model => specs.push(g.model_of(&n.cfg.model)),
-            Kind::Conditional if n.cfg.llm_router => specs.push(g.model_of(&n.cfg.router_model)),
-            _ => {}
-        }
-    }
-    if g.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.iter().any(|t| crate::mcp::server_of(t).is_some())) {
+    let (children, unread) = subgraphs(g);
+    let graphs: Vec<&Graph> = std::iter::once(g).chain(&children).collect();
+    // a run takes the variable from the outer workflow's table, for its subgraphs too
+    let shared = g.env.iter().find(|v| v.name.trim() == "LLM_FALLBACK_MODELS" && !v.secret).map_or("", |v| v.value.as_str());
+    let specs = model_specs(&graphs, shared);
+    if graphs.iter().any(|g| g.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.iter().any(|t| crate::mcp::server_of(t).is_some()))) {
         packages.push("langchain-mcp-adapters");
     }
     for spec in specs {
-        let model = match crate::env::model_var(spec) {
+        let model = match crate::env::model_var(&spec) {
             Some((_, Some(fallback))) => fallback,
             Some((var, None)) => {
                 if !unknown.iter().any(|u| u == var) {
@@ -82,8 +136,13 @@ pub fn requirements(g: &Graph) -> String {
     if g.env.iter().any(|v| v.name.trim() == "LANGFUSE_PUBLIC_KEY") {
         out.push_str("langfuse\n");
     }
-    if let Some(v) = crate::toolpkg::needed_version(g) {
+    // the highest of the lower bounds each workflow asks for (they read "0.<sum of revisions>.0")
+    let minor = |v: &String| v.split('.').nth(1).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+    if let Some(v) = graphs.iter().filter_map(|g| crate::toolpkg::needed_version(g)).max_by_key(minor) {
         out.push_str(&format!("# Package mode: tools from the tool library come from this package (build it in Relay: Settings > Tool library, then publish it).\n{}>={v}\n", crate::toolpkg::DIST));
+    }
+    for path in unread {
+        out.push_str(&format!("# The subgraph project \"{}\" could not be read: add the packages it needs here.\n", path.replace(['\n', '\r'], " ")));
     }
     for var in unknown {
         out.push_str(&format!("# {var} chooses the model at run time: add the langchain-<provider> package for it here.\n"));
@@ -344,6 +403,54 @@ mod tests {
         assert!(r.contains("langchain-openai") && !r.contains("langchain-anthropic") && r.contains("langfuse"), "{r}");
         g.add_node(Kind::Agent, pos2(0.0, 100.0)); // takes the default model, a variable without a fallback
         assert!(requirements(&g).contains("# MODEL_NAME chooses the model at run time"));
+    }
+
+    #[test]
+    fn requirements_include_the_providers_of_fallback_models() {
+        let mut g = Graph::default();
+        let a = g.add_node(Kind::Agent, pos2(0.0, 0.0));
+        g.node_mut(a).unwrap().cfg.fallback_models = vec!["openai:gpt-4o".into(), "$BACKUP|groq:llama".into(), "$SPARE".into()];
+        g.env.push(EnvVar::new("LLM_FALLBACK_MODELS", "mistralai:large", false));
+        let r = requirements(&g);
+        assert!(r.contains("\nlangchain-openai\n") && r.contains("\nlangchain-groq\n"), "{r}");
+        assert!(r.contains("# SPARE chooses the model at run time") && !r.contains("langchain-mistralai"), "{r}"); // the node's own win
+        g.node_mut(a).unwrap().cfg.fallback_models.clear();
+        let r = requirements(&g);
+        assert!(r.contains("\nlangchain-mistralai\n") && !r.contains("langchain-openai"), "{r}");
+    }
+
+    #[test]
+    fn requirements_include_what_subgraphs_need() {
+        let dir = scratch("sub-reqs");
+        let write = |name: &str, g: &Graph| {
+            for (path, text) in projectdir::to_files(g, name, "").unwrap() {
+                let path = dir.join(name).join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+        };
+        let parent_of = |child: &str| {
+            let mut g = Graph::default();
+            let n = g.add_node(Kind::Subgraph, pos2(0.0, 0.0));
+            g.node_mut(n).unwrap().cfg.subgraph = child.into();
+            g.base_dir = Some(dir.join("parent"));
+            g
+        };
+        std::fs::create_dir_all(dir.join("parent")).unwrap(); // `..` is resolved on disk
+        let mut leaf = Graph::default();
+        let a = leaf.add_node(Kind::Agent, pos2(0.0, 0.0));
+        leaf.node_mut(a).unwrap().cfg.model = "openai:gpt-4o".into();
+        leaf.node_mut(a).unwrap().cfg.tools.push("mcp:files".into());
+        write("leaf", &leaf);
+        write("middle", &parent_of("../leaf")); // nested: parent -> middle -> leaf
+        let r = requirements(&parent_of("../middle"));
+        assert!(r.contains("\nlangchain-openai\n") && r.contains("\nlangchain-mcp-adapters\n"), "{r}");
+        // a child that cannot be read is said, not dropped; a cycle ends
+        let r = requirements(&parent_of("../gone"));
+        assert!(r.contains("# The subgraph project \"../gone\" could not be read"), "{r}");
+        write("loop", &parent_of("../loop"));
+        requirements(&parent_of("../loop"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

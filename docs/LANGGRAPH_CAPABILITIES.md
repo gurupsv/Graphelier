@@ -49,7 +49,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Subgraphs (a compiled graph as a node) | Reuse and nest workflows | "Subgraph" block running another project folder, with key mapping; embedded in exported Python, loaded by the runtime; compiled subgraphs recognised on import | **Done** (no drill-down view of a subgraph's own steps in the run log; checkpoints of a subgraph are not separately namespaced) |
 | Custom stream events (`get_stream_writer`) | A node publishes its own progress | `event · …` lines in the Run tab; printed by the runtime | **Done** |
 | `response_format` / structured output | Typed model replies | "Answer with fields" on the agent (str, int, float, bool, list[str]); the output key holds a dict | **Yes** (flat fields only) |
-| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, call limits, human approval of tool calls, model fallback | Summarisation, model fallback, approval of tool calls ("ask first"), model and tool call limits, and clearing of old tool results (node → `LLM_*` variable → off) | **Partial** (no guardrails or PII redaction) |
+| Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, call limits, human approval of tool calls, model fallback | Summarisation, model fallback, approval of tool calls ("ask first"), model and tool call limits, and clearing of old tool results (node → `LLM_*` variable → off) | **Partial** (guardrails for personal data and a blocked pattern; no custom middleware) |
 | `BaseStore` (long-term memory) | Cross-thread memory | Store setting + read/write blocks | **Not yet** |
 | Durable checkpointers (SQLite / Postgres) | Resume after a restart | `CHECKPOINT_URL` in the Environment table; the runtime resumes with `--thread-id` / `--resume` | **Done** (in-app runs never write checkpoints to disk) |
 | `input_schema` / output schema / `context_schema` | Narrow what a node sees; runtime context | State tab sections | **Not yet** |
@@ -60,6 +60,21 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `max_concurrency` | Cap how many parallel branches run at once | Workflow setting | **Not yet** |
 | Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Saved run history (view, compare); retry from a node while an in-app run's process is alive | **Partial** (no forking or editing state from a saved run) |
 | Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (LangSmith works through its own `LANGSMITH_*` variables; no OpenTelemetry) |
+
+### Relay's own features around them
+
+Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FEATURES.md`.
+
+| Feature | What it gives |
+| --- | --- |
+| Project folders + standalone runtime | A workflow as text files, run without Relay (`runner/relay_run.py`), with optional GitHub Actions and `langgraph.json` |
+| Pause, step, retry | Debugging an in-app run (IDE only; the standalone runtime ignores them) |
+| Run history, timeline, compare, Run viewer | Saved runs to inspect and measure against each other |
+| Profiles and environment | Per-setup variables, secrets, Mock / Live and Python |
+| Tool library, tool package, team sharing | Reuse tools and MCP servers across workflows and people |
+| Ready-made project tools, `codegraph` | File, git, shell and code-search tools for coding agents |
+| Safety in runs | Secrets scrubbed from output; repeat detection and auto-stop |
+| Model options | Reasoning effort, Responses API, fallbacks, summarising, history trimming, `status(..)` routing, resumed agent conversations |
 
 ## 2. Design decisions
 
@@ -83,11 +98,9 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 
 ## 3. Suggested next steps (in order of value)
 
-1. Guardrails and PII redaction middleware.
-2. Project templates (supervisor, RAG, reflection loop).
-3. `max_concurrency`, long-term memory (`BaseStore`), input / output / context schemas.
-4. Time travel over saved runs (fork from a durable checkpoint).
-5. Auto-layout button for authored graphs, left-to-right orientation.
+Open work is listed in [PENDING_WORK.md](../PENDING_WORK.md). By value: project templates (supervisor, RAG, reflection
+loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / context schemas; time travel over saved runs;
+auto-layout and left-to-right orientation.
 
 ## 4. Known limits of the current implementation
 
@@ -97,5 +110,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
 * Imported graphs: settings (checkpointer, recursion limit) are not applied, because Relay keeps the
   original `compile()` call; new nodes added to an imported graph are generated with their imports.
+* Guardrails cover model inputs and replies only, not state, logs, traces, router calls or tool arguments.
+* A drawn agent loop (Model / Tool node) has fewer options than an AI agent.
 * Undo / redo covers the graph only and is not saved with the project; saving an imported graph as
   `.relay.json` stores the structure only.

@@ -3,8 +3,7 @@
 **The single list of open work.** Anything found but not done goes here after review (checked that it is real and still
 open), with why, what and where. Remove an entry when it is done. Last reviewed: 22 December 2026.
 
-`IMPROVEMENTS_21DEC.md` keeps the longer scope and acceptance criteria of the items it numbers (given below in
-brackets). `docs/agents/gaps.md` describes limits of the current behaviour.
+`docs/agents/gaps.md` describes limits of the current behaviour.
 
 ## 1. Do first: protect and check what exists
 
@@ -30,20 +29,20 @@ brackets). `docs/agents/gaps.md` describes limits of the current behaviour.
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints
-* **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run. (3.1)
+* **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run.
 * **What:** run the resume test with `RELAY_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
 * **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/relay_run.py`.
 
 ### P6. LangGraph Server: `dev` and `build`
 * **Why:** neither has been run. A built image may leave out `relay.workflow.json`, which is outside the one dependency
-  folder (`./runner`), so the server would fail to load the graph. (5.2)
+  folder (`./runner`), so the server would fail to load the graph.
 * **What:** install `langgraph-cli`, run both, fix the generated `langgraph.json`. Then decide on auth, store and
   durable checkpointer settings.
 * **Where:** `src/ci.rs`, `runner/graph.py` as written by it.
 
-## 3. Gaps in what was just built
+## 3. Gaps in built features
 
-### P7. Guardrails do not cover everything (2.2e)
+### P7. Guardrails do not cover everything
 * **Why:** personal data can still reach logs, traces or a model.
 * **What:** workflow state, run logs and traces keep the original text; LLM routers, tool-call arguments and structured
   answer fields are not checked. Check whether the live streamed reply in the Run log shows text before redaction. No
@@ -52,36 +51,88 @@ brackets). `docs/agents/gaps.md` describes limits of the current behaviour.
 
 ### P8. Two agents trimming history side by side lose messages
 * **Why:** trimming replaces the whole list, so only the later agent's messages survive. Today it is only documented.
-* **What:** remove only the old messages by id, or make validation report parallel agents that both trim. Trimming by
-  token count is not offered.
+* **What:** remove only the old messages by id, or make validation report parallel agents that both trim. Also add trimming by
+  token count: only a message count is offered.
 * **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/relay_run.py`, `parallel_write` checks in `src/model.rs`.
 
-### P9. Drawn agent loop is thinner than AI agent (2.4)
+### P9. Drawn agent loop is thinner than AI agent
 * **Why:** choosing it means losing options, and building one is manual.
-* **What:** an "Expand agent" action; summarising, fallback models, call limits and "ask first" for the loop; tools that
+* **What:** an "Expand agent" action that converts an existing AI agent into the loop; summarising, fallback models, call limits and "ask first" for the loop; tools that
   read the state; a tool call in mock runs so the loop can be tried offline.
 * **Where:** `Kind::Model` / `Kind::ToolNode` in `src/model.rs`, `src/nodegen.rs`, `src/inspector.rs`,
   `tools/relay_run.py` (`model_node`, `install_mock_llm`).
 
+### P26. Parallel writes by Tool nodes are not checked
+* **Why:** two parallel Tool nodes writing the same key pass validation and fail only at run time.
+* **What:** work out the keys a Tool node returns where its code allows, or warn when parallel branches include Tool nodes.
+* **Where:** `node_writes` / `parallel_write_issues` in `src/model.rs`; same rule in `tools/relay_run.py`.
+
+### P27. Subgraph usability
+* **Why:** a subgraph is hard to inspect.
+* **What:** show the child's own steps in the run log, open it by double-click (today the inspector button), support a single-file `.relay.json` child.
+* **Where:** `tools/relay_runner.py`, `src/runlog.rs`, `src/canvas.rs`, `subgraph_of` in `src/nodegen.rs`.
+
+### P28. Structured answers are flat only
+* **Why:** replies with nested data cannot be typed.
+* **What:** nested objects, enums, optional fields.
+* **Where:** `ANSWER_TYPES` in `src/model.rs`, `src/inspector.rs`, `src/nodegen.rs`, `tools/relay_run.py`, schema.
+
+### P29. Tool approval is basic
+* **Why:** the reply is typed, and MCP tools cannot be gated.
+* **What:** approve / reject buttons, separate answers for several calls in one turn, "ask first" for MCP tools.
+* **Where:** `src/runlog.rs`, `src/inspector.rs`, `_tool_approval` in `src/nodegen.rs` and `tools/relay_run.py`.
+
+### P30. MCP support covers tools only
+* **Why:** servers needing sign-in or keeping state do not work well.
+* **What:** resources, prompts, sampling, OAuth, one session per run, listing a server's tools in the UI (names are typed).
+* **Where:** `src/mcp.rs`, `src/settings_view.rs`, MCP helpers in `src/nodegen.rs` and `tools/relay_run.py`.
+
+### P31. Tool features
+* **Why:** tools take simple arguments and return text.
+* **What:** nested or Pydantic argument schemas, content blocks / artifacts, writing state from a tool.
+* **Where:** `src/toolparams.rs`, `src/model.rs`, `src/nodegen.rs`, `tools/relay_run.py`.
+
+### P32. Model options not offered
+* **Why:** tool use cannot be forced or serialised, and provider settings cannot be passed.
+* **What:** `tool_choice`, `parallel_tool_calls`, provider-specific arguments, following the environment rule.
+* **Where:** `_llm_options` in `src/nodegen.rs` and `tools/relay_run.py`, `src/inspector.rs`.
+
+### P33. The model router picks one route
+* **Why:** it cannot fan out.
+* **What:** choosing several routes at once, and a `Send` result from the model.
+* **Where:** `_ask_route` in `src/nodegen.rs` and `tools/relay_run.py`.
+
+### P34. `Send` and `Command` authoring limits
+* **Why:** some graphs cannot be drawn or are not shown clearly.
+* **What:** mark map branches and handoffs on the canvas, a map payload other than the state plus the item, editable hand-written `Send` / `Command` code, `Command` from Tool nodes.
+* **Where:** `src/canvas.rs`, `src/importer.rs`, `src/nodegen.rs`, `tools/relay_run.py`.
+
+### P35. Functional API is import-only
+* **Why:** such workflows are a read-only picture.
+* **What:** authoring and writing back, branches and loops of the entrypoint, tasks calling tasks, more `await` forms.
+* **Where:** `src/importer.rs`, `src/export.rs`.
+
+### P36. Node cache limits
+* **Why:** cached results are lost between runs, and imported modules get no cache.
+* **What:** a durable cache; `compile(cache=..)` for nodes added to an imported graph.
+* **Where:** `src/export.rs` (`uses_cache`), `tools/relay_run.py`.
+
+### P37. No OpenTelemetry
+* **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
+* **What:** an opt-in, environment-driven OpenTelemetry hook.
+* **Where:** `env::tracing`, `tools/relay_runner.py`, `tools/relay_run.py`, `src/export.rs`.
+
+### P38. Tool-call limit never tested by a run
+* **Why:** the model-call limit is run end to end, the tool limit is not; mock runs call at most one tool.
+* **What:** let the mock call a tool more than once and test `LLM_MAX_TOOL_CALLS` and the node value.
+* **Where:** `install_mock_llm` and `_call_limits` in `tools/relay_run.py`, tests in `src/runner.rs`.
+
+### P39. Custom events of parallel nodes are unassigned
+* **Why:** with several nodes running, a published line sits outside any node.
+* **What:** find the publishing node, for example from LangGraph's subgraph or task metadata.
+* **Where:** `custom_event` in `tools/relay_run.py`, the `custom` case in `src/runview.rs`.
+
 ## 4. Documentation
-
-### P10. Stale statements about what is built
-* **Why:** they list finished work as still to do.
-* **What:** `docs/LANGGRAPH_CAPABILITIES.md` section 3 and `docs/agents/gaps.md` still name guardrails and PII
-  redaction as next. Re-check that the capabilities doc mentions project folders, pause / retry, history, profiles and
-  the tool library. (0.1)
-* **Where:** those two files.
-
-### P11. README module list is incomplete (0.2)
-* **Why:** eight files are never mentioned.
-* **What:** add `env.rs`, `history.rs`, `runlog.rs`, `runpanes.rs`, `runreport.rs`, `runturn.rs`, `scrub.rs`,
-  `toolsync.rs`, or replace the list with a link to the file map in `AGENTS.md`.
-* **Where:** `README.md`, "Layout".
-
-### P12. README "What works" table is behind (0.3)
-* **Why:** readers miss features.
-* **What:** pause / step / retry, history / timeline / compare, profiles, tool library and package mode, Responses API.
-* **Where:** `README.md`, "What works".
 
 ### P13. Check documents against behaviour
 * **Why:** user documentation will be generated from `docs/USER_FEATURES.md`.
@@ -91,21 +142,21 @@ brackets). `docs/agents/gaps.md` describes limits of the current behaviour.
 
 ## 5. Feature backlog
 
-Larger items, not started unless said. Scope and acceptance criteria: `IMPROVEMENTS_21DEC.md`.
+Larger items, not started unless said.
 
-| Id | What | Why | Where |
-| --- | --- | --- | --- |
-| P14 (3.2) | Input, output and context schemas | State is only `TypedDict`; a run cannot limit what it accepts or returns | `src/model.rs`, `src/settings_view.rs`, `src/nodegen.rs`, `tools/relay_run.py`, schema |
-| P15 (3.3) | Long-term memory (`BaseStore`) | Nothing is remembered across threads | same, plus `src/inspector.rs` |
-| P16 (3.4) | Multiple interrupts, editing state before resume | One `interrupt()` per node, no review or edit | `src/inspector.rs`, `src/nodegen.rs`, `src/runview.rs` |
-| P17 (3.5) | Fork a saved run from an earlier step | Retry works only while the run's process lives | `src/history.rs`, `src/runview.rs`, `src/runpanes.rs` |
-| P18 (4.5) | Import `match` / dict-lookup / helper routers, f-strings, comprehensions | They become opaque rules or are skipped | `src/importer.rs` |
-| P19 | `max_concurrency` setting | Parallel branches cannot be capped | `src/model.rs`, `src/settings_view.rs`, runners |
-| P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` |
-| P21 (6.2) | Auto-layout button, left-to-right orientation | Layout runs only on import; the orientation control does nothing | `src/layout.rs`, `src/canvas.rs` |
-| P22 (6.3) | Reorder tabs by dragging | Convenience | `src/docs.rs`, `src/chrome.rs` |
-| P23 (6.4) | Copy / paste / duplicate, multi-select, find node, edge waypoints | Everyday editing is slow without them | `src/canvas.rs`, `src/app.rs` |
-| P24 (6.5) | Wider UI and layout tests | Tests only show that screens draw | `src/app.rs` smoke tests |
+| Id | What | Why | Where | Done when |
+| --- | --- | --- | --- | --- |
+| P14 | Input, output and context schemas | State is only `TypedDict`; a run cannot limit what it accepts or returns | `src/model.rs`, `src/settings_view.rs`, `src/nodegen.rs`, `tools/relay_run.py`, schema | A run returns only the output keys; a node and a tool read a context value; private keys stay internal. |
+| P15 | Long-term memory (`BaseStore`) | Nothing is remembered across threads | same, plus `src/inspector.rs` | A value put in one run is read in another; exported module and runtime agree. |
+| P16 | Multiple interrupts, editing state before resume | One `interrupt()` per node, no review or edit | `src/inspector.rs`, `src/nodegen.rs`, `src/runview.rs` | Two concurrent interrupts are resumed by id or order, in the app and the runtime. |
+| P17 | Fork a saved run from an earlier step | Retry works only while the run's process lives | `src/history.rs`, `src/runview.rs`, `src/runpanes.rs` | A saved run is reopened, forked from an earlier step with edited state, and finishes. Saved checkpoints hold raw state, so the no-checkpoints-on-disk rule must be settled first. |
+| P18 | Import `match` / dict-lookup / helper routers, f-strings, comprehensions | They become opaque rules or are skipped | `src/importer.rs` | Each pattern has a fixture and test, `check_langgraph.py` passes, untouched imports stay byte-identical. |
+| P19 | `max_concurrency` setting | Parallel branches cannot be capped | `src/model.rs`, `src/settings_view.rs`, runners | — |
+| P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
+| P21 | Auto-layout button, left-to-right orientation | Layout runs only on import; the orientation control does nothing | `src/layout.rs`, `src/canvas.rs` | — |
+| P22 | Reorder tabs by dragging | Convenience | `src/docs.rs`, `src/chrome.rs` | — |
+| P23 | Copy / paste / duplicate, multi-select, find node, edge waypoints | Everyday editing is slow without them | `src/canvas.rs`, `src/app.rs` | — |
+| P24 | Wider UI and layout tests | Tests only show that screens draw | `src/app.rs` smoke tests | — |
 
 ## Accepted limits (not pending)
 

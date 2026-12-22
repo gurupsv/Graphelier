@@ -220,7 +220,7 @@ Generated/exported code is deliberately free of Langfuse code.
 
 the standalone runtime that ships in every project folder: embeds `tools/relay_run.py` (`RELAY_RUN_PY`),
 `runner_files(g)` (runner/relay_run.py +
-runner/requirements.txt: LangGraph, LangChain, the SQLite checkpointer and the providers of the models in use). The runtime
+runner/requirements.txt: LangGraph, LangChain, the SQLite checkpointer and the providers of the models in use, subgraphs and fallback models included). The runtime
 is data-driven: it reads `relay.workflow.json` and builds the LangGraph at start-up (exit codes 0 ok / 1 failed / 2 bad
 definition / 3 human input needed / 4 timeout; `run`, `validate`, `graph`). Its node semantics are a Python port of
 `nodegen.rs` / `export.rs` / the state inference of `model.rs`: **change one, change the other**,
