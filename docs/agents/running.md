@@ -201,7 +201,10 @@ step, retry), `runview::tests`, `runlog::tests`,
 Tokens are always shown through `runlog::tokens` (`65.3k`, `1.7M`). The Node library and the inspector are drawn on the
 Graph tab only; on the
 Run tab the status bar shows `status_line` (the tab row always shows `short_status`), on State & tools it shows neither
-Grid / Snap nor run status. `tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending`
+Grid / Snap nor run status. The Run panel draws no headline of its
+own (the tab row and status bar do): it starts with the `kpis` tiles, which are always there (zeros before the
+first run), then the bands. A waiting or paused run's prompt is in `runpanes::outcome_band`.
+`tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending`
 queues each start under it (first-in-first-out per node and tool when an older runner sends none), so parallel calls to
 one tool keep their own input. All detail events are optional: an older runner or
 a missing field changes nothing. Every event carries `t` (seconds on the runner's clock, set in `emit`):
@@ -241,9 +244,9 @@ RunState, start/stop/answer/poll, event handling (`apply_event`), log groups, pe
 
 ### `src/runlog.rs`
 
-the "Run" tab UI: status headline, input pane (the Mock | Live switch and Run / Stop live in `chrome::run_controls`),
+the "Run" tab UI: figures strip, input pane (the Mock | Live switch and Run / Stop live in `chrome::run_controls`),
 draggable split, grouped log (node headers, one-line turn rows, code blocks, filters, search), Result view. Painted
-headers/tags/times; egui layout only for text blocks. `status_line` / `totals_line` are also used by the status bar
+headers/tags/times; egui layout only for text blocks. `status_line` / `totals_line` are for the status bar
 **Result tab:** `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier
 runs folded) with the whole final state folded at the end **Folding:** prompt and result lines (`LineKind::Prompt` /
 `Update`) fold under their title (`fold_title`, `RunState::line_open`, folded by default; Collapse all folds them,

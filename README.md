@@ -201,8 +201,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    your shell. Relay remembers your choice when you restart. The log shows one line per model call and its tool
    calls, opens the details on a click, and folds the earlier turns of a long loop into one row.
    A strip of figures shows the model and tool calls, input tokens (with the cached part when the provider reports
-   it), output tokens (with the reasoning part), where the time went and how fast the prompt grows. Under the
-   header a row of node chips filters the log to one node. When one node keeps making similar tool calls, or a
+   it), output tokens (with the reasoning part), where the time went and how fast the prompt grows. The strip is always on
+   the Run tab and updates as a run goes; the run's status and time are in the tab row and the status bar.
+   Under the header a row of node chips filters the log to one node. When one node keeps making similar tool calls, or a
    model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Settings > Run) can end the run
    after 5, 8, 12 or 20 repeats.
 

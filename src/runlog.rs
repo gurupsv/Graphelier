@@ -100,22 +100,23 @@ fn secs_short(ms: f64) -> String {
 }
 
 /// The figures of a run: calls, the token breakup the provider reported, where the time went and how big the
-/// prompt has grown. Empty until something ran. No money: prices change too often to keep right here.
+/// prompt has grown. Always six, zeros before anything ran. No money: prices change too often to keep right here.
 pub fn kpis(run: &RunState) -> Vec<Kpi> {
     let (llm, tools, _, _) = run.totals();
-    if llm + tools == 0 {
-        return vec![];
-    }
     let t = run.tok;
+    // nothing to report yet is not the same as a provider that reports nothing
+    let early = llm == 0 && (run.active() || tools == 0);
     let tool_n = run.history.iter().filter(|p| !p.llm).count().max(1) as f64;
-    let in_sub = if t.input == 0 {
+    let in_sub = if early {
+        String::new()
+    } else if t.input == 0 {
         "not reported".to_string()
     } else if t.cached > 0 {
         format!("{} cached ({}%) · {} new", tokens(t.cached), t.cached * 100 / t.input, tokens(t.fresh()))
     } else {
         format!("{} new · no cache hits reported", tokens(t.fresh()))
     };
-    let out_sub = if t.reasoning > 0 { format!("{} reasoning · {} answer", tokens(t.reasoning), tokens(t.output - t.reasoning)) } else if t.output == 0 { "not reported".to_string() } else { String::new() };
+    let out_sub = if t.reasoning > 0 { format!("{} reasoning · {} answer", tokens(t.reasoning), tokens(t.output - t.reasoning)) } else if t.output == 0 && !early { "not reported".to_string() } else { String::new() };
     let (time_value, time_sub) = match run.time_split() {
         Some((m, k)) => (format!("{:.0}% model", m * 100.0), format!("{:.0}% tools · {} in tools", k * 100.0, secs(run.tool_ms as f64 / 1000.0))),
         None => ("–".to_string(), String::new()),
@@ -125,11 +126,11 @@ pub fn kpis(run: &RunState) -> Vec<Kpi> {
         (Some(last), Some(d)) if d > 0 => (tokens(*last), format!("+{} per call", tokens(d as u64))),
         (Some(last), Some(d)) if d < 0 => (tokens(*last), format!("−{} per call", tokens(d.unsigned_abs()))),
         (Some(last), _) => (tokens(*last), "per model call".to_string()),
-        (None, _) => ("–".to_string(), "not reported".to_string()),
+        (None, _) => ("–".to_string(), if early { String::new() } else { "not reported".to_string() }),
     };
     vec![
         Kpi { label: "Model calls", value: llm.to_string(), sub: run.avg_model_secs().map(|a| format!("avg {}", secs_short(a * 1000.0))).unwrap_or_default(), spark: vec![] },
-        Kpi { label: "Tool calls", value: tools.to_string(), sub: format!("avg {}", secs_short(run.tool_ms as f64 / tool_n)), spark: vec![] },
+        Kpi { label: "Tool calls", value: tools.to_string(), sub: if llm + tools == 0 { String::new() } else { format!("avg {}", secs_short(run.tool_ms as f64 / tool_n)) }, spark: vec![] },
         Kpi { label: "Input tokens", value: tokens(t.input), sub: in_sub, spark: vec![] },
         Kpi { label: "Output tokens", value: tokens(t.output), sub: out_sub, spark: vec![] },
         Kpi { label: "Time", value: time_value, sub: time_sub, spark: vec![] },
@@ -207,23 +208,6 @@ fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) {
             }).collect();
             p.add(Shape::line(pts, Stroke::new(1.5, PRIMARY)));
         }
-    }
-}
-
-/// The second line of the header: what the run is doing right now, or how it ended.
-fn now_line(run: &RunState, now: f64) -> String {
-    match run.status {
-        RunStatus::Idle => "Set the input on the left and press Run workflow.".to_string(),
-        RunStatus::Running => match run.activity.iter().min_by(|a, b| a.1.node_since.total_cmp(&b.1.node_since)) {
-            Some((node, a)) => format!("Now: {node} · {} · {}", a.what, secs(now - a.what_since)),
-            None => "Starting…".to_string(),
-        },
-        RunStatus::Waiting => runturn::first_line(&run.prompt),
-        RunStatus::Finished => totals_line(run),
-        RunStatus::Failed => match run.node_err.iter().next() {
-            Some((node, msg)) => format!("{node}: {}", runturn::first_line(msg)),
-            None => totals_line(run),
-        },
     }
 }
 
@@ -1084,34 +1068,17 @@ impl App {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
         let x = r.left() + 24.0;
-        // The status headline: how the run is going, and what it is doing at this moment.
-        let (headline, head_color) = status_line(&self.run, now);
-        let mut hx = x;
-        if self.run.active() {
-            let state = if self.run.status == RunStatus::Waiting { GroupState::Waiting } else { GroupState::Running };
-            marker(&p, pos2(x + 8.0, r.top() + 31.0), state, now);
-            hx += 24.0;
-        }
-        text(&p, pos2(hx, r.top() + 31.0), Align2::LEFT_CENTER, &headline, 22.0, W::Bold, false, head_color);
-        let sub = now_line(&self.run, now);
-        if !sub.is_empty() {
-            let clip = Rect::from_min_max(pos2(x, r.top() + 46.0), pos2(r.right() - 24.0, r.top() + 70.0));
-            let shown = fit(&p, &sub, 12.5, false, clip.width());
-            text(&p, pos2(x, r.top() + 58.0), Align2::LEFT_CENTER, &shown, 12.5, W::Regular, false, MUTED);
-        }
-
         if self.run.input_auto {
             self.run.input = self.graph.default_input_json();
         }
 
         // ---- panes ----------------------------------------------------------------------------
-        let mut top = r.top() + 76.0;
+        // No headline here: the tab row and the status bar say how the run is going.
+        let mut top = r.top() + 12.0;
         let bottom = r.bottom() - 16.0;
         let tiles = kpis(&self.run);
-        if !tiles.is_empty() {
-            kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
-            top += KPI_H + 10.0;
-        }
+        kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
+        top += KPI_H + 10.0;
         if let Some(a) = alert(&self.run, now) {
             let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
             p.rect_filled(band, cr(8.0), TILE_AMBER);
@@ -1967,7 +1934,10 @@ mod tests {
 
     #[test]
     fn the_figures_strip_shows_calls_tokens_time_and_context() {
-        assert!(kpis(&RunState::new()).is_empty(), "nothing before the first call");
+        let idle = kpis(&RunState::new());
+        assert_eq!(idle.len(), 6, "the tiles are there before the first run");
+        assert!(idle.iter().all(|k| !k.sub.contains("not reported") && !k.sub.starts_with("avg")), "{idle:?}");
+        assert!(strings(RunState::new()).iter().any(|t| t == "Model calls"));
         let mut r = RunState::new();
         r.started = Some(0.0);
         r.status = RunStatus::Running;
@@ -2047,6 +2017,67 @@ mod tests {
         assert!(texts.iter().any(|t| t.starts_with("Possible loop: checker")), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Stop run") && texts.iter().any(|t| t == "Dismiss"));
         assert!(texts.iter().any(|t| t == "Auto-stop on repeats"));
+    }
+
+    /// Once the run is over the headline ("Finished in …") and the totals under it are gone from the tab: the
+    /// status bar and the figures strip say the same, so the space goes to the panes.
+    #[test]
+    fn a_finished_run_drops_the_headline_and_the_totals_and_moves_the_panes_up() {
+        let mut run = two_node_run();
+        feed(&mut run, 9.0, r#"{"event":"node_end","node":"checker","ms":100}"#);
+        run.status = RunStatus::Finished;
+        run.finished = Some(9.0);
+        let texts = render_texts(run);
+        let shown: Vec<String> = texts.iter().map(|t| t.0.clone()).collect();
+        assert!(!shown.iter().any(|t| t.starts_with("Finished in")), "the headline is gone: {shown:?}");
+        assert!(!shown.iter().any(|t| t.contains("model calls")), "{shown:?}");
+        // The figures are still there, and where the header used to start: the space went to the panes.
+        // Panel top is 118 (render_run) + 12 (no header) + 58 (KPI tile) + 6 (label padding) = 194.
+        let y_done = texts.iter().find(|t| t.0 == "Model calls").map(|t| t.1).unwrap();
+        assert!(y_done < 194.0, "the figures strip did not move up with the header: {y_done}");
+    }
+
+    /// A failed run loses its header too: the sub-line was the totals, which the status bar and the figures
+    /// strip already carry, and the outcome band states the failure.
+    #[test]
+    fn a_failed_run_drops_its_header_and_the_totals_with_it() {
+        let mut run = two_node_run();
+        feed(&mut run, 9.0, r#"{"event":"node_error","node":"checker","message":"boom"}"#);
+        run.status = RunStatus::Failed;
+        run.finished = Some(9.0);
+        let texts = render_texts(run);
+        let shown: Vec<String> = texts.iter().map(|t| t.0.clone()).collect();
+        assert!(!shown.iter().any(|t| t.starts_with("Failed after")), "{shown:?}");
+        assert!(!shown.iter().any(|t| t.contains("model calls")), "{shown:?}");
+        assert!(shown.iter().any(|t| t.starts_with("The run failed in checker: boom")), "{shown:?}");
+        let y_done = texts.iter().find(|t| t.0 == "Model calls").map(|t| t.1).unwrap();
+        assert!(y_done < 194.0, "the figures strip did not move up with the header: {y_done}");
+    }
+
+    /// A run that would not start, or that the user stopped, has no outcome band: the header is dropped all the
+    /// same, and the log says why.
+    #[test]
+    fn a_stopped_run_drops_its_header_and_the_log_says_why() {
+        let mut run = two_node_run();
+        run.stop(9.0, "The run was stopped.");
+        let shown: Vec<String> = strings(run);
+        assert!(!shown.iter().any(|t| t.starts_with("Failed after")), "{shown:?}");
+        assert!(!shown.iter().any(|t| t.contains("model calls")), "{shown:?}");
+        assert!(shown.iter().any(|t| t.contains("The run was stopped.")), "{shown:?}");
+    }
+
+    /// A live run has no headline either: the tab row says it is running, and the figures are there from the start.
+    #[test]
+    fn a_running_run_shows_live_figures_and_no_headline() {
+        let mut run = RunState::new();
+        run.status = RunStatus::Running;
+        run.started = Some(0.0);
+        let t = strings(run);
+        assert!(t.iter().any(|x| x == "Model calls"), "{t:?}");
+        assert!(!t.iter().any(|x| x.starts_with("Now: ") || x == "Starting…" || x == "not reported"), "{t:?}");
+        // the tab row is not drawn here, so any "Running · " would be the panel's own
+        let t = strings(two_node_run());
+        assert!(!t.iter().any(|x| x.starts_with("Running · ") || x.starts_with("Now: ")), "{t:?}");
     }
 
     #[test]
