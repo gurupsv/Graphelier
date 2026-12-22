@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use crate::json::{self, num, obj, string, Value};
-use crate::mcp::McpServer;
+use crate::mcp::{McpServer, Secret};
 use crate::toollib::{self, LibTool, Library};
 
 pub const FORMAT: &str = "relay-share";
@@ -148,31 +148,20 @@ pub fn export_into(existing: Option<&Bundle>, tools: &[LibTool], servers: &[McpS
     Ok(export(&all_tools, &all_servers))
 }
 
-/// A copy of the server whose headers hold no literal secret.
+/// A copy of the server without literal secrets, with a note for each.
 fn clean_server(s: &McpServer, notes: &mut Vec<String>) -> McpServer {
-    let mut s = s.clone();
-    for (h, v) in &mut s.headers {
-        if crate::scrub::secret_name(h) && !v.contains('$') && !v.trim().is_empty() {
-            let var = upper_snake(h);
-            // keep a scheme word such as `Bearer`
-            let scheme = v.trim().split_once(' ').map(|(w, _)| w).filter(|w| w.chars().all(|c| c.is_ascii_alphabetic()));
-            *v = match scheme {
-                Some(w) => format!("{w} ${{{var}}}"),
-                None => format!("${{{var}}}"),
-            };
-            notes.push(format!("MCP server “{}”: the value of the header {h} was replaced by ${{{var}}}; everyone sets {var} in their own Environment", s.name));
-        }
+    let (clean, secrets) = s.cleaned();
+    for secret in secrets {
+        notes.push(match secret {
+            Secret::Header(h) => {
+                let value = clean.headers.iter().find(|(n, _)| *n == h).map_or("", |(_, v)| v.as_str());
+                let var = value.rsplit("${").next().unwrap_or("").trim_end_matches('}');
+                format!("MCP server “{}”: the value of the header {h} was replaced by ${{{var}}}; everyone sets {var} in their own Environment", s.name)
+            }
+            Secret::Url => format!("MCP server “{}”: the secret in its URL was left out; everyone adds their own access", s.name),
+        });
     }
-    s
-}
-
-fn upper_snake(h: &str) -> String {
-    let s: String = h.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
-    if s.starts_with(|c: char| c.is_ascii_digit()) {
-        format!("_{s}")
-    } else {
-        s
-    }
+    clean
 }
 
 pub fn parse(text: &str) -> Result<Bundle, String> {
@@ -216,9 +205,7 @@ pub fn read(path: &Path) -> Result<Bundle, String> {
 
 /// Write text to `path` through a temporary file, so a share folder never holds half a file.
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("couldn't write {}: {e}", path.display()))
+    crate::safefs::write_atomic(path, text.as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -436,6 +423,22 @@ mod tests {
 
     fn stdio(name: &str) -> McpServer {
         McpServer { name: name.into(), transport: "stdio".into(), command: "npx".into(), args: vec!["-y".into(), "srv".into()], env: vec!["HOME_DIR".into()], tools: vec!["read".into()], ..Default::default() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_a_share_file_never_goes_through_a_link() {
+        let dir = std::env::temp_dir().join(format!("relay-test-sharelink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (victim, file) = (dir.join("victim"), dir.join("relay-share.json"));
+        std::fs::write(&victim, "mine").unwrap();
+        std::os::unix::fs::symlink(&victim, &file).unwrap();
+        std::os::unix::fs::symlink(&victim, dir.join("relay-share.json.tmp")).unwrap();
+        super::write(&file, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -373,7 +373,7 @@ impl App {
             }
             if kit::button(ui, "Import a .env file…", false, false) {
                 if let Some(path) = rfd::FileDialog::new().set_title("Import variables from a .env file").pick_file() {
-                    match std::fs::read_to_string(&path) {
+                    match crate::safefs::read_text(&path) {
                         Ok(text) => {
                             let n = self.import_dotenv(&sel, &text);
                             changed = true;

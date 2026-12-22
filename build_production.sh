@@ -143,12 +143,12 @@ ensure_target() { # triple
   fi
 }
 
-need_cargo_tool() { # command, crate
+need_cargo_tool() { # command, crate, version (pinned: a new release is taken on purpose, not by a build)
   command -v "$1" >/dev/null 2>&1 && return 0
   if [ "$INSTALL_DEPS" = 1 ]; then
-    run "${CARGO[@]}" install --locked "$2"
+    run "${CARGO[@]}" install --locked "$2" --version "$3"
   else
-    missing "$1" "cargo install --locked $2   (or run with --install-deps)"
+    missing "$1" "cargo install --locked $2 --version $3   (or run with --install-deps)"
   fi
 }
 
@@ -158,13 +158,13 @@ need_zig() {
     if command -v brew >/dev/null 2>&1; then
       run brew install zig
     elif command -v python3 >/dev/null 2>&1; then
-      run python3 -m pip install --user ziglang
+      run python3 -m pip install --user ziglang==0.17.1
       # pip only provides `python -m ziglang`; cargo-zigbuild looks for it by itself.
     else
       missing zig "install it from https://ziglang.org/download/"
     fi
   else
-    missing zig "brew install zig  |  pip install ziglang   (or run with --install-deps)"
+    missing zig "brew install zig  |  pip install ziglang==0.17.1   (or run with --install-deps)"
   fi
 }
 
@@ -227,12 +227,12 @@ compile() { # triple
       run "${CARGO[@]}" build --release --locked --target "$t" ;;
     zig)
       need_zig
-      need_cargo_tool cargo-zigbuild cargo-zigbuild
+      need_cargo_tool cargo-zigbuild cargo-zigbuild 0.25.1
       local zt="$t"
       case "$t" in *-linux-gnu) zt="$t.$LINUX_GLIBC" ;; esac
       run "${CARGO[@]}" zigbuild --release --locked --target "$zt" ;;
     xwin)
-      need_cargo_tool cargo-xwin cargo-xwin
+      need_cargo_tool cargo-xwin cargo-xwin 0.25.0
       run "${CARGO[@]}" xwin build --release --locked --target "$t" ;;
   esac
 }

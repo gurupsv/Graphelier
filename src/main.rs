@@ -39,6 +39,7 @@ mod runreport;
 mod rundash;
 mod runturn;
 mod runview;
+mod safefs;
 mod scrub;
 mod settings_tab;
 mod settings_view;
@@ -52,7 +53,7 @@ mod ui_kit;
 /// and handy for checking what the importer understood).
 fn dump(path: &std::path::Path) -> Result<(), String> {
     use model::{EdgeKind, Kind};
-    let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let src = safefs::read_text(path).map_err(|e| e.to_string())?;
     let imp = importer::import_python(&src, Some(path))?;
     let g = &imp.graph;
     let name = |id| {
@@ -140,7 +141,7 @@ fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
 }
 
 fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<String, String> {
-    let text = std::fs::read_to_string(input).map_err(|e| format!("couldn't read {}: {e}", input.display()))?;
+    let text = safefs::read_text(input).map_err(|e| format!("couldn't read {}: {e}", input.display()))?;
     let loaded = project::from_json(&text)?;
     if projectdir::is_project(out) {
         return Err(format!("{} already holds a Relay project", out.display()));
@@ -182,7 +183,7 @@ fn main() -> eframe::Result {
         }
         if path.extension().is_some_and(|e| e == "json") {
             // A Relay project: print the module generated from it.
-            let loaded = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| project::from_json(&t));
+            let loaded = safefs::read_text(path).map_err(|e| e.to_string()).and_then(|t| project::from_json(&t));
             match loaded {
                 Ok(l) => {
                     print!("{}", export::langgraph_python(&l.graph, &l.name));
@@ -194,7 +195,7 @@ fn main() -> eframe::Result {
                 }
             }
         }
-        let result = std::fs::read_to_string(path)
+        let result = safefs::read_text(path)
             .map_err(|e| e.to_string())
             .and_then(|src| importer::import_python(&src, Some(path)));
         match result {
@@ -231,7 +232,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([1100.0, 640.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Relay",
         options,
         Box::new(|cc| {
@@ -253,5 +254,7 @@ fn main() -> eframe::Result {
             }
             Ok(Box::new(app))
         }),
-    )
+    );
+    safefs::remove_runtime_dir();
+    result
 }

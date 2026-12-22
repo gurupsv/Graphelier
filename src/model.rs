@@ -616,6 +616,138 @@ pub fn is_py_ident(s: &str) -> bool {
         && !PY_RESERVED[..35].contains(&s)
 }
 
+/// Names a state field's type may use, next to `operator.<name>`: what the runtime (`relay_run.TYPE_NAMES`) knows.
+const TYPE_NAMES: [&str; 23] = ["str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage"];
+
+/// Is `t` plainly a type? A state type is Python that runs when the graph is built, so it may hold names, `[..]`,
+/// `|` and constants, never a call. A string is only allowed where typing does not evaluate it: in `Literal[..]` and
+/// as the extra text of `Annotated[type, ..]` (anywhere else it is a forward reference, which is evaluated). The same
+/// rule as `relay_run.type_allowed`.
+pub fn type_allowed(t: &str) -> bool {
+    let t = t.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let mut p = TypeText { s: t.as_bytes(), i: 0, depth: 0 };
+    p.union(false) && p.peek().is_none()
+}
+
+struct TypeText<'a> {
+    s: &'a [u8],
+    i: usize,
+    depth: usize,
+}
+
+impl TypeText<'_> {
+    fn peek(&mut self) -> Option<u8> {
+        while self.s.get(self.i).is_some_and(u8::is_ascii_whitespace) {
+            self.i += 1;
+        }
+        self.s.get(self.i).copied()
+    }
+
+    fn eat(&mut self, c: u8) -> bool {
+        let found = self.peek() == Some(c);
+        self.i += usize::from(found);
+        found
+    }
+
+    fn word(&mut self) -> String {
+        self.peek();
+        let from = self.i;
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+            self.i += 1;
+        }
+        String::from_utf8_lossy(&self.s[from..self.i]).into_owned()
+    }
+
+    fn union(&mut self, text_ok: bool) -> bool {
+        if !self.atom(text_ok) {
+            return false;
+        }
+        while self.eat(b'|') {
+            if !self.atom(text_ok) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `items` up to `close`, a trailing comma allowed; `text_ok` says for each whether it may be a string.
+    fn items(&mut self, close: u8, text_ok: impl Fn(usize) -> bool) -> bool {
+        self.depth += 1;
+        let mut n = 0;
+        let ok = loop {
+            if self.depth > 32 {
+                break false;
+            }
+            if self.eat(close) {
+                break true;
+            }
+            if !self.union(text_ok(n)) {
+                break false;
+            }
+            n += 1;
+            if !self.eat(b',') {
+                break self.eat(close);
+            }
+        };
+        self.depth -= 1;
+        ok
+    }
+
+    fn atom(&mut self, text_ok: bool) -> bool {
+        match self.peek() {
+            Some(q @ (b'"' | b'\'')) => {
+                self.i += 1;
+                while let Some(&c) = self.s.get(self.i) {
+                    self.i += 1;
+                    match c {
+                        b'\\' => return false,
+                        c if c == q => return text_ok,
+                        _ => {}
+                    }
+                }
+                false
+            }
+            Some(b'[') => {
+                self.i += 1;
+                self.items(b']', |_| text_ok)
+            }
+            Some(c) if c.is_ascii_digit() || c == b'-' => {
+                self.i += 1;
+                while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
+                    self.i += 1;
+                }
+                true
+            }
+            Some(b'.') => {
+                let dots = self.s[self.i..].starts_with(b"...");
+                self.i += 3;
+                dots
+            }
+            _ => {
+                let name = self.word();
+                if name == "operator" {
+                    if !self.eat(b'.') || !self.word().starts_with(|c: char| c.is_ascii_alphabetic()) {
+                        return false;
+                    }
+                } else if !(TYPE_NAMES.contains(&name.as_str()) || matches!(name.as_str(), "Annotated" | "add_messages" | "True" | "False")) {
+                    return false;
+                }
+                if !self.eat(b'[') {
+                    return true;
+                }
+                match name.as_str() {
+                    "Literal" => self.items(b']', |_| true),
+                    "Annotated" => self.items(b']', |i| i > 0),
+                    _ => self.items(b']', |_| false),
+                }
+            }
+        }
+    }
+}
+
 /// The value type of a state field: `Annotated[int, operator.add]` -> `int` (the first argument), anything else as is.
 pub fn base_type(t: &str) -> &str {
     let t = t.trim();
@@ -1090,8 +1222,11 @@ impl Graph {
         }
         if self.provenance.is_none() {
             let mut declared: Vec<&str> = vec![];
-            for (k, _) in &self.state_fields {
+            for (k, t) in &self.state_fields {
                 let k = k.trim();
+                if !type_allowed(t) {
+                    out.push(format!("State field “{k}” has a type Relay does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
+                }
                 if !is_py_ident(k) {
                     out.push(format!("State field “{k}” is not a valid Python name"));
                 }
@@ -2053,6 +2188,16 @@ pub fn relative_to(base: Option<&std::path::Path>, picked: &std::path::Path) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_type_is_a_type_and_never_a_call() {
+        for ok in ["", "str", "list[str]", "dict[str, Any]", "Optional[int] | None", "Annotated[list, operator.add]", "Annotated[list[AnyMessage], add_messages]", "Annotated[int, \"a note\"]", "Literal['a', \"b\", -1]", "Callable[[str, int], None]", "tuple[int, ...]"] {
+            assert!(type_allowed(ok), "{ok}");
+        }
+        for bad in ["__import__('os')", "open", "list[\"__import__('os')\"]", "\"str\"", "Annotated[\"x()\", add_messages]", "operator.__class__", "str.mro", "int()", "[x for x in y]", "list[str]; 1", "os.system", "lambda: 1", "Literal['a'"] {
+            assert!(!type_allowed(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn subgraph_paths_are_relative_to_the_workflow_folder() {

@@ -98,16 +98,17 @@ pub fn write(dir: &std::path::Path, files: &BTreeMap<String, String>) -> Result<
     for (rel, text) in files {
         let path = dir.join(rel);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
+            std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+            crate::safefs::create_parents_in(dir, &path).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
         }
-        std::fs::write(&path, text).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+        crate::safefs::write_atomic(&path, text.as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     }
     Ok(files.len())
 }
 
 /// Where local runs find the package: a temporary folder that is rebuilt from the library for every run.
-pub fn run_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("relay-tools-pkg")
+pub fn run_dir() -> Option<std::path::PathBuf> {
+    crate::safefs::runtime_dir().ok().map(|d| d.join("tools-pkg"))
 }
 
 #[cfg(test)]

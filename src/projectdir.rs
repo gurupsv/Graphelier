@@ -33,7 +33,7 @@ pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 33;
+pub const RUNTIME: u32 = 34;
 pub const MANIFEST: &str = "relay.workflow.json";
 pub const LAYOUT: &str = "relay.layout.json";
 pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
@@ -243,6 +243,31 @@ fn check_path(p: &str) -> Result<(), String> {
     }
 }
 
+/// Folders a `{"file": ..}` reference may point into: the ones Relay writes its own text files to.
+const REF_DIRS: [&str; 4] = ["prompts", "notes", "nodes", "tools"];
+
+/// A file a text field may refer to: a path inside the project (`check_path`) that is in one of Relay's own text
+/// folders (or `description.md`), with no hidden segment (`.env`, `.git`, `.relay`) and no key / certificate name.
+/// Without this a manifest could pull `.env` into a prompt, or name an ordinary project file so that Save removes it.
+fn check_ref(p: &str) -> Result<(), String> {
+    check_path(p)?;
+    let parts: Vec<&str> = p.split('/').collect();
+    let base = parts[parts.len() - 1].to_lowercase();
+    let secret = base.starts_with("id_rsa") || base.starts_with("id_ed25519") || base.ends_with(".pem") || base.ends_with(".key");
+    let place = p == "description.md" || (parts.len() >= 2 && REF_DIRS.contains(&parts[0]));
+    if !place || parts.iter().any(|s| s.starts_with('.')) || secret {
+        return Err(format!("“{p}” can't be used as a text file: only files under prompts/, notes/, nodes/ and tools/ (and description.md) can"));
+    }
+    Ok(())
+}
+
+/// The files of an opened project that Relay itself would write for it: the only ones a Save may later delete.
+/// A file a manifest merely refers to under another name is read, but never owned.
+pub fn owned_of(o: &Opened) -> BTreeSet<String> {
+    let canonical = to_files(&o.loaded.graph, &o.loaded.name, o.loaded.workspace.as_deref().unwrap_or("")).map(|f| f.into_keys().collect::<BTreeSet<_>>()).unwrap_or_default();
+    o.files.keys().filter(|k| canonical.contains(*k)).cloned().collect()
+}
+
 struct Reader<'a> {
     read: &'a mut dyn FnMut(&str) -> Result<Option<String>, String>,
     files: Files,
@@ -250,7 +275,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn file(&mut self, path: &str, what: &str) -> Result<String, String> {
-        check_path(path).map_err(|e| format!("{what}: {e}"))?;
+        check_ref(path).map_err(|e| format!("{what}: {e}"))?;
         match (self.read)(path).map_err(|e| format!("{what}: {e}"))? {
             Some(t) => {
                 self.files.insert(path.to_string(), t.clone());
@@ -438,8 +463,12 @@ pub fn is_project(dir: &Path) -> bool {
     dir.join(MANIFEST).is_file()
 }
 
+/// The most a project folder may hold in text altogether.
+const MAX_PROJECT: u64 = 64 << 20;
+
 pub fn read_dir(dir: &Path) -> Result<Opened, String> {
     let root = dir.canonicalize().map_err(|e| format!("couldn't open {}: {e}", dir.display()))?;
+    let mut total = 0u64;
     let mut read = |rel: &str| -> Result<Option<String>, String> {
         let p = root.join(rel);
         if !p.exists() {
@@ -449,7 +478,12 @@ pub fn read_dir(dir: &Path) -> Result<Opened, String> {
         if !real.starts_with(&root) {
             return Err(format!("{rel} leads outside the project folder"));
         }
-        std::fs::read_to_string(&real).map(Some).map_err(|e| format!("couldn't read {rel}: {e}"))
+        let text = crate::safefs::read_text(&real).map_err(|e| format!("couldn't read {rel}: {e}"))?;
+        total += text.len() as u64;
+        if total > MAX_PROJECT {
+            return Err(format!("the project's files are larger than the {} MB Relay reads", MAX_PROJECT >> 20));
+        }
+        Ok(Some(text))
     };
     let mut opened = from_files(&mut read)?;
     opened.loaded.graph.base_dir = Some(root); // subgraph paths are relative to it
@@ -475,32 +509,18 @@ pub fn write_dir(dir: &Path, files: &Files, previous: &BTreeSet<String>) -> Resu
             report.unchanged += 1;
             continue;
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
-        }
-        // A temp file and a rename: an editor that is watching never sees half a file.
-        let tmp = path.with_file_name(format!(".{}.relay-tmp", path.file_name().and_then(|f| f.to_str()).unwrap_or("file")));
-        std::fs::write(&tmp, content).map_err(|e| format!("couldn't write {rel}: {e}"))?;
-        std::fs::rename(&tmp, &path).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("couldn't write {rel}: {e}")
-        })?;
+        // A random temp file and a rename (an editor that is watching never sees half a file), never through a link
+        // that leads out of the project: see `safefs`.
+        crate::safefs::create_parents_in(dir, &path).map_err(|e| format!("couldn't write {rel}: {e}"))?;
+        crate::safefs::write_atomic(&path, content.as_bytes(), None).map_err(|e| format!("couldn't write {rel}: {e}"))?;
         report.written.push(rel.clone());
     }
     for rel in previous.iter().filter(|p| !files.contains_key(*p)) {
         if check_path(rel).is_err() || rel == MANIFEST || rel == LAYOUT {
             continue;
         }
-        let path = dir.join(rel);
-        if std::fs::remove_file(&path).is_ok() {
+        if crate::safefs::remove_in(dir, &dir.join(rel)) {
             report.removed.push(rel.clone());
-            let mut parent = path.parent().map(Path::to_path_buf);
-            while let Some(p) = parent.filter(|p| p != dir) {
-                if std::fs::remove_dir(&p).is_err() {
-                    break; // not empty
-                }
-                parent = p.parent().map(Path::to_path_buf);
-            }
         }
     }
     Ok(report)
@@ -660,6 +680,46 @@ mod tests {
         assert!(err(&|f| m(f, "\"tools/lookup.py\"", "\"/etc/passwd\"")).contains("not a path inside"));
         assert!(err(&|f| m(f, "\"ident\": \"priority_agent\"", "\"ident\": \"route_ticket\"")).contains("two nodes are named"));
         assert!(open(&Files::from([(MANIFEST.to_string(), "{".to_string())])).err().unwrap().contains("not valid JSON"));
+    }
+
+    #[test]
+    fn a_manifest_can_only_refer_to_relays_own_text_folders() {
+        let files = to_files(&rich_graph(), "x", "y").unwrap();
+        let err = |to: &str| {
+            let mut f = files.clone();
+            f.insert(".env".into(), "KEY=secret".into());
+            f.insert("src/main.py".into(), "print(1)".into());
+            f.insert(".git/config".into(), "x".into());
+            f.insert("tools/.hidden.py".into(), "x".into());
+            f.insert("tools/server.pem".into(), "x".into());
+            let t = f[MANIFEST].replacen("\"tools/lookup.py\"", &format!("\"{to}\""), 1);
+            f.insert(MANIFEST.into(), t);
+            open(&f).err().unwrap_or_default()
+        };
+        for p in [".env", "src/main.py", ".git/config", "tools/.hidden.py", "tools/server.pem", "README.md"] {
+            assert!(err(p).contains("can't be used as a text file") || err(p).contains("does not exist"), "{p}: {}", err(p));
+        }
+        assert!(err(".env").contains("can't be used as a text file"));
+    }
+
+    #[test]
+    fn saving_never_deletes_a_file_the_manifest_only_refers_to() {
+        let dir = std::env::temp_dir().join(format!("relay-test-owned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let files = to_files(&rich_graph(), "x", "y").unwrap();
+        write_dir(&dir, &files, &BTreeSet::new()).unwrap();
+        // The manifest now points the tool's code at a user's own file in tools/.
+        std::fs::write(dir.join("tools/mine.py"), "keep me\n").unwrap();
+        let t = std::fs::read_to_string(dir.join(MANIFEST)).unwrap().replacen("\"tools/lookup.py\"", "\"tools/mine.py\"", 1);
+        std::fs::write(dir.join(MANIFEST), t).unwrap();
+        let o = read_dir(&dir).unwrap();
+        assert!(o.files.contains_key("tools/mine.py"));
+        let owned = owned_of(&o);
+        assert!(!owned.contains("tools/mine.py"), "{owned:?}");
+        let again = to_files(&o.loaded.graph, &o.loaded.name, o.loaded.workspace.as_deref().unwrap_or("")).unwrap();
+        write_dir(&dir, &again, &owned).unwrap();
+        assert!(dir.join("tools/mine.py").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -511,6 +511,46 @@ mod tests {
     }
 
     #[test]
+    fn the_runtime_refuses_a_literal_secret_written_into_a_definition() {
+        if python().is_none() {
+            return;
+        }
+        let mut g = one_tool("return {}");
+        let mut srv = crate::mcp::McpServer::new("web");
+        srv.transport = "http".into();
+        srv.url = "https://example.test/mcp?page=1".into();
+        srv.headers = vec![("Authorization".into(), "Bearer $TOKEN_VALUE".into()), ("X-Note".into(), "hello".into())];
+        g.mcp_servers.push(srv);
+        let dir = folder(&g, "mcp-secret");
+        let manifest = dir.join(crate::projectdir::MANIFEST);
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        // Relay never writes such a file: this is one edited by hand
+        std::fs::write(&manifest, text.replace("Bearer $TOKEN_VALUE", "Bearer abc$def").replace("example.test/mcp?page=1", "me:pw@example.test/mcp")).unwrap();
+        let v = run(&dir, &["validate", "--mock"], &[]);
+        assert_eq!(v.code, 2, "{}", v.stdout);
+        for text in [
+            "MCP server “web”: header “Authorization” holds a literal secret; write it as $VARIABLE (it is saved as ${AUTHORIZATION})",
+            "MCP server “web”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)",
+        ] {
+            assert!(v.stdout.contains(text), "{text}: {}", v.stdout);
+        }
+        assert!(!v.stdout.contains("abc$def") && !v.stdout.contains("X-Note"), "{}", v.stdout);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relay_and_the_runtime_accept_the_same_state_types() {
+        let Some(py) = python() else { return };
+        let types = ["str", "list[str]", "Optional[int] | None", "Annotated[list, operator.add]", "Annotated[int, 'note']", "Literal['a', -1]", "Callable[[str], None]", "tuple[int, ...]", "open", "list['x()']", "'str'", "int()", "os.system", "operator.__class__", "Annotated['x', add_messages]", "lambda: 1"];
+        let script = "import importlib.util, json, sys\ns = importlib.util.spec_from_file_location('r', sys.argv[1]); r = importlib.util.module_from_spec(s); s.loader.exec_module(r)\nprint(''.join('1' if r.type_allowed(t) else '0' for t in json.loads(sys.argv[2])))";
+        let json = crate::json::Value::Arr(types.iter().map(|t| crate::json::string(t)).collect());
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/relay_run.py");
+        let out = std::process::Command::new(py).args(["-B", "-c", script]).arg(runtime).arg(crate::json::to_string_pretty(&json)).output().unwrap();
+        let ours: String = types.iter().map(|t| if crate::model::type_allowed(t) { '1' } else { '0' }).collect();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), ours, "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
     fn mistakes_in_the_code_point_at_the_file_and_the_line() {
         if python().is_none() {
             return;

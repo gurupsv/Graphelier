@@ -54,12 +54,17 @@ pub fn unix_now() -> u64 {
 impl Recorder {
     /// Open a new recording in `runs` (created if needed). Old runs beyond `KEEP_RUNS` are removed.
     pub fn start(runs: &Path, workflow: &str, mock: bool, input: &str) -> Result<Recorder, String> {
-        fs::create_dir_all(runs).map_err(|e| format!("couldn't create {}: {e}", runs.display()))?;
+        // The history can hold prompts and model output: owner-only folders and files, and never through a link
+        // (a cloned repository could ship `.relay` as one).
+        if let Some(parent) = runs.parent().filter(|p| p.file_name().is_some_and(|n| n == ".relay")) {
+            crate::safefs::private_dir_no_link(parent).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
+        }
+        crate::safefs::private_dir_no_link(runs).map_err(|e| format!("couldn't create {}: {e}", runs.display()))?;
         // A hidden folder keeps itself out of git.
         if let Some(parent) = runs.parent().filter(|p| p.file_name().is_some_and(|n| n == ".relay")) {
             let ignore = parent.join(".gitignore");
             if !ignore.exists() {
-                let _ = fs::write(ignore, "# Relay's run history (it can hold prompts and model output)\n*\n");
+                let _ = crate::safefs::write_new(&ignore, b"# Relay's run history (it can hold prompts and model output)\n*\n", Some(0o600));
             }
         }
         prune(runs, KEEP_RUNS.saturating_sub(1));
@@ -71,8 +76,8 @@ impl Recorder {
             id = format!("run-{unix}-{n}");
         }
         let dir = runs.join(&id);
-        fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
-        let file = fs::File::create(dir.join(RUN_FILE)).map_err(|e| format!("couldn't create the run file: {e}"))?;
+        crate::safefs::private_dir_no_link(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+        let file = crate::safefs::create_private(&dir.join(RUN_FILE)).map_err(|e| format!("couldn't create the run file: {e}"))?;
         let mut r = Recorder { dir, id, workflow: workflow.to_string(), mock, unix, file: Some(file), bytes: 0, truncated: false, profile: String::new() };
         r.write(&obj(vec![("k", string("head")), ("v", num(1)), ("workflow", string(workflow)), ("mock", Value::Bool(mock)), ("unix", num(unix as f64)), ("input", string(input))]));
         Ok(r)
@@ -96,7 +101,7 @@ impl Recorder {
     }
 
     pub fn write_meta(&self, m: &Meta) {
-        let _ = fs::write(self.dir.join(META_FILE), json::to_string_pretty(&m.to_value()));
+        let _ = crate::safefs::write_atomic(&self.dir.join(META_FILE), json::to_string_pretty(&m.to_value()).as_bytes(), Some(0o600));
     }
 }
 
@@ -219,8 +224,8 @@ pub fn list(runs: &Path) -> Vec<Past> {
         .into_iter()
         .map(|dir| {
             let id = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            let meta = fs::read_to_string(dir.join(META_FILE)).ok().and_then(|t| json::parse(&t).ok()).map(|v| Meta::from_value(&v, &id)).unwrap_or_else(|| {
-                let head = fs::read_to_string(dir.join(RUN_FILE)).ok().and_then(|t| t.lines().next().and_then(|l| json::parse(l).ok())).unwrap_or(Value::Null);
+            let meta = crate::safefs::read_text(&dir.join(META_FILE)).ok().and_then(|t| json::parse(&t).ok()).map(|v| Meta::from_value(&v, &id)).unwrap_or_else(|| {
+                let head = first_line(&dir.join(RUN_FILE)).and_then(|l| json::parse(&l).ok()).unwrap_or(Value::Null);
                 Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() }
             });
             Past { dir, meta }
@@ -245,8 +250,18 @@ pub fn delete(runs: &Path, ids: &[String]) -> (usize, Vec<String>) {
     (gone, failed)
 }
 
+/// The first line of a run file, without reading the rest.
+fn first_line(path: &Path) -> Option<String> {
+    use std::io::{BufRead, Read};
+    fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let mut line = String::new();
+    std::io::BufReader::new(fs::File::open(path).ok()?.take(crate::safefs::MAX_TEXT)).read_line(&mut line).ok()?;
+    Some(line)
+}
+
 pub fn read_run(dir: &Path) -> Result<String, String> {
-    fs::read_to_string(dir.join(RUN_FILE)).map_err(|e| format!("couldn't read {}: {e}", dir.join(RUN_FILE).display()))
+    // a recorder stops at 64 MB; the margin is for its last records
+    crate::safefs::read_text_within(&dir.join(RUN_FILE), 80 << 20).map_err(|e| format!("couldn't read {}: {e}", dir.join(RUN_FILE).display()))
 }
 
 // ---- record builders (one place for the format) ---------------------------------------------------

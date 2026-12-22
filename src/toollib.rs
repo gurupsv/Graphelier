@@ -188,9 +188,7 @@ impl Library {
         if let Some(dir) = self.dirs.first() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
             let path = dir.join(format!("{id}.json"));
-            let tmp = dir.join(format!("{id}.json.tmp"));
-            std::fs::write(&tmp, json::to_string_pretty(&to_value(&t))).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-            std::fs::rename(&tmp, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+            crate::safefs::write_atomic(&path, json::to_string_pretty(&to_value(&t)).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
         }
         match self.tools.iter_mut().find(|x| x.id == id) {
             Some(slot) => *slot = t.clone(),
@@ -250,7 +248,7 @@ pub fn to_value(t: &LibTool) -> Value {
 }
 
 fn read_tool(path: &Path) -> Result<LibTool, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = crate::safefs::read_text(path).map_err(|e| e.to_string())?;
     let v = json::parse(&text).map_err(|e| format!("not valid JSON ({e})"))?;
     if v.s("format") != "relay-tool" {
         return Err("not a Relay tool file".into());

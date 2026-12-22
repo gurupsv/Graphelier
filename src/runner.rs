@@ -40,8 +40,8 @@ const CTL: char = '\u{1e}';
 pub const RESPONSES_API_VAR: &str = "RELAY_OPENAI_RESPONSES";
 
 /// Where the two scripts of a run live: the runner (the GUI protocol) and the runtime next to it, which it imports.
-pub fn script_dir() -> PathBuf {
-    std::env::temp_dir().join("relay-runner")
+pub fn script_dir() -> Result<PathBuf, String> {
+    crate::safefs::runtime_dir().map(|d| d.join("runner")).map_err(|e| format!("couldn't make a private temporary folder: {e}"))
 }
 
 fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
@@ -51,17 +51,15 @@ fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
     if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
         return Ok(path);
     }
-    let tmp = dir.join(format!("{name}.{}.{}.tmp", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-    std::fs::write(&tmp, text).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    crate::safefs::write_atomic(&path, text.as_bytes(), Some(0o600)).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     Ok(path)
 }
 
 /// Write `relay_run.py` (the runtime, which the runner imports for the tracer and the offline model, and which
 /// builds the graph of a project) and `relay_runner.py`; returns the runner's path.
 fn script_path() -> Result<PathBuf, String> {
-    let dir = script_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    let dir = script_dir()?;
+    crate::safefs::private_dir(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     write_script(&dir, "relay_run.py", crate::runtime::RELAY_RUN_PY)?;
     write_script(&dir, "relay_runner.py", RUNNER_PY)
 }
@@ -1236,7 +1234,7 @@ print(json.dumps(out))
             &shim,
             format!(
                 "import sys\nsys.path.insert(0, {:?})\nimport relay_run\napp = relay_run.build_app(relay_run.load_definition({:?}))\n",
-                crate::runner::script_dir().display().to_string(),
+                crate::runner::script_dir().unwrap().display().to_string(),
                 project.join(crate::projectdir::MANIFEST).display().to_string()
             ),
         )

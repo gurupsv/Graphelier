@@ -217,7 +217,7 @@ impl App {
         for p in &problems {
             ui.label(RichText::new(p).size(11.0).color(DANGER));
         }
-        if self.graph.env.iter().any(|v| v.secret && v.value.is_empty() && !v.name.trim().is_empty()) {
+        if self.graph.env.iter().any(|v| v.is_secret() && v.value.is_empty() && !v.name.trim().is_empty()) {
             kit::hint(ui, "A secret with no value (for example after opening a project file) is skipped when running: enter it again or set it as a global variable.");
         }
 
@@ -630,6 +630,9 @@ fn env_table(ui: &mut Ui, id: &str, vars: &mut Vec<EnvVar>) -> bool {
             changed |= ui
                 .add(egui::TextEdit::singleline(&mut v.name).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text("NAME").desired_width(w * 0.32))
                 .changed();
+            if changed && !v.secret && crate::env::looks_secret(&v.name) {
+                v.secret = true; // a name like OPENAI_API_KEY is a secret whether or not the box was ticked
+            }
             ui.label(RichText::new("=").monospace().color(MUTED));
             let mask = v.secret && !shown;
             changed |= ui

@@ -183,14 +183,20 @@ print(json.dumps({"version": sys.version.split()[0], "packages": found}))
 
 const CHECK_SECONDS: u64 = 20;
 
+/// The variables a check passes on: finding programs, the user's folder (pyenv shims, `pip --user` packages), the
+/// language, and what Windows needs to start a process at all.
+const CHECK_ENV: [&str; 14] = ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "PYENV_ROOT", "PYENV_VERSION", "SystemRoot", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+
 /// Run `<python> -E -c <fixed script>` and read what it prints. Blocks for at most `CHECK_SECONDS`, so call it from a
 /// worker thread. The command runs without a shell, in an empty folder (nothing there can shadow a module), with
 /// `PYTHON*` variables ignored (`-E`), and no output of it ends anywhere but in the `Report`.
 pub fn verify(python: &str) -> Report {
-    let dir = std::env::temp_dir().join(format!("relay-pycheck-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return Report::failed(format!("couldn't make a folder to check in: {e}"));
-    }
+    static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = match crate::safefs::runtime_dir().map(|d| d.join(format!("pycheck-{n}"))).and_then(|d| crate::safefs::private_dir(&d).map(|()| d)) {
+        Ok(d) => d,
+        Err(e) => return Report::failed(format!("couldn't make a folder to check in: {e}")),
+    };
     let r = run_check(python, &dir);
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -199,7 +205,11 @@ pub fn verify(python: &str) -> Report {
 fn run_check(python: &str, dir: &Path) -> Report {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let mut child = match Command::new(python).args(["-E", "-c", CHECK_SCRIPT]).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    // The file at this path may come with a cloned project (`.venv/bin/python`), and checking it is not running a
+    // workflow: it gets what an interpreter needs to start, never the keys Relay's own environment may hold.
+    let mut cmd = Command::new(python);
+    cmd.env_clear().envs(CHECK_ENV.iter().filter_map(|k| std::env::var_os(k).map(|v| (*k, v))));
+    let mut child = match cmd.args(["-E", "-c", CHECK_SCRIPT]).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => return Report::failed(format!("couldn't start `{python}`: {e}")),
     };

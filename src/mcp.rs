@@ -5,6 +5,9 @@
 //!
 //! Secrets never live here: a stdio server gets the **names** of the variables passed on to it, an HTTP server's
 //! header values may name variables (`Bearer $GITHUB_TOKEN`), expanded from the run's environment when it starts.
+//! A literal secret in a header or in the URL is a problem that stops a run (`problems`, the same rule in
+//! `relay_run.py`), and [`McpServer::cleaned`] keeps it out of everything that is written: project and settings
+//! files, the share file and generated Python.
 
 use crate::json::{obj, string, Value};
 use crate::model::is_py_ident;
@@ -61,7 +64,37 @@ impl McpServer {
                 out.push(format!("MCP server “{n}”: header “{h}” is not a header name"));
             }
         }
+        let (_, secrets) = self.cleaned();
+        for s in secrets {
+            out.push(match s {
+                Secret::Header(h) => format!("MCP server “{n}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{}}})", upper_snake(&h)),
+                Secret::Url => format!("MCP server “{n}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)"),
+            });
+        }
         out
+    }
+
+    /// The server without its literal secrets, and where they were. A header becomes `$HEADER_NAME` (a scheme word
+    /// such as `Bearer` stays); the URL loses its user and password, and secret query values.
+    pub fn cleaned(&self) -> (McpServer, Vec<Secret>) {
+        let mut s = self.clone();
+        let mut found = vec![];
+        for (h, v) in &mut s.headers {
+            if literal_secret(h, v) {
+                let var = upper_snake(h);
+                let scheme = v.trim().split_once(' ').map(|(w, _)| w).filter(|w| SCHEMES.contains(&w.to_ascii_lowercase().as_str()));
+                *v = match scheme {
+                    Some(w) => format!("{w} ${{{var}}}"),
+                    None => format!("${{{var}}}"),
+                };
+                found.push(Secret::Header(h.clone()));
+            }
+        }
+        if let Some(url) = clean_url(&s.url) {
+            s.url = url;
+            found.push(Secret::Url);
+        }
+        (s, found)
     }
 
     /// Variables the server reads from the environment: the ones passed on, and those named in header values.
@@ -91,35 +124,37 @@ impl McpServer {
 
     /// The server as a Python dict literal for `_mcp_tools` (the generated module); the runtime builds the same dict.
     pub fn py(&self) -> String {
+        let (s, _) = self.cleaned();
         let list = |v: &[String]| format!("[{}]", v.iter().map(|s| py_str(s.trim())).collect::<Vec<_>>().join(", "));
-        let args: Vec<String> = self.args.iter().filter(|a| !a.trim().is_empty()).cloned().collect();
-        let env: Vec<String> = self.env.iter().filter(|v| !v.trim().is_empty()).cloned().collect();
-        let tools: Vec<String> = self.tools.iter().filter(|v| !v.trim().is_empty()).cloned().collect();
-        if self.transport == "http" {
-            let headers: Vec<String> = self.headers.iter().map(|(h, v)| format!("{}: {}", py_str(h.trim()), py_str(v))).collect();
-            format!("{{\"transport\": \"http\", \"url\": {}, \"headers\": {{{}}}, \"tools\": {}}}", py_str(self.url.trim()), headers.join(", "), list(&tools))
+        let args: Vec<String> = s.args.iter().filter(|a| !a.trim().is_empty()).cloned().collect();
+        let env: Vec<String> = s.env.iter().filter(|v| !v.trim().is_empty()).cloned().collect();
+        let tools: Vec<String> = s.tools.iter().filter(|v| !v.trim().is_empty()).cloned().collect();
+        if s.transport == "http" {
+            let headers: Vec<String> = s.headers.iter().map(|(h, v)| format!("{}: {}", py_str(h.trim()), py_str(v))).collect();
+            format!("{{\"transport\": \"http\", \"url\": {}, \"headers\": {{{}}}, \"tools\": {}}}", py_str(s.url.trim()), headers.join(", "), list(&tools))
         } else {
-            format!("{{\"transport\": \"stdio\", \"command\": {}, \"args\": [{}], \"env\": {}, \"tools\": {}}}", py_str(self.command.trim()), args.iter().map(|a| py_str(a)).collect::<Vec<_>>().join(", "), list(&env), list(&tools))
+            format!("{{\"transport\": \"stdio\", \"command\": {}, \"args\": [{}], \"env\": {}, \"tools\": {}}}", py_str(s.command.trim()), args.iter().map(|a| py_str(a)).collect::<Vec<_>>().join(", "), list(&env), list(&tools))
         }
     }
 
     pub fn to_json(&self) -> Value {
+        let (s, _) = self.cleaned();
         let strs = |v: &[String]| Value::Arr(v.iter().map(|s| string(s)).collect());
-        let mut e = vec![("name", string(&self.name)), ("transport", string(&self.transport))];
-        if self.transport == "http" {
-            e.push(("url", string(&self.url)));
-            if !self.headers.is_empty() {
-                e.push(("headers", Value::Arr(self.headers.iter().map(|(h, v)| obj(vec![("name", string(h)), ("value", string(v))])).collect())));
+        let mut e = vec![("name", string(&s.name)), ("transport", string(&s.transport))];
+        if s.transport == "http" {
+            e.push(("url", string(&s.url)));
+            if !s.headers.is_empty() {
+                e.push(("headers", Value::Arr(s.headers.iter().map(|(h, v)| obj(vec![("name", string(h)), ("value", string(v))])).collect())));
             }
         } else {
-            e.push(("command", string(&self.command)));
-            e.push(("args", strs(&self.args)));
-            if !self.env.is_empty() {
-                e.push(("env", strs(&self.env)));
+            e.push(("command", string(&s.command)));
+            e.push(("args", strs(&s.args)));
+            if !s.env.is_empty() {
+                e.push(("env", strs(&s.env)));
             }
         }
-        if !self.tools.is_empty() {
-            e.push(("tools", strs(&self.tools)));
+        if !s.tools.is_empty() {
+            e.push(("tools", strs(&s.tools)));
         }
         obj(e)
     }
@@ -138,6 +173,80 @@ impl McpServer {
             tools: strs("tools"),
         }
     }
+}
+
+/// Where a literal secret was found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Secret {
+    Header(String),
+    Url,
+}
+
+/// Words that may stand next to a `$VARIABLE` in a secret header.
+const SCHEMES: [&str; 7] = ["bearer", "basic", "token", "apikey", "key", "digest", "bot"];
+
+fn upper_snake(h: &str) -> String {
+    let s: String = h.trim().chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    if s.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("_{s}")
+    } else {
+        s
+    }
+}
+
+/// Does the value name at least one variable and hold nothing else but scheme words and `name=`?
+fn only_references(value: &str) -> bool {
+    let mut rest = String::new();
+    let (mut refs, mut i) = (0, 0);
+    let b = value.as_bytes();
+    while i < value.len() {
+        if b[i] == b'$' {
+            let braced = b.get(i + 1) == Some(&b'{');
+            let start = i + 1 + usize::from(braced);
+            let end = (start..b.len()).find(|&j| !(b[j].is_ascii_alphanumeric() || b[j] == b'_')).unwrap_or(b.len());
+            if end > start && !b[start].is_ascii_digit() && (!braced || b.get(end) == Some(&b'}')) {
+                refs += 1;
+                rest.push(' ');
+                i = end + usize::from(braced);
+                continue;
+            }
+        }
+        let c = value[i..].chars().next().unwrap_or(' ');
+        rest.push(c);
+        i += c.len_utf8();
+    }
+    refs > 0 && rest.split(|c: char| c.is_whitespace() || c == ';').all(|w| w.is_empty() || w.ends_with('=') || SCHEMES.contains(&w.to_ascii_lowercase().as_str()))
+}
+
+fn literal_secret(header: &str, value: &str) -> bool {
+    let secret_header = crate::scrub::secret_name(header.trim()) || header.to_ascii_lowercase().contains("auth");
+    !value.trim().is_empty() && (crate::scrub::has_key_shape(value) || secret_header && !only_references(value))
+}
+
+/// The URL without its secrets, or `None` when it holds none.
+fn clean_url(url: &str) -> Option<String> {
+    let mut out = url.to_string();
+    if let Some(start) = out.find("://").map(|i| i + 3) {
+        let end = out[start..].find(['/', '?', '#']).map_or(out.len(), |i| start + i);
+        if let Some(at) = out[start..end].rfind('@') {
+            out.replace_range(start..start + at + 1, "");
+        }
+    }
+    if let Some(q) = out.find('?') {
+        let end = out[q..].find('#').map_or(out.len(), |i| q + i);
+        let query: Vec<String> = out[q + 1..end]
+            .split('&')
+            .map(|pair| match pair.split_once('=') {
+                Some((k, v)) if !v.is_empty() && v != "REMOVED" && (crate::scrub::secret_name(k) || ["auth", "sig", "signature"].contains(&k.to_ascii_lowercase().as_str())) => format!("{k}=REMOVED"),
+                _ => pair.to_string(),
+            })
+            .collect();
+        out.replace_range(q + 1..end, &query.join("&"));
+    }
+    if crate::scrub::has_key_shape(&out) {
+        out = crate::scrub::Scrubber::default().clean(&out);
+    }
+    (out != url).then_some(out)
 }
 
 fn is_env_name(v: &str) -> bool {
@@ -170,6 +279,36 @@ pub fn server_of(tool: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_literal_secret_is_a_problem_and_is_never_written() {
+        let mut s = McpServer::new("web");
+        s.transport = "http".into();
+        s.url = "https://me:pw1234@example.test/mcp?api_key=abc123&page=2".into();
+        s.headers = vec![
+            ("Authorization".into(), "Bearer abc$def".into()),
+            ("X-Auth".into(), "token123".into()),
+            ("X-Org".into(), "sk-abcdefghijklmnopqrstuvwx".into()),
+            ("Cookie".into(), "session=${SID}".into()),
+            ("X-Api-Key".into(), "$KEY".into()),
+        ];
+        let problems = s.problems();
+        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert!(problems[0].contains("Authorization") && problems[0].contains("${AUTHORIZATION}"), "{problems:?}");
+        let mut g = crate::model::Graph::default();
+        g.mcp_servers = vec![s.clone()];
+        let written = [s.py(), crate::project::to_json(&g, "x", ""), problems.join("\n")];
+        for text in &written {
+            for secret in ["pw1234", "abc123", "abc$def", "token123", "sk-abc"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
+        let (clean, _) = s.cleaned();
+        assert_eq!(clean.url, "https://example.test/mcp?api_key=REMOVED&page=2");
+        assert_eq!(clean.headers[0].1, "Bearer ${AUTHORIZATION}");
+        assert_eq!(clean.headers[3].1, "session=${SID}");
+        assert!(clean.problems().is_empty(), "{:?}", clean.problems());
+    }
 
     #[test]
     fn servers_round_trip_and_name_the_variables_they_read() {

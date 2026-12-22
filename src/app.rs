@@ -281,7 +281,7 @@ impl App {
 
     fn open_project(&mut self, path: &Path, now: f64) {
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
-        let loaded = std::fs::read_to_string(path).map_err(|e| format!("Couldn't read {}:\n{e}", path.display())).and_then(|t| crate::project::from_json(&t).map_err(|e| format!("Couldn't open {file}:\n{e}")));
+        let loaded = crate::safefs::read_text(path).map_err(|e| format!("Couldn't read {}:\n{e}", path.display())).and_then(|t| crate::project::from_json(&t).map_err(|e| format!("Couldn't open {file}:\n{e}")));
         match loaded {
             Ok(mut l) => {
                 let (nodes, edges) = (l.graph.nodes.len(), l.graph.edges.len());
@@ -338,7 +338,7 @@ impl App {
         };
         let text = crate::project::to_json(&self.graph, &self.workflow_name, &self.workspace);
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
-        match std::fs::write(&path, text) {
+        match crate::safefs::write_atomic(&path, text.as_bytes(), None) {
             Ok(()) => {
                 self.project_path = Some(path);
                 self.remember_project(now);
@@ -376,7 +376,7 @@ impl App {
             plan.path = dest;
         }
         let shown = plan.path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
-        let msg = match std::fs::write(&plan.path, &plan.code) {
+        let msg = match crate::safefs::write_atomic(&plan.path, plan.code.as_bytes(), None) {
             Ok(()) => {
                 self.unsaved = false;
                 let dir = plan.path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(String::new(), |d| format!(" in {}", d.display()));
@@ -393,8 +393,8 @@ impl App {
 
     /// Replace the current graph with the LangGraph code in `path`.
     fn import_python_file(&mut self, path: &Path, now: f64) {
-        let src = match std::fs::read(path) {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        let src = match crate::safefs::read_text(path) {
+            Ok(t) => t,
             Err(e) => {
                 self.open_error = Some(format!("Couldn't read {}:\n{e}", path.display()));
                 return;
@@ -1702,7 +1702,7 @@ mod smoke_tests {
         assert_eq!(app.run.status, RunStatus::Finished, "{:?}", all());
         assert!(app.run.lines.iter().any(|l| l.title == "Runtime" && l.body.contains("the code CI runs")), "{:?}", all());
         assert!(app.run.final_state.as_ref().is_some_and(|f| f.to_string().contains("from the runtime")), "{:?}", app.run.final_state);
-        let manifest = std::env::temp_dir().join("relay-run").join("runtime_check_relay_test").join("relay.workflow.json");
+        let manifest = crate::safefs::runtime_dir().unwrap().join("run").join("runtime_check_relay_test").join("relay.workflow.json");
         assert!(manifest.is_file(), "the definition of the run is written as a project: {}", manifest.display());
     }
 }

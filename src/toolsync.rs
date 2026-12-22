@@ -112,7 +112,7 @@ fn load(path: &Path) -> Result<Wf, String> {
         return Ok(Wf { target: Target::Folder(dir), name: o.loaded.name, workspace: o.loaded.workspace.unwrap_or_default(), graph: o.loaded.graph });
     }
     if path.extension().is_some_and(|e| e == "json") {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+        let text = crate::safefs::read_text(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
         let l = project::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(Wf { target: Target::File(path.to_path_buf()), name: l.name, workspace: l.workspace.unwrap_or_default(), graph: l.graph });
     }
@@ -169,12 +169,7 @@ pub fn update(path: &Path, lib: &Library) -> Result<Updated, String> {
             }
             (Target::File(file), _) => {
                 let text = project::to_json(&wf.graph, &wf.name, &wf.workspace);
-                let tmp = file.with_extension("json.relay-tmp");
-                std::fs::write(&tmp, text).map_err(|e| format!("couldn't write {}: {e}", file.display()))?;
-                std::fs::rename(&tmp, file).map_err(|e| {
-                    let _ = std::fs::remove_file(&tmp);
-                    format!("couldn't write {}: {e}", file.display())
-                })?;
+                crate::safefs::write_atomic(file, text.as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", file.display()))?;
                 written.push(file.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string());
             }
             _ => {}

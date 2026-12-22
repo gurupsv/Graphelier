@@ -1426,6 +1426,13 @@ pub fn project_dir(project_file: Option<&Path>, source_file: Option<&Path>) -> P
     }
 }
 
+/// Where the workflows of runs are written, in the private runtime folder.
+fn run_root() -> Result<PathBuf, String> {
+    let dir = crate::safefs::runtime_dir().map(|d| d.join("run")).map_err(|e| format!("couldn't make a private temporary folder: {e}"))?;
+    crate::safefs::private_dir(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
 impl App {
     /// Write the workflow's Python module and return where, with the export plan. Graphs built here run
     /// from a temp folder; imported ones next to their source. Toasts and returns `None` when it can't.
@@ -1441,11 +1448,10 @@ impl App {
         let mut how = String::new();
         if self.graph.provenance.is_none() {
             let slug = export::slug(&self.workflow_name);
-            let dir = std::env::temp_dir().join("relay-run");
             if std::env::var("RELAY_RUN_MODE").is_ok_and(|m| m == "codegen") {
                 how = "generated Python module (RELAY_RUN_MODE=codegen)".to_string();
             } else {
-                match self.write_definition(&dir.join(&slug)) {
+                match run_root().and_then(|dir| self.write_definition(&dir.join(&slug))) {
                     Ok(shim) => return Some((shim, plan, self.runtime_note())),
                     Err(e) => how = format!("generated Python module (the workflow could not be written as a project: {e})"),
                 }
@@ -1454,11 +1460,15 @@ impl App {
         let path: PathBuf = if self.graph.provenance.is_some() {
             plan.path.clone()
         } else {
-            let dir = std::env::temp_dir().join("relay-run");
-            let _ = std::fs::create_dir_all(&dir);
-            dir.join(format!("{}.py", export::slug(&self.workflow_name)))
+            match run_root() {
+                Ok(dir) => dir.join(format!("{}.py", export::slug(&self.workflow_name))),
+                Err(e) => {
+                    self.show_toast(e, now);
+                    return None;
+                }
+            }
         };
-        if let Err(e) = std::fs::write(&path, &plan.code) {
+        if let Err(e) = crate::safefs::write_atomic(&path, plan.code.as_bytes(), None) {
             self.show_toast(format!("Couldn't write {}: {e}", path.display()), now);
             return None;
         }
@@ -1473,16 +1483,16 @@ impl App {
             n.cfg.subgraph = crate::model::subgraph_dir(self.graph.base_dir.as_deref(), &n.cfg.subgraph).display().to_string();
         }
         let files = crate::projectdir::to_files(&g, &self.workflow_name, &self.workspace)?;
-        std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+        crate::safefs::private_dir(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
         crate::projectdir::write_dir(dir, &files, &Default::default())?;
         let py = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
         let shim = format!(
             "# Relay: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport relay_run\n\napp = relay_run.build_app(relay_run.load_definition(\"{}\"))\n",
-            py(&crate::runner::script_dir()),
+            py(&crate::runner::script_dir()?),
             py(&dir.join(crate::projectdir::MANIFEST))
         );
         let path = dir.join("relay_app.py");
-        std::fs::write(&path, shim).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+        crate::safefs::write_atomic(&path, shim.as_bytes(), Some(0o600)).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
         Ok(path)
     }
 
@@ -1491,7 +1501,7 @@ impl App {
         let ours = crate::runtime::embedded_version().unwrap_or(0);
         let mut s = format!("builds the graph from the workflow definition with the runtime (version {ours}), the code CI runs");
         if let Some(f) = &self.folder {
-            match std::fs::read_to_string(f.dir.join(crate::runtime::RUNNER_FILE)).ok().and_then(|t| crate::runtime::version_in(&t)) {
+            match crate::safefs::read_text(&f.dir.join(crate::runtime::RUNNER_FILE)).ok().and_then(|t| crate::runtime::version_in(&t)) {
                 Some(v) if v != ours => s.push_str(&format!(" · this folder's runner is version {v}: Export > Update runner makes CI use the same")),
                 None => s.push_str(" · this folder has no runner/relay_run.py yet: Export > Update runner"),
                 _ => {}
@@ -1518,8 +1528,8 @@ impl App {
         }
         // Package mode: build the tool package from the library for this run and put it on PYTHONPATH.
         if !crate::toolpkg::package_tools(&self.graph).is_empty() {
-            let dir = crate::toolpkg::run_dir();
-            if crate::toolpkg::write(&dir, &crate::toolpkg::files(&self.library.tools)).is_ok() {
+            let package = crate::toolpkg::run_dir().filter(|dir| crate::toolpkg::write(dir, &crate::toolpkg::files(&self.library.tools)).is_ok());
+            if let Some(dir) = package {
                 let mut path = dir.display().to_string();
                 let ours = env.iter().position(|(k, _)| k == "PYTHONPATH").map(|i| env.remove(i).1).or_else(|| std::env::var("PYTHONPATH").ok()).filter(|s| !s.is_empty());
                 if let Some(old) = ours {
@@ -1600,7 +1610,7 @@ impl App {
         let profile_line = format!("{profile_name} ({} variable{} from the profile)", profile_vars.len(), if profile_vars.len() == 1 { "" } else { "s" });
         let r = &mut self.run;
         r.reset();
-        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env));
+        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env).into_iter().chain(crate::scrub::environment_secrets()).collect());
         r.input_open = false; // the log gets the room; the input stays one click away
         // The Responses API flag is a runner setting, not one of the user's variables: it stays out of the log's list.
         let mut spawn_env = env.clone();
@@ -1726,7 +1736,7 @@ impl App {
         let handle = old.handle.take();
         let r = &mut self.run;
         r.keep_settings_of(&mut old);
-        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env));
+        r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env).into_iter().chain(crate::scrub::environment_secrets()).collect());
         r.proc_mock = old.proc_mock;
         r.controls = true;
         r.handle = handle;
@@ -1780,7 +1790,7 @@ mod tests {
         app.graph.env.push(crate::env::EnvVar::new("PYTHONPATH", "/somewhere", false));
         let (env, _) = app.run_env(Path::new("x.py"), true);
         let path = &env.iter().find(|(k, _)| k == "PYTHONPATH").unwrap().1;
-        let dir = crate::toolpkg::run_dir();
+        let dir = crate::toolpkg::run_dir().unwrap();
         assert!(path.starts_with(&dir.display().to_string()) && path.ends_with("/somewhere"), "{path}");
         assert!(dir.join("relay_tools/shout.py").is_file());
         assert_eq!(env.iter().filter(|(k, _)| k == "PYTHONPATH").count(), 1);

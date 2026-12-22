@@ -494,13 +494,18 @@ impl Config {
         let mut out = vec![];
         for p in &self.profiles {
             for (name, cell) in &p.cells {
-                if let (Cell::Value(v), Some(d)) = (cell, self.def(name)) {
-                    out.push(EnvVar::new(name, v, d.secret));
+                match (cell, self.def(name)) {
+                    (Cell::Value(v), Some(d)) => out.push(EnvVar::new(name, v, d.secret)),
+                    // taken from the shell at run time: the value is only known there
+                    (Cell::FromShell, Some(d)) => out.extend(std::env::var(name).ok().map(|v| EnvVar::new(name, &v, d.secret))),
+                    _ => {}
                 }
             }
             for o in &p.own {
-                if let Some(Cell::Value(v)) = &o.cell {
-                    out.push(EnvVar::new(&o.name, v, o.secret));
+                match &o.cell {
+                    Some(Cell::Value(v)) => out.push(EnvVar::new(&o.name, v, o.secret)),
+                    Some(Cell::FromShell) => out.extend(std::env::var(&o.name).ok().map(|v| EnvVar::new(&o.name, &v, o.secret))),
+                    _ => {}
                 }
             }
         }
@@ -815,12 +820,10 @@ pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
         }
     }
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+        crate::safefs::private_dir(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     }
     let text = json::to_string_pretty(&Value::Obj(items));
-    let tmp = path.with_extension("json.tmp");
-    write_private(&tmp, &text).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("couldn't write {}: {e}", path.display()))
+    crate::safefs::write_atomic(path, text.as_bytes(), Some(0o600)).map_err(|e| format!("couldn't write {}: {e}", path.display()))
 }
 
 /// Save to the settings file. Tests without a settings folder save nothing.
@@ -832,17 +835,9 @@ pub fn save(config: &Config) -> Result<(), String> {
     }
 }
 
-#[cfg(unix)]
+/// Write a file only its owner can read (unix: 0600), through a random temporary file and a rename.
 pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    f.write_all(text.as_bytes())
-}
-
-#[cfg(not(unix))]
-pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, text)
+    crate::safefs::write_atomic(path, text.as_bytes(), Some(0o600))
 }
 
 /// `KEY=value` lines of a `.env` file: `export` prefixes, quotes and comments handled; lines that are not

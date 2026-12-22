@@ -33,6 +33,7 @@ Everything the workflow's own code prints goes to stderr.
 
 import argparse
 import ast
+import builtins
 import contextlib
 import contextvars
 import json
@@ -47,7 +48,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 33  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 34  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -207,6 +208,20 @@ def check_path(p):
         raise DefinitionError(f"“{p}” is not a path inside the project folder")
 
 
+REF_DIRS = ("prompts", "notes", "nodes", "tools")
+
+
+def check_ref(p):
+    """A file a text field may refer to: Relay's own text folders only, nothing hidden, no key files."""
+    check_path(p)
+    parts = p.split("/")
+    base = parts[-1].lower()
+    secret = base.startswith(("id_rsa", "id_ed25519")) or base.endswith((".pem", ".key"))
+    place = p == "description.md" or (len(parts) >= 2 and parts[0] in REF_DIRS)
+    if not place or any(s.startswith(".") for s in parts) or secret:
+        raise DefinitionError(f"“{p}” can't be used as a text file: only files under prompts/, notes/, nodes/ and tools/ (and description.md) can")
+
+
 def load_definition(arg):
     """Parse the definition file `arg` (its project folder is accepted too) and the files it refers to."""
     manifest = Path(arg)
@@ -220,7 +235,7 @@ def load_definition(arg):
 
     def read(rel, what):
         try:
-            check_path(rel)
+            check_ref(rel)
         except DefinitionError as e:
             raise DefinitionError(f"{what}: {e}") from None
         p = base / rel
@@ -958,14 +973,54 @@ def _type_namespace():
     return ns
 
 
+TYPE_NAMES = ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage")
+
+
+def type_allowed(t):
+    """Is `t` plainly a type: names, [..], | and constants, never a call? Strings only where typing does not evaluate
+    them (in Literal[..] and as the extra text of Annotated). The same rule as model.rs `type_allowed`."""
+    t = t.strip()
+    if not t:
+        return True
+    try:
+        tree = ast.parse(t, mode="eval").body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+
+    def ok(n, text_ok, depth):
+        if depth > 32:
+            return False
+        if isinstance(n, ast.Name):
+            return n.id in TYPE_NAMES or n.id in ("Annotated", "add_messages")
+        if isinstance(n, ast.Constant):
+            return text_ok if isinstance(n.value, str) else not isinstance(n.value, bytes)
+        if isinstance(n, ast.Attribute):
+            return isinstance(n.value, ast.Name) and n.value.id == "operator" and not n.attr.startswith("_")
+        if isinstance(n, ast.List):
+            return all(ok(e, text_ok, depth + 1) for e in n.elts)
+        if isinstance(n, ast.BinOp):
+            return isinstance(n.op, ast.BitOr) and ok(n.left, text_ok, depth + 1) and ok(n.right, text_ok, depth + 1)
+        if isinstance(n, ast.UnaryOp):
+            return isinstance(n.op, ast.USub) and isinstance(n.operand, ast.Constant) and isinstance(n.operand.value, (int, float))
+        if isinstance(n, ast.Subscript):
+            base = n.value.id if isinstance(n.value, ast.Name) else None
+            items = n.slice.elts if isinstance(n.slice, ast.Tuple) else [n.slice]
+            return ok(n.value, False, depth + 1) and all(ok(e, base == "Literal" or (base == "Annotated" and i > 0), depth + 1) for i, e in enumerate(items))
+        return False
+
+    return ok(tree, False, 0)
+
+
 def state_class(d):
     from typing import TypedDict
 
     ns = _type_namespace()
     ann = {}
     for k, t in all_state_fields(d):
+        if not type_allowed(t):
+            raise DefinitionError(f"state field “{k}”: the type “{t}” is not one Relay accepts")
         try:
-            ann[k] = eval(t.strip() or "str", {"__builtins__": __builtins__}, ns)
+            ann[k] = eval(t.strip() or "str", {"__builtins__": {n: getattr(builtins, n) for n in ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object")}}, ns)
         except Exception as e:  # noqa: BLE001
             raise DefinitionError(f"state field “{k}”: the type “{t}” can't be evaluated ({type(e).__name__}: {e})") from None
     return TypedDict("State", ann, total=False)
@@ -2026,10 +2081,12 @@ def problems_of(d, check_env=True):
             out.append(f"{n.name}: a node that picks its next node cannot be one of the sources of a join")
     out.extend(parallel_write_problems(d))
     declared = []
-    for k, _ in d.state:
+    for k, t in d.state:
         k = k.strip()
         if not is_py_ident(k):
             out.append(f"State field “{k}” is not a valid Python name")
+        if not type_allowed(t):
+            out.append(f"State field “{k}” has a type Relay does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]")
         if k in declared:
             out.append(f"Two state fields are named “{k}”")
         declared.append(k)
@@ -2063,6 +2120,13 @@ def problems_of(d, check_env=True):
         for h in m["headers"]:
             if not h.strip() or ":" in h:
                 out.append(f"MCP server “{nm}”: header “{h}” is not a header name")
+        for h, v in m["headers"].items():
+            if _literal_secret(h, v):
+                var = re.sub(r"[^A-Za-z0-9]", "_", h.strip()).upper()
+                var = "_" + var if var[:1].isdigit() else var
+                out.append(f"MCP server “{nm}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{var}}})")
+        if _url_secret(m["url"]):
+            out.append(f"MCP server “{nm}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)")
     names = []
     for v in d.env:
         nm = v["name"].strip()
@@ -2128,7 +2192,7 @@ class Scrubber:
 
     @classmethod
     def from_environment(cls, d):
-        secret_names = {v["name"].strip() for v in d.env if v["secret"]}
+        secret_names = {v["name"].strip() for v in d.env if v["secret"]} if d is not None else set()
         vals = []
         for k, v in os.environ.items():
             n = re.sub(r"[_\-]", "", k).lower()
@@ -2157,6 +2221,39 @@ class Scrubber:
                 out[k] = self.HIDDEN if isinstance(x, str) and x and (any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) else self.obj(x)
             return out
         return v
+
+
+_SCHEMES = ("bearer", "basic", "token", "apikey", "key", "digest", "bot")
+
+
+def _secret_name(name):
+    n = re.sub(r"[_\-]", "", name).lower()
+    return any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)
+
+
+def _literal_secret(header, value):
+    """A secret written out in an MCP header. The same rule as mcp.rs `literal_secret`."""
+    if not value.strip():
+        return False
+    if Scrubber([]).prefixed.search(value):
+        return True
+    if not (_secret_name(header.strip()) or "auth" in header.lower()):
+        return False
+    rest, refs = re.subn(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)", " ", value)
+    return not (refs and all(w.endswith("=") or w.lower() in _SCHEMES for w in re.split(r"[\s;]+", rest) if w))
+
+
+def _url_secret(url):
+    """A secret written out in an MCP server's URL. The same rule as mcp.rs `clean_url`."""
+    authority = re.match(r"[^/?#]*://([^/?#]*)", url)
+    if (authority and "@" in authority.group(1)) or Scrubber([]).prefixed.search(url):
+        return True
+    query = url.split("?", 1)[1].split("#", 1)[0] if "?" in url else ""
+    for pair in query.split("&"):
+        k, _, v = pair.partition("=")
+        if v and v != "REMOVED" and (_secret_name(k) or k.lower() in ("auth", "sig", "signature")):
+            return True
+    return False
 
 
 def _plain(obj):
@@ -2765,7 +2862,7 @@ def cmd_run(args):
         flush_langfuse()
         write_summary(d, rep, status, final, error, mock)
         if status != "succeeded" and error:
-            annotate_error(str(error))
+            annotate_error(rep.scrub.clean(str(error)))
         return code_
 
     if args.timeout:

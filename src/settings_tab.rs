@@ -558,8 +558,9 @@ impl App {
                 seen.push(relay);
             }
         }
-        rows.push(file_row(crate::runner::script_dir(), "The runner scripts (rewritten at every run)"));
-        rows.push(file_row(std::env::temp_dir().join("relay-run"), "Workflows written for a run (rewritten at every run)"));
+        if let Ok(dir) = crate::safefs::runtime_dir() {
+            rows.push(file_row(dir, "Runner scripts and workflows written for a run (private, removed when Relay closes)"));
+        }
         rows
     }
 
@@ -961,7 +962,7 @@ mod tests {
         let rows = app.collect_files();
         let row = rows.iter().find(|r| r.path == dir.join(".relay")).expect("the project's history is listed");
         assert_eq!((row.size, row.entries), (Some(1), 1));
-        assert!(rows.iter().any(|r| r.what.contains("runner scripts")));
+        assert!(rows.iter().any(|r| r.what.contains("Runner scripts")));
         app.open_settings(Some(Page::Files));
         let t = page_texts(&mut app);
         assert!(has(&t, &dir.join(".relay").display().to_string()) && has(&t, "Refresh"), "{t:?}");

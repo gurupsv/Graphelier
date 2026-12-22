@@ -495,7 +495,7 @@ impl App {
         let dir = project_dir(self.project_path.as_deref(), None);
         let Some(path) = rfd::FileDialog::new().set_title("Save the run's trace").set_file_name(name).set_directory(dir).add_filter("JSON", &["json"]).save_file() else { return };
         let text = self.run.trace_json(&self.workflow_name, now);
-        match std::fs::write(&path, text) {
+        match crate::safefs::write_atomic(&path, text.as_bytes(), None) {
             Ok(()) => self.show_toast(format!("Trace saved to {}", path.display()), now),
             Err(e) => self.show_toast(format!("Couldn't write {}: {e}", path.display()), now),
         }

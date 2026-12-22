@@ -178,13 +178,17 @@ fn write_missing(dir: &Path, files: &Files) -> Result<Vec<String>, String> {
 fn write_ci(dir: &Path, g: &Graph, name: &str) -> Result<String, String> {
     let (path, rel) = ci::workflow_path(dir, &crate::export::slug(name));
     let shown = path.strip_prefix(dir.parent().unwrap_or(dir)).unwrap_or(&path).display().to_string();
+    if !ci::safe_rel(&rel) {
+        return Err(format!("couldn't write {shown}: the project folder's name can't be used in a GitHub Actions file (it holds “${{{{” or a line break)"));
+    }
     if path.exists() {
         return Ok(format!("{shown} already exists, kept (delete it to generate a new one)"));
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
+    // `<root>/.github/workflows/x.yml`: neither folder may be a link that leads out of the repository.
+    if let Some(root) = path.ancestors().nth(3) {
+        crate::safefs::create_parents_in(root, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     }
-    std::fs::write(&path, ci::workflow_yaml(g, name, &rel)).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    crate::safefs::write_new(&path, ci::workflow_yaml(g, name, &rel).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     let n = ci::needs(g);
     let add: Vec<String> = n.secrets.iter().map(|s| format!("secret {s}")).chain(n.vars.iter().map(|v| format!("variable {v}"))).collect();
     let todo = if add.is_empty() { String::new() } else { format!("; add as repository {}", add.join(", ")) };
@@ -201,7 +205,7 @@ fn write_langgraph(dir: &Path, name: &str) -> Result<String, String> {
 fn write_runner(dir: &Path, g: &Graph) -> Result<Vec<String>, String> {
     let mut files = runtime::runner_files(g);
     let mut notes = vec![];
-    if let Ok(existing) = std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)) {
+    if let Ok(existing) = crate::safefs::read_text(&dir.join(runtime::REQUIREMENTS_FILE)) {
         if files.get(runtime::REQUIREMENTS_FILE).is_some_and(|new| existing.replace("\r\n", "\n") != *new) {
             notes.push("kept your runner/requirements.txt (it differs from what the models need)".to_string());
         }
@@ -213,7 +217,7 @@ fn write_runner(dir: &Path, g: &Graph) -> Result<Vec<String>, String> {
 
 /// A word about the runner in `dir`, when it is missing or older than the one Relay carries.
 fn runner_hint(dir: &Path) -> Option<String> {
-    let Ok(text) = std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)) else {
+    let Ok(text) = crate::safefs::read_text(&dir.join(runtime::RUNNER_FILE)) else {
         return Some("no runner/relay_run.py yet: Export > Update runner".to_string());
     };
     let (have, ours) = (runtime::version_in(&text)?, runtime::embedded_version()?);
@@ -221,7 +225,7 @@ fn runner_hint(dir: &Path) -> Option<String> {
 }
 
 fn snapshot(dir: &Path, keys: impl Iterator<Item = String>) -> Files {
-    keys.filter_map(|k| std::fs::read_to_string(dir.join(&k)).ok().map(|t| (k, t))).collect()
+    keys.filter_map(|k| crate::safefs::read_text(&dir.join(&k)).ok().map(|t| (k, t))).collect()
 }
 
 fn changed_files(old: &Files, new: &Files) -> Vec<String> {
@@ -286,7 +290,7 @@ impl App {
             Ok(o) => {
                 let (nodes, edges) = (o.loaded.graph.nodes.len(), o.loaded.graph.edges.len());
                 let hint = runner_hint(&dir);
-                let owned = o.files.keys().cloned().collect();
+                let owned = projectdir::owned_of(&o);
                 self.open_graph(o.loaded.graph, o.loaded.name, true);
                 if let Some(w) = o.loaded.workspace {
                     self.workspace = w;
@@ -457,7 +461,7 @@ impl App {
     /// Replace the open workflow by what is on disk, keeping the view and the selection where they still make sense.
     fn adopt(&mut self, o: projectdir::Opened, changed: &[String], now: f64) {
         let Some(f) = self.folder.as_mut() else { return };
-        f.owned = o.files.keys().cloned().collect();
+        f.owned = projectdir::owned_of(&o);
         f.stamp = stamp_of(&f.dir, o.files.keys());
         f.baseline = o.files;
         f.failed = None;
@@ -553,7 +557,7 @@ impl App {
         let (mine_n, theirs_n) = m.taken();
         let unsaved = merged.files != disk.files;
         let Some(f) = self.folder.as_mut() else { return };
-        f.owned.extend(disk.files.keys().chain(merged.files.keys()).cloned());
+        f.owned.extend(projectdir::owned_of(&disk).into_iter().chain(projectdir::owned_of(&merged)));
         f.stamp = stamp_of(&f.dir, disk.files.keys());
         f.baseline = disk.files;
         f.failed = None;
@@ -951,6 +955,20 @@ mod tests {
         app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().cfg.system_prompt.clone()
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_github_folder_does_not_take_the_ci_file_out_of_the_repository() {
+        let base = std::env::temp_dir().join(format!("relay-test-cilink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (repo, out) = (base.join("repo"), base.join("out"));
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::os::unix::fs::symlink(&out, repo.join(".github")).unwrap();
+        assert!(super::write_ci(&repo, &crate::model::Graph::default(), "x").is_err());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn creating_a_project_writes_the_folder_with_its_runner_and_binds_the_tab() {
         let root = scratch("create");
@@ -991,7 +1009,7 @@ mod tests {
         app.create_project("Flow", &dir, Extras { ci: true, langgraph: true }, 0.0).unwrap();
         let yml = root.canonicalize().unwrap().join(".github/workflows/flow.yml");
         let text = std::fs::read_to_string(&yml).unwrap();
-        assert!(text.contains("working-directory: flow") && text.contains("relay.workflow.json --mock"), "{text}");
+        assert!(text.contains("working-directory: \"flow\"") && text.contains("relay.workflow.json --mock"), "{text}");
         assert!(dir.join("langgraph.json").is_file() && dir.join("runner/graph.py").is_file());
         // asking again keeps what is there
         std::fs::write(&yml, "# edited\n").unwrap();

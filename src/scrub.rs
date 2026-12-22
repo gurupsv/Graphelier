@@ -23,6 +23,17 @@ pub fn secret_name(name: &str) -> bool {
     SECRET_WORDS.iter().any(|w| n.contains(w)) || n.ends_with("key") && n.len() > 3
 }
 
+/// Does `s` hold something shaped like a known key (`sk-…`, `ghp_…`, …)?
+pub fn has_key_shape(s: &str) -> bool {
+    prefixed_tokens(s) != s
+}
+
+/// Values of the process environment whose names say secret (`secret_name`): what a run inherits from the shell Relay
+/// was started from (a `From shell` cell, or a key exported in `.zshrc`) and can print without Relay having been told.
+pub fn environment_secrets() -> Vec<String> {
+    std::env::vars().filter(|(k, v)| secret_name(k) && v.trim().len() >= 4).map(|(_, v)| v).collect()
+}
+
 /// The values of the variables that must never be shown: marked secret, or with a secret-looking name.
 pub fn secret_values(global: &[EnvVar], local: &[EnvVar]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
@@ -235,6 +246,17 @@ fn assignments(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_exported_in_the_shell_are_masked_even_when_no_profile_names_them() {
+        let name = format!("RELAY_TEST_SCRUB_TOKEN_{}", std::process::id());
+        std::env::set_var(&name, "shell-held-value-9876");
+        let all: Vec<String> = environment_secrets().into_iter().chain(secret_values(&[], &[])).collect();
+        assert!(all.iter().any(|v| v == "shell-held-value-9876"));
+        let s = Scrubber::new(all);
+        assert!(!s.clean("oops shell-held-value-9876 leaked").contains("shell-held-value-9876"));
+        std::env::remove_var(&name);
+    }
     use crate::json;
 
     fn sc(secrets: &[&str]) -> Scrubber {

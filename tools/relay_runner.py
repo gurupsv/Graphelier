@@ -92,6 +92,7 @@ from relay_run import (  # noqa: E402,F401
 
 
 _emit_lock = threading.Lock()
+_scrubber = relay_run.Scrubber.from_environment(None)  # secret-looking variables of this process's environment
 _T0 = time.monotonic()
 
 
@@ -100,6 +101,7 @@ def emit(**event):
     # not with the moment it gets round to reading the pipe (a hidden window or a sleeping Mac delays that by
     # hours, which showed finished nodes as taking 0 s).
     event.setdefault("t", round(time.monotonic() - _T0, 3))
+    event = _scrubber.obj(event)  # the app scrubs too; this keeps secrets out of anything else that reads the pipe
     line = json.dumps(event, default=_plain, ensure_ascii=False) + "\n"
     with _emit_lock:  # parallel nodes call back from several threads
         _out.write(line)
