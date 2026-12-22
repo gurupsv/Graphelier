@@ -328,6 +328,43 @@ fn dragging_a_tab_reorders_the_tabs() {
 
 type SetUp = Box<dyn Fn(&mut App)>;
 
+/// The profile chip in the tab row: a purpose label beside it and a tooltip that explains what it is for.
+#[test]
+fn the_profile_chip_shows_its_purpose_and_a_tooltip() {
+    let mut app = App::new();
+    app.run.mock = false;
+    let mut w = Window::new(app);
+    // The purpose label sits beside the chip in the tab row: left of it, not just anywhere on screen.
+    assert!(w.shows("Runs with"), "the purpose label is missing");
+    let label = w.painted.iter().filter(|p| p.text == "Runs with" && p.shown.center().y > 110.0 && p.shown.center().y < 150.0).map(|p| p.shown.center()).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    let chip = w.painted.iter().filter(|p| p.text == "Default" && p.shown.center().y > 110.0 && p.shown.center().y < 150.0).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center();
+    assert!(chip.x > label.x, "the purpose label should sit beside (left of) the chip");
+    // Hovering the chip shows the tooltip that explains what the dropdown is for. egui shows a tooltip
+    // only after the pointer has been still for a moment, so the frames have to advance.
+    w.frame(vec![Event::PointerMoved(chip)], Modifiers::NONE);
+    for _ in 0..10 {
+        w.settle();
+    }
+    assert!(w.shows("The profile this tab runs with"), "the profile chip has no tooltip");
+    // The tooltip explains the "n not set" count the chip may show.
+    assert!(w.shows("not set"), "the tooltip does not explain the \"n not set\" count");
+}
+
+/// The tooltip belongs to the chip: a still pointer elsewhere shows nothing.
+#[test]
+fn the_profile_chip_tooltip_is_not_shown_when_the_pointer_is_elsewhere() {
+    let mut app = App::new();
+    app.run.mock = false;
+    let mut w = Window::new(app);
+    let chip = w.painted.iter().filter(|p| p.text == "Default" && p.shown.center().y > 110.0 && p.shown.center().y < 150.0).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center();
+    // Move away from the chip (empty canvas) and let the hover delay pass.
+    w.frame(vec![Event::PointerMoved(pos2(chip.x, 500.0))], Modifiers::NONE);
+    for _ in 0..10 {
+        w.settle();
+    }
+    assert!(!w.shows("The profile this tab runs with"), "the chip tooltip is shown without hovering the chip");
+}
+
 /// Every screen at the smallest window and at the design size: no line of text is painted across another one.
 #[test]
 fn no_screen_paints_text_over_text() {

@@ -305,7 +305,7 @@ descriptions), `requirements.txt` and the `env:` block of a CI job.
 Default* (a link), *From shell*, or *Not set*. A variable that is new starts Not set in every profile but the one it was typed in, so nothing
 is inherited by accident; *Fill from Default* links the plain ones in one click (secrets one at a time), and *Copy of…* starts a profile
 from a snapshot of another. A profile can also have variables of its own, and *Share with all profiles* moves one to the shared list. A profile sets Mock
-or Live, the Responses API and a Python too. Each tab runs with the profile chosen next to **Mock | Live** (a new tab starts with the one chosen last), a
+or Live, the Responses API and a Python too. Each tab runs with the profile chosen next to **Mock | Live** (a new tab starts with the one chosen last; the chip is labelled *Runs with* and its tooltip explains what a profile is and what "n not set" counts), a
 real run warns about required variables that are Not set, and the Run log and History name the profile. *Effective environment* shows what a run
 would get and where each value comes from (secrets masked), and *Import a .env file…* fills a profile from one. A workflow's own
 value overrides the profile's, for every variable (`RELAY_PROJECT_DIR` belongs to the workflow, not a profile); the profile overrides the environment Relay was started

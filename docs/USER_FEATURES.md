@@ -309,7 +309,8 @@ The settings file holds keys as plain text: do not share it; `relay --show-setti
 **Variables this workflow uses:** descriptions, *optional* marks, *Check against profile*, copy `.env.example`,
 `requirements.txt` or a CI `env:` block.
 **Profiles** (Settings > Profiles): per-setup values (a value, *Same as Default*, *From shell*, *Not set*), Mock or Live,
-Python; choose one beside **Mock | Live**. A workflow's value overrides the profile, which overrides the environment
+Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *Runs with* and its tooltip explains what a
+profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
 Relay started from. *Effective environment* and *Import a .env file…* are there too. `RELAY_CONFIG_DIR` moves the file.
 Secret values never reach project files or exported Python.
 **Settings tab** also has: Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and

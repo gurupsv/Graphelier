@@ -218,18 +218,24 @@ impl App {
         }
         right = sw.left() - 10.0;
 
-        // The profile this tab runs with
+        // The profile this tab runs with, with its purpose next to the chip
         let pid = self.profile_id();
         let pname = self.config.profile(&pid).map(|p| p.name.clone()).unwrap_or_default();
         let gaps = if self.run.mock { 0 } else { self.config.gaps(&pid).len() };
         let shown = if gaps > 0 { format!("{pname} · {gaps} not set") } else { pname };
+        let tip = format!(
+            "The profile this tab runs with: the set of values a local run gets — keys, model names, Mock or Live, a Python. \
+             A workflow's own values always win over the profile. \"{gaps} not set\" counts the required values this profile has not set yet."
+        );
         let pw = (measure(&p, &shown, 12.0, false) + 44.0).clamp(96.0, 230.0);
         let pr = Rect::from_min_max(pos2(right - pw, cy - 13.0), pos2(right, cy + 13.0));
+        // The purpose label sits left of the chip, so it reads as belonging to the dropdown.
+        let purpose = text(&p, pos2(pr.left() - 8.0, cy), Align2::RIGHT_CENTER, "Runs with", 12.0, W::Medium, false, MUTED);
         let mut pchild = ui.new_child(egui::UiBuilder::new().max_rect(pr).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let mut chosen: Option<String> = None;
         let mut manage = false;
         pchild.visuals_mut().override_text_color = Some(if gaps > 0 { DANGER } else { INK });
-        egui::ComboBox::from_id_salt("profile_chip").selected_text(egui::RichText::new(&shown).size(12.0)).width(pw - 24.0).show_ui(&mut pchild, |ui| {
+        let chip = egui::ComboBox::from_id_salt("profile_chip").selected_text(egui::RichText::new(&shown).size(12.0)).width(pw - 24.0).show_ui(&mut pchild, |ui| {
             for pr in &self.config.profiles {
                 if ui.selectable_label(pr.id == pid, &pr.name).clicked() {
                     chosen = Some(pr.id.clone());
@@ -240,13 +246,15 @@ impl App {
                 manage = true;
             }
         });
+        // The label shows the purpose; the chip's tooltip explains the profile and the "not set" count.
+        chip.response.on_hover_text(&tip);
         if let Some(id) = chosen {
             self.select_profile(&id, now);
         }
         if manage {
             self.open_settings(Some(crate::settings_tab::Page::Profiles));
         }
-        right = pr.left() - 12.0;
+        right = purpose.left() - 12.0;
 
         // Status: click to see the run
         if let Some((label, color)) = crate::runlog::short_status(&self.run, now) {

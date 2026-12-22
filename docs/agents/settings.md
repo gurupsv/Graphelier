@@ -39,7 +39,8 @@ the current one, `Config::active` is the one chosen last), `profile_id()` (falls
 Settings tab (`profiles_page`: profile chips with "n not set", Runs with, one card per variable with its state chips,
 own variables, add, Fill from Default, `.env` import = `import_dotenv`, delete with a second click, the *Effective
 environment* card that names the layer of each value and masks secrets, the migration notice and `move_to_workflow` for
-`PROJECT_SPECIFIC` variables such as `RELAY_PROJECT_DIR`). A profile chip next to Mock | Live in `chrome::run_controls`.
+`PROJECT_SPECIFIC` variables such as `RELAY_PROJECT_DIR`). A profile chip next to Mock | Live in `chrome::run_controls`,
+with a "Runs with" label beside it and a hover tooltip that explains what a profile is and what "n not set" counts.
 `Meta.profile` (history) keeps the profile's **name** only; the run log has a "Profile" line and, for a Live run, a "Not
 set in this profile" note
 
