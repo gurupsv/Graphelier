@@ -172,7 +172,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   1. *Each tunable of the framework has an environment variable.* Model-call and agent behaviour use `LLM_*`
      (`LLM_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_REASONING_EFFORT`,
      `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER`); tool templates use `RELAY_<TOOL>_*` (`RELAY_SHELL_*`,
-     `RELAY_READ_FILE_*`, `RELAY_GREP_CHARS`, `RELAY_GIT_DIFF_CHARS`,
+     `RELAY_READ_FILE_*`, `RELAY_GREP_CHARS`, `RELAY_GIT_DIFF_CHARS`, `RELAY_GIT_DIFF_LINES`,
      `RELAY_LIST_DIR_ENTRIES`, `RELAY_CODEGRAPH_CHARS`). A number written into the runtime, the generator or a template
      that changes what a run does is a bug.
   2. *Precedence: the node's own setting, then the variable, then nothing.* A per-node field (`NodeCfg`) uses an "unset"

@@ -439,6 +439,12 @@ impl ToolDef {
         Some(crate::toolparams::join(&rows))
     }
 
+    /// A note for a tool that still has the code of an earlier, unsafe preset. It is shown when the workflow is opened
+    /// and does not stop a run; a copy that was edited is the user's own code and gets none.
+    pub fn outdated_warning(&self) -> Option<String> {
+        OLD_FETCH_URL_CODE.contains(&self.code.trim()).then(|| format!("Tool “{}” has an older, unsafe version of “Fetch a URL” (it can read local files or cloud metadata): remove it and add the preset again", self.name))
+    }
+
     /// Problems of the tool options (same texts as `relay_run.py` `tool_problems`).
     pub fn option_problems(&self) -> Vec<String> {
         let mut out = vec![];
@@ -2253,20 +2259,71 @@ impl ToolDef {
             ),
             "Fetch a URL" => t(
                 "fetch_url",
-                "Download a web page or API response over http or https and return the first 4000 characters. Other URL schemes (file:, ftp:, ...) are refused.",
+                "Download a web page or API response over http or https and return the first 4000 characters. Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
                 "url: str",
-                "import urllib.parse\nimport urllib.request\n\nscheme = urllib.parse.urlsplit(url.strip()).scheme.lower()\nif scheme not in (\"http\", \"https\"):\n    return f\"error: only http and https URLs are allowed, not {scheme or 'a URL without a scheme'!r}: this tool does not read files\"\nwith urllib.request.urlopen(url.strip(), timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")",
+                FETCH_URL_CODE,
             ),
             _ => t("my_tool", "Describe what this tool does and when the model should use it.", "query: str", "return query"),
         }
     }
 }
 
-const BASH_CODE: &str = r#"import re
+const FETCH_URL_CODE: &str = r#"import ipaddress
+import socket
+import urllib.parse
+import urllib.request
+
+
+def refusal(target):
+    parts = urllib.parse.urlsplit(target)
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        return f"only http and https URLs are allowed, not {scheme or 'a URL without a scheme'!r}: this tool does not read files"
+    try:
+        found = socket.getaddrinfo(parts.hostname, None) if parts.hostname else []
+    except (OSError, UnicodeError):
+        return None  # urlopen says what is wrong with the name
+    for entry in found:
+        ip = ipaddress.ip_address(entry[4][0].split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.is_link_local or str(ip) == "fd00:ec2::254":
+            return f"{parts.hostname} is a link-local address (cloud metadata), which is not allowed"
+    return None
+
+
+class Checked(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        why = refusal(newurl)
+        if why:
+            raise ValueError(f"redirect refused: {why}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+why = refusal(url.strip())
+if why:
+    return f"error: {why}"
+try:
+    with urllib.request.build_opener(Checked).open(url.strip(), timeout=10) as response:
+        return response.read(4000).decode("utf-8", "replace")
+except ValueError as e:
+    return f"error: {e}""#;
+
+/// The bodies the "Fetch a URL" preset had before. A saved workflow keeps its own copy of a preset's code, so these are
+/// recognised when it is opened (see `ToolDef::outdated_warning`).
+const OLD_FETCH_URL_CODE: [&str; 2] = [
+    "import urllib.request\n\nwith urllib.request.urlopen(url, timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")",
+    "import urllib.parse\nimport urllib.request\n\nscheme = urllib.parse.urlsplit(url.strip()).scheme.lower()\nif scheme not in (\"http\", \"https\"):\n    return f\"error: only http and https URLs are allowed, not {scheme or 'a URL without a scheme'!r}: this tool does not read files\"\nwith urllib.request.urlopen(url.strip(), timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")",
+];
+
+const BASH_CODE: &str = r#"import codecs
+import io
+import locale
+import re
 import signal
 import subprocess
 import sys
 import threading
+import time
 
 root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
 # An allowlist, so API keys and tokens never reach the command. RELAY_BASH_KEEP_ENV=NAME1,NAME2 adds variables.
@@ -2278,19 +2335,22 @@ if sys.prefix != sys.base_prefix:  # inside a virtualenv: `python` means this in
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
 limit = max(1, min(timeout, 600))
 posix = os.name == "posix"
-proc = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=posix)
-kept, total = [["", 0], ["", 0]]  # stdout, stderr: the first 10000 characters and the length of all of it
+proc = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=posix)
+kept = [["", 0], ["", 0]]  # stdout, stderr: each the first 10000 characters and the length of all of it
 
 
 def drain(pipe, box):
     """Keep the start of a stream and count the rest: a runaway command never fills the memory."""
+    # read1 hands over what has arrived: waiting for a full block would lose it while something still holds the pipe
+    text = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder(locale.getpreferredencoding(False))("replace"), True)
     try:
         while True:
-            chunk = pipe.read(65536)
-            if not chunk:
-                return
+            data = pipe.read1(65536)
+            chunk = text.decode(data, not data)
             box[1] += len(chunk)
             box[0] += chunk[:10000 - len(box[0])]
+            if not data:
+                return
     except (OSError, ValueError):
         pass  # the pipe closed under the reader (the process group was killed)
 
@@ -2315,18 +2375,18 @@ except subprocess.TimeoutExpired:
     timed_out = True
 finally:
     stop()  # the timed-out command, and what it left in the background (those would hold the pipes open)
+    end = time.monotonic() + 2  # a child that started its own session survives and keeps the pipes open
     for reader in readers:
-        reader.join(5)
+        reader.join(max(0, end - time.monotonic()))
 if timed_out:
     return f"error: the command did not finish within {limit} seconds"
 (out, out_len), (err, err_len) = kept
-out += ("\n" if out else "") + "[stderr]\n" + err if err else err_join if False else out
 if err:
     out = out + ("\n" if out else "") + "[stderr]\n" + err
 whole = out_len + err_len + (9 + (1 if out_len else 0) if err_len else 0)  # what the output would measure without the cap
 if whole > 10000:
     out = out[:10000] + f"\n[truncated: {whole} characters in total]"
-return f"{out or '(no output)'}\n[exit code {done.returncode}]""#;
+return f"{out or '(no output)'}\n[exit code {proc.returncode}]""#;
 
 /// For tests: Start -> “Split” (for each item of `docs`, as `doc`) -> “Shout” (appends `doc` in capitals to `results`,
 /// a list with a reducer) -> End; an empty list goes to “Nothing” (sets `empty`) -> End. Returns (graph, split, shout).

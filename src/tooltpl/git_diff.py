@@ -1,6 +1,8 @@
+import io
 import shutil
 import subprocess
 import tempfile
+import threading
 
 empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -19,6 +21,31 @@ def run():
         except subprocess.TimeoutExpired:
             raise ValueError("git did not answer within 60 seconds")
 
+    def capped(keep, *args, env=None):
+        """(exit code, the first `keep` characters of git's output, the length of all of it, errors). The rest is only counted:
+        one huge line (a minified or generated file) has few changed lines and must still not be held in memory."""
+        kept, total = "", 0
+        with tempfile.TemporaryFile() as errors:
+            proc = subprocess.Popen(command + list(args), cwd=root, env={**safe_env, **(env or {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors)
+            late = threading.Event()
+            timer = threading.Timer(60, lambda: (late.set(), proc.kill()))
+            timer.start()
+            try:
+                with io.TextIOWrapper(proc.stdout, errors="replace") as out:
+                    while chunk := out.read(65536):
+                        total += len(chunk)
+                        kept += chunk[:keep - len(kept)]
+                proc.wait()
+            finally:
+                timer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+            if late.is_set():
+                raise ValueError("git did not answer within 60 seconds")
+            errors.seek(0)
+            return proc.returncode, kept, total, errors.read(2000).decode("utf-8", "replace")
+
     inside_tree = git("rev-parse", "--is-inside-work-tree")
     if inside_tree.returncode != 0:
         return "error: " + (inside_tree.stderr.strip() or "the project directory is not a git repository")[:300]
@@ -30,6 +57,19 @@ def run():
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout.split("\0")
     left_out = [":(exclude)*.pyc", ":(exclude)**/__pycache__/**"] + [f":(exclude,literal){n}" for n in names if n and is_secret(n.rsplit("/", 1)[-1])]
     flags = ["--no-ext-diff", "--no-textconv", "--relative"]
+    lines = env_limit("RELAY_GIT_DIFF_LINES", 3000)
+
+    def huge(what, specs, exclude, env):
+        """Files whose change has more changed lines than `lines`: their diff is not fetched whole (a new 50 MB log would all
+        come back before the output cap applied)."""
+        rows = git(*what, *flags, "--numstat", "-z", "--no-renames", "--", *specs, *exclude, env=env)
+        big = []
+        for row in rows.stdout.split("\0"):
+            parts = row.split("\t", 2)
+            if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and int(parts[0]) + int(parts[1]) > lines:
+                big.append(parts[2])
+        return big
+
     scratch = tempfile.mkdtemp(prefix="relay-index-")
     try:
         env = None
@@ -44,17 +84,25 @@ def run():
             git("add", "-N", "--", *specs, *left_out, env=env)
             has_head = git("rev-parse", "--verify", "-q", "HEAD").returncode == 0
             what = ["diff", "HEAD" if has_head else empty_tree]
-        done = git(*what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, env=env)
-        if done.returncode != 0:
-            return f"error: git diff failed (exit code {done.returncode}): {(done.stderr or done.stdout).strip()[:500]}"
-        out = done.stdout or "(no changes)"
+        big = [] if stat or paths else huge(what, specs, left_out, env)  # asked for by path: shown, capped like any other
         budget = env_limit("RELAY_GIT_DIFF_CHARS", 8000)
-        if len(out) > budget and not stat:
+        code, out, total, errors = capped(max(budget, 8000), *what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, *[f":(exclude,literal){p}" for p in big], env=env)
+        if code != 0:
+            return f"error: git diff failed (exit code {code}): {(errors or out).strip()[:500]}"
+        out = out or "(no changes)"
+        note = ""
+        if big:
+            note = ("" if out == "(no changes)" else "\n") + f"...[left out: {len(big)} file{'s' if len(big) > 1 else ''} with more than {lines} changed lines: {', '.join(big[:10])}. Call again with paths=[...] for one of them]"
+        total = max(total, len(out)) + len(note)
+        if total > budget and not stat:
+            out += note
             summary = git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:1500]
             keep = max(0, budget - len(summary) - 200)
             cut = out.rfind("\n", 0, keep)
             keep = cut if cut > keep // 2 else keep  # end on a line boundary when one is near
-            return out[:keep] + f"\n...[diff truncated: {len(out) - keep} more characters. Call again with paths=[...] for specific files, or stat=True. Changed files:\n{summary}]"
-        return clip(out)
+            return out[:keep] + f"\n...[diff truncated: {total - keep} more characters. Call again with paths=[...] for specific files, or stat=True. Changed files:\n{summary}]"
+        if total > 8000:
+            return out[:8000] + f"\n...[truncated {total - 8000} characters]"
+        return out + note
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

@@ -9,8 +9,11 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   `Graph::available_tools()` / `find_tool()` add them to every workflow, `nodegen::tools_for` writes a built-in's
   `@tool` only when an agent enables it, and a
   tool of the workflow with the same name (State & tools -> "Customize…") shadows it. Commands run through
-  `subprocess.run(shell=True, cwd=root, stdin=DEVNULL, timeout)` with `root = $RELAY_PROJECT_DIR or os.getcwd()`, output
-  capped at 10 000 characters, ends with `[exit code N]`. `bash` passes an allowlist of variables only (like
+  `Popen(shell=True, cwd=root, stdin=DEVNULL, start_new_session=True)` with `root = $RELAY_PROJECT_DIR or os.getcwd()`;
+  two threads keep the first 10 000 characters of stdout and stderr and count the rest (an unbounded command cannot grow
+  memory). The process group is killed after the timeout and also when the process exits (a background child neither holds
+  the pipe open nor outlives the call; Windows kills only the process), output ends with `[exit code N]`. `bash` passes an
+  allowlist of variables only (like
   `run_shell`'s `child_env`, plus `RELAY_BASH_KEEP_ENV`). `runview::project_dir` (saved `.relay.json` folder, else the
   imported source's folder, else the working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses
   `bash`, unless the Environment table already sets it. It is a default directory, **not a sandbox**; the generated
@@ -27,6 +30,13 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   when
   "the model never called tool X". Tests: `export.rs` (generated code), `runner.rs` (real Python;
   the codegraph one is skipped without the `codegraph` command).
+* **Presets** (`ToolDef::preset` in `model.rs`): the ready-made `fetch_url` allows `http` and `https` URLs only; any
+  other scheme (`file:`, `ftp:`, `data:`, a URL without a scheme) is refused before `urlopen`, so the model cannot read
+  local files through it. Link-local addresses (cloud metadata) are refused too, and every redirect is checked the same
+  way (`urlopen` alone would follow one to `ftp:`). Loopback is deliberately not blocked (local dev servers); a name
+  that resolves differently between the check and the request (DNS rebinding) is not covered. A preset is copied into
+  the workflow and never refreshed, so `ToolDef::outdated_warning` flags the earlier bodies (`OLD_FETCH_URL_CODE`) in
+  the notes card when a project is opened: add the body there when you change the preset for a safety reason.
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
   `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from a coding-agent framework's
   repository-sandboxed tool set. Unlike the built-ins they are **ordinary workflow tools** (copied into `Graph.tools`,
@@ -36,7 +46,10 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   are fine) are refused, output is capped with a hint where to continue, a missing path gets "did you mean" hints, and a
   failure is returned as `error: ...` (an exception would abort the run). `git_diff` includes new files by adding them
   intent-to-add to a **throw-away copy of the index**, leaves secrets out, and neutralises hooks, fsmonitor, external
-  diff, textconv and the repository's own clean/smudge filters. `edit_file` has text, line and insert modes: line and
+  diff, textconv and the repository's own clean/smudge filters. Before the diff it runs `--numstat -z --no-renames` and
+  leaves out files whose change has more than `RELAY_GIT_DIFF_LINES` (fallback 3 000) added plus deleted lines, naming
+  them and telling the model to ask again with `paths=[...]` for one (`stat` and explicit `paths` skip that check). The
+  diff itself is read in blocks and only its start is kept, so one huge line cannot fill the memory either. `edit_file` has text, line and insert modes: line and
   insert modes make the model quote the current text of the line (`first_line` / `after_text`) so a stale number is
   refused; a wrong indentation of `old` is corrected when exactly one place matches; CRLF files and permission bits are
   kept; writes go through a temp file and rename under a lock on the folder (parallel tool calls); a Python / JSON file
@@ -52,9 +65,15 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only,
   `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and `sh -c` / `eval` / `find -exec` payloads checked recursively,
   `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths (Relay's own settings folder included)
-  and secrets files (`is_secret`) refused; `write_reason` refuses commands that change files (heuristic; only a `.log`
+  and secrets files (`is_secret`) refused; `/proc/.../environ` (and wildcards under `/proc`) and `ps` with a BSD-style
+  `e` or an `E` (`ps eww`, `ps auxe`, `ps -E`; `-e` only selects processes; option values are skipped) refused so the
+  runner's environment cannot be read; a recursive `grep` / `rg` whose folders hold `.git` or a secrets file that its
+  filters do not leave out is refused; a token with a `.git` path component (or a wildcard such as `.g?t/`) refused,
+  except where it is a search pattern or an exclusion (its config can hold tokens; read-only `git status` / `diff` / `log` /
+  `show` do not name `.git` and still run); `write_reason` refuses commands that change files (heuristic; only a `.log`
   redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted environment
-  (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
+  (`child_env`), never keys. Git history is not filtered (a committed secret file still shows through `git grep` /
+  `git log -p`); documented in README, not blocked. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
   `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is
   not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the
   same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in

@@ -290,15 +290,22 @@ generated Python.
 **Tools:** `@tool` functions with one row per parameter (name, type, default). Options: parameter descriptions; *reads
 the workflow state*; *return errors to the model*; *async body*.
 **Built-in:** `bash` (runs in the project folder; sees only basic variables, add others with `RELAY_BASH_KEEP_ENV`;
-**not a sandbox**) and `codegraph`.
+output is streamed into a 10 000-character cap, background children are killed with the call's process group;
+**not a sandbox**) and `codegraph`. **Fetch URL** preset reads http and https only: `file:`, `ftp:`, `data:` URLs and
+link-local (cloud metadata) addresses are refused, redirects included. A workflow that still has an older copy of the
+preset is flagged in the notes card when opened: remove the tool and add it again.
 **Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
-project folder, secrets and `.git` refused); **Run shell** (a policy that refuses network, privileged and destructive
-commands; `RELAY_SHELL_*` variables tune it; a guard rail, not a sandbox); **Code graph** tools (need `codegraph`;
+project folder, secrets and `.git` refused; Git diff leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
+lines and names it); **Run shell** (a policy that refuses network, privileged and destructive commands, `.git` paths,
+a recursive search that would read `.git` or secrets files,
+`ps eww` / `ps auxe` / `ps -E` and `/proc/*/environ`; `RELAY_SHELL_*` variables tune it; a guard rail, not a sandbox;
+committed secrets still show in git history); **Code graph** tools (need `codegraph`;
 a missing index is built on first use, kept out of git).
 **Read folders:** `RELAY_READ_ROOTS` (absolute or `~` paths, separated like `PATH`) lets Read file and Search files also
 read folders outside the project, such as dependency sources. Unset by default; never writable; secrets stay refused.
 **Output budgets** have overridable defaults: `RELAY_READ_FILE_LINES` 300, `RELAY_READ_FILE_MAX_LINES` 400,
-`RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_LIST_DIR_ENTRIES` 300.
+`RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_GIT_DIFF_LINES` 3000,
+`RELAY_LIST_DIR_ENTRIES` 300.
 
 ## MCP servers
 

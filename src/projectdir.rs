@@ -446,6 +446,7 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
 
     let workspace = Some(v.s("workspace")).filter(|w| !w.is_empty());
     let name = Some(v.s("name")).filter(|w| !w.is_empty()).unwrap_or_else(|| "Untitled workflow".into());
+    warnings.extend(g.tools.iter().filter_map(ToolDef::outdated_warning));
     Ok(Opened { loaded: Loaded { graph: g, name, workspace, warnings }, files: r.files })
 }
 

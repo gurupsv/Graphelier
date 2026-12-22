@@ -346,6 +346,7 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
     }
     let workspace = Some(v.s("workspace")).filter(|w| !w.is_empty());
     let name = Some(v.s("name")).filter(|w| !w.is_empty()).unwrap_or_else(|| "Untitled workflow".into());
+    warnings.extend(g.tools.iter().filter_map(ToolDef::outdated_warning));
     Ok(Loaded { graph: g, name, workspace, warnings })
 }
 
@@ -364,6 +365,16 @@ fn pairs_from(v: Option<&Value>, first: &str, second: &str) -> Vec<(String, Stri
 mod tests {
     use super::*;
     use crate::model::{Graph, Kind};
+
+    #[test]
+    fn a_saved_copy_of_an_old_fetch_url_preset_is_reported_when_opened() {
+        let mut g = Graph::default();
+        g.add_tool_preset("Fetch a URL");
+        assert!(from_json(&to_json(&g, "w", "")).unwrap().warnings.is_empty());
+        g.tools[0].code = "import urllib.request\n\nwith urllib.request.urlopen(url, timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")".into();
+        let w = from_json(&to_json(&g, "w", "")).unwrap().warnings;
+        assert!(w.len() == 1 && w[0].contains("older, unsafe version"), "{w:?}");
+    }
 
     fn rich_graph() -> Graph {
         let mut g = Graph::sample();

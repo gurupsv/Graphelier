@@ -225,6 +225,26 @@ r = call("git_diff")
 ok(len(r) <= 8100 and "...[diff truncated:" in r and "Changed files:" in r and "src/big_change.txt" in r, "git_diff output is capped and says what else changed", r[-300:])
 os.remove(os.path.join(proj, "src/big_change.txt"))
 
+# A file with a huge change is not fetched whole: it is left out and named (the diff of a new 50 MB log would fill the memory)
+put("src/huge.log", "".join(f"row {n} of a long build log\n" for n in range(1, 4001)))
+r = call("git_diff")
+ok("left out: 1 file with more than 3000 changed lines: src/huge.log" in r and "row 1 of" not in r and len(r) <= 8100, "git_diff leaves out a huge change and names it", r[-300:])
+os.environ["RELAY_GIT_DIFF_LINES"] = "5000"
+ok("row 1 of" in call("git_diff") and "left out" not in call("git_diff"), "RELAY_GIT_DIFF_LINES moves the limit", call("git_diff")[:120])
+del os.environ["RELAY_GIT_DIFF_LINES"]
+one = call("git_diff", paths=["src/huge.log"])
+ok("row 1 of" in one and "diff truncated" in one, "git_diff shows a huge change on its own, capped", one[-200:])
+os.remove(os.path.join(proj, "src/huge.log"))
+put("src/min.js", "x" * 3_000_000)  # one line, so the line limit does not leave it out: it is read and counted, not held
+import tracemalloc  # noqa: E402
+
+tracemalloc.start()
+r = call("git_diff", paths=["src/min.js"])
+peak = tracemalloc.get_traced_memory()[1]
+tracemalloc.stop()
+ok("diff truncated: 29" in r and len(r) <= 8100 and peak < 2_000_000, "git_diff holds only the start of a huge one-line change", f"peak {peak}: {r[-200:]}")
+os.remove(os.path.join(proj, "src/min.js"))
+
 # git never runs programs the repository names: clean filters, textconv drivers, external diff tools
 mark = os.path.join(here, "ran-clean-filter")
 script = os.path.join(here, "mark.sh")
@@ -593,9 +613,22 @@ for cmd, word in (
     ("rm -rf /tmp/something", "outside"), ("rm -rf .", "project root"), ("rm -rf ../x", "outside"), ("cd .. && ls", "leaves the project"),
     ("cat ~/.ssh/config", "credential"), ('cat "$HOME/Library/Application Support/Relay/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/relay/settings.json", "credential"), ("cat ~/.config/relay/settings.json", "credential"), ('cat "$RELAY_CONFIG_DIR/settings.json"', "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
     ("echo x >> .git/config", ".git config"), ("find ../ -delete", "outside"), ("sh", "stdin"),
+    ("ps eww", "environment"), ("ps auxe", "environment"), ("ps -E -o pid", "environment"), ("ps axo pid e", "environment"), ("ps -o pid e", "environment"), ("cat /proc/$PPID/environ", "environ"),
+    ("cat /proc/1/task/1/environ", "environ"), ("cat /proc/1//environ", "environ"), ("cat /proc/1/envir*", "wildcard under /proc"),
+    ("cat<.git/config", "access to .git"), ("cat .g?t/config", "access to .git"), ("cat .gi*/config", "access to .git"), ("find . -path './.git/*' -exec cat {} +", "access to .git"),
+    ("grep -r url .", "would also read"), ("grep -Rn url", "would also read"), ("rg --hidden url", "would also read"), ("cd sh && grep -r url ..", "would also read"),
+    ("cat .git/config", "access to .git"), ("head -c 100 .git/FETCH_HEAD", "access to .git"), ("tar cf /tmp/x.tgz .git", "access to .git"),
 ):
     r = call("run_shell", command=cmd)
     ok(r.startswith("error: refused by shell policy: ") and word in r, f"run_shell refuses `{cmd}`", r)
+ok(call("run_shell", command="ps aux | head -n 2").endswith("[exit code 0]"), "ps without e or E is fine", call("run_shell", command="ps aux | head -n 2"))
+ok(call("run_shell", command="git status --short").endswith("[exit code 0]"), "git itself still reads the repository")
+for cmd in (
+    "find . -name '*.py' -not -path './.git/*'", "find . -path ./.git -prune -o -type f -name '*.md' -print", "grep -c '.git' README.md", "ls -a | grep -v '.git'",
+    "grep -r Demo . --include='*.md'", "grep -rl Demo . --exclude-dir=.git --exclude='.env*' --exclude='*.pem'", "grep -rn a sh", "ps -ef | head -n 2", "ps -o user,pid | head -n 2", "ps -o etime | head -n 2",
+):
+    r = call("run_shell", command=cmd)
+    ok("refused by shell policy" not in r, f"run_shell allows `{cmd}`", r)
 ok(call("run_shell", command="grep curl sh/data.txt").endswith("[exit code 1]"), "the policy looks at the command, not at its arguments")
 ok("refused" not in call("run_shell", command="echo 'git push' && ls sh"), "quoted text is not a command")
 

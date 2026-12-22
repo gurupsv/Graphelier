@@ -680,12 +680,17 @@ print(json.dumps(out))
         std::fs::write(project.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
         std::fs::write(dir.join("bash_tool.py"), crate::export::langgraph_python(&g, "Bash tool")).unwrap();
         let script = r##"
-import json, sys
+import json, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 import bash_tool as m
 
 def run(command, **kw):
     return m.bash.invoke({"command": command, **kw})
+
+def bg():
+    # a background process must not keep the call open, and must not outlive it
+    start = time.monotonic()
+    return [run("sleep 3 & echo started"), round(time.monotonic() - start, 1)]
 
 print(json.dumps({
     "cat": run("cat notes.txt"),
@@ -698,6 +703,9 @@ print(json.dumps({
     "big": run("yes | head -c 30000"),
     "py": run("python3 -c 'print(6*7)'"),
     "env": run('echo "$OPENAI_API_KEY|$PLAIN_SETTING|$KEPT_SETTING|${PATH:+path}"'),
+    "bg": bg(),
+    "escaped": run("echo hello; " + sys.executable + " -c 'import subprocess; subprocess.Popen([\"sleep\", \"6\"], start_new_session=True)'"),
+    "bg_left": subprocess.run("pgrep -f '^sleep 3$' | wc -l", shell=True, capture_output=True, text=True).stdout.strip(),
 }))
 "##;
         let out = Command::new(&py).arg("-c").arg(script).arg(&dir).env("RELAY_PROJECT_DIR", &project)
@@ -719,6 +727,80 @@ print(json.dumps({
         let big = v.s("big");
         assert!(big.contains("[truncated: 30000 characters in total]") && big.len() < 10100, "{}", big.len());
         assert_eq!(v.s("py"), "42\n\n[exit code 0]");
+        // a background process neither holds the call open nor outlives it
+        let bg = v.get("bg").unwrap().arr();
+        assert!(bg[0].str().unwrap().starts_with("started\n") && bg[1].num().is_some_and(|s| s < 2.0), "a background process kept the call open: {v:?}");
+        assert!(v.s("escaped").starts_with("hello\n"), "output is lost when a child leaves the process group: {v:?}");
+        assert_eq!(v.s("bg_left"), "0", "a background process outlived the call: {v:?}");
+    }
+
+    /// `fetch_url` reads http and https only: `file:` would put Relay's settings (API keys) into the conversation.
+    #[test]
+    fn fetch_url_refuses_every_scheme_but_http_and_https() {
+        let Some(py) = python() else { return };
+        let code = crate::model::ToolDef::preset("Fetch a URL").code;
+        let script = format!(
+            "def fetch_url(url: str):\n{}\n\nimport json\nprint(json.dumps([fetch_url(u) for u in ['file:///etc/hosts', 'FILE:///etc/hosts', 'ftp://x.test/a', 'data:text/plain,hi', '/etc/hosts', 'file:///etc/nope']]))",
+            code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect::<String>()
+        );
+        let out = Command::new(&py).arg("-c").arg(script).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        assert_eq!(v.arr().len(), 6);
+        for r in v.arr() {
+            let r = r.str().unwrap();
+            assert!(r.starts_with("error: only http and https URLs are allowed"), "{r}");
+        }
+    }
+
+    /// `fetch_url` still sends an http request when the scheme is allowed (here to a closed port, so it fails after the check).
+    #[test]
+    fn fetch_url_passes_http_urls_to_urlopen() {
+        let Some(py) = python() else { return };
+        let code = crate::model::ToolDef::preset("Fetch a URL").code;
+        let script = format!(
+            "def fetch_url(url: str):\n{}\n\ntry:\n    fetch_url('http://127.0.0.1:9/')\nexcept Exception as e:\n    print(type(e).__name__)",
+            code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect::<String>()
+        );
+        let out = Command::new(&py).arg("-c").arg(script).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).trim().ends_with("URLError"), "an http URL is not refused by the scheme check");
+    }
+
+    /// Link-local addresses (cloud metadata) are refused, also when a redirect leads there or to another scheme.
+    #[test]
+    fn fetch_url_refuses_link_local_addresses_and_checks_redirects() {
+        let Some(py) = python() else { return };
+        let code = crate::model::ToolDef::preset("Fetch a URL").code;
+        let body = code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect::<String>();
+        let script = format!(
+            r#"def fetch_url(url: str):
+{body}
+import http.server, json, threading
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", {{"/ftp": "ftp://127.0.0.1:1/x", "/meta": "http://169.254.169.254/latest/"}}[self.path])
+        self.end_headers()
+
+server = http.server.HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+here = f"http://127.0.0.1:{{server.server_port}}"
+print(json.dumps([fetch_url(u) for u in ["http://169.254.169.254/latest/", "http://[fe80::1]/", "http://[::ffff:169.254.169.254]/", here + "/ftp", here + "/meta"]]))
+server.shutdown()
+"#
+        );
+        let out = Command::new(&py).arg("-c").arg(script).env("no_proxy", "*").stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        let r: Vec<&str> = v.arr().iter().map(|x| x.str().unwrap()).collect();
+        assert!(r[..3].iter().all(|x| x.starts_with("error:") && x.contains("link-local")), "{r:?}");
+        assert!(r[3].starts_with("error: redirect refused: only http and https"), "{r:?}");
+        assert!(r[4].starts_with("error: redirect refused:") && r[4].contains("link-local"), "{r:?}");
     }
 
     /// The reasoning effort comes from LLM_REASONING_EFFORT, a node's own setting wins, and the runtime follows the same rule.

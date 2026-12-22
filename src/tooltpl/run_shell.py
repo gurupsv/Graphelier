@@ -1,3 +1,4 @@
+import glob
 import shlex
 import signal
 import subprocess
@@ -292,6 +293,139 @@ def operands(toks, opts_with_arg=frozenset()):
     return out
 
 
+# Search programs, and their options that take a value (the value is not a path the program searches).
+search_bins = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+grep_value_letters, rg_value_letters = "efmABCdD", "efmABCgtTMjE"
+search_value_longs = {"--regexp", "--file", "--max-count", "--include", "--exclude", "--exclude-dir", "--exclude-from", "--directories", "--glob", "--type", "--type-not", "--context", "--after-context", "--before-context", "--max-depth"}
+# `ps` options that take a value, so that `-o user` is not read as the letters u, s, e, r.
+ps_value_letters, ps_bsd_value_letters = "oOpCuUgGtsqN", "oOptUqN"  # in BSD style, `u` takes none (`ps auxe`)
+ps_value_longs = {"--sort", "--pid", "--ppid", "--user", "--User", "--group", "--Group", "--tty", "--sid", "--format", "--cols", "--columns", "--rows", "--lines", "--width"}
+
+
+def ps_shows_env(args):
+    """True for `ps e` / `ps auxe` / `ps eww` (BSD letters) and `-E` (macOS): they print environments. `-e` alone lists every process."""
+    i = 0
+    while i < len(args):
+        a, i = args[i], i + 1
+        if a.startswith("--"):
+            i += a in ps_value_longs
+            continue
+        dash = a.startswith("-")
+        letters = a[1:] if dash else a
+        if not letters.isalpha():
+            continue
+        for k, c in enumerate(letters):
+            if c == "E" or (c == "e" and not dash):
+                return True
+            if c in (ps_value_letters if dash else ps_bsd_value_letters):  # the rest of the word, or else the next word, is the value
+                i += k == len(letters) - 1
+                break
+    return False
+
+
+def search_args(head, toks):
+    """(flags as (name, value) pairs, indices of pattern / filter words, operands that are searched) of a grep-like command."""
+    letters = grep_value_letters if head.endswith("grep") else rg_value_letters
+    flags, words, paths, given, i = [], set(), [], False, 1
+    while i < len(toks):
+        t = toks[i]
+        if t == "--":
+            paths += range(i + 1, len(toks))
+            break
+        name, value, at = None, "", i
+        if t.startswith("--"):
+            name, eq, value = t.partition("=")
+            if not eq and name in search_value_longs and i + 1 < len(toks):
+                i, at, value = i + 1, i + 1, toks[i + 1]
+            flags.append((name, value))
+        elif t.startswith("-") and t != "-":
+            for k, c in enumerate(t[1:], 1):
+                name, value = "-" + c, ""
+                if c in letters:
+                    value = t[k + 1:]
+                    if not value and i + 1 < len(toks):
+                        i, at, value = i + 1, i + 1, toks[i + 1]
+                    flags.append((name, value))
+                    break
+                flags.append((name, value))
+        else:
+            paths.append(i)
+        if name in ("-e", "--regexp", "-f", "--file"):
+            given = True
+        if name in ("-e", "--regexp", "--exclude", "--exclude-dir"):
+            words.add(at)  # a pattern or a filter, not a file that is read
+        i += 1
+    if paths and not given:
+        words.add(paths.pop(0))
+    return flags, words, [toks[j] for j in paths]
+
+
+def filter_words(head, toks):
+    """Indices of the words that only name what to look for or to leave out, so `.git` there reads nothing."""
+    if head in search_bins:
+        return search_args(head, toks)[1]
+    if head == "git" and "grep" in toks:
+        at = toks.index("grep")
+        return {at + j for j in search_args("grep", toks[at:])[1]}
+    if head == "find":
+        out = set()
+        for i, t in enumerate(toks[:-1]):
+            if t in ("-name", "-iname", "-path", "-ipath", "-wholename") and (toks[i - 1] in ("-not", "!") or toks[i + 2:i + 3] == ["-prune"]):
+                out.add(i + 1)
+        return out
+    return set()
+
+
+def names_git(t):
+    """True for a path into .git, a wildcard that reaches into it (`.g?t/config`) included."""
+    parts = t.lower().split("/")
+    return ".git" in parts or any(p.startswith(".") and re.search(r"[*?\[]", p) and fnmatch.fnmatchcase(".git", p) for p in parts[:-1])
+
+
+def recursive_search_problem(head, toks, cwd):
+    """A recursive grep names no file, so look at what it would read: .git and secrets files must be left out of it."""
+    flags, _, paths = search_args(head, toks)
+    names = {n for n, _ in flags}
+    if head.endswith("grep"):
+        recursive = names & {"-r", "-R", "--recursive", "--dereference-recursive"} or any(n in ("-d", "--directories") and v == "recurse" for n, v in flags)
+        if not recursive:
+            return None
+        hidden = True
+    else:  # rg, ag, ack search folders by default, and skip hidden files unless told otherwise
+        hidden = bool(names & {"--hidden", "-.", "--unrestricted"}) or [n for n, _ in flags].count("-u") > 1
+    globs = [v for n, v in flags if n in ("-g", "--glob")]
+    includes = [v for n, v in flags if n == "--include"] + [g for g in globs if not g.startswith("!")]
+    excludes = [v for n, v in flags if n == "--exclude"] + [g[1:] for g in globs if g.startswith("!")]
+    skip_named = [v.rstrip("/") for n, v in flags if n == "--exclude-dir"] + [g.strip("!/*") for g in globs if g.startswith("!")]
+
+    def matches(name, patterns):
+        return any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+    def read(name):
+        return not matches(name, excludes) and (not includes or matches(name, includes))
+
+    def why(what, fix):
+        return f"this search would also read {what}. Use the grep tool, which leaves it out, or add {fix}"
+
+    seen = 0
+    for p in paths or ["."]:
+        start = os.path.join(cwd, os.path.expanduser(os.path.expandvars(p)))
+        for base in (glob.glob(start) if re.search(r"[*?\[]", p) else [start]):
+            if not inside(os.path.realpath(base)):
+                continue
+            for folder, dirs, files in os.walk(base):
+                if ".git" in dirs and hidden and not matches(".git", skip_named) and read("config"):
+                    return why(".git (its config can hold tokens)", "--exclude-dir=.git")
+                dirs[:] = [d for d in dirs if d not in skip_dirs and not matches(d, skip_named) and (hidden or not d.startswith("."))]
+                for f in files:
+                    if is_secret(f) and read(f) and (hidden or not f.startswith(".")):
+                        return why(f"the secrets file {f}", f"--exclude={shlex.quote(f)}")
+                seen += len(files) + 1
+                if seen > 20000:  # a guard rail: a huge tree is not listed to its end
+                    return None
+    return None
+
+
 def check_git(toks):
     i = 1
     while i < len(toks) and toks[i].startswith("-"):
@@ -319,14 +453,31 @@ def check_policy(cmd, depth=0):
             if re.search(rx, cmd):
                 return f"matches RELAY_SHELL_DENY_EXTRA pattern {rx!r}"
         for t in tokens(cmd):
+            if t.startswith(("--exclude=", "--exclude-dir=", "--glob=!", "!")):
+                continue  # leaving a secrets file out of a search reads nothing
             name = os.path.basename(t.strip("\"'`;&|()<>"))
             if name and is_secret(name):
                 return f"{name} looks like a secrets file (keys or credentials); use its template (for example .env.example) to learn the variable names"
     if cred_paths.search(cmd):
         return "access to credential files (ssh/aws/gh/gpg/netrc/Relay settings/...) is not allowed"
+    if re.search(r"/proc/[^\s;&|]*environ\b", cmd):
+        return "reading /proc/<pid>/environ shows the environment of a process (it holds API keys), which is not allowed"
     if git_state_paths.search(cmd) and write_hint.search(cmd):
         return "writing .git config, hooks or attributes is not allowed (git would run what is written there)"
+    cwd = root
     for seg in split_segments(cmd):
+        # the same rule as the file tools (resolve): .git/config often holds a remote URL with a token
+        words = [w for t in tokens(seg) for w in re.split(r"[<>]+", t) if w]
+        bare_words, bad = strip_wrappers(words, depth)
+        if bad:
+            return bad
+        skipped = {len(words) - len(bare_words) + i for i in filter_words(os.path.basename(bare_words[0]), bare_words)} if bare_words else set()
+        for i, w in enumerate(words):
+            w = w.strip("\"'`;&|()")
+            if "/proc/" in w and re.search(r"[*?\[{]", w):
+                return "a wildcard under /proc can reach the environment of a process (it holds API keys), which is not allowed"
+            if i not in skipped and names_git(w):
+                return "access to .git is not allowed (its config can hold tokens), as for the file tools. Allowed: git status, diff, log, show, ..."
         toks, bad = strip_wrappers(tokens(seg), depth)
         if bad:
             return bad
@@ -355,6 +506,14 @@ def check_policy(cmd, depth=0):
             return bad
         if head in deny_bins:
             return f"`{head}` is not allowed (no network/GitHub/signing/privileged tools)"
+        if head == "ps" and ps_shows_env(toks[1:]):
+            return "`ps` with e or -E (ps eww, ps auxe, ps -E) prints the environment of other processes, which holds API keys"
+        if head in search_bins:
+            bad = recursive_search_problem(head, toks, cwd)
+            if bad:
+                return bad
+        if head in ("cd", "pushd"):
+            cwd = os.path.join(cwd, next((t for t in toks[1:] if not t.startswith("-")), "."))
         if any(n.startswith("build_production") for n in names):
             return "production builds are not allowed"
         if head == "git":

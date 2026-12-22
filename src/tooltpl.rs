@@ -112,6 +112,10 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("grep", 3, "d99684baca8297d5"),
     ("run_shell", 6, "0f2af7a0e64aac98"),
     ("read_file", 3, "fb31dec4ff5e6d6b"),
+    ("git_diff", 3, "5f677e43652311eb"),
+    ("run_shell", 7, "43018adb8967551c"),
+    ("git_diff", 4, "7c18e9229a94ced6"),
+    ("run_shell", 8, "0ff9f01b7692a369"),
 ];
 
 /// A template as it is in this version of Relay.
