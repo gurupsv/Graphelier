@@ -10,15 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use egui::{pos2, vec2, Id, Key, Rect, RichText, Ui};
+use egui::{pos2, vec2, Align2, Id, Key, Rect, RichText, Stroke, Ui};
 
 use crate::app::App;
 use crate::ci::{self, Extras};
+use crate::icons::{self, Icon};
 use crate::merge::{Kind as ChangeKind, Merge, Side};
 use crate::model::Graph;
 use crate::project::Loaded;
 use crate::projectdir::{self, Files, WriteReport};
 use crate::runtime;
+use crate::theme::*;
 
 /// How often the open folder is looked at for outside edits (seconds).
 const WATCH_EVERY: f64 = 1.0;
@@ -71,6 +73,54 @@ enum Act {
     AddCi,
     AddLanggraph,
     ExportPython,
+}
+
+impl Act {
+    fn icon(self) -> Icon {
+        match self {
+            Act::OpenFile | Act::ExportPython => Icon::File,
+            Act::OpenFolder | Act::ExportRunner => Icon::Folder,
+            Act::UpdateRunner => Icon::Export,
+            Act::AddCi => Icon::Play,
+            Act::AddLanggraph => Icon::Graph,
+        }
+    }
+}
+
+/// How long a picked menu row stays lit (seconds).
+const PICK_FLASH: f64 = 0.14;
+
+/// One row of a top bar drop-down: an icon tile, the label and, after two spaces, a note in grey. It lights up under
+/// the pointer and fills while pressed or once picked. Returns whether it was clicked.
+fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool) -> bool {
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), sense);
+    let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let hot = enabled && (resp.hovered() || resp.has_focus());
+    let down = enabled && (picked || resp.is_pointer_button_down_on());
+    let p = ui.painter();
+    let (fill, ink, note, tile, glyph) = if down {
+        (PRIMARY, WHITE, LABEL_BORDER, SELECTED, WHITE)
+    } else if hot {
+        (PRIMARY_SOFT, PRIMARY, MUTED, WHITE, PRIMARY)
+    } else if enabled {
+        (WHITE, INK, MUTED, SURFACE, MUTED)
+    } else {
+        (WHITE, FAINT, FAINT, SURFACE, FAINT)
+    };
+    p.rect_filled(rect, cr(7.0), fill);
+    // Pressed rows give a little: the content moves down a point.
+    let cy = rect.center().y + if down { 1.0 } else { 0.0 };
+    let square = Rect::from_center_size(pos2(rect.left() + 18.0, cy), vec2(24.0, 24.0));
+    p.rect_filled(square, cr(6.0), tile);
+    icons::paint(p, icon, square.center(), 14.0, glyph);
+    let (title, rest) = label.split_once("  ").unwrap_or((label, ""));
+    let drawn = text(p, pos2(rect.left() + 38.0, cy), Align2::LEFT_CENTER, title, 12.5, W::Semi, false, ink);
+    if !rest.is_empty() {
+        text(p, pos2(drawn.right() + 8.0, cy), Align2::LEFT_CENTER, rest.trim(), 11.0, W::Regular, false, note);
+    }
+    resp.clicked()
 }
 
 /// The "New workflow" dialog.
@@ -310,7 +360,8 @@ impl App {
     }
 
     pub fn pick_and_open_folder(&mut self, now: f64) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Open a Relay project folder").set_directory(self.default_location()).pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Open a Relay project folder").set_directory(self.open_start_dir()).pick_folder() {
+            self.remember_open_dir(&dir, now);
             self.open_folder(&dir, now);
         }
     }
@@ -593,14 +644,15 @@ impl App {
     }
 
     pub fn toggle_menu(&mut self, kind: Menu, anchor: Rect) {
+        self.menu_pick = None;
         self.menu = if self.menu.is_some_and(|(k, _)| k == kind) { None } else { Some((kind, anchor)) };
     }
 
     fn menu_items(&self, kind: Menu) -> Vec<(String, bool, Act)> {
         match kind {
             Menu::Open => vec![
-                ("Workflow file…  (.py or .json)".to_string(), true, Act::OpenFile),
-                ("Project folder…".to_string(), true, Act::OpenFolder),
+                ("File…  (.py or .json)".to_string(), true, Act::OpenFile),
+                ("Folder…  (Relay project)".to_string(), true, Act::OpenFolder),
             ],
             Menu::Export => {
                 let imported = self.graph.provenance.is_some();
@@ -628,25 +680,37 @@ impl App {
     pub fn menu_ui(&mut self, ui: &mut Ui, now: f64) {
         let Some((kind, anchor)) = self.menu else { return };
         let items = self.menu_items(kind);
-        let mut chosen = None;
+        let now_t = ui.input(|i| i.time);
+        // A picked row stays lit for a moment before the menu closes and its action runs: a file dialog blocks the
+        // window, so acting on the click itself would show no answer to it.
+        let picked = self.menu_pick;
+        let mut clicked = None;
         let width = 300.0;
         let area = egui::Area::new(Id::unique("top_menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos2(anchor.right() - width, anchor.bottom() + 4.0))
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(width - 16.0);
-                    for (i, (label, enabled, _)) in items.iter().enumerate() {
-                        let b = egui::Button::new(label).frame(false).min_size(vec2(width - 16.0, 26.0));
-                        if ui.add_enabled(*enabled, b).clicked() {
-                            chosen = Some(i);
+                egui::Frame::popup(ui.style()).fill(WHITE).stroke(Stroke::new(1.0, BORDER)).corner_radius(cr(10.0)).inner_margin(6).show(ui, |ui| {
+                    ui.set_width(width - 12.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (i, (label, enabled, act)) in items.iter().enumerate() {
+                        if menu_row(ui, label, act.icon(), *enabled, picked.is_some_and(|(p, _)| p == i)) && picked.is_none() {
+                            clicked = Some(i);
                         }
                     }
                 });
             });
+        if let Some(i) = clicked {
+            self.menu_pick = Some((i, now_t));
+        }
+        let chosen = self.menu_pick.filter(|(_, at)| now_t - at >= PICK_FLASH).map(|(i, _)| i);
+        if self.menu_pick.is_some() {
+            ui.ctx().request_repaint();
+        }
         let outside = ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !anchor.contains(p)));
         if chosen.is_some() || outside || ui.input(|i| i.key_pressed(Key::Escape)) {
             self.menu = None;
+            self.menu_pick = None;
         }
         if let Some(i) = chosen {
             match items[i].2 {

@@ -61,6 +61,10 @@ impl App {
         if ghost(ui, new, "new", Icon::Plus, "New", "Start a workflow, in a project folder you choose (Ctrl/Cmd+N)") {
             self.open_new_dialog();
         }
+        for r in [imp, exp] {
+            let c = pos2(r.right() - 10.0, cy);
+            p.add(egui::Shape::line(vec![c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], Stroke::new(1.2, MUTED)));
+        }
         if ghost(ui, imp, "import", Icon::Import, "Open", "Open a project folder, a Relay workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, Shift for a folder, or drop it)") {
             self.toggle_menu(crate::folder::Menu::Open, imp);
         }

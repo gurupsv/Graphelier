@@ -92,12 +92,17 @@ pub struct SettingsState {
     reset_confirm: bool,
     pub prof: crate::profiles::ProfileUi,
     pub share: crate::sharepage::ShareUi,
+    /// The installation into Relay's own environment: running, or the last one of this session.
+    venv: Option<crate::venv::Job>,
+    venv_result: Option<Result<(), String>>,
+    /// The Python to make the environment with; empty = the one Relay finds.
+    venv_base: String,
 }
 
 impl Default for SettingsState {
     fn default() -> Self {
         let (tx, rx) = channel();
-        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, reset_confirm: false, prof: Default::default(), share: Default::default() }
+        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, reset_confirm: false, prof: Default::default(), share: Default::default(), venv: None, venv_result: None, venv_base: String::new() }
     }
 }
 
@@ -291,6 +296,9 @@ impl App {
         kit::hint(ui, "Auto looks for .venv or venv in the project folder and up to four folders above it, then uses python3 from PATH. The Python field in a tab's Run options overrides this for that tab only.");
 
         kit::separator(ui);
+        self.venv_ui(ui, now);
+
+        kit::separator(ui);
         kit::section(ui, "Interpreters");
         if list.is_empty() {
             kit::hint(ui, "None listed yet. Add one below, or use Detect to find the ones on this computer.");
@@ -361,7 +369,7 @@ impl App {
         if add {
             self.add_interpreter(now);
         }
-        kit::hint(ui, "A full path (…/bin/python) or a command on PATH (python3.12). Relay never installs packages: it only shows what is missing.");
+        kit::hint(ui, "A full path (…/bin/python) or a command on PATH (python3.12). Relay installs packages into its own environment (above) only, never into these.");
 
         kit::separator(ui);
         kit::section(ui, "Detect");
@@ -391,6 +399,144 @@ impl App {
                 self.save_config(now);
             }
         }
+    }
+
+    // ---- Relay's own environment ----------------------------------------------------------------
+
+    /// The requirements of the open workflow, and where they come from: the project's `runner/requirements.txt` when
+    /// it has one, completed with what the workflow's models, tools and variables need.
+    pub fn venv_requirements(&self) -> (String, String) {
+        let path = self.project_folder().join(crate::runtime::REQUIREMENTS_FILE);
+        let file = self.folder.as_ref().and_then(|_| crate::safefs::read_text(&path).ok());
+        // Models chosen by a variable are resolved with what a run would get.
+        let env = self.effective_env();
+        let lookup = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok());
+        // `Graph` is not `Clone`: the variables' values go into a list of extra packages instead.
+        let mut packages: Vec<&str> = vec![];
+        for n in &self.graph.nodes {
+            let spec = match n.kind {
+                crate::model::Kind::Agent => Some(&n.cfg.model),
+                crate::model::Kind::Conditional if n.cfg.llm_router => Some(&n.cfg.router_model),
+                _ => None,
+            };
+            if let Some(spec) = spec {
+                let model = crate::env::resolve_model(self.graph.model_of(spec), &lookup);
+                if let Some(p) = model.split_once(':').and_then(|(provider, _)| crate::runtime::provider_package(provider)) {
+                    packages.push(p);
+                }
+            }
+        }
+        if env.iter().any(|(n, v)| n == "LANGFUSE_PUBLIC_KEY" && !v.is_empty()) {
+            packages.push("langfuse");
+        }
+        let text = crate::venv::merge_requirements(file.as_deref(), &crate::runtime::requirements(&self.graph), &packages);
+        let from = match file {
+            Some(_) => format!("From {} and the open workflow.", path.display()),
+            None => "What the open workflow needs.".to_string(),
+        };
+        (text, from)
+    }
+
+    fn venv_ui(&mut self, ui: &mut Ui, now: f64) {
+        kit::section(ui, "Relay's environment");
+        let Some(dir) = crate::venv::default_dir() else {
+            kit::hint(ui, "No home folder was found on this system.");
+            return;
+        };
+        let python = crate::venv::python_in(&dir);
+        let exists = python.is_file();
+        let running = self.settings_tab.venv.is_some() && self.settings_tab.venv_result.is_none();
+        let (requirements, from) = self.venv_requirements();
+        kit::card(ui, |ui| {
+            ui.label(RichText::new(dir.display().to_string()).monospace().size(11.5).color(INK));
+            ui.label(RichText::new(if exists { "Created. Install again to add what another workflow needs." } else { "Not created yet." }).size(11.0).color(MUTED));
+            ui.add_space(4.0);
+            ui.label(RichText::new(&from).size(11.0).color(MUTED));
+            ui.label(RichText::new(requirements.trim_end()).monospace().size(11.0).color(INK));
+        });
+        if !exists {
+            kit::label(ui, "Python to create it with (3.10 or newer; empty = found automatically)");
+            kit::line(ui, &mut self.settings_tab.venv_base, true);
+        }
+        ui.horizontal(|ui| {
+            let label = if running { "Installing…" } else if exists { "Install packages and use it" } else { "Create environment and use it" };
+            if ui.add_enabled(!running, egui::Button::new(label)).clicked() {
+                self.start_venv(&dir, &requirements, now);
+            }
+            if running && kit::button(ui, "Cancel", false, false) {
+                if let Some(job) = &self.settings_tab.venv {
+                    job.cancel();
+                }
+            }
+        });
+        kit::hint(ui, "Creates a virtual environment in your home folder, installs the packages listed above and makes it the Python of the selected profile. Installing a package runs its code: read the list first, above all for a project you did not write.");
+        match &self.settings_tab.venv_result {
+            Some(Ok(())) => {
+                ui.label(RichText::new("The packages are installed.").size(11.0).color(SUCCESS));
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("Not installed: {e}.")).size(11.0).color(DANGER));
+            }
+            None => {}
+        }
+        if let Some(job) = &self.settings_tab.venv {
+            let out = crate::venv::tail(&job.log, 12);
+            kit::card(ui, |ui| {
+                ui.label(RichText::new(out).monospace().size(10.5).color(MUTED));
+                ui.label(RichText::new(job.log.display().to_string()).size(10.5).color(MUTED));
+            });
+        }
+    }
+
+    fn start_venv(&mut self, dir: &Path, requirements: &str, now: f64) {
+        let base = match self.settings_tab.venv_base.trim() {
+            "" => crate::venv::find_base(std::env::var_os("PATH").as_deref()),
+            b => b.to_string(),
+        };
+        self.settings_tab.venv_result = None;
+        match crate::venv::start(&base, dir, requirements) {
+            Ok(job) => self.settings_tab.venv = Some(job),
+            Err(e) => {
+                self.settings_tab.venv = None;
+                self.show_toast(format!("Couldn't start: {e}"), now);
+            }
+        }
+    }
+
+    /// Called every frame: when the installation ends, the environment becomes the selected profile's Python, whatever
+    /// page is in front.
+    pub fn poll_venv(&mut self, ui: &Ui, now: f64) {
+        if self.settings_tab.venv_result.is_some() {
+            return;
+        }
+        let Some(job) = &self.settings_tab.venv else { return };
+        match job.poll() {
+            None => ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)),
+            Some(result) => {
+                match &result {
+                    Ok(()) => {
+                        if let Some(dir) = crate::venv::default_dir() {
+                            self.use_venv(&dir, now);
+                        }
+                    }
+                    Err(e) => self.show_toast(format!("Environment not installed: {e}"), now),
+                }
+                self.settings_tab.venv_result = Some(result);
+            }
+        }
+    }
+
+    /// List the environment's Python and choose it in the selected profile.
+    pub fn use_venv(&mut self, dir: &Path, now: f64) {
+        let path = crate::venv::python_in(dir).display().to_string();
+        let id = match self.config.interpreters.iter().find(|i| i.path == path) {
+            Some(i) => i.id.clone(),
+            None => self.config.add_interpreter("Relay environment", &path),
+        };
+        self.settings_tab.checks.remove(&path);
+        self.set_profile_interpreter(Some(id), now);
+        let profile = self.config.profile(&self.profile_id()).map_or_else(String::new, |p| p.name.clone());
+        self.show_toast(format!("Packages installed. Profile “{profile}” now runs with Relay's environment."), now);
     }
 
     /// The folder a run of the open workflow looks for a `.venv` in.
@@ -546,6 +692,9 @@ impl App {
         }
         if let Some(d) = crate::config::config_dir() {
             rows.push(file_row(d.join("runs"), "Run history of workflows that are not saved anywhere"));
+        }
+        if let Some(d) = crate::venv::default_dir() {
+            rows.push(file_row(d, "Relay's Python environment"));
         }
         for (i, d) in self.library.dirs.iter().enumerate() {
             rows.push(file_row(d.clone(), if i == 0 { "Tool library (one file per tool)" } else { "Tool library folder you added" }));

@@ -253,8 +253,13 @@ The **State & tools** tab has an **Environment** section with two lists:
 
 The **Settings** tab (the gear at the right end of the tab row, or `Ctrl/Cmd+,`) holds what belongs to this computer: where the
 settings file is (with *Reveal* and *Export without secrets*), the **Profiles** (variables, secrets, Mock / Live, Python per setup), the list of **Python** interpreters (add by path, *Detect*, *Verify*
-reads the version and whether langgraph and langchain are installed; Relay never installs anything), the auto-stop limit, what **new
+reads the version and whether langgraph and langchain are installed; Relay installs nothing into these), **Relay's environment** (see below), the auto-stop limit, what **new
 workflows** start with (default model, recursion limit, checkpointer) and a list of **Files** Relay keeps for you.
+
+**Relay's environment** (Settings > Python) is a virtual environment in your home folder, `~/.relay/venv`, for local runs. The page lists the packages first (the open project's
+`runner/requirements.txt`, completed with what the workflow's models and tools need); *Create environment and use it* makes it with Python 3.10 or newer (found automatically, or the one
+you name), installs them with `pip` and chooses it as the selected profile's Python. Press it again to add what another workflow needs. The output is kept in `~/.relay/venv-install.log`.
+Installing a package runs its code, so read the list first for a project you did not write. The `relay-tools` package is not installed: Relay provides it to local runs itself.
 
 The **Tool library** (Settings > Tool library) keeps tools on this computer, one file each, with a version that goes up on every save. *Add tool…* in State & tools offers them under "From my library": the
 workflow gets a **copy** (so it still runs without the library) that remembers where it came from, and its card says whether it is up to date, edited here, or has a newer version in the library, with
@@ -392,7 +397,7 @@ them. To find out why a CI run went wrong:
 cargo run --release -- path/to/graph.py     # open a file at start-up
 ```
 
-or click **Open**, press `Ctrl/Cmd+O`, or drop a `.py` (or `.relay.json`) file on the window. There is also a
+or click **Open** (a drop-down: **File…** or **Folder…**; both start in the folder you opened from last), press `Ctrl/Cmd+O`, or drop a `.py` (or `.relay.json`) file on the window. There is also a
 headless mode: `relay --dump file.py` prints what was understood, and `relay --export file.py` prints
 the code Export would write (also for a `.relay.json` project).
 

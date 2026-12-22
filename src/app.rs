@@ -114,6 +114,8 @@ pub struct App {
     pub external: Option<Vec<String>>,
     /// The drop-down under the Open / Export button, and the button it hangs from.
     pub menu: Option<(crate::folder::Menu, Rect)>,
+    /// The drop-down row just clicked and when, while it is still lit.
+    pub menu_pick: Option<(usize, f64)>,
     pub new_dialog: Option<crate::folder::NewDialog>,
     /// The folder a project was last created, opened or saved in (where dialogs start).
     pub last_location: Option<PathBuf>,
@@ -176,6 +178,7 @@ impl App {
             folder: None,
             external: None,
             menu: None,
+            menu_pick: None,
             new_dialog: None,
             last_location: None,
             run,
@@ -264,6 +267,9 @@ impl App {
 
     /// Open a file: a Relay project (`.json`) or LangGraph Python.
     pub fn import_file(&mut self, path: &Path, now: f64) {
+        // A project's manifest counts as its folder: the next Open shows the folder's neighbours.
+        let opened = if Self::is_project_path(path) { crate::projectdir::folder_of(path) } else { path.to_path_buf() };
+        self.remember_open_dir(&opened, now);
         if Self::is_project_path(path) {
             return self.open_folder(path, now);
         }
@@ -423,8 +429,29 @@ impl App {
         }
     }
 
+    /// Where the Open dialogs start: the folder opened from last, while it still exists.
+    pub fn open_start_dir(&self) -> PathBuf {
+        let last = Path::new(&self.config.last_open_dir);
+        if !self.config.last_open_dir.is_empty() && last.is_dir() {
+            last.to_path_buf()
+        } else {
+            self.default_location()
+        }
+    }
+
+    /// Keep the folder that holds `path` (the file or project folder just picked) for the next Open.
+    pub fn remember_open_dir(&mut self, path: &Path, now: f64) {
+        let Some(dir) = path.parent().filter(|d| d.is_dir()) else { return };
+        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()).display().to_string();
+        if self.config.last_open_dir != dir {
+            self.config.last_open_dir = dir;
+            self.save_config(now);
+        }
+    }
+
     pub fn pick_and_import(&mut self, now: f64) {
         if let Some(path) = rfd::FileDialog::new()
+            .set_directory(self.open_start_dir())
             .add_filter("Workflows (LangGraph .py or Relay .json)", &["py", "json"])
             .add_filter("Python", &["py"])
             .add_filter("Relay workflow", &["json"])
@@ -569,6 +596,7 @@ impl App {
             self.start_run(now);
         }
         self.poll_run(ui, now);
+        self.poll_venv(ui, now);
         self.watch_folder(now, false);
         if self.folder.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
@@ -902,6 +930,37 @@ mod smoke_tests {
 
     /// The New dialog, the Open / Export drop-downs and the "changed outside Relay" question render without clashes.
     #[test]
+    fn the_open_dialogs_start_where_something_was_opened_last() {
+        let mut app = demo();
+        let dir = std::env::temp_dir().join(format!("relay-smoke-lastdir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("flow.py");
+        std::fs::write(&file, include_str!("../fixtures/react_agent.py")).unwrap();
+        app.import_file(&file, 0.0);
+        assert_eq!(app.open_start_dir(), std::path::absolute(&dir).unwrap());
+        // kept in the settings file
+        let again = crate::config::Config::from_json(&app.config.to_json());
+        assert_eq!(again.last_open_dir, app.config.last_open_dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(app.open_start_dir(), dir, "a folder that is gone is not used");
+    }
+
+    #[test]
+    fn the_environment_lists_its_packages_and_becomes_the_profiles_python() {
+        let mut app = demo();
+        let (list, _) = app.venv_requirements();
+        assert!(list.contains("langgraph") && list.contains("langchain") && !list.contains('#'), "{list}");
+        app.open_settings(Some(crate::settings_tab::Page::Python));
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(t.iter().any(|x| x.contains("Relay's environment") || x.contains("RELAY'S ENVIRONMENT")), "{t:?}");
+        let dir = std::env::temp_dir().join("relay-smoke-venv");
+        app.use_venv(&dir, 0.0);
+        app.use_venv(&dir, 0.0);
+        assert_eq!(app.config.interpreters.len(), 1);
+        assert_eq!(app.run_python().path, crate::venv::python_in(&dir).display().to_string());
+    }
+
+    #[test]
     fn the_folder_dialogs_and_menus_render() {
         let mut app = demo();
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
@@ -912,7 +971,7 @@ mod smoke_tests {
         for kind in [crate::folder::Menu::Open, crate::folder::Menu::Export] {
             app.menu = Some((kind, Rect::from_min_size(pos2(1200.0, 14.0), vec2(80.0, 34.0))));
             let t = window_texts(&mut app, Tab::Graph);
-            let want = if kind == crate::folder::Menu::Open { "Project folder…" } else { "Python module (.py)" };
+            let want = if kind == crate::folder::Menu::Open { "Folder…" } else { "Python module (.py)" };
             assert!(has(&t, want), "{kind:?}: {t:?}");
         }
         app.menu = None;

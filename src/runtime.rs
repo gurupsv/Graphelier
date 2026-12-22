@@ -24,7 +24,7 @@ pub fn embedded_version() -> Option<u32> {
 }
 
 /// The LangChain package for a `provider:model` prefix.
-fn provider_package(provider: &str) -> Option<&'static str> {
+pub fn provider_package(provider: &str) -> Option<&'static str> {
     Some(match provider.trim().to_lowercase().as_str() {
         "anthropic" => "langchain-anthropic",
         "openai" | "azure_openai" => "langchain-openai",

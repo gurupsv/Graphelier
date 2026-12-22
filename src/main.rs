@@ -23,6 +23,7 @@ mod toolparams;
 mod toolpkg;
 mod toolsync;
 mod undo;
+mod venv;
 mod layout;
 mod library;
 mod merge;

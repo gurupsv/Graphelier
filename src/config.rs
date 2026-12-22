@@ -27,7 +27,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 14] = ["mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 15] = ["last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +122,8 @@ pub struct Config {
     /// The team's share file (Settings > Team sharing): the path last used to export to or import from, so a file kept in a
     /// shared folder or repository is one click away. Empty = none yet.
     pub share_file: String,
+    /// The folder of the file or project opened last: the Open dialogs start there. Empty = none yet.
+    pub last_open_dir: String,
     /// Stop a run when a node makes this many similar tool calls among its latest calls; `None`: never chosen.
     pub loop_stop: Option<u32>,
     /// The settings came from the old flat format with variables in it: the Profiles page tells so until it is
@@ -131,7 +133,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), loop_stop: None, from_v1: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, from_v1: false }
     }
 }
 
@@ -643,6 +645,7 @@ impl Config {
         c.projects = v.get("projects").map_or(&[][..], Value::arr).iter().filter_map(|f| f.str().map(str::to_string)).filter(|f| !f.trim().is_empty()).take(MAX_PROJECTS).collect();
         c.mcp_servers = crate::mcp::list_from_json(v.get("mcp_servers"));
         c.share_file = v.s("share_file");
+        c.last_open_dir = v.s("last_open_dir");
         let active = v.s("active_profile");
         if c.profile(&active).is_some() {
             c.active = active;
@@ -735,6 +738,9 @@ impl Config {
         }
         if !self.share_file.is_empty() {
             items.push(("share_file", string(&self.share_file)));
+        }
+        if !self.last_open_dir.is_empty() {
+            items.push(("last_open_dir", string(&self.last_open_dir)));
         }
         if let Some(n) = self.loop_stop {
             items.push(("loop_stop", json::num(n)));
