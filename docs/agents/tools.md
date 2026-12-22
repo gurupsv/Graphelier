@@ -35,7 +35,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   local files through it. Link-local addresses (cloud metadata) are refused too, and every redirect is checked the same
   way (`urlopen` alone would follow one to `ftp:`). Loopback is deliberately not blocked (local dev servers); a name
   that resolves differently between the check and the request (DNS rebinding) is not covered. A preset is copied into
-  the workflow and never refreshed, so `ToolDef::outdated_warning` flags the earlier bodies (`OLD_FETCH_URL_CODE`) in
+  the workflow and never refreshed, so `ToolDef::outdated_warning` flags the earlier bodies (`OLD_FETCH_URL_CODE`, `OLD_CALCULATOR_CODE`) in
   the notes card when a project is opened: add the body there when you change the preset for a safety reason.
 * **Bounds added by the tool scan**: `grep` matches a pattern with a repeat (`*`, `+`, `{`)
   in a child Python that is killed after `RELAY_GREP_TIMEOUT` (a running match cannot be interrupted from a thread).

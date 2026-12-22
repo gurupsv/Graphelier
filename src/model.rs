@@ -442,7 +442,15 @@ impl ToolDef {
     /// A note for a tool that still has the code of an earlier, unsafe preset. It is shown when the workflow is opened
     /// and does not stop a run; a copy that was edited is the user's own code and gets none.
     pub fn outdated_warning(&self) -> Option<String> {
-        OLD_FETCH_URL_CODE.contains(&self.code.trim()).then(|| format!("Tool “{}” has an older, unsafe version of “Fetch a URL” (it can read local files or cloud metadata): remove it and add the preset again", self.name))
+        let code = self.code.trim();
+        let (preset, risk) = if OLD_FETCH_URL_CODE.contains(&code) {
+            ("Fetch a URL", "it can read local files or cloud metadata")
+        } else if code == OLD_CALCULATOR_CODE {
+            ("Calculator", "an expression such as 9 ** 9 ** 9 keeps computing for hours")
+        } else {
+            return None;
+        };
+        Some(format!("Tool “{}” has an older, unsafe version of “{preset}” ({risk}): remove it and add the preset again", self.name))
     }
 
     /// Problems of the tool options (same texts as `relay_run.py` `tool_problems`).
@@ -2336,6 +2344,9 @@ try:
         return response.read(int(size) if size.isdecimal() and int(size) > 0 else 4000).decode("utf-8", "replace")
 except ValueError as e:
     return f"error: {e}""#;
+
+/// The body the "Calculator" preset had before it bounded the size of its numbers.
+const OLD_CALCULATOR_CODE: &str = "import ast\nimport operator as op\n\nops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow, ast.USub: op.neg}\n\n\ndef ev(node):\n    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):\n        return node.value\n    if isinstance(node, ast.BinOp) and type(node.op) in ops:\n        return ops[type(node.op)](ev(node.left), ev(node.right))\n    if isinstance(node, ast.UnaryOp) and type(node.op) in ops:\n        return ops[type(node.op)](ev(node.operand))\n    raise ValueError(\"unsupported expression\")\n\n\nreturn str(ev(ast.parse(expression, mode=\"eval\").body))";
 
 /// The bodies the "Fetch a URL" preset had before. A saved workflow keeps its own copy of a preset's code, so these are
 /// recognised when it is opened (see `ToolDef::outdated_warning`).

@@ -282,7 +282,7 @@ The **State & tools** tab has an **Environment** section with two lists:
   you, and applied to **every run from every tab**. Use it for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...
   The file holds the keys as plain text: do not print or paste it. `relay --show-settings` prints it without
   secret values. The **Fetch a URL** preset reads http and https only and refuses link-local (cloud metadata) addresses, redirects
-  included; a workflow that still has an older copy of it is flagged when opened. `run_shell` refuses commands that name Relay's settings folder and `.git` paths (a guard rail, not a sandbox;
+  included; a workflow that still has an older copy of it, or of the **Calculator** preset (which had no limit on number size), is flagged when opened. `run_shell` refuses commands that name Relay's settings folder and `.git` paths (a guard rail, not a sandbox;
   the built-in `bash` has no such check). Committed secrets stay visible to `git grep` / `git log -p`.
 
 The **Settings** tab (the gear at the right end of the tab row, or `Ctrl/Cmd+,`) holds what belongs to this computer: where the

@@ -376,6 +376,18 @@ mod tests {
         assert!(w.len() == 1 && w[0].contains("older, unsafe version"), "{w:?}");
     }
 
+    #[test]
+    fn a_saved_copy_of_the_old_calculator_preset_is_reported_when_opened() {
+        let mut g = Graph::default();
+        g.add_tool_preset("Calculator");
+        assert!(from_json(&to_json(&g, "w", "")).unwrap().warnings.is_empty());
+        g.tools[0].code = "import ast\nimport operator as op\n\nops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow, ast.USub: op.neg}\n\n\ndef ev(node):\n    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):\n        return node.value\n    if isinstance(node, ast.BinOp) and type(node.op) in ops:\n        return ops[type(node.op)](ev(node.left), ev(node.right))\n    if isinstance(node, ast.UnaryOp) and type(node.op) in ops:\n        return ops[type(node.op)](ev(node.operand))\n    raise ValueError(\"unsupported expression\")\n\n\nreturn str(ev(ast.parse(expression, mode=\"eval\").body))".into();
+        let w = from_json(&to_json(&g, "w", "")).unwrap().warnings;
+        assert!(w.len() == 1 && w[0].contains("older, unsafe version of “Calculator”"), "{w:?}");
+        g.tools[0].code.push_str("\n# edited");
+        assert!(from_json(&to_json(&g, "w", "")).unwrap().warnings.is_empty(), "an edited copy is the user's own code");
+    }
+
     fn rich_graph() -> Graph {
         let mut g = Graph::sample();
         let agent = g.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
