@@ -78,10 +78,6 @@ pub struct RunDashState {
     pub open: bool,
     /// The tab is the one in front.
     pub active: bool,
-    /// `Some(true)` = dark, `Some(false)` = light, `None` = follow the system (until the app has its own setting).
-    pub dark_pref: Option<bool>,
-    /// The system's appearance, remembered because the window reports it only when it changes.
-    system_dark: Option<bool>,
     /// Index into `sources` of the one in use.
     pub source: usize,
     sources: Vec<Arc<dyn RunSource>>,
@@ -121,8 +117,6 @@ impl Default for RunDashState {
         RunDashState {
             open: false,
             active: false,
-            dark_pref: None,
-            system_dark: None,
             source: 0,
             sources: vec![],
             local_key: None,
@@ -313,10 +307,7 @@ impl App {
         if self.rundash.pick == Pick::Live {
             self.rundash_live(now);
         }
-        if let Some(t) = ui.ctx().input(|i| i.raw.system_theme) {
-            self.rundash.system_dark = Some(t == egui::Theme::Dark);
-        }
-        let pal = Palette::new(self.rundash.dark_pref.or(self.rundash.system_dark).unwrap_or(false));
+        let pal = Palette::new(crate::theme::is_dark());
         let p = ui.painter_at(r);
         p.rect_filled(r, 0.0, pal.bg);
         if self.rundash.loading || self.rundash.listing || (self.rundash.pick == Pick::Live && self.run.active()) {

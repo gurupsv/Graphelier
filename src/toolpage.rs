@@ -94,13 +94,13 @@ fn whose(starter: bool) -> &'static str {
 fn state_line(st: &State, v: u32, starter: bool) -> (String, egui::Color32) {
     let from = if starter { "Relay's starter tool" } else { "the library" };
     match st {
-        State::UpToDate => (format!("from {from}, v{v}, up to date"), SUCCESS),
-        State::NewerInLibrary(n) => (format!("from {from} v{v}: v{n} is available"), GLYPH_AMBER),
-        State::EditedHere => (format!("from {from} v{v}, edited here"), PRIMARY),
-        State::BothChanged(n) if starter => (format!("{from}: edited here or older than any shipped version, and Relay is at v{n}"), DANGER),
-        State::BothChanged(n) => (format!("from {from} v{v}: edited here, and the library is at v{n}"), DANGER),
-        State::NotFound if starter => (format!("{from} v{v}: this Relay does not have it, it works as an ordinary tool"), MUTED),
-        State::NotFound => (format!("from {from} v{v}: not found on this computer, it works as an ordinary tool"), MUTED),
+        State::UpToDate => (format!("from {from}, v{v}, up to date"), pal().success),
+        State::NewerInLibrary(n) => (format!("from {from} v{v}: v{n} is available"), pal().glyph_amber),
+        State::EditedHere => (format!("from {from} v{v}, edited here"), pal().primary),
+        State::BothChanged(n) if starter => (format!("{from}: edited here or older than any shipped version, and Relay is at v{n}"), pal().danger),
+        State::BothChanged(n) => (format!("from {from} v{v}: edited here, and the library is at v{n}"), pal().danger),
+        State::NotFound if starter => (format!("{from} v{v}: this Relay does not have it, it works as an ordinary tool"), pal().muted),
+        State::NotFound => (format!("from {from} v{v}: not found on this computer, it works as an ordinary tool"), pal().muted),
     }
 }
 
@@ -175,9 +175,9 @@ pub fn row_ui(ui: &mut Ui, t: &ToolDef, lib: &Library, diff_open: bool) -> Vec<T
             kit::card(ui, |ui| {
                 for (c, l) in lines.iter().take(80) {
                     let color = match c {
-                        '+' => SUCCESS,
-                        '-' => DANGER,
-                        _ => MUTED,
+                        '+' => pal().success,
+                        '-' => pal().danger,
+                        _ => pal().muted,
                     };
                     ui.label(RichText::new(format!("{c} {l}")).monospace().size(11.0).color(color));
                 }
@@ -348,7 +348,7 @@ impl App {
     pub fn tool_source_ui(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tool source").size(12.0).color(INK));
+            ui.label(RichText::new("Tool source").size(12.0).color(pal().ink));
             if kit::toggle_chip(ui, "Embed code", !self.graph.settings.package_tools) && self.graph.settings.package_tools {
                 self.graph.settings.package_tools = false;
                 changed = true;
@@ -365,10 +365,10 @@ impl App {
                 match toollib::state(t, &self.library) {
                     Some(State::UpToDate) => {}
                     Some(State::NotFound) | None => {
-                        ui.label(RichText::new(format!("{} is not in this computer's library: a run needs an installed package that has it", t.name)).size(11.0).color(DANGER));
+                        ui.label(RichText::new(format!("{} is not in this computer's library: a run needs an installed package that has it", t.name)).size(11.0).color(pal().danger));
                     }
                     Some(_) => {
-                        ui.label(RichText::new(format!("{}: the package's version runs, not this copy (it differs from the library's)", t.name)).size(11.0).color(GLYPH_AMBER));
+                        ui.label(RichText::new(format!("{}: the package's version runs, not this copy (it differs from the library's)", t.name)).size(11.0).color(pal().glyph_amber));
                     }
                 }
             }
@@ -394,11 +394,11 @@ impl App {
             let using = self.workflows_using(&t.id);
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("@tool").monospace().size(11.0).color(PRIMARY));
-                    ui.label(RichText::new(&t.id).monospace().size(12.0).strong().color(INK));
-                    kit::chip(ui, &format!("v{}", t.revision), PRIMARY, PRIMARY_SOFT);
+                    ui.label(RichText::new("@tool").monospace().size(11.0).color(pal().primary));
+                    ui.label(RichText::new(&t.id).monospace().size(12.0).strong().color(pal().ink));
+                    kit::chip(ui, &format!("v{}", t.revision), pal().primary, pal().primary_soft);
                     for r in &t.requires {
-                        kit::chip(ui, r, MUTED, SURFACE);
+                        kit::chip(ui, r, pal().muted, pal().surface);
                     }
                 });
                 let about = t.def.description.lines().next().unwrap_or("").trim();
@@ -423,7 +423,7 @@ impl App {
                         dup = Some(t.id.clone());
                     }
                     if self.tool_ui.confirm_delete.as_deref() == Some(t.id.as_str()) {
-                        ui.label(RichText::new("Workflows keep their copies.").size(11.0).color(DANGER));
+                        ui.label(RichText::new("Workflows keep their copies.").size(11.0).color(pal().danger));
                         if kit::small_button(ui, "Yes, delete it", "") {
                             match self.library.delete(&t.id) {
                                 Ok(()) => self.show_toast(format!("{} deleted from the library", t.id), now),
@@ -479,8 +479,8 @@ impl App {
         let mut take: Option<usize> = None;
         for (i, (label, d)) in starters.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&d.name).monospace().size(12.0).color(INK));
-                ui.label(RichText::new(label).size(11.0).color(MUTED));
+                ui.label(RichText::new(&d.name).monospace().size(12.0).color(pal().ink));
+                ui.label(RichText::new(label).size(11.0).color(pal().muted));
                 if kit::small_button(ui, "Duplicate to My tools", "") {
                     take = Some(i);
                 }
@@ -520,7 +520,7 @@ impl App {
         let mut remove: Option<usize> = None;
         for (i, f) in self.config.tool_folders.clone().iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(f).monospace().size(11.5).color(INK));
+                ui.label(RichText::new(f).monospace().size(11.5).color(pal().ink));
                 if kit::small_button(ui, "Remove", "Stop reading tools from this folder (nothing is deleted)") {
                     remove = Some(i);
                 }
@@ -550,7 +550,7 @@ impl App {
             self.reload_library();
         }
         for p in self.library.problems.clone() {
-            ui.label(RichText::new(p).size(11.0).color(DANGER));
+            ui.label(RichText::new(p).size(11.0).color(pal().danger));
         }
     }
 
@@ -582,19 +582,19 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| match &r.scan {
                     Ok(s) => {
-                        ui.label(RichText::new(&s.name).size(12.5).strong().color(INK));
-                        kit::chip(ui, &format!("{} linked tool{}", s.items.len(), if s.items.len() == 1 { "" } else { "s" }), MUTED, SURFACE);
+                        ui.label(RichText::new(&s.name).size(12.5).strong().color(pal().ink));
+                        kit::chip(ui, &format!("{} linked tool{}", s.items.len(), if s.items.len() == 1 { "" } else { "s" }), pal().muted, pal().surface);
                         if s.outdated() > 0 {
-                            kit::chip(ui, &format!("{} out of date", s.outdated()), DANGER, SURFACE);
+                            kit::chip(ui, &format!("{} out of date", s.outdated()), pal().danger, pal().surface);
                         } else if !s.items.is_empty() {
-                            kit::chip(ui, "up to date", PRIMARY, PRIMARY_SOFT);
+                            kit::chip(ui, "up to date", pal().primary, pal().primary_soft);
                         }
                         if r.open {
-                            kit::chip(ui, "open in a tab", MUTED, SURFACE);
+                            kit::chip(ui, "open in a tab", pal().muted, pal().surface);
                         }
                     }
                     Err(e) => {
-                        ui.label(RichText::new(e).size(11.5).color(DANGER));
+                        ui.label(RichText::new(e).size(11.5).color(pal().danger));
                     }
                 });
                 kit::hint(ui, &r.path.display().to_string());
@@ -659,7 +659,7 @@ impl App {
         let mut keep = true;
         let next = self.library.get(&d.id).map_or(1, |t| t.revision + 1);
         kit::card(ui, |ui| {
-            ui.label(RichText::new(format!("Editing {} (saving makes v{next})", d.id)).size(12.0).strong().color(INK));
+            ui.label(RichText::new(format!("Editing {} (saving makes v{next})", d.id)).size(12.0).strong().color(pal().ink));
             kit::field(ui, "Description (the model reads this)", &mut d.def.description, false);
             crate::toolparams::ui(ui, "draft", &mut d.def.params);
             kit::field(ui, "Returns", &mut d.def.returns, true);

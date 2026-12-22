@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use egui::{pos2, vec2, Align2, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
 use crate::docs::{blank_graph, Doc};
 use crate::env::EnvVar;
@@ -621,10 +621,11 @@ impl eframe::App for App {
 impl App {
     /// The whole window: top bar, tabs, the active tab's panels and the status bar.
     pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
+        crate::theme::apply(ui, self.config.appearance);
         let screen = ui.max_rect();
         let now = ui.input(|i| i.time);
 
-        ui.painter().rect_filled(screen, 0.0, WHITE);
+        ui.painter().rect_filled(screen, 0.0, pal().panel);
 
         // macOS has no default menu here (see `main.rs`), so Cmd+Q is ours: it closes the window like the red button.
         if cfg!(target_os = "macos") && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
@@ -775,9 +776,9 @@ impl App {
         self.external_modal(ui, now);
         if dropping {
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop_overlay")));
-            painter.rect_filled(canvas, 0.0, PRIMARY_SOFT.gamma_multiply(0.85));
-            painter.rect_stroke(canvas.shrink(14.0), cr(12.0), Stroke::new(2.0, PRIMARY), egui::StrokeKind::Inside);
-            text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py, a Relay .json or a project folder to open it", 16.0, W::Bold, false, PRIMARY);
+            painter.rect_filled(canvas, 0.0, pal().primary_soft.gamma_multiply(0.85));
+            painter.rect_stroke(canvas.shrink(14.0), cr(12.0), Stroke::new(2.0, pal().primary), egui::StrokeKind::Inside);
+            text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py, a Relay .json or a project folder to open it", 16.0, W::Bold, false, pal().primary);
         }
         // Undo / redo: everything the panels changed this frame is compared with the last recorded state.
         let busy = ui.input(|i| i.pointer.any_down());
@@ -914,12 +915,12 @@ impl App {
         let h = 44.0 + shown as f32 * row_h + if self.notes.len() > shown { 22.0 } else { 0.0 };
         let card = Rect::from_min_size(pos2(canvas.right() - 16.0 - w, canvas.top() + 66.0), vec2(w, h));
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("notes")));
-        painter.rect_filled(card, cr(9.0), WHITE);
-        painter.rect_stroke(card, cr(9.0), Stroke::new(1.0, NODE_BORDER), egui::StrokeKind::Inside);
-        text(&painter, card.min + vec2(14.0, 20.0), Align2::LEFT_CENTER, &format!("Import notes ({})", self.notes.len()), 12.0, W::Bold, false, INK);
+        painter.rect_filled(card, cr(9.0), pal().panel);
+        painter.rect_stroke(card, cr(9.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
+        text(&painter, card.min + vec2(14.0, 20.0), Align2::LEFT_CENTER, &format!("Import notes ({})", self.notes.len()), 12.0, W::Bold, false, pal().ink);
         let close = Rect::from_center_size(pos2(card.right() - 20.0, card.top() + 20.0), vec2(24.0, 24.0));
         let resp = ui.interact(close, Id::unique("notes_close"), egui::Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        text(&painter, close.center(), Align2::CENTER_CENTER, "×", 17.0, W::Medium, false, if resp.hovered() { INK } else { MUTED });
+        text(&painter, close.center(), Align2::CENTER_CENTER, "×", 17.0, W::Medium, false, if resp.hovered() { pal().ink } else { pal().muted });
         for (i, n) in self.notes.iter().take(shown).enumerate() {
             let y = card.top() + 44.0 + i as f32 * row_h;
             let mut line = n.clone();
@@ -934,12 +935,12 @@ impl App {
                 line.pop();
             }
             let at = pos2(card.left() + 14.0, y + 8.0);
-            text(&painter, at, Align2::LEFT_CENTER, &line, 11.0, W::Regular, false, MUTED);
+            text(&painter, at, Align2::LEFT_CENTER, &line, 11.0, W::Regular, false, pal().muted);
             ui.interact(Rect::from_min_size(pos2(card.left(), y - 4.0), vec2(w, row_h)), Id::unique(("note", i)), egui::Sense::hover())
                 .on_hover_text(n);
         }
         if self.notes.len() > shown {
-            text(&painter, pos2(card.left() + 14.0, card.bottom() - 14.0), Align2::LEFT_CENTER, &format!("+ {} more", self.notes.len() - shown), 11.0, W::Medium, false, FAINT);
+            text(&painter, pos2(card.left() + 14.0, card.bottom() - 14.0), Align2::LEFT_CENTER, &format!("+ {} more", self.notes.len() - shown), 11.0, W::Medium, false, pal().faint);
         }
         if resp.clicked() {
             self.notes.clear();
@@ -962,13 +963,13 @@ impl App {
             pos2(canvas.center().x, canvas.bottom() - 84.0),
             vec2(w, 36.0),
         );
-        painter.rect_filled(r, cr(9.0), INK);
-        text(&painter, r.center(), Align2::CENTER_CENTER, &msg, 12.0, W::Medium, false, Color32::WHITE);
+        painter.rect_filled(r, cr(9.0), pal().toast_bg);
+        text(&painter, r.center(), Align2::CENTER_CENTER, &msg, 12.0, W::Medium, false, pal().toast_text);
     }
 }
 
 pub fn border_line(p: &egui::Painter, a: Pos2, b: Pos2) {
-    p.line_segment([a, b], Stroke::new(1.0, BORDER));
+    p.line_segment([a, b], Stroke::new(1.0, pal().border));
 }
 
 #[cfg(test)]
@@ -1624,7 +1625,7 @@ mod smoke_tests {
         assert!(app.rundash.open && app.rundash.active);
         assert_eq!(app.rundash.pick, crate::rundash::Pick::Live, "the run in front is shown first");
         for dark in [true, false] {
-            app.rundash.dark_pref = Some(dark);
+            app.config.appearance = if dark { crate::theme::Appearance::Dark } else { crate::theme::Appearance::Light };
             let t = window_texts(&mut app, Tab::Graph);
             for want in ["Run viewer", "Fix the thing", "Run timeline", "Recent activity", "Dev agent", "The run finished cleanly"] {
                 assert!(t.iter().any(|x| x.contains(want)), "{want} missing (dark={dark}): {t:?}");
@@ -1653,6 +1654,51 @@ mod smoke_tests {
         app.new_workflow(0.0);
         app.switch_to(0);
         assert!(!app.rundash.active && app.rundash.open);
+    }
+
+    /// One frame of the whole window with the system reporting `system`; the fill behind everything and the commands
+    /// sent to the window.
+    fn themed_frame(app: &mut App, ctx: &egui::Context, system: Option<egui::Theme>) -> (egui::Color32, Vec<egui::ViewportCommand>) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), system_theme: system, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.app_ui(ui));
+        out.textures_delta.clear();
+        let behind = out.shapes.iter().find_map(|cs| match &cs.shape {
+            egui::Shape::Rect(r) => Some(r.fill),
+            _ => None,
+        });
+        (behind.expect("the window is filled"), out.viewport_output.into_values().flat_map(|v| v.commands).collect())
+    }
+
+    #[test]
+    fn auto_follows_the_system_while_running_and_light_and_dark_do_not() {
+        use crate::theme::{Appearance, DARK, LIGHT};
+        use egui::{Theme, ViewportCommand};
+        let (mut app, ctx) = (demo(), egui::Context::default());
+        assert_eq!(app.config.appearance, Appearance::Auto);
+        assert_eq!(themed_frame(&mut app, &ctx, None).0, LIGHT.panel, "light when the system does not say");
+        assert_eq!(themed_frame(&mut app, &ctx, Some(Theme::Dark)).0, DARK.panel);
+        assert_eq!(themed_frame(&mut app, &ctx, Some(Theme::Light)).0, LIGHT.panel);
+        app.config.appearance = Appearance::Dark;
+        assert_eq!(themed_frame(&mut app, &ctx, Some(Theme::Light)).0, DARK.panel);
+        assert!(ctx.global_style().visuals.dark_mode, "egui's own widgets follow");
+        app.config.appearance = Appearance::Light;
+        assert_eq!(themed_frame(&mut app, &ctx, Some(Theme::Dark)).0, LIGHT.panel);
+        assert!(!ctx.global_style().visuals.dark_mode);
+        // Back to Auto, the window is first given the theme last heard of, then left to the system.
+        app.config.appearance = Appearance::Auto;
+        let (_, commands) = themed_frame(&mut app, &ctx, Some(Theme::Dark));
+        let themes: Vec<_> = commands.into_iter().filter(|c| matches!(c, ViewportCommand::SetTheme(_))).collect();
+        assert_eq!(themes, [ViewportCommand::SetTheme(egui::SystemTheme::Dark), ViewportCommand::SetTheme(egui::SystemTheme::SystemDefault)]);
+    }
+
+    #[test]
+    fn the_appearance_is_chosen_on_the_general_settings_page() {
+        let mut app = demo();
+        app.open_settings(Some(crate::settings_tab::Page::General));
+        let texts = window_texts(&mut app, Tab::Graph);
+        for want in ["APPEARANCE", "Auto", "Light", "Dark"] {
+            assert!(texts.iter().any(|t| t.eq_ignore_ascii_case(want)), "{want} missing: {texts:?}");
+        }
     }
 
     #[test]
@@ -1718,7 +1764,7 @@ mod smoke_tests {
         app.rundash.act.paused = true;
         app.rundash.act.selected = Some(crate::rundash::activity::Key::Step(Some(0), 1));
         for dark in [true, false] {
-            app.rundash.dark_pref = Some(dark);
+            app.config.appearance = if dark { crate::theme::Appearance::Dark } else { crate::theme::Appearance::Light };
             let t = window_texts(&mut app, Tab::Graph);
             for want in ["Exit code", "101", "Input", "Output", "command: cargo test", "2 failed"] {
                 assert!(t.iter().any(|x| x.contains(want)), "{want} missing: {t:?}");

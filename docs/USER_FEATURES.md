@@ -17,6 +17,25 @@ step-by-step instructions from it.
 
 ---
 
+## Light, dark and automatic appearance
+
+**What it is for.** Working in a dark or a light window, or matching the rest of the computer.
+
+**How to use.** Settings (the gear, `Ctrl/Cmd+,`) > General > **Appearance**: *Auto*, *Light* or *Dark*. It applies at
+once to every screen, the Run viewer included. *Auto* follows the system's setting and changes with it while Relay is
+open.
+
+**Settings.** Kept in the settings file on this computer (not in workflows). Default: *Auto*. *Reset all settings*
+returns to *Auto*. There is no environment variable.
+
+**Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this
+choice.
+
+**Verified.** Tests cover saving, the switch from a simulated system theme and both appearances. Screens were checked
+in images rendered without a window, and the dark graph screen in the running app on macOS. Not tried: switching the
+real system appearance, Windows, Linux.
+
+
 ## Agent loop drawn as blocks (Model and Tool node)
 
 **What it is for.** The loop inside an *AI agent* (model asks for tools, tools run, model reads the results) drawn on
@@ -313,7 +332,7 @@ Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *
 profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
 Relay started from. *Effective environment* and *Import a .env file…* are there too. `RELAY_CONFIG_DIR` moves the file.
 Secret values never reach project files or exported Python.
-**Settings tab** also has: Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
+**Settings tab** also has: the appearance (under General), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
 the files Relay keeps.
 
 ## Python used for runs

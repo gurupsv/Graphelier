@@ -68,22 +68,22 @@ impl App {
         for s in &servers {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&s.name).monospace().size(12.0).strong().color(INK));
-                    kit::chip(ui, &s.transport, PRIMARY, PRIMARY_SOFT);
+                    ui.label(RichText::new(&s.name).monospace().size(12.0).strong().color(pal().ink));
+                    kit::chip(ui, &s.transport, pal().primary, pal().primary_soft);
                     for v in s.vars() {
-                        kit::chip(ui, &v, MUTED, SURFACE);
+                        kit::chip(ui, &v, pal().muted, pal().surface);
                     }
                 });
                 kit::hint(ui, &server_about(s));
                 for p in s.problems() {
-                    ui.label(RichText::new(p).size(11.0).color(DANGER));
+                    ui.label(RichText::new(p).size(11.0).color(pal().danger));
                 }
                 ui.horizontal_wrapped(|ui| {
                     if kit::small_button(ui, "Add to this workflow", "Copy it into the open workflow") {
                         add = Some(s.name.clone());
                     }
                     if self.settings_tab.share.confirm_delete.as_deref() == Some(s.name.as_str()) {
-                        ui.label(RichText::new("Workflows keep their copies.").size(11.0).color(DANGER));
+                        ui.label(RichText::new("Workflows keep their copies.").size(11.0).color(pal().danger));
                         if kit::small_button(ui, "Yes, delete it", "") {
                             delete = Some(s.name.clone());
                         }
@@ -246,8 +246,8 @@ impl App {
                     let k = share::key(kind, &name);
                     kit::card(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            kit::chip(ui, if kind == Kind::Tool { "tool" } else { "MCP" }, PRIMARY, PRIMARY_SOFT);
-                            ui.label(RichText::new(&name).monospace().size(12.0).strong().color(INK));
+                            kit::chip(ui, if kind == Kind::Tool { "tool" } else { "MCP" }, pal().primary, pal().primary_soft);
+                            ui.label(RichText::new(&name).monospace().size(12.0).strong().color(pal().ink));
                         });
                         let cur = self.settings_tab.share.resolutions.get(&k).cloned();
                         ui.horizontal_wrapped(|ui| {
@@ -284,12 +284,12 @@ impl App {
         });
         if let Some(b) = &blocked {
             if has_path {
-                ui.label(RichText::new(b).size(11.0).color(DANGER));
+                ui.label(RichText::new(b).size(11.0).color(pal().danger));
             }
         }
         let notes = self.settings_tab.share.notes.clone();
         for n in &notes {
-            ui.label(RichText::new(n).size(11.0).color(DANGER));
+            ui.label(RichText::new(n).size(11.0).color(pal().danger));
         }
         kit::hint(ui, "Tool code and server arguments are exported as written: check them for anything private before you share the file. Entries already in the file that you do not export are kept.");
     }
@@ -355,13 +355,13 @@ impl App {
             }
         });
         if let Some(e) = &self.settings_tab.share.error {
-            ui.label(RichText::new(e).size(11.5).color(DANGER));
+            ui.label(RichText::new(e).size(11.5).color(pal().danger));
         }
         let Some(pv) = self.settings_tab.share.preview.as_mut() else { return };
         ui.add_space(6.0);
         kit::label(ui, &format!("From {}", pv.from));
         for s in &pv.bundle.skipped {
-            ui.label(RichText::new(format!("Skipped: {s}")).size(11.0).color(DANGER));
+            ui.label(RichText::new(format!("Skipped: {s}")).size(11.0).color(pal().danger));
         }
         if pv.items.is_empty() {
             kit::hint(ui, "The file holds no tools or MCP servers.");
@@ -369,13 +369,13 @@ impl App {
         for (i, it) in pv.items.iter().enumerate() {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    kit::chip(ui, if it.kind == Kind::Tool { "tool" } else { "MCP" }, PRIMARY, PRIMARY_SOFT);
-                    ui.label(RichText::new(&it.name).monospace().size(12.0).strong().color(INK));
+                    kit::chip(ui, if it.kind == Kind::Tool { "tool" } else { "MCP" }, pal().primary, pal().primary_soft);
+                    ui.label(RichText::new(&it.name).monospace().size(12.0).strong().color(pal().ink));
                     let (text, color) = match &it.status {
-                        Status::New => ("new".to_string(), PRIMARY),
-                        Status::Same => ("same as yours".to_string(), MUTED),
-                        Status::Differs => ("differs from yours".to_string(), DANGER),
-                        Status::Invalid(why) => (format!("can't import: {why}"), DANGER),
+                        Status::New => ("new".to_string(), pal().primary),
+                        Status::Same => ("same as yours".to_string(), pal().muted),
+                        Status::Differs => ("differs from yours".to_string(), pal().danger),
+                        Status::Invalid(why) => (format!("can't import: {why}"), pal().danger),
                     };
                     ui.label(RichText::new(text).size(11.0).color(color));
                 });

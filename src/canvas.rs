@@ -114,9 +114,9 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 fn draw_port(p: &Painter, c: Pos2, z: f32, color: Color32, hot: bool) {
     let r = 4.0 * z.max(0.6);
     if hot {
-        p.circle_filled(c, r + 4.0, PRIMARY_SOFT);
+        p.circle_filled(c, r + 4.0, pal().primary_soft);
     }
-    p.circle(c, r, WHITE, Stroke::new(1.5 * z.max(0.6), color));
+    p.circle(c, r, pal().panel, Stroke::new(1.5 * z.max(0.6), color));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -127,28 +127,28 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
             offset: [0, (3.0 * z).round() as i8],
             blur: (4.0 * z).round() as u8,
             spread: 0,
-            color: SHADOW,
+            color: pal().shadow,
         }
         .as_shape(rect, rr),
     );
-    p.rect_filled(rect, rr, WHITE);
+    p.rect_filled(rect, rr, pal().panel);
     let running = run == Some(NodeRun::Running);
     if running {
         // A soft halo that breathes, so the node being worked on stands out from far away.
         let pulse = (0.5 + 0.5 * (now * 4.0).sin()) as f32;
         let grow = (3.0 + 4.0 * pulse) * z;
-        p.rect_stroke(rect.expand(grow), cr(10.0 * z + grow), Stroke::new((3.0 * z).max(2.0), PRIMARY.gamma_multiply(0.10 + 0.22 * (1.0 - pulse))), StrokeKind::Outside);
+        p.rect_stroke(rect.expand(grow), cr(10.0 * z + grow), Stroke::new((3.0 * z).max(2.0), pal().primary.gamma_multiply(0.10 + 0.22 * (1.0 - pulse))), StrokeKind::Outside);
     }
     let stroke = if selected {
-        Stroke::new((2.0 * z).max(1.5), SELECTED)
+        Stroke::new((2.0 * z).max(1.5), pal().selected)
     } else if running {
-        Stroke::new((2.0 * z).max(1.5), PRIMARY)
+        Stroke::new((2.0 * z).max(1.5), pal().primary)
     } else if run == Some(NodeRun::Failed) {
-        Stroke::new((2.0 * z).max(1.5), DANGER)
+        Stroke::new((2.0 * z).max(1.5), pal().danger)
     } else if hovered {
-        Stroke::new((1.0 * z).max(1.0), LABEL_BORDER)
+        Stroke::new((1.0 * z).max(1.0), pal().label_border)
     } else {
-        Stroke::new((1.0 * z).max(1.0), NODE_BORDER)
+        Stroke::new((1.0 * z).max(1.0), pal().node_border)
     };
     p.rect_stroke(rect, rr, stroke, StrokeKind::Inside);
 
@@ -163,14 +163,14 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
         pos2(rect.right() - 10.0 * z, rect.bottom()),
     );
     let tp = p.with_clip_rect(clip.intersect(p.clip_rect()));
-    text(&tp, pos2(rect.left() + 55.0 * z, y_top + 9.0 * z), Align2::LEFT_CENTER, &n.name, 13.0 * z, W::Semi, false, INK);
-    text(&tp, pos2(rect.left() + 55.0 * z, y_top + 26.75 * z), Align2::LEFT_CENTER, &n.ident, 10.5 * z, W::Medium, true, MUTED);
+    text(&tp, pos2(rect.left() + 55.0 * z, y_top + 9.0 * z), Align2::LEFT_CENTER, &n.name, 13.0 * z, W::Semi, false, pal().ink);
+    text(&tp, pos2(rect.left() + 55.0 * z, y_top + 26.75 * z), Align2::LEFT_CENTER, &n.ident, 10.5 * z, W::Medium, true, pal().muted);
     if let Some(st) = run {
         let (col, ring) = match st {
-            NodeRun::Running => (PRIMARY, PRIMARY_SOFT),
-            NodeRun::Done => (SUCCESS, rgb(0xd5efe4)),
-            NodeRun::Waiting => (GLYPH_AMBER, TILE_AMBER),
-            NodeRun::Failed => (DANGER, rgb(0xfdf0ee)),
+            NodeRun::Running => (pal().primary, pal().primary_soft),
+            NodeRun::Done => (pal().success, pal().success_ring),
+            NodeRun::Waiting => (pal().glyph_amber, pal().tile_amber),
+            NodeRun::Failed => (pal().danger, pal().danger_soft),
         };
         let c = pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z);
         p.circle_filled(c, 7.0 * z, ring);
@@ -191,12 +191,12 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
         let size = 10.5 * z;
         let w = measure(p, what, size, false) + 16.0 * z;
         let pill = Rect::from_center_size(pos2(rect.center().x, rect.bottom() + 14.0 * z), vec2(w, 18.0 * z));
-        p.rect_filled(pill, cr(9.0 * z), PRIMARY_SOFT);
-        p.rect_stroke(pill, cr(9.0 * z), Stroke::new(1.0, LABEL_BORDER), StrokeKind::Inside);
-        text(p, pill.center(), Align2::CENTER_CENTER, what, size, W::Medium, false, PRIMARY);
+        p.rect_filled(pill, cr(9.0 * z), pal().primary_soft);
+        p.rect_stroke(pill, cr(9.0 * z), Stroke::new(1.0, pal().label_border), StrokeKind::Inside);
+        text(p, pill.center(), Align2::CENTER_CENTER, what, size, W::Medium, false, pal().primary);
     }
     if (selected || hovered) && n.kind == Kind::Conditional && z > 0.5 {
-        icons::paint(p, Icon::Dots, pos2(rect.right() - 13.0 * z - 8.0 * z, cy), 16.0 * z, MUTED);
+        icons::paint(p, Icon::Dots, pos2(rect.right() - 13.0 * z - 8.0 * z, cy), 16.0 * z, pal().muted);
     }
 }
 
@@ -233,7 +233,7 @@ impl App {
     pub fn canvas_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        p.rect_filled(r, 0.0, CANVAS_BG);
+        p.rect_filled(r, 0.0, pal().canvas);
 
         match self.tab {
             Tab::Graph => {}
@@ -299,7 +299,7 @@ impl App {
         while x < r.right() {
             let mut y = gy0;
             while y < r.bottom() {
-                p.rect_filled(Rect::from_center_size(pos2(x, y), vec2(1.8, 1.8)), 0.0, GRID_DOT);
+                p.rect_filled(Rect::from_center_size(pos2(x, y), vec2(1.8, 1.8)), 0.0, pal().grid_dot);
                 y += step;
             }
             x += step;
@@ -357,9 +357,9 @@ impl App {
             }
             let selected = self.sel == Sel::Edge(i);
             if selected {
-                p.add(Shape::line(de.pts.clone(), Stroke::new(5.0 * z.max(0.6), PRIMARY_SOFT)));
+                p.add(Shape::line(de.pts.clone(), Stroke::new(5.0 * z.max(0.6), pal().primary_soft)));
             }
-            let col = if selected || de.cond { EDGE_COND } else { EDGE };
+            let col = if selected || de.cond { pal().selected } else { pal().edge };
             let stroke = Stroke::new(1.5 * z.max(0.7), col);
             if de.dashed {
                 p.extend(Shape::dashed_line(&de.pts, stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7)));
@@ -376,18 +376,18 @@ impl App {
                 let right = a.pos.x + sa.x * 0.5 <= b.pos.x + sb.x * 0.5;
                 let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * 0.5));
                 let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * 0.5));
-                let stroke = Stroke::new(1.2 * z.max(0.7), EDGE_COND);
+                let stroke = Stroke::new(1.2 * z.max(0.7), pal().selected);
                 p.extend(Shape::dashed_line(&[from, to], stroke, 2.0 * z.max(0.7), 4.0 * z.max(0.7)));
-                p.circle_filled(to, 3.0 * z.max(0.7), EDGE_COND);
+                p.circle_filled(to, 3.0 * z.max(0.7), pal().selected);
             }
         }
         for de in &drawn {
             if let Some((name, c)) = &de.label {
                 let tw = measure(&p, name, 10.5 * z, true) + 14.0 * z;
                 let rect = Rect::from_center_size(*c, vec2(tw, 22.0 * z));
-                p.rect_filled(rect, cr(5.0 * z), WHITE);
-                p.rect_stroke(rect, cr(5.0 * z), Stroke::new(1.0, LABEL_BORDER), StrokeKind::Inside);
-                text(&p, rect.center(), Align2::CENTER_CENTER, name, 10.5 * z, W::Medium, true, PRIMARY);
+                p.rect_filled(rect, cr(5.0 * z), pal().panel);
+                p.rect_stroke(rect, cr(5.0 * z), Stroke::new(1.0, pal().label_border), StrokeKind::Inside);
+                text(&p, rect.center(), Align2::CENTER_CENTER, name, 10.5 * z, W::Medium, true, pal().primary);
             }
         }
 
@@ -517,7 +517,7 @@ impl App {
             let outs: Vec<Pos2> = (0..self.graph.output_count(n)).filter_map(|j| self.graph.out_port(*id, j)).map(to_screen).collect();
             for &c in &ins {
                 let hot = connecting.is_some_and(|cn| cn.from != *id);
-                draw_port(&p, c, z, if selected { SELECTED } else { EDGE }, hot);
+                draw_port(&p, c, z, if selected { pal().selected } else { pal().edge }, hot);
                 port_hot.push((c, hot));
             }
             for (j, &c) in outs.iter().enumerate() {
@@ -531,7 +531,7 @@ impl App {
                     ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
                 }
                 let active = connecting.is_some_and(|cn| cn.from == *id && cn.port == j);
-                let col = if selected || cond { SELECTED } else { EDGE };
+                let col = if selected || cond { pal().selected } else { pal().edge };
                 draw_port(&p, c, z, col, resp.hovered() || active || self.tool == Tool::Connect);
                 if resp.drag_started() {
                     start_connect = Some(Connecting { from: *id, port: j });
@@ -549,8 +549,8 @@ impl App {
             if let (Some(q), Some(a)) = (q, self.graph.out_port(cn.from, cn.port)) {
                 let a = to_screen(a);
                 let (pts, _) = forward_edge(a, q, z, lr);
-                p.add(Shape::line(pts, Stroke::new(1.5 * z.max(0.7), PRIMARY)));
-                p.circle_filled(q, 3.5, PRIMARY);
+                p.add(Shape::line(pts, Stroke::new(1.5 * z.max(0.7), pal().primary)));
+                p.circle_filled(q, 3.5, pal().primary);
             }
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             if !ui.input(|i| i.pointer.any_down()) {
@@ -566,8 +566,8 @@ impl App {
         if let Some(from) = self.box_from {
             let to = ui.input(|i| i.pointer.latest_pos()).unwrap_or(from);
             let area = Rect::from_two_pos(from, to);
-            p.rect_filled(area, 0.0, Color32::from_rgba_unmultiplied(89, 57, 202, 18));
-            p.rect_stroke(area, 0.0, Stroke::new(1.0, PRIMARY), StrokeKind::Inside);
+            p.rect_filled(area, 0.0, pal().primary.gamma_multiply(0.07));
+            p.rect_stroke(area, 0.0, Stroke::new(1.0, pal().primary), StrokeKind::Inside);
             if !ui.input(|i| i.pointer.any_down()) {
                 let world = Rect::from_two_pos(self.screen_to_world(r, from), self.screen_to_world(r, to));
                 self.select_in(world);
@@ -580,8 +580,8 @@ impl App {
             let hint = format!("{count} nodes selected · {key}C copy · {key}D duplicate · Del delete");
             let w = measure(&p, &hint, 11.0, false) + 24.0;
             let pill = Rect::from_center_size(pos2(r.center().x, r.top() + 90.0), vec2(w, 26.0));
-            p.rect_filled(pill, cr(6.0), PRIMARY_SOFT);
-            text(&p, pill.center(), Align2::CENTER_CENTER, &hint, 11.0, W::Medium, false, PRIMARY);
+            p.rect_filled(pill, cr(6.0), pal().primary_soft);
+            text(&p, pill.center(), Align2::CENTER_CENTER, &hint, 11.0, W::Medium, false, pal().primary);
         }
 
         self.canvas_overlays(ui, &p, r, now);
@@ -635,18 +635,18 @@ impl App {
     fn canvas_overlays(&mut self, ui: &mut Ui, p: &Painter, r: Rect, now: f64) {
         // Title block
         let tb = Rect::from_min_size(r.min + vec2(24.0, 20.0), vec2(260.0, 50.0));
-        p.rect_filled(tb, 0.0, CANVAS_BG);
-        text_tracked(p, pos2(tb.left(), tb.top() + 7.5), "WORKFLOW / 01", 10.0, W::Medium, true, 1.15, PRIMARY);
-        text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &self.workflow_name, 25.0, W::Bold, false, INK);
+        p.rect_filled(tb, 0.0, pal().canvas);
+        text_tracked(p, pos2(tb.left(), tb.top() + 7.5), "WORKFLOW / 01", 10.0, W::Medium, true, 1.15, pal().primary);
+        text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &self.workflow_name, 25.0, W::Bold, false, pal().ink);
 
         // Direction of flow (click to switch) and auto-layout
         let lr = self.graph.settings.left_to_right;
         let pill = Rect::from_min_size(pos2(r.right() - 19.0 - 115.0, r.top() + 27.0), vec2(115.0, 27.0));
         let resp = button(ui, pill, "orientation");
-        p.rect_filled(pill, cr(6.0), if resp.hovered() { SURFACE } else { WHITE });
-        p.rect_stroke(pill, cr(6.0), Stroke::new(1.0, NODE_BORDER), StrokeKind::Inside);
-        icons::paint(p, if lr { Icon::LeftToRight } else { Icon::TopToBottom }, pill.left_center() + vec2(9.0 + 7.0, 0.0), 14.0, MUTED);
-        text(p, pill.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, if lr { "Left to right" } else { "Top to bottom" }, 11.0, W::Medium, false, MUTED);
+        p.rect_filled(pill, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
+        p.rect_stroke(pill, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+        icons::paint(p, if lr { Icon::LeftToRight } else { Icon::TopToBottom }, pill.left_center() + vec2(9.0 + 7.0, 0.0), 14.0, pal().muted);
+        text(p, pill.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, if lr { "Left to right" } else { "Top to bottom" }, 11.0, W::Medium, false, pal().muted);
         let tip = if lr { "Switch to top to bottom (lays the graph out again)" } else { "Switch to left to right (lays the graph out again)" };
         if resp.on_hover_text(tip).clicked() {
             self.graph.settings.left_to_right = !lr;
@@ -654,9 +654,9 @@ impl App {
         }
         let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - 92.0, pill.top()), vec2(92.0, 27.0));
         let resp = button(ui, arrange, "auto_layout");
-        p.rect_filled(arrange, cr(6.0), if resp.hovered() { SURFACE } else { WHITE });
-        p.rect_stroke(arrange, cr(6.0), Stroke::new(1.0, NODE_BORDER), StrokeKind::Inside);
-        text(p, arrange.center(), Align2::CENTER_CENTER, "Auto-layout", 11.0, W::Medium, false, MUTED);
+        p.rect_filled(arrange, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
+        p.rect_stroke(arrange, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+        text(p, arrange.center(), Align2::CENTER_CENTER, "Auto-layout", 11.0, W::Medium, false, pal().muted);
         if resp.on_hover_text("Arrange all nodes (Undo puts them back)").clicked() {
             self.auto_arrange(now);
         }
@@ -675,25 +675,25 @@ impl App {
             let resp = button(ui, b, tip);
             let active = self.tool == *tool;
             if active {
-                p.rect_filled(b, cr(5.0), PRIMARY_SOFT);
+                p.rect_filled(b, cr(5.0), pal().primary_soft);
             } else if resp.hovered() {
-                p.rect_filled(b, cr(5.0), SURFACE);
+                p.rect_filled(b, cr(5.0), pal().surface);
             }
-            icons::paint(p, *icon, b.center(), 17.0, if active { PRIMARY } else { MUTED });
+            icons::paint(p, *icon, b.center(), 17.0, if active { pal().primary } else { pal().muted });
             if resp.on_hover_text(*tip).clicked() {
                 self.tool = *tool;
             }
         }
         p.line_segment(
             [tools.min + vec2(141.5, 11.0), tools.min + vec2(141.5, 29.0)],
-            Stroke::new(1.0, NODE_BORDER),
+            Stroke::new(1.0, pal().node_border),
         );
         let fit = Rect::from_min_size(tools.min + vec2(145.0, 5.0), vec2(31.0, 30.0));
         let fresp = button(ui, fit, "fit");
         if fresp.hovered() {
-            p.rect_filled(fit, cr(5.0), SURFACE);
+            p.rect_filled(fit, cr(5.0), pal().surface);
         }
-        icons::paint(p, Icon::Fit, fit.center(), 17.0, MUTED);
+        icons::paint(p, Icon::Fit, fit.center(), 17.0, pal().muted);
         if fresp.on_hover_text("Fit to view").clicked() {
             self.fit_to_view(r, 1.5);
         }
@@ -709,16 +709,16 @@ impl App {
         for (rect, icon, delta, id) in [(minus, Icon::Minus, -0.1_f32, "zoom_out"), (plus, Icon::Plus, 0.1, "zoom_in")] {
             let resp = button(ui, rect, id);
             if resp.hovered() {
-                p.rect_filled(rect, cr(4.0), SURFACE);
+                p.rect_filled(rect, cr(4.0), pal().surface);
             }
-            icons::paint(p, icon, rect.center(), 15.0, MUTED);
+            icons::paint(p, icon, rect.center(), 15.0, pal().muted);
             if resp.clicked() {
                 let nz = ((self.zoom + delta) * 10.0).round() / 10.0;
                 self.zoom_about(nz, centre, r);
             }
         }
         let lresp = button(ui, label, "zoom_reset");
-        text(p, label.center(), Align2::CENTER_CENTER, &format!("{}%", (self.zoom * 100.0).round()), 11.0, W::Medium, true, INK);
+        text(p, label.center(), Align2::CENTER_CENTER, &format!("{}%", (self.zoom * 100.0).round()), 11.0, W::Medium, true, pal().ink);
         if lresp.on_hover_text("Reset zoom to 100%").clicked() {
             self.zoom_about(1.0, centre, r);
         }
@@ -736,9 +736,9 @@ impl App {
             let rect = Rect::from_center_size(pos2(ur.left() + 17.0 + i * 28.0, ur.center().y), vec2(24.0, 24.0));
             let resp = button(ui, rect, id);
             if enabled && resp.hovered() {
-                p.rect_filled(rect, cr(4.0), SURFACE);
+                p.rect_filled(rect, cr(4.0), pal().surface);
             }
-            icons::paint(p, icon, rect.center(), 15.0, if enabled { MUTED } else { FAINT });
+            icons::paint(p, icon, rect.center(), 15.0, if enabled { pal().muted } else { pal().faint });
             if resp.on_hover_text(tip).clicked() && enabled {
                 if icon == Icon::Undo {
                     self.undo(now);
@@ -757,10 +757,10 @@ impl App {
             return;
         }
         card(p, card_r, 8.0);
-        text_tracked(p, pos2(card_r.left() + 9.0, card_r.top() + 7.0 + 6.75), "MINIMAP", 8.5, W::Medium, true, 1.0, MUTED);
+        text_tracked(p, pos2(card_r.left() + 9.0, card_r.top() + 7.0 + 6.75), "MINIMAP", 8.5, W::Medium, true, 1.0, pal().muted);
         let ov = Rect::from_min_size(card_r.min + vec2(9.0, 25.0), vec2(131.0, 69.0));
-        p.rect_filled(ov, cr(4.0), PRIMARY_HINT);
-        p.rect_stroke(ov, cr(4.0), Stroke::new(1.0, LABEL_BORDER), StrokeKind::Inside);
+        p.rect_filled(ov, cr(4.0), pal().primary_hint);
+        p.rect_stroke(ov, cr(4.0), Stroke::new(1.0, pal().label_border), StrokeKind::Inside);
 
         let mut bb = Rect::NOTHING;
         for n in &self.graph.nodes {
@@ -781,11 +781,11 @@ impl App {
             let a = map(n.pos);
             let rect = Rect::from_min_size(a, n.kind.size() * scale);
             let sel = chosen.contains(&n.id);
-            mp.rect_filled(rect, cr(1.5), if sel { PRIMARY } else { rgb(0xcfc4f4) });
+            mp.rect_filled(rect, cr(1.5), if sel { pal().primary } else { pal().minimap_node });
         }
         let vr = Rect::from_min_max(map(vis.min), map(vis.max));
-        mp.rect_filled(vr, 0.0, Color32::from_rgba_unmultiplied(89, 57, 202, 14));
-        mp.rect_stroke(vr, cr(2.0), Stroke::new(1.0, PRIMARY), StrokeKind::Inside);
+        mp.rect_filled(vr, 0.0, pal().primary.gamma_multiply(0.055));
+        mp.rect_stroke(vr, cr(2.0), Stroke::new(1.0, pal().primary), StrokeKind::Inside);
 
         let resp = ui.interact(ov, ui.scope_id().with("minimap"), Sense::click_and_drag());
         if resp.hovered() {
@@ -806,10 +806,10 @@ fn card(p: &Painter, rect: Rect, radius: f32) {
             offset: [0, 3],
             blur: 8,
             spread: 0,
-            color: SHADOW,
+            color: pal().shadow,
         }
         .as_shape(rect, cr(radius)),
     );
-    p.rect_filled(rect, cr(radius), WHITE);
-    p.rect_stroke(rect, cr(radius), Stroke::new(1.0, NODE_BORDER), StrokeKind::Inside);
+    p.rect_filled(rect, cr(radius), pal().panel);
+    p.rect_stroke(rect, cr(radius), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
 }

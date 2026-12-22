@@ -1,6 +1,6 @@
 //! Left panel: searchable node library with drag-to-canvas.
 
-use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
+use egui::{pos2, vec2, Align2, CursorIcon, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
 use crate::app::{border_line, App, Sel, GRID};
 use crate::icons::{self, Icon};
@@ -17,31 +17,31 @@ impl App {
     pub fn library_ui(&mut self, ui: &mut Ui, r: Rect, canvas: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        p.rect_filled(r, 0.0, WHITE);
+        p.rect_filled(r, 0.0, pal().panel);
         border_line(&p, r.right_top(), r.right_bottom());
 
         let x0 = r.left() + 18.0;
         let w = r.width() - 18.0 - 19.0;
 
         // Heading
-        text(&p, pos2(x0, r.top() + 18.0 + 11.0), Align2::LEFT_CENTER, "Node library", 17.0, W::Bold, false, INK);
-        text(&p, pos2(x0, r.top() + 44.0 + 8.5), Align2::LEFT_CENTER, "Drag blocks onto the canvas", 12.0, W::Regular, false, MUTED);
+        text(&p, pos2(x0, r.top() + 18.0 + 11.0), Align2::LEFT_CENTER, "Node library", 17.0, W::Bold, false, pal().ink);
+        text(&p, pos2(x0, r.top() + 44.0 + 8.5), Align2::LEFT_CENTER, "Drag blocks onto the canvas", 12.0, W::Regular, false, pal().muted);
 
         // Search field
         let field = Rect::from_min_size(pos2(x0, r.top() + 78.0), vec2(w, 35.0));
         let focused = ui.ctx().memory(|m| m.has_focus(Self::search_id()));
-        p.rect_filled(field, cr(7.0), if focused { WHITE } else { SURFACE });
+        p.rect_filled(field, cr(7.0), if focused { pal().panel } else { pal().surface });
         p.rect_stroke(
             field,
             cr(7.0),
-            Stroke::new(1.0, if focused { SELECTED } else { BORDER }),
+            Stroke::new(1.0, if focused { pal().selected } else { pal().border }),
             StrokeKind::Inside,
         );
-        icons::paint(&p, Icon::Search, pos2(field.left() + 10.0 + 7.5, field.center().y), 15.0, MUTED);
+        icons::paint(&p, Icon::Search, pos2(field.left() + 10.0 + 7.5, field.center().y), 15.0, pal().muted);
         let chip = Rect::from_center_size(pos2(field.right() - 7.0 - 8.5, field.center().y), vec2(17.0, 20.0));
-        p.rect_filled(chip, cr(4.0), WHITE);
-        p.rect_stroke(chip, cr(4.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        text(&p, chip.center(), Align2::CENTER_CENTER, "/", 11.0, W::Medium, false, MUTED);
+        p.rect_filled(chip, cr(4.0), pal().panel);
+        p.rect_stroke(chip, cr(4.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
+        text(&p, chip.center(), Align2::CENTER_CENTER, "/", 11.0, W::Medium, false, pal().muted);
         let ex0 = field.left() + 34.0;
         let ex1 = chip.left() - 6.0;
         let edit_rect = Rect::from_center_size(
@@ -54,8 +54,8 @@ impl App {
                 .id(Self::search_id())
                 .frame(egui::Frame::NONE)
                 .font(FontId::proportional(12.0))
-                .text_color(INK)
-                .hint_text(RichText::new("Find a node…").color(MUTED))
+                .text_color(pal().ink)
+                .hint_text(RichText::new("Find a node…").color(pal().muted))
                 .desired_width(edit_rect.width()),
         );
 
@@ -104,7 +104,7 @@ impl App {
                     continue;
                 }
                 any = true;
-                text_tracked(&p, pos2(x, y + 7.5), title, 10.0, W::Bold, false, 1.05, MUTED);
+                text_tracked(&p, pos2(x, y + 7.5), title, 10.0, W::Bold, false, 1.05, pal().muted);
                 y += 21.0;
                 for kind in visible {
                     let card = Rect::from_min_size(pos2(x, y), vec2(w, 47.0));
@@ -112,12 +112,12 @@ impl App {
                         .interact(card, ui.scope_id().with(("lib", kind.label())), Sense::click_and_drag())
                         .on_hover_cursor(CursorIcon::Grab);
                     let hot = resp.hovered() || self.lib_drag == Some(kind);
-                    p.rect_filled(card, cr(7.0), if hot { SURFACE } else { WHITE });
-                    p.rect_stroke(card, cr(7.0), Stroke::new(1.0, if hot { LABEL_BORDER } else { BORDER }), StrokeKind::Inside);
+                    p.rect_filled(card, cr(7.0), if hot { pal().surface } else { pal().panel });
+                    p.rect_stroke(card, cr(7.0), Stroke::new(1.0, if hot { pal().label_border } else { pal().border }), StrokeKind::Inside);
                     draw_tile(&p, kind, Rect::from_min_size(card.min + vec2(9.0, 9.5), vec2(28.0, 28.0)), 6.0, 16.0);
-                    text(&p, pos2(card.left() + 46.0, card.top() + 7.0 + 8.5), Align2::LEFT_CENTER, kind.label(), 12.0, W::Semi, false, INK);
-                    text(&p, pos2(card.left() + 46.0, card.top() + 24.0 + 7.75), Align2::LEFT_CENTER, kind.subtitle(), 10.5, W::Regular, false, MUTED);
-                    icons::paint(&p, Icon::DragHandle, pos2(card.right() - 9.0 - 6.5, card.center().y), 13.0, FAINT);
+                    text(&p, pos2(card.left() + 46.0, card.top() + 7.0 + 8.5), Align2::LEFT_CENTER, kind.label(), 12.0, W::Semi, false, pal().ink);
+                    text(&p, pos2(card.left() + 46.0, card.top() + 24.0 + 7.75), Align2::LEFT_CENTER, kind.subtitle(), 10.5, W::Regular, false, pal().muted);
+                    icons::paint(&p, Icon::DragHandle, pos2(card.right() - 9.0 - 6.5, card.center().y), 13.0, pal().faint);
 
                     if resp.drag_started() {
                         self.lib_drag = Some(kind);
@@ -155,23 +155,23 @@ impl App {
                     12.0,
                     W::Regular,
                     false,
-                    MUTED,
+                    pal().muted,
                 );
                 y += 32.0;
             }
 
             // Hint card
             let hint = Rect::from_min_size(pos2(x, y), vec2(w, 76.0));
-            p.rect_filled(hint, cr(8.0), PRIMARY_HINT);
-            icons::paint(&p, Icon::Connector, pos2(hint.left() + 11.0 + 7.5, hint.top() + 11.0 + 8.0), 15.0, PRIMARY);
-            text(&p, pos2(hint.left() + 11.0 + 21.0, hint.top() + 11.0 + 8.5), Align2::LEFT_CENTER, "Connect nodes", 11.5, W::Semi, false, PRIMARY);
+            p.rect_filled(hint, cr(8.0), pal().primary_hint);
+            icons::paint(&p, Icon::Connector, pos2(hint.left() + 11.0 + 7.5, hint.top() + 11.0 + 8.0), 15.0, pal().primary);
+            text(&p, pos2(hint.left() + 11.0 + 21.0, hint.top() + 11.0 + 8.5), Align2::LEFT_CENTER, "Connect nodes", 11.5, W::Semi, false, pal().primary);
             let galley = p.layout(
                 "Drag from an output port to another node’s input.".to_string(),
                 FontId::proportional(11.0),
-                MUTED,
+                pal().muted,
                 hint.width() - 22.0,
             );
-            p.galley(pos2(hint.left() + 11.0, hint.top() + 33.0), galley, MUTED);
+            p.galley(pos2(hint.left() + 11.0, hint.top() + 33.0), galley, pal().muted);
         });
         // Kept for the tests; egui itself remembers the position between frames.
         self.lib_scroll = out.state.clamped_offset().y;
@@ -208,13 +208,13 @@ fn ghost(ui: &Ui, kind: Kind, pos: egui::Pos2, over_canvas: bool) {
     let size = kind.size();
     let rect = Rect::from_center_size(pos, size);
     let alpha = if over_canvas { 230 } else { 140 };
-    painter.rect_filled(rect, cr(10.0), Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+    painter.rect_filled(rect, cr(10.0), pal().panel.gamma_multiply(alpha as f32 / 255.0));
     painter.rect_stroke(
         rect,
         cr(10.0),
-        Stroke::new(1.5, if over_canvas { SELECTED } else { NODE_BORDER }),
+        Stroke::new(1.5, if over_canvas { pal().selected } else { pal().node_border }),
         StrokeKind::Inside,
     );
     draw_tile(&painter, kind, Rect::from_min_size(rect.min + vec2(13.0, (size.y - 32.0) / 2.0), vec2(32.0, 32.0)), 7.0, 18.0);
-    text(&painter, pos2(rect.left() + 55.0, rect.center().y), Align2::LEFT_CENTER, kind.label(), 13.0, W::Semi, false, INK);
+    text(&painter, pos2(rect.left() + 55.0, rect.center().y), Align2::LEFT_CENTER, kind.label(), 13.0, W::Semi, false, pal().ink);
 }

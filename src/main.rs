@@ -254,18 +254,7 @@ fn main() -> eframe::Result {
     let result = eframe::run_native(
         "Relay",
         options,
-        Box::new(|cc| {
-            let mut style = (*cc.egui_ctx.global_style()).clone();
-            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            cc.egui_ctx.set_global_style(style);
-            let mut v = egui::Visuals::light();
-            v.override_text_color = None;
-            v.selection.bg_fill = theme::PRIMARY_SOFT;
-            v.selection.stroke = egui::Stroke::new(1.0, theme::PRIMARY);
-            v.extreme_bg_color = theme::WHITE;
-            v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
-            v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::LABEL_BORDER);
-            cc.egui_ctx.set_visuals(v);
+        Box::new(|_cc| {
             let mut app = app::App::new();
             // `relay path/to/graph.py` opens that file straight away.
             if let Some(path) = std::env::args_os().nth(1) {

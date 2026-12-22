@@ -29,19 +29,19 @@ impl App {
     pub fn inspector_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        p.rect_filled(r, 0.0, WHITE);
+        p.rect_filled(r, 0.0, pal().panel);
         border_line(&p, r.left_top(), r.left_bottom());
 
         let x0 = r.left() + 1.0 + 18.0;
         let top = r.top();
 
-        text_tracked(&p, pos2(x0, top + 18.0 + 8.0), "NODE INSPECTOR", 10.0, W::Bold, false, 1.0, MUTED);
+        text_tracked(&p, pos2(x0, top + 18.0 + 8.0), "NODE INSPECTOR", 10.0, W::Bold, false, 1.0, pal().muted);
         let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, top + 26.0), vec2(24.0, 24.0));
         let cresp = button(ui, collapse, "collapse_inspector");
         if cresp.hovered() {
-            p.rect_filled(collapse, cr(5.0), SURFACE);
+            p.rect_filled(collapse, cr(5.0), pal().surface);
         }
-        icons::paint(&p, Icon::SidebarRight, collapse.center(), 16.0, MUTED);
+        icons::paint(&p, Icon::SidebarRight, collapse.center(), 16.0, pal().muted);
         if cresp.on_hover_text("Hide inspector").clicked() {
             self.inspector_open = false;
         }
@@ -58,9 +58,9 @@ impl App {
             }
             _ => {
                 let c = pos2(r.center().x, top + 150.0);
-                text(&p, c, Align2::CENTER_CENTER, "Nothing selected", 13.0, W::Bold, false, INK);
-                text(&p, c + vec2(0.0, 22.0), Align2::CENTER_CENTER, "Select a node or an edge to edit it.", 11.5, W::Regular, false, MUTED);
-                text(&p, c + vec2(0.0, 44.0), Align2::CENTER_CENTER, "Drag blocks in from the library.", 11.5, W::Regular, false, MUTED);
+                text(&p, c, Align2::CENTER_CENTER, "Nothing selected", 13.0, W::Bold, false, pal().ink);
+                text(&p, c + vec2(0.0, 22.0), Align2::CENTER_CENTER, "Select a node or an edge to edit it.", 11.5, W::Regular, false, pal().muted);
+                text(&p, c + vec2(0.0, 44.0), Align2::CENTER_CENTER, "Drag blocks in from the library.", 11.5, W::Regular, false, pal().muted);
             }
         }
 
@@ -109,8 +109,8 @@ impl App {
         let from = self.graph.node(e.from).map(|n| n.ident.clone()).unwrap_or_default();
         let to = self.graph.node(e.to).map(|n| n.ident.clone()).unwrap_or_default();
         let plain = self.graph.node(e.from).is_some_and(|n| n.kind != Kind::Conditional) && self.graph.node(e.to).is_some_and(|n| n.kind != Kind::Conditional);
-        text(p, pos2(x0, top + 70.0), Align2::LEFT_CENTER, "Edge", 17.0, W::Bold, false, INK);
-        text(p, pos2(x0, top + 94.0), Align2::LEFT_CENTER, &format!("{from}  →  {to}"), 11.5, W::Medium, true, MUTED);
+        text(p, pos2(x0, top + 70.0), Align2::LEFT_CENTER, "Edge", 17.0, W::Bold, false, pal().ink);
+        text(p, pos2(x0, top + 94.0), Align2::LEFT_CENTER, &format!("{from}  →  {to}"), 11.5, W::Medium, true, pal().muted);
         border_line(p, pos2(r.left() + 1.0, top + 120.0), pos2(r.right(), top + 120.0));
         let body = Rect::from_min_max(pos2(x0, top + 132.0), pos2(r.right() - 18.0, r.bottom()));
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
@@ -145,23 +145,23 @@ impl App {
         draw_tile(p, kind, Rect::from_min_size(pos2(x0, top + 48.5), vec2(37.0, 37.0)), 8.0, 21.0);
         let name = self.graph.nodes[idx].name.clone();
         let clip = p.with_clip_rect(Rect::from_min_max(pos2(x0 + 45.0, top + 40.0), pos2(r.right() - 10.0, top + 90.0)));
-        text(&clip, pos2(x0 + 47.0, top + 47.0 + 11.0), Align2::LEFT_CENTER, &name, 17.0, W::Bold, false, INK);
+        text(&clip, pos2(x0 + 47.0, top + 47.0 + 11.0), Align2::LEFT_CENTER, &name, 17.0, W::Bold, false, pal().ink);
         let subtitle = if kind == Kind::Conditional { "Conditional edge" } else { kind.label() };
-        text(p, pos2(x0 + 47.0, top + 70.0 + 8.25), Align2::LEFT_CENTER, subtitle, 11.5, W::Regular, false, MUTED);
+        text(p, pos2(x0 + 47.0, top + 70.0 + 8.25), Align2::LEFT_CENTER, subtitle, 11.5, W::Regular, false, pal().muted);
 
         // Tabs
         let tabs = ["Configure", "Run data", "Notes"];
         let mut tx = x0;
         for (i, label) in tabs.iter().enumerate() {
             let active = self.insp_tab == i;
-            let col = if active { PRIMARY } else { MUTED };
+            let col = if active { pal().primary } else { pal().muted };
             let tr = text(p, pos2(tx, top + 105.0 + 8.5), Align2::LEFT_CENTER, label, 12.0, if active { W::Semi } else { W::Medium }, false, col);
             let hit = Rect::from_min_max(pos2(tr.left() - 4.0, top + 100.0), pos2(tr.right() + 4.0, top + 131.0));
             if button(ui, hit, label).clicked() {
                 self.insp_tab = i;
             }
             if active {
-                p.rect_filled(Rect::from_min_size(pos2(tr.left(), top + 130.0), vec2(tr.width(), 2.0)), 0.0, PRIMARY);
+                p.rect_filled(Rect::from_min_size(pos2(tr.left(), top + 130.0), vec2(tr.width(), 2.0)), 0.0, pal().primary);
             }
             tx = tr.right() + 18.0;
         }
@@ -239,7 +239,7 @@ impl App {
                 changed = true;
             }
             if !crate::model::is_py_ident(&self.graph.nodes[idx].ident) {
-                ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(DANGER));
+                ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(pal().danger));
             }
         }
         kit::separator(ui);
@@ -378,7 +378,7 @@ impl App {
     fn model_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, model: &mut String, default: &str) -> bool {
         kit::label(ui, "Model");
         let mut changed = ui
-            .add(egui::TextEdit::singleline(model).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text(format!("workflow default: {default}")).desired_width(f32::INFINITY))
+            .add(egui::TextEdit::singleline(model).font(egui::FontId::monospace(11.5)).text_color(pal().ink).hint_text(format!("workflow default: {default}")).desired_width(f32::INFINITY))
             .changed();
         egui::ComboBox::from_id_salt(id).selected_text("Pick a suggestion…").show_ui(ui, |ui| {
             if ui.selectable_label(model.trim().is_empty(), "Workflow default").clicked() {
@@ -534,7 +534,7 @@ impl App {
         changed |= Self::guardrails(ui, nid, c);
         changed |= Self::limits_and_options(ui, nid, c);
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(pal().ink)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
             changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
             kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
         });
@@ -634,7 +634,7 @@ impl App {
         kit::hint(ui, "Past that size, older messages are replaced by a summary the agent's own model writes (one extra model call each time). Runs before the tool-result clearing.");
         ui.add_space(4.0);
         let enabled = tool_names.iter().filter(|t| c.tools.contains(t)).count();
-        egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(INK)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(pal().ink)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
             for t in &tool_names {
                 let mut on = c.tools.contains(t);
                 let server = crate::mcp::server_of(t);
@@ -666,7 +666,7 @@ impl App {
         });
         ui.add_space(4.0);
         let asking = c.subagents.len();
-        egui::CollapsingHeader::new(RichText::new(format!("Agents it may ask ({asking})")).size(11.5).strong().color(INK)).id_salt(("agent_subagents", nid)).default_open(asking > 0).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Agents it may ask ({asking})")).size(11.5).strong().color(pal().ink)).id_salt(("agent_subagents", nid)).default_open(asking > 0).show(ui, |ui| {
             for (ident, name) in &agents {
                 let mut on = c.subagents.iter().any(|s| s.trim() == ident);
                 if kit::check(ui, &mut on, &format!("{name}  (ask_{ident})")) {
@@ -685,7 +685,7 @@ impl App {
         });
         ui.add_space(4.0);
         let handing = c.handoffs.len();
-        egui::CollapsingHeader::new(RichText::new(format!("Can hand off to ({handing})")).size(11.5).strong().color(INK)).id_salt(("agent_handoffs", nid)).default_open(handing > 0).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Can hand off to ({handing})")).size(11.5).strong().color(pal().ink)).id_salt(("agent_handoffs", nid)).default_open(handing > 0).show(ui, |ui| {
             for (ident, name) in &targets {
                 let mut on = c.handoffs.iter().any(|h| h.trim() == ident);
                 if kit::check(ui, &mut on, &format!("{name}  (transfer_to_{ident})")) {
@@ -710,7 +710,7 @@ impl App {
         let mut changed = false;
         let set = [c.max_model_calls > 0, c.max_tool_calls > 0, c.llm_timeout > 0.0, c.llm_max_retries.is_some(), c.max_tokens > 0, c.top_p.is_some(), c.seed.is_some()].iter().filter(|b| **b).count();
         let title = if set == 0 { "Limits and request options (from the environment)".to_string() } else { format!("Limits and request options ({set} set here)") };
-        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
             let mut whole = |ui: &mut Ui, label: &str, v: &mut u32, max: u32, var: &str| {
                 ui.horizontal(|ui| {
                     kit::label(ui, label);
@@ -792,7 +792,7 @@ impl App {
     fn guardrails(ui: &mut Ui, nid: u32, c: &mut crate::model::NodeCfg) -> bool {
         let mut changed = false;
         let on = !c.pii_types.is_empty() || !c.block_pattern.is_empty();
-        egui::CollapsingHeader::new(RichText::new("Guardrails").size(11.5).strong().color(INK)).id_salt(("guardrails", nid)).default_open(on).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("Guardrails").size(11.5).strong().color(pal().ink)).id_salt(("guardrails", nid)).default_open(on).show(ui, |ui| {
             kit::hint(ui, "Personal data the model must not see or say. None ticked = LLM_PII_TYPES.");
             for t in crate::model::PII_TYPES {
                 let mut ticked = c.pii_types.iter().any(|x| x == t);
@@ -825,11 +825,11 @@ impl App {
     fn fallback_models(ui: &mut Ui, nid: u32, models: &mut Vec<String>) -> bool {
         let mut changed = false;
         let title = if models.is_empty() { "Fallback models (LLM_FALLBACK_MODELS)".to_string() } else { format!("Fallback models ({})", models.len()) };
-        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("fallback_models", nid)).default_open(!models.is_empty()).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("fallback_models", nid)).default_open(!models.is_empty()).show(ui, |ui| {
             let mut remove = None;
             for (i, m) in models.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{}.", i + 1)).size(10.5).color(MUTED));
+                    ui.label(RichText::new(format!("{}.", i + 1)).size(10.5).color(pal().muted));
                     changed |= kit::line(ui, m, true);
                     if kit::small_button(ui, "Remove", "Remove this model") {
                         remove = Some(i);
@@ -853,12 +853,12 @@ impl App {
     fn answer_fields(ui: &mut Ui, nid: u32, fields: &mut Vec<(String, String, String)>) -> bool {
         let mut changed = false;
         let title = if fields.is_empty() { "Answer with fields (off: text)".to_string() } else { format!("Answer with fields ({})", fields.len()) };
-        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("answer_fields", nid)).default_open(!fields.is_empty()).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("answer_fields", nid)).default_open(!fields.is_empty()).show(ui, |ui| {
             let mut remove = None;
             for (i, (name, ty, about)) in fields.iter_mut().enumerate() {
                 kit::card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("field").size(10.5).color(MUTED));
+                        ui.label(RichText::new("field").size(10.5).color(pal().muted));
                         changed |= kit::line(ui, name, true);
                         egui::ComboBox::from_id_salt(("answer_type", nid, i)).selected_text(ty.as_str()).width(78.0).show_ui(ui, |ui| {
                             for t in crate::model::ANSWER_TYPES {
@@ -870,7 +870,7 @@ impl App {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("about").size(10.5).color(MUTED));
+                        ui.label(RichText::new("about").size(10.5).color(pal().muted));
                         changed |= kit::line(ui, about, false);
                         if kit::small_button(ui, "Remove", "Remove this field") {
                             remove = Some(i);
@@ -894,7 +894,7 @@ impl App {
     fn tool_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let ident = self.graph.nodes[idx].ident.clone();
         kit::label(ui, "Python step");
-        ui.label(RichText::new(format!("def {ident}(state: State) -> dict:")).monospace().size(11.0).color(MUTED));
+        ui.label(RichText::new(format!("def {ident}(state: State) -> dict:")).monospace().size(11.0).color(pal().muted));
         let changed = kit::area(ui, "", &mut self.graph.nodes[idx].cfg.code, 10, true);
         kit::hint(ui, "The function body. `state` is the graph state (a dict); return the keys to update, e.g. return {\"summary\": text}.");
         changed
@@ -909,11 +909,11 @@ impl App {
         for (i, (k, e)) in c.updates.iter_mut().enumerate() {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("key").size(10.5).color(MUTED));
+                    ui.label(RichText::new("key").size(10.5).color(pal().muted));
                     changed |= kit::line(ui, k, true);
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("value").size(10.5).color(MUTED));
+                    ui.label(RichText::new("value").size(10.5).color(pal().muted));
                     changed |= kit::line(ui, e, true);
                 });
                 if kit::small_button(ui, "Remove", "Remove this field") {
@@ -957,27 +957,27 @@ impl App {
         for (i, rule) in node.rules.iter_mut().enumerate() {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("name").size(10.5).color(MUTED));
+                    ui.label(RichText::new("name").size(10.5).color(pal().muted));
                     changed |= kit::line(ui, &mut rule.name, true);
                 });
                 match rule.expr.as_mut() {
                     Some(expr) => {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("if").size(10.5).color(MUTED));
+                            ui.label(RichText::new("if").size(10.5).color(pal().muted));
                             changed |= kit::line(ui, expr, true);
                         });
                     }
                     None => {
-                        ui.label(RichText::new("Otherwise").size(11.0).color(INK));
+                        ui.label(RichText::new("Otherwise").size(11.0).color(pal().ink));
                     }
                 }
                 ui.horizontal(|ui| {
                     if dests[i].is_empty() {
-                        ui.label(RichText::new("→ not connected").size(11.0).color(DANGER));
+                        ui.label(RichText::new("→ not connected").size(11.0).color(pal().danger));
                     } else {
-                        ui.label(RichText::new("→").color(MUTED));
+                        ui.label(RichText::new("→").color(pal().muted));
                         for d in &dests[i] {
-                            kit::chip(ui, d, MUTED, WHITE);
+                            kit::chip(ui, d, pal().muted, pal().panel);
                         }
                     }
                     if i != last && kit::small_button(ui, "Remove", "Remove this branch") {
@@ -1031,7 +1031,7 @@ impl App {
             }
         });
         if !c.subgraph.trim().is_empty() && !found {
-            ui.label(RichText::new(format!("No Relay project in {}", dir.display())).size(11.0).color(DANGER));
+            ui.label(RichText::new(format!("No Relay project in {}", dir.display())).size(11.0).color(pal().danger));
         }
         if base.is_none() && !c.subgraph.trim().is_empty() && !std::path::Path::new(c.subgraph.trim()).is_absolute() {
             kit::hint(ui, "This workflow has no folder yet: the path is read from the folder Relay started in until you save it.");
@@ -1052,7 +1052,7 @@ impl App {
             ui.horizontal(|ui| {
                 let w = ((ui.available_width() - 40.0) / 2.0).max(60.0);
                 changed |= ui.add(egui::TextEdit::singleline(a).id_salt((salt, i, 0)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
-                ui.label(RichText::new("←").color(MUTED));
+                ui.label(RichText::new("←").color(pal().muted));
                 changed |= ui.add(egui::TextEdit::singleline(b).id_salt((salt, i, 1)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
                 if ui.small_button("✕").on_hover_text("Remove this row").clicked() {
                     remove = Some(i);
@@ -1126,7 +1126,7 @@ impl App {
         let map = node.maps();
         ui.horizontal(|ui| {
             kit::label(ui, "Branches");
-            kit::chip(ui, &format!("{} branch{}", n_rules, if n_rules == 1 { "" } else { "es" }), PRIMARY, PRIMARY_SOFT);
+            kit::chip(ui, &format!("{} branch{}", n_rules, if n_rules == 1 { "" } else { "es" }), pal().primary, pal().primary_soft);
         });
         if !map {
             kit::hint(ui, if llm { "Describe when each branch should be chosen." } else { "Rules run top to bottom. The first match wins." });
@@ -1139,31 +1139,31 @@ impl App {
             let is_default = rule.expr.is_none() || map;
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("name").size(10.5).color(MUTED));
+                    ui.label(RichText::new("name").size(10.5).color(pal().muted));
                     changed |= kit::line(ui, &mut rule.name, true);
                 });
                 match rule.expr.as_mut() {
                     _ if map => {
                         let what = if i == last { "If the list is empty" } else { "Runs once per item, in parallel" };
-                        ui.label(RichText::new(what).size(11.0).color(INK));
+                        ui.label(RichText::new(what).size(11.0).color(pal().ink));
                     }
                     Some(expr) => {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(if llm { "when" } else { "if" }).size(10.5).color(MUTED));
+                            ui.label(RichText::new(if llm { "when" } else { "if" }).size(10.5).color(pal().muted));
                             changed |= kit::line(ui, expr, !llm);
                         });
                     }
                     None => {
-                        ui.label(RichText::new(if llm { "Fallback if the model's answer matches nothing" } else { "If no rule matches" }).size(11.0).color(INK));
+                        ui.label(RichText::new(if llm { "Fallback if the model's answer matches nothing" } else { "If no rule matches" }).size(11.0).color(pal().ink));
                     }
                 }
                 ui.horizontal(|ui| {
                     if dests[i].is_empty() {
-                        ui.label(RichText::new("→ not connected").size(11.0).color(DANGER));
+                        ui.label(RichText::new("→ not connected").size(11.0).color(pal().danger));
                     } else {
-                        ui.label(RichText::new("→").color(MUTED));
+                        ui.label(RichText::new("→").color(pal().muted));
                         for d in &dests[i] {
-                            kit::chip(ui, d, MUTED, WHITE);
+                            kit::chip(ui, d, pal().muted, pal().panel);
                         }
                     }
                     if !is_default && kit::small_button(ui, "Remove", "Remove this branch") {
@@ -1186,12 +1186,12 @@ impl App {
             kit::hint(ui, "status(state.report) == \"pass\" reads a report's STATUS: / VERDICT: line, exactly (no model call).");
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Reads").size(11.5).color(MUTED));
+                ui.label(RichText::new("Reads").size(11.5).color(pal().muted));
                 if reads.is_empty() {
-                    ui.label(RichText::new("—").color(FAINT));
+                    ui.label(RichText::new("—").color(pal().faint));
                 }
                 for k in reads {
-                    kit::chip(ui, &format!("state.{k}"), PRIMARY, PRIMARY_SOFT);
+                    kit::chip(ui, &format!("state.{k}"), pal().primary, pal().primary_soft);
                 }
             });
         }
@@ -1202,12 +1202,12 @@ impl App {
         let incoming: Vec<String> = self.graph.edges.iter().filter(|e| e.to == id).filter_map(|e| self.graph.node(e.from).map(|n| n.ident.clone())).collect();
         let outgoing: Vec<String> = self.graph.edges.iter().filter(|e| e.from == id).filter_map(|e| self.graph.node(e.to).map(|n| n.ident.clone())).collect();
         for (label, items) in [("Incoming", incoming), ("Outgoing", outgoing)] {
-            ui.label(RichText::new(label.to_uppercase()).size(10.0).strong().color(MUTED));
+            ui.label(RichText::new(label.to_uppercase()).size(10.0).strong().color(pal().muted));
             if items.is_empty() {
-                ui.label(RichText::new("none").size(11.5).color(FAINT));
+                ui.label(RichText::new("none").size(11.5).color(pal().faint));
             }
             for it in items {
-                ui.label(RichText::new(format!("→ {it}")).monospace().size(11.0).color(MUTED));
+                ui.label(RichText::new(format!("→ {it}")).monospace().size(11.0).color(pal().muted));
             }
         }
     }

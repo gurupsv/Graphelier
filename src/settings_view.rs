@@ -28,8 +28,8 @@ impl App {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
         let x = r.left() + 24.0;
-        text_tracked(&p, pos2(x, r.top() + 27.5), "STATE & TOOLS", 10.0, W::Medium, true, 1.15, PRIMARY);
-        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, "Workflow data", 22.0, W::Bold, false, INK);
+        text_tracked(&p, pos2(x, r.top() + 27.5), "STATE & TOOLS", 10.0, W::Medium, true, 1.15, pal().primary);
+        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, "Workflow data", 22.0, W::Bold, false, pal().ink);
 
         let body = Rect::from_min_max(pos2(x, r.top() + 84.0), pos2(r.right() - 24.0, r.bottom() - 8.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
@@ -122,18 +122,18 @@ impl App {
         let mut changed = false;
         let mut declare: Option<usize> = None;
         for (u, st) in &rows {
-            egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(6.0)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            egui::Frame::new().stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(6.0)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&u.name).monospace().size(12.0).strong().color(INK));
-                    kit::chip(ui, if u.secret { "secret" } else { "plain" }, if u.secret { GLYPH_AMBER } else { MUTED }, SURFACE);
+                    ui.label(RichText::new(&u.name).monospace().size(12.0).strong().color(pal().ink));
+                    kit::chip(ui, if u.secret { "secret" } else { "plain" }, if u.secret { pal().glyph_amber } else { pal().muted }, pal().surface);
                     let (label, color) = match st {
-                        Status::Provided(Source::Profile) => ("provided by the profile", SUCCESS),
-                        Status::Provided(Source::Default) => ("provided (follows Default)", SUCCESS),
-                        Status::Provided(Source::Shell) => ("provided by the shell", SUCCESS),
-                        Status::WorkflowDefault => ("only has a default in the workflow", GLYPH_AMBER),
-                        Status::Optional => ("optional, not set", MUTED),
-                        Status::Missing => ("missing: production must set it", DANGER),
+                        Status::Provided(Source::Profile) => ("provided by the profile", pal().success),
+                        Status::Provided(Source::Default) => ("provided (follows Default)", pal().success),
+                        Status::Provided(Source::Shell) => ("provided by the shell", pal().success),
+                        Status::WorkflowDefault => ("only has a default in the workflow", pal().glyph_amber),
+                        Status::Optional => ("optional, not set", pal().muted),
+                        Status::Missing => ("missing: production must set it", pal().danger),
                     };
                     ui.label(RichText::new(label).size(11.0).color(color));
                 });
@@ -143,13 +143,13 @@ impl App {
                             ui.horizontal(|ui| {
                                 let w = (ui.available_width() - 90.0).max(120.0);
                                 changed |= ui.add(egui::TextEdit::singleline(&mut e.description).hint_text("what it is for").desired_width(w)).changed();
-                                changed |= ui.checkbox(&mut e.optional, RichText::new("optional").size(11.0).color(MUTED)).changed();
+                                changed |= ui.checkbox(&mut e.optional, RichText::new("optional").size(11.0).color(pal().muted)).changed();
                             });
                         }
                     }
                     Origin::ModelKey | Origin::ModelName | Origin::Mcp => {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&u.description).size(11.0).color(MUTED));
+                            ui.label(RichText::new(&u.description).size(11.0).color(pal().muted));
                             if kit::small_button(ui, "Declare", "Add it to the Environment table so it can have a description and be marked optional") {
                                 declare = rows.iter().position(|(x, _)| x.name == u.name);
                             }
@@ -168,9 +168,9 @@ impl App {
         }
         let missing: Vec<String> = rows.iter().filter(|(_, s)| *s == Status::Missing).map(|(u, _)| format!("{}{}", u.name, if u.secret { " (secret)" } else { "" })).collect();
         if missing.is_empty() {
-            ui.label(RichText::new("Nothing is missing for this profile.").size(11.5).color(SUCCESS));
+            ui.label(RichText::new("Nothing is missing for this profile.").size(11.5).color(pal().success));
         } else {
-            ui.label(RichText::new(format!("Production has to set: {}", missing.join(", "))).size(11.5).color(DANGER));
+            ui.label(RichText::new(format!("Production has to set: {}", missing.join(", "))).size(11.5).color(pal().danger));
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -215,7 +215,7 @@ impl App {
         changed |= env_table(ui, "env_workflow", &mut self.graph.env);
         let problems = env::problems(&self.graph.env, "Workflow");
         for p in &problems {
-            ui.label(RichText::new(p).size(11.0).color(DANGER));
+            ui.label(RichText::new(p).size(11.0).color(pal().danger));
         }
         if self.graph.env.iter().any(|v| v.is_secret() && v.value.is_empty() && !v.name.trim().is_empty()) {
             kit::hint(ui, "A secret with no value (for example after opening a project file) is skipped when running: enter it again or set it as a global variable.");
@@ -229,20 +229,20 @@ impl App {
             (name, self.profile_vars().len(), self.config.gaps(&id))
         };
         ui.horizontal(|ui| {
-            kit::chip(ui, &name, PRIMARY, PRIMARY_SOFT);
-            ui.label(RichText::new(format!("gives a run {set} variable{}", if set == 1 { "" } else { "s" })).size(11.5).color(MUTED));
+            kit::chip(ui, &name, pal().primary, pal().primary_soft);
+            ui.label(RichText::new(format!("gives a run {set} variable{}", if set == 1 { "" } else { "s" })).size(11.5).color(pal().muted));
             if kit::small_button(ui, "Edit profiles…", "Open Settings > Profiles") {
                 self.open_settings(Some(crate::settings_tab::Page::Profiles));
             }
         });
         kit::hint(ui, "The profile a tab runs with is chosen next to Mock | Live. Keys and other shared values are edited in Settings > Profiles; the values above, from this workflow, win over the profile's.");
         if !gaps.is_empty() {
-            ui.label(RichText::new(format!("Not set in this profile: {}", gaps.join(", "))).size(11.5).color(DANGER));
+            ui.label(RichText::new(format!("Not set in this profile: {}", gaps.join(", "))).size(11.5).color(pal().danger));
         }
         let missing = self.graph.missing_env(&self.profile_vars());
         if !missing.is_empty() {
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("Real runs will probably need: {}", missing.join(", "))).size(11.5).color(DANGER));
+            ui.label(RichText::new(format!("Real runs will probably need: {}", missing.join(", "))).size(11.5).color(pal().danger));
         }
         changed
     }
@@ -281,7 +281,7 @@ impl App {
                 }
             });
             if !is_py_ident(k) {
-                ui.label(RichText::new(format!("“{k}” is not a valid Python name")).size(11.0).color(DANGER));
+                ui.label(RichText::new(format!("“{k}” is not a valid Python name")).size(11.0).color(pal().danger));
             }
         }
         if let Some(i) = remove {
@@ -312,7 +312,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for (k, t) in inferred {
                     let short = if t.len() > 20 { "…" } else { &t };
-                    kit::chip(ui, &format!("{k}: {short}"), PRIMARY, PRIMARY_SOFT);
+                    kit::chip(ui, &format!("{k}: {short}"), pal().primary, pal().primary_soft);
                 }
             });
         }
@@ -323,7 +323,7 @@ impl App {
         let mut changed = false;
         kit::separator(ui);
         let count = BUILTIN_TOOLS.iter().filter(|n| !self.graph.tools.iter().any(|t| t.name == **n)).count() + self.graph.tools.len();
-        let title = RichText::new(format!("TOOLS FOR AGENTS ({count})")).size(10.0).strong().color(MUTED);
+        let title = RichText::new(format!("TOOLS FOR AGENTS ({count})")).size(10.0).strong().color(pal().muted);
         let shown = self.tools_open;
         let r = egui::CollapsingHeader::new(title).id_salt("tools_section").open(Some(shown)).show(ui, |ui| {
             changed |= self.tools_body(ui, now);
@@ -379,7 +379,7 @@ impl App {
                     changed = true;
                 }
                 for p in m.problems() {
-                    ui.label(RichText::new(p).size(11.0).color(DANGER));
+                    ui.label(RichText::new(p).size(11.0).color(pal().danger));
                 }
                 if kit::small_button(ui, "Remove server", "Delete this MCP server") {
                     remove = Some(i);
@@ -432,11 +432,11 @@ impl App {
                     if fold_toggle(ui, !folded) {
                         toggle(&mut self.tools_folded, &key);
                     }
-                    ui.label(RichText::new("@tool").monospace().size(11.0).color(PRIMARY));
-                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(INK));
-                    ui.label(RichText::new("built in").size(11.0).color(MUTED));
+                    ui.label(RichText::new("@tool").monospace().size(11.0).color(pal().primary));
+                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(pal().ink));
+                    ui.label(RichText::new("built in").size(11.0).color(pal().muted));
                     if folded && used.iter().any(|t| t == name) {
-                        ui.label(RichText::new("· used by an agent").size(11.0).color(MUTED));
+                        ui.label(RichText::new("· used by an agent").size(11.0).color(pal().muted));
                     }
                 });
                 if folded {
@@ -470,9 +470,9 @@ impl App {
                     if fold_toggle(ui, !folded) {
                         toggle(&mut self.tools_folded, &t.name);
                     }
-                    ui.label(RichText::new("@tool").monospace().size(11.0).color(PRIMARY));
+                    ui.label(RichText::new("@tool").monospace().size(11.0).color(pal().primary));
                     if folded {
-                        ui.label(RichText::new(&t.name).monospace().size(12.0).strong().color(if is_py_ident(&t.name) { INK } else { DANGER }));
+                        ui.label(RichText::new(&t.name).monospace().size(12.0).strong().color(if is_py_ident(&t.name) { pal().ink } else { pal().danger }));
                         let about = t.description.lines().next().unwrap_or("").trim().to_string();
                         let mut note = match (about.is_empty(), used.contains(&t.name)) {
                             (false, true) => format!("{about} · used by an agent"),
@@ -483,7 +483,7 @@ impl App {
                         if let Some(lib) = crate::toolpage::short_note(t, &self.library) {
                             note = if note.is_empty() { lib } else { format!("{lib} · {note}") };
                         }
-                        ui.add(egui::Label::new(RichText::new(note).size(11.0).color(MUTED)).truncate());
+                        ui.add(egui::Label::new(RichText::new(note).size(11.0).color(pal().muted)).truncate());
                         return;
                     }
                     let old = t.name.clone();
@@ -496,7 +496,7 @@ impl App {
                     return;
                 }
                 if !is_py_ident(&t.name) {
-                    ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(DANGER));
+                    ui.label(RichText::new("Use letters, digits and _ (not starting with a digit).").size(11.0).color(pal().danger));
                 }
                 for a in crate::toolpage::row_ui(ui, t, &self.library, self.tool_ui.diff.contains(&t.name)) {
                     acts.push((i, a));
@@ -540,7 +540,7 @@ impl App {
         let mut from_library: Option<String> = None;
         egui::ComboBox::from_id_salt("add_tool").selected_text("+ Add tool…").show_ui(ui, |ui| {
             if !self.library.tools.is_empty() {
-                ui.label(RichText::new("From my library (a copy that can be updated)").size(10.0).strong().color(MUTED));
+                ui.label(RichText::new("From my library (a copy that can be updated)").size(10.0).strong().color(pal().muted));
                 for t in &self.library.tools {
                     if ui.selectable_label(false, format!("{}  v{}", t.id, t.revision)).clicked() {
                         from_library = Some(t.id.clone());
@@ -555,7 +555,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Project files (work in the project directory)").size(10.0).strong().color(MUTED));
+            ui.label(RichText::new("Project files (work in the project directory)").size(10.0).strong().color(pal().muted));
             for preset in ToolDef::PROJECT_PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
                     self.graph.add_tool_preset(preset);
@@ -563,7 +563,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Code graph (needs the codegraph command)").size(10.0).strong().color(MUTED));
+            ui.label(RichText::new("Code graph (needs the codegraph command)").size(10.0).strong().color(pal().muted));
             for preset in ToolDef::CODE_PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
                     self.graph.add_tool_preset(preset);
@@ -579,7 +579,7 @@ impl App {
 
     fn code_preview(&self, ui: &mut Ui) {
         kit::separator(ui);
-        egui::CollapsingHeader::new(RichText::new("GENERATED PYTHON (preview)").size(10.0).strong().color(MUTED)).id_salt("code_preview").default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("GENERATED PYTHON (preview)").size(10.0).strong().color(pal().muted)).id_salt("code_preview").default_open(false).show(ui, |ui| {
             let cwd = std::env::current_dir().unwrap_or_default();
             let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
             kit::hint(ui, &format!("Written to {} by Export.", plan.path.display()));
@@ -603,17 +603,17 @@ fn toggle(set: &mut std::collections::HashSet<String>, key: &str) {
 /// The chevron that folds a tool card. Returns true when clicked.
 fn fold_toggle(ui: &mut Ui, open: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 20.0), egui::Sense::click());
-    crate::runlog::chevron(ui.painter(), rect.center(), open, if resp.hovered() { INK } else { MUTED });
+    crate::runlog::chevron(ui.painter(), rect.center(), open, if resp.hovered() { pal().ink } else { pal().muted });
     resp.on_hover_text(if open { "Fold this tool" } else { "Open this tool" }).clicked()
 }
 
 pub fn tracing_line(t: &env::Tracing) -> (String, egui::Color32) {
     match t {
-        env::Tracing::Off => ("Langfuse tracing: off (no LANGFUSE_* keys set)".to_string(), MUTED),
-        env::Tracing::Disabled => ("Langfuse tracing: off (RELAY_LANGFUSE=0)".to_string(), MUTED),
-        env::Tracing::Incomplete(missing) => (format!("Langfuse tracing: off, {missing} is not set"), DANGER),
-        env::Tracing::On { host: None } => ("Langfuse tracing: on (Langfuse Cloud)".to_string(), SUCCESS),
-        env::Tracing::On { host: Some(h) } => (format!("Langfuse tracing: on ({h})"), SUCCESS),
+        env::Tracing::Off => ("Langfuse tracing: off (no LANGFUSE_* keys set)".to_string(), pal().muted),
+        env::Tracing::Disabled => ("Langfuse tracing: off (RELAY_LANGFUSE=0)".to_string(), pal().muted),
+        env::Tracing::Incomplete(missing) => (format!("Langfuse tracing: off, {missing} is not set"), pal().danger),
+        env::Tracing::On { host: None } => ("Langfuse tracing: on (Langfuse Cloud)".to_string(), pal().success),
+        env::Tracing::On { host: Some(h) } => (format!("Langfuse tracing: on ({h})"), pal().success),
     }
 }
 
@@ -628,17 +628,17 @@ fn env_table(ui: &mut Ui, id: &str, vars: &mut Vec<EnvVar>) -> bool {
         ui.horizontal(|ui| {
             let w = ui.available_width();
             changed |= ui
-                .add(egui::TextEdit::singleline(&mut v.name).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text("NAME").desired_width(w * 0.32))
+                .add(egui::TextEdit::singleline(&mut v.name).font(egui::FontId::monospace(11.5)).text_color(pal().ink).hint_text("NAME").desired_width(w * 0.32))
                 .changed();
             if changed && !v.secret && crate::env::looks_secret(&v.name) {
                 v.secret = true; // a name like OPENAI_API_KEY is a secret whether or not the box was ticked
             }
-            ui.label(RichText::new("=").monospace().color(MUTED));
+            ui.label(RichText::new("=").monospace().color(pal().muted));
             let mask = v.secret && !shown;
             changed |= ui
-                .add(egui::TextEdit::singleline(&mut v.value).password(mask).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text(if v.secret { "secret value" } else { "value" }).desired_width((w * 0.40).max(120.0)))
+                .add(egui::TextEdit::singleline(&mut v.value).password(mask).font(egui::FontId::monospace(11.5)).text_color(pal().ink).hint_text(if v.secret { "secret value" } else { "value" }).desired_width((w * 0.40).max(120.0)))
                 .changed();
-            changed |= ui.checkbox(&mut v.secret, RichText::new("secret").size(11.0).color(MUTED)).changed();
+            changed |= ui.checkbox(&mut v.secret, RichText::new("secret").size(11.0).color(pal().muted)).changed();
             if v.secret {
                 let label = if shown { "hide" } else { "show" };
                 if ui.small_button(label).clicked() {

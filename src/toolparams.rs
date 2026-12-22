@@ -221,7 +221,7 @@ pub fn ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, params: &mu
             let bad = !p.name.trim().is_empty() && !is_py_ident(p.name.trim());
             ui.add_sized(
                 [150.0, 22.0],
-                TextEdit::singleline(&mut p.name).id(id.with((i, "name"))).hint_text("name").font(mono.clone()).text_color(if bad { DANGER } else { INK }),
+                TextEdit::singleline(&mut p.name).id(id.with((i, "name"))).hint_text("name").font(mono.clone()).text_color(if bad { pal().danger } else { pal().ink }),
             );
             ui.add_sized([150.0, 22.0], TextEdit::singleline(&mut p.ty).id(id.with((i, "type"))).hint_text("type").font(mono.clone()));
             egui::ComboBox::from_id_salt(id.with((i, "types"))).selected_text("type…").width(70.0).show_ui(ui, |ui| {
@@ -264,7 +264,7 @@ pub fn ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, params: &mu
         kit::hint(ui, "A parameter with a default is optional. Describe each one in the description: the model reads that.");
     });
     for msg in problems(&rows) {
-        ui.label(RichText::new(msg).size(11.0).color(DANGER));
+        ui.label(RichText::new(msg).size(11.0).color(pal().danger));
     }
     if rows.iter().any(|p| p.name.trim().is_empty()) {
         kit::hint(ui, "A row with no name is left out.");
@@ -289,7 +289,7 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
     let described = t.arg_docs.iter().filter(|(_, d)| !d.trim().is_empty()).count();
     let set = described + usize::from(t.reads_state) + usize::from(t.errors_to_model) + usize::from(t.is_async);
     let title = if set == 0 { "Options".to_string() } else { format!("Options ({set} set)") };
-    egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(INK)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
+    egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
         match parse(&t.params) {
             Some(rows) if !rows.is_empty() => {
                 kit::label(ui, "What the model is told about each parameter");
@@ -297,7 +297,7 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
                     let name = r.name.trim().to_string();
                     let mut text = t.arg_docs.iter().find(|(n, _)| n.trim() == name).map(|(_, d)| d.clone()).unwrap_or_default();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&name).monospace().size(11.0).color(MUTED));
+                        ui.label(RichText::new(&name).monospace().size(11.0).color(pal().muted));
                         if kit::line(ui, &mut text, false) {
                             t.arg_docs.retain(|(n, _)| n.trim() != name);
                             if !text.trim().is_empty() {
@@ -324,7 +324,7 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
             kit::hint(ui, "The body is a coroutine: `await` an async client (httpx.AsyncClient, an async SDK). Agents still call it like any tool.");
         }
         for p in t.option_problems() {
-            ui.label(RichText::new(p).size(11.0).color(DANGER));
+            ui.label(RichText::new(p).size(11.0).color(pal().danger));
         }
     });
     changed

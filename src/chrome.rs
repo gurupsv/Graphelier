@@ -1,6 +1,6 @@
 //! Project bar, workspace tabs and status bar.
 
-use egui::{pos2, vec2, Align2, Color32, Rect, Stroke, StrokeKind, Ui};
+use egui::{pos2, vec2, Align2, Rect, Stroke, StrokeKind, Ui};
 
 use crate::app::{border_line, button, App, Tab};
 use crate::icons::{self, Icon};
@@ -10,24 +10,24 @@ impl App {
     pub fn topbar_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        p.rect_filled(r, 0.0, WHITE);
+        p.rect_filled(r, 0.0, pal().panel);
         border_line(&p, r.left_bottom(), r.right_bottom());
         let cy = r.center().y;
 
         // Identity: mark, wordmark, breadcrumb, version chip
         let mark = Rect::from_center_size(pos2(r.left() + 22.0 + 16.5, cy), vec2(33.0, 33.0));
-        p.rect_filled(mark, cr(8.0), PRIMARY);
-        icons::paint(&p, Icon::RelayMark, mark.center(), 23.0, WHITE);
-        text(&p, pos2(r.left() + 67.0, cy), Align2::LEFT_CENTER, "relay", 22.0, W::Bold, false, INK);
-        text(&p, pos2(r.left() + 132.0, cy), Align2::LEFT_CENTER, "/", 19.0, W::Regular, false, FAINT);
-        text(&p, pos2(r.left() + 151.0, cy), Align2::LEFT_CENTER, "Workspaces", 13.0, W::Medium, false, MUTED);
-        icons::paint(&p, Icon::Breadcrumb, pos2(r.left() + 246.5, cy), 13.0, FAINT);
-        let ws = text(&p, pos2(r.left() + 265.0, cy), Align2::LEFT_CENTER, &self.workspace.clone(), 13.0, W::Semi, false, INK);
+        p.rect_filled(mark, cr(8.0), pal().accent_fill);
+        icons::paint(&p, Icon::RelayMark, mark.center(), 23.0, ON_ACCENT);
+        text(&p, pos2(r.left() + 67.0, cy), Align2::LEFT_CENTER, "relay", 22.0, W::Bold, false, pal().ink);
+        text(&p, pos2(r.left() + 132.0, cy), Align2::LEFT_CENTER, "/", 19.0, W::Regular, false, pal().faint);
+        text(&p, pos2(r.left() + 151.0, cy), Align2::LEFT_CENTER, "Workspaces", 13.0, W::Medium, false, pal().muted);
+        icons::paint(&p, Icon::Breadcrumb, pos2(r.left() + 246.5, cy), 13.0, pal().faint);
+        let ws = text(&p, pos2(r.left() + 265.0, cy), Align2::LEFT_CENTER, &self.workspace.clone(), 13.0, W::Semi, false, pal().ink);
         let vw = measure(&p, "v0.8", 10.0, true) + 14.0;
         let chip = Rect::from_min_size(pos2(ws.right() + 12.0, cy - 11.0), vec2(vw, 22.0));
-        p.rect_filled(chip, cr(5.0), SURFACE);
-        p.rect_stroke(chip, cr(5.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        text(&p, chip.center(), Align2::CENTER_CENTER, "v0.8", 10.0, W::Medium, true, MUTED);
+        p.rect_filled(chip, cr(5.0), pal().surface);
+        p.rect_stroke(chip, cr(5.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
+        text(&p, chip.center(), Align2::CENTER_CENTER, "v0.8", 10.0, W::Medium, true, pal().muted);
 
         // Actions (right aligned): New · Open · Save · Export. Run / Stop live in the tab row: they belong to every tab.
         let exp = Rect::from_min_size(pos2(r.right() - 22.0 - 87.0, cy - 17.0), vec2(87.0, 34.0));
@@ -44,18 +44,18 @@ impl App {
         } else {
             "All changes saved"
         };
-        let tr = text(&p, pos2(div_x - 8.0, cy), Align2::RIGHT_CENTER, label, 12.0, W::Regular, false, if self.unsaved && !saving { GLYPH_AMBER } else { MUTED });
-        icons::paint(&p, Icon::Cloud, pos2(tr.left() - 8.0 - 9.0, cy), 18.0, if saving { PRIMARY } else { MUTED });
-        p.line_segment([pos2(div_x, cy - 10.5), pos2(div_x, cy + 10.5)], Stroke::new(1.0, BORDER));
+        let tr = text(&p, pos2(div_x - 8.0, cy), Align2::RIGHT_CENTER, label, 12.0, W::Regular, false, if self.unsaved && !saving { pal().glyph_amber } else { pal().muted });
+        icons::paint(&p, Icon::Cloud, pos2(tr.left() - 8.0 - 9.0, cy), 18.0, if saving { pal().primary } else { pal().muted });
+        p.line_segment([pos2(div_x, cy - 10.5), pos2(div_x, cy + 10.5)], Stroke::new(1.0, pal().border));
 
         let ghost = |ui: &mut Ui, rect: Rect, id: &str, icon: Icon, label: &str, tip: &str| -> bool {
             let resp = button(ui, rect, id);
             if resp.hovered() {
-                p.rect_filled(rect, cr(7.0), SURFACE);
+                p.rect_filled(rect, cr(7.0), pal().surface);
             }
-            p.rect_stroke(rect, cr(7.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
-            icons::paint(&p, icon, pos2(rect.left() + 12.0 + 7.5, cy), 15.0, INK);
-            text(&p, pos2(rect.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, INK);
+            p.rect_stroke(rect, cr(7.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
+            icons::paint(&p, icon, pos2(rect.left() + 12.0 + 7.5, cy), 15.0, pal().ink);
+            text(&p, pos2(rect.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, pal().ink);
             resp.on_hover_text(tip).clicked()
         };
         if ghost(ui, new, "new", Icon::Plus, "New", "Start a workflow, in a project folder you choose (Ctrl/Cmd+N)") {
@@ -63,7 +63,7 @@ impl App {
         }
         for r in [imp, exp] {
             let c = pos2(r.right() - 10.0, cy);
-            p.add(egui::Shape::line(vec![c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], Stroke::new(1.2, MUTED)));
+            p.add(egui::Shape::line(vec![c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], Stroke::new(1.2, pal().muted)));
         }
         if ghost(ui, imp, "import", Icon::Import, "Open", "Open a project folder, a Relay workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, Shift for a folder, or drop it)") {
             self.toggle_menu(crate::folder::Menu::Open, imp);
@@ -89,21 +89,21 @@ impl App {
     pub fn tabs_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        p.rect_filled(r, 0.0, WHITE);
+        p.rect_filled(r, 0.0, pal().panel);
         border_line(&p, r.left_bottom(), r.right_bottom());
         let cy = r.center().y;
 
         if self.rundash.active {
-            icons::paint(&p, Icon::Chart, pos2(r.left() + 22.0 + 8.0, cy), 16.0, PRIMARY);
-            text(&p, pos2(r.left() + 22.0 + 26.0, cy), Align2::LEFT_CENTER, "Run viewer", 13.0, W::Semi, false, INK);
-            text(&p, pos2(r.left() + 22.0 + 114.0, cy), Align2::LEFT_CENTER, "An overview of one run: the one going now, or a saved one.", 11.5, W::Regular, false, MUTED);
+            icons::paint(&p, Icon::Chart, pos2(r.left() + 22.0 + 8.0, cy), 16.0, pal().primary);
+            text(&p, pos2(r.left() + 22.0 + 26.0, cy), Align2::LEFT_CENTER, "Run viewer", 13.0, W::Semi, false, pal().ink);
+            text(&p, pos2(r.left() + 22.0 + 114.0, cy), Align2::LEFT_CENTER, "An overview of one run: the one going now, or a saved one.", 11.5, W::Regular, false, pal().muted);
             return;
         }
         if self.settings_tab.active {
             // Settings is not a workflow: no Graph / State / Run tabs and no run controls, only where you are.
-            icons::paint(&p, Icon::Gear, pos2(r.left() + 22.0 + 8.0, cy), 16.0, PRIMARY);
-            text(&p, pos2(r.left() + 22.0 + 26.0, cy), Align2::LEFT_CENTER, "Settings", 13.0, W::Semi, false, INK);
-            text(&p, pos2(r.left() + 22.0 + 100.0, cy), Align2::LEFT_CENTER, "Changes apply at once and are kept on this computer.", 11.5, W::Regular, false, MUTED);
+            icons::paint(&p, Icon::Gear, pos2(r.left() + 22.0 + 8.0, cy), 16.0, pal().primary);
+            text(&p, pos2(r.left() + 22.0 + 26.0, cy), Align2::LEFT_CENTER, "Settings", 13.0, W::Semi, false, pal().ink);
+            text(&p, pos2(r.left() + 22.0 + 100.0, cy), Align2::LEFT_CENTER, "Changes apply at once and are kept on this computer.", 11.5, W::Regular, false, pal().muted);
             return;
         }
 
@@ -118,11 +118,11 @@ impl App {
             let resp = button(ui, rect, label);
             let active = self.tab == tab;
             if active {
-                p.rect_filled(rect, cr(6.0), PRIMARY_SOFT);
+                p.rect_filled(rect, cr(6.0), pal().primary_soft);
             } else if resp.hovered() {
-                p.rect_filled(rect, cr(6.0), SURFACE);
+                p.rect_filled(rect, cr(6.0), pal().surface);
             }
-            let col = if active { PRIMARY } else { MUTED };
+            let col = if active { pal().primary } else { pal().muted };
             icons::paint(&p, icon, pos2(rect.left() + 11.0 + 8.0, cy), 16.0, col);
             text(&p, pos2(rect.left() + 11.0 + 16.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, col);
             if resp.clicked() {
@@ -137,11 +137,11 @@ impl App {
         let tabs_end = x;
         let chip = Rect::from_min_size(pos2(left - 16.0 - 143.0, cy - 13.5), vec2(99.0, 27.0));
         if chip.left() > tabs_end + 40.0 {
-            p.rect_filled(chip, cr(6.0), SURFACE);
-            p.rect_stroke(chip, cr(6.0), Stroke::new(1.0, BORDER), StrokeKind::Inside);
-            icons::paint(&p, Icon::FrameworkGraph, pos2(chip.left() + 9.0 + 7.0, cy), 14.0, PRIMARY);
-            text(&p, pos2(chip.left() + 9.0 + 14.0 + 6.0, cy), Align2::LEFT_CENTER, "LangGraph", 11.0, W::Semi, false, INK);
-            text(&p, pos2(chip.right() + 8.0, cy), Align2::LEFT_CENTER, "Python", 11.0, W::Medium, true, MUTED);
+            p.rect_filled(chip, cr(6.0), pal().surface);
+            p.rect_stroke(chip, cr(6.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
+            icons::paint(&p, Icon::FrameworkGraph, pos2(chip.left() + 9.0 + 7.0, cy), 14.0, pal().primary);
+            text(&p, pos2(chip.left() + 9.0 + 14.0 + 6.0, cy), Align2::LEFT_CENTER, "LangGraph", 11.0, W::Semi, false, pal().ink);
+            text(&p, pos2(chip.right() + 8.0, cy), Align2::LEFT_CENTER, "Python", 11.0, W::Medium, true, pal().muted);
             ui.interact(chip, ui.scope_id().with("framework"), egui::Sense::hover()).on_hover_text("Export target: LangGraph (Python)");
             left = chip.left();
         }
@@ -151,9 +151,9 @@ impl App {
             let b = Rect::from_center_size(pos2(left - 24.0, cy), vec2(28.0, 28.0));
             let resp = button(ui, b, "open_inspector");
             if resp.hovered() {
-                p.rect_filled(b, cr(6.0), SURFACE);
+                p.rect_filled(b, cr(6.0), pal().surface);
             }
-            icons::paint(&p, Icon::SidebarRight, b.center(), 16.0, MUTED);
+            icons::paint(&p, Icon::SidebarRight, b.center(), 16.0, pal().muted);
             if resp.on_hover_text("Show inspector").clicked() {
                 self.inspector_open = true;
             }
@@ -171,10 +171,10 @@ impl App {
         let (w, label, tip) = if active { (92.0, "Stop", "Stop the run now") } else { (132.0, "Run workflow", "Generate the Python and run it (Ctrl/Cmd+Enter)") };
         let btn = Rect::from_min_size(pos2(right - w, cy - 16.0), vec2(w, 32.0));
         let resp = button(ui, btn, "run");
-        let fill = if active { if resp.hovered() { rgb(0xb42318) } else { DANGER } } else if resp.hovered() { rgb(0x4d2fb5) } else { PRIMARY };
+        let fill = if active { if resp.hovered() { pal().danger_hover } else { pal().danger_fill } } else if resp.hovered() { pal().accent_hover } else { pal().accent_fill };
         p.rect_filled(btn, cr(7.0), fill);
-        icons::paint(&p, if active { Icon::Stop } else { Icon::Play }, pos2(btn.left() + 12.0 + 7.5, cy), 15.0, WHITE);
-        text(&p, pos2(btn.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, WHITE);
+        icons::paint(&p, if active { Icon::Stop } else { Icon::Play }, pos2(btn.left() + 12.0 + 7.5, cy), 15.0, ON_ACCENT);
+        text(&p, pos2(btn.left() + 12.0 + 15.0 + 7.0, cy), Align2::LEFT_CENTER, label, 12.0, W::Semi, false, ON_ACCENT);
         if resp.on_hover_text(tip).clicked() {
             if active {
                 self.stop_run(now);
@@ -191,9 +191,9 @@ impl App {
                 let w = 12.0 + measure(&p, label, 12.0, false) + 12.0;
                 let b = Rect::from_min_size(pos2(*right - w, cy - 14.0), vec2(w, 28.0));
                 let resp = button(ui, b, id);
-                p.rect_filled(b, cr(7.0), if resp.hovered() { PRIMARY_SOFT } else { WHITE });
-                p.rect_stroke(b, cr(7.0), Stroke::new(1.0, if resp.hovered() { PRIMARY } else { BORDER }), StrokeKind::Inside);
-                text(&p, b.center(), Align2::CENTER_CENTER, label, 12.0, W::Semi, false, if resp.hovered() { PRIMARY } else { INK });
+                p.rect_filled(b, cr(7.0), if resp.hovered() { pal().primary_soft } else { pal().panel });
+                p.rect_stroke(b, cr(7.0), Stroke::new(1.0, if resp.hovered() { pal().primary } else { pal().border }), StrokeKind::Inside);
+                text(&p, b.center(), Align2::CENTER_CENTER, label, 12.0, W::Semi, false, if resp.hovered() { pal().primary } else { pal().ink });
                 *right = b.left() - 8.0;
                 resp.on_hover_text(tip).clicked()
             };
@@ -230,11 +230,11 @@ impl App {
         let pw = (measure(&p, &shown, 12.0, false) + 44.0).clamp(96.0, 230.0);
         let pr = Rect::from_min_max(pos2(right - pw, cy - 13.0), pos2(right, cy + 13.0));
         // The purpose label sits left of the chip, so it reads as belonging to the dropdown.
-        let purpose = text(&p, pos2(pr.left() - 8.0, cy), Align2::RIGHT_CENTER, "Runs with", 12.0, W::Medium, false, MUTED);
+        let purpose = text(&p, pos2(pr.left() - 8.0, cy), Align2::RIGHT_CENTER, "Runs with", 12.0, W::Medium, false, pal().muted);
         let mut pchild = ui.new_child(egui::UiBuilder::new().max_rect(pr).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let mut chosen: Option<String> = None;
         let mut manage = false;
-        pchild.visuals_mut().override_text_color = Some(if gaps > 0 { DANGER } else { INK });
+        pchild.visuals_mut().override_text_color = Some(if gaps > 0 { pal().danger } else { pal().ink });
         let chip = egui::ComboBox::from_id_salt("profile_chip").selected_text(egui::RichText::new(&shown).size(12.0)).width(pw - 24.0).show_ui(&mut pchild, |ui| {
             for pr in &self.config.profiles {
                 if ui.selectable_label(pr.id == pid, &pr.name).clicked() {
@@ -262,7 +262,7 @@ impl App {
             let pill = Rect::from_min_size(pos2(right - w, cy - 14.0), vec2(w, 28.0));
             let resp = button(ui, pill, "run_status");
             if resp.hovered() {
-                p.rect_filled(pill, cr(7.0), SURFACE);
+                p.rect_filled(pill, cr(7.0), pal().surface);
             }
             let st = match self.run.status {
                 crate::runview::RunStatus::Running => crate::runview::GroupState::Running,
@@ -282,13 +282,13 @@ impl App {
 
     pub fn status_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
-        p.rect_filled(r, 0.0, SURFACE);
+        p.rect_filled(r, 0.0, pal().surface);
         border_line(&p, r.left_top(), r.right_top());
         let cy = r.center().y;
 
         let now = ui.input(|i| i.time);
         if self.rundash.active {
-            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, "Times are shown in UTC. Saved runs are read from the project's .relay/runs folder.", 11.0, W::Medium, false, MUTED);
+            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, "Times are shown in UTC. Saved runs are read from the project's .relay/runs folder.", 11.0, W::Medium, false, pal().muted);
             return;
         }
         if self.settings_tab.active {
@@ -296,7 +296,7 @@ impl App {
                 Some(path) => format!("Settings are kept in {} (readable only by you)", path.display()),
                 None => "No settings folder on this system: settings are not kept".to_string(),
             };
-            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, &msg, 11.0, W::Medium, true, MUTED);
+            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, &msg, 11.0, W::Medium, true, pal().muted);
             return;
         }
         if self.tab == Tab::RunHistory {
@@ -311,20 +311,20 @@ impl App {
             let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &headline, 11.0, W::Semi, false, color);
             let totals = crate::runlog::totals_line(&self.run);
             if !totals.is_empty() {
-                let d = text(&p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, DOT_SEP);
-                text(&p, pos2(d.right() + 10.0, cy), Align2::LEFT_CENTER, &totals, 11.0, W::Medium, true, MUTED);
+                let d = text(&p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, pal().dot_sep);
+                text(&p, pos2(d.right() + 10.0, cy), Align2::LEFT_CENTER, &totals, 11.0, W::Medium, true, pal().muted);
             }
         } else {
             let issues = self.graph.issues();
             let valid = issues.is_empty();
             let (icon, label, color) = if valid {
-                (Icon::Check, "Graph valid".to_string(), SUCCESS)
+                (Icon::Check, "Graph valid".to_string(), pal().success)
             } else {
                 let n = issues.len();
                 (
                     Icon::Alert,
                     format!("{} issue{}", n, if n == 1 { "" } else { "s" }),
-                    DANGER,
+                    pal().danger,
                 )
             };
             icons::paint(&p, icon, pos2(r.left() + 18.0 + 7.0, cy), 14.0, color);
@@ -343,9 +343,9 @@ impl App {
                 format!("{} nodes", self.graph.nodes.len()),
                 format!("{} edges", self.graph.edges.len()),
             ] {
-                let d = text(&p, pos2(x, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, DOT_SEP);
+                let d = text(&p, pos2(x, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, pal().dot_sep);
                 x = d.right() + 10.0;
-                let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &part, 11.0, W::Medium, true, MUTED);
+                let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &part, 11.0, W::Medium, true, pal().muted);
                 x = t.right() + 10.0;
             }
 
@@ -353,7 +353,7 @@ impl App {
 
         // Right: grid / snap / keyboard shortcuts
         let kb = Rect::from_center_size(pos2(r.right() - 18.0 - 8.5, cy), vec2(20.0, 20.0));
-        icons::paint(&p, Icon::Keyboard, kb.center(), 17.0, MUTED);
+        icons::paint(&p, Icon::Keyboard, kb.center(), 17.0, pal().muted);
         ui.interact(kb, ui.scope_id().with("kbd"), egui::Sense::hover()).on_hover_text(
             "V select · H pan · C connect · A add node\n/ search library · Del delete\nCtrl/Cmd: N new · O open · S save · Enter run\nCtrl+scroll zoom · scroll pan",
         );
@@ -361,15 +361,15 @@ impl App {
             // Grid and snap belong to the canvas only.
             Tab::Graph => {
                 let snap_label = if self.snap { "Snap on" } else { "Snap off" };
-                let snap_r = text(&p, pos2(kb.left() - 8.0 - 9.0, cy), Align2::RIGHT_CENTER, snap_label, 11.0, W::Medium, true, MUTED);
+                let snap_r = text(&p, pos2(kb.left() - 8.0 - 9.0, cy), Align2::RIGHT_CENTER, snap_label, 11.0, W::Medium, true, pal().muted);
                 let resp = button(ui, snap_r.expand2(vec2(4.0, 6.0)), "snap");
                 if resp.on_hover_text("Toggle snap-to-grid").clicked() {
                     self.snap = !self.snap;
                 }
-                text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, MUTED);
+                text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, pal().muted);
             }
             Tab::RunHistory => {
-                let (label, color) = if self.run.mock { ("Mock model", MUTED) } else { ("Live models", crate::runlog::AMBER_TEXT) };
+                let (label, color) = if self.run.mock { ("Mock model", pal().muted) } else { ("Live models", pal().amber_text) };
                 text(&p, pos2(kb.left() - 14.0, cy), Align2::RIGHT_CENTER, label, 11.0, W::Semi, false, color);
             }
             Tab::StateSchema => {}
@@ -387,7 +387,7 @@ impl App {
     pub fn doctabs_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        p.rect_filled(r, 0.0, SURFACE);
+        p.rect_filled(r, 0.0, pal().surface);
 
         let n = self.doc_count();
         let plus_w = 30.0;
@@ -435,7 +435,7 @@ impl App {
                     if to != i {
                         // the gap before the tab now at `to`, or after it when moving right
                         let at = r.left() + 12.0 + widths.iter().take(to + usize::from(to > i)).map(|w| w + gap).sum::<f32>() - gap / 2.0;
-                        p.line_segment([pos2(at, r.top() + 6.0), pos2(at, r.bottom())], Stroke::new(2.0, PRIMARY));
+                        p.line_segment([pos2(at, r.top() + 6.0), pos2(at, r.bottom())], Stroke::new(2.0, pal().primary));
                     }
                 }
                 if resp.drag_stopped() {
@@ -444,27 +444,27 @@ impl App {
             }
             if active {
                 active_span = (tab.left(), tab.right());
-                p.rect_filled(tab, top_round, WHITE);
-                p.rect_stroke(tab, top_round, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, PRIMARY);
+                p.rect_filled(tab, top_round, pal().panel);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().border), StrokeKind::Inside);
+                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, pal().primary);
             } else if resp.hovered() {
-                p.rect_filled(tab, top_round, Color32::from_rgba_unmultiplied(98, 93, 114, 18));
+                p.rect_filled(tab, top_round, pal().muted.gamma_multiply(0.07));
             }
 
             let label_clip = Rect::from_min_max(pos2(tab.left() + 12.0, tab.top()), pos2(tab.right() - 44.0, tab.bottom()));
-            text(&p.with_clip_rect(label_clip.intersect(p.clip_rect())), pos2(tab.left() + 14.0, tab.center().y + 1.0), Align2::LEFT_CENTER, title, 12.0, if active { W::Semi } else { W::Medium }, false, if active { INK } else { MUTED });
+            text(&p.with_clip_rect(label_clip.intersect(p.clip_rect())), pos2(tab.left() + 14.0, tab.center().y + 1.0), Align2::LEFT_CENTER, title, 12.0, if active { W::Semi } else { W::Medium }, false, if active { pal().ink } else { pal().muted });
 
             let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
             let running = self.doc_running(i);
             if running || *dirty {
                 let c = pos2(close_r.left() - 7.0, close_r.center().y);
-                p.circle_filled(c, 3.5, if running { PRIMARY } else { GLYPH_AMBER });
+                p.circle_filled(c, 3.5, if running { pal().primary } else { pal().glyph_amber });
             }
             let cresp = button(ui, close_r, &format!("doc_close_{i}"));
             if cresp.hovered() {
-                p.rect_filled(close_r, cr(5.0), BORDER);
+                p.rect_filled(close_r, cr(5.0), pal().border);
             }
-            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { INK } else { FAINT });
+            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { pal().ink } else { pal().faint });
             let hover = if running { "Running…".to_string() } else if *dirty { "Unsaved changes".to_string() } else { String::new() };
             let path = if i == self.active { self.project_path.clone() } else { self.docs.get(i).and_then(|d| d.project_path.clone()) };
             let tip = match (path, hover.is_empty()) {
@@ -491,20 +491,20 @@ impl App {
             let resp = button(ui, tab, "settings_tab");
             if active {
                 active_span = (tab.left(), tab.right());
-                p.rect_filled(tab, top_round, WHITE);
-                p.rect_stroke(tab, top_round, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, PRIMARY);
+                p.rect_filled(tab, top_round, pal().panel);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().border), StrokeKind::Inside);
+                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, pal().primary);
             } else if resp.hovered() {
-                p.rect_filled(tab, top_round, Color32::from_rgba_unmultiplied(98, 93, 114, 18));
+                p.rect_filled(tab, top_round, pal().muted.gamma_multiply(0.07));
             }
-            icons::paint(&p, Icon::Gear, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { PRIMARY } else { MUTED });
-            text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Settings", 12.0, if active { W::Semi } else { W::Medium }, false, if active { INK } else { MUTED });
+            icons::paint(&p, Icon::Gear, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { pal().primary } else { pal().muted });
+            text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Settings", 12.0, if active { W::Semi } else { W::Medium }, false, if active { pal().ink } else { pal().muted });
             let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
             let cresp = button(ui, close_r, "settings_close");
             if cresp.hovered() {
-                p.rect_filled(close_r, cr(5.0), BORDER);
+                p.rect_filled(close_r, cr(5.0), pal().border);
             }
-            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { INK } else { FAINT });
+            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { pal().ink } else { pal().faint });
             if cresp.on_hover_text("Close Settings (Ctrl/Cmd+W)").clicked() || resp.middle_clicked() {
                 close_settings = true;
             } else if resp.on_hover_text("Settings (Ctrl/Cmd+,)").clicked() {
@@ -514,9 +514,9 @@ impl App {
             let gear = Rect::from_min_size(pos2(r.right() - 12.0 - 30.0, r.top() + 9.0), vec2(30.0, 24.0));
             let gresp = button(ui, gear, "settings_open");
             if gresp.hovered() {
-                p.rect_filled(gear, cr(6.0), BORDER);
+                p.rect_filled(gear, cr(6.0), pal().border);
             }
-            icons::paint(&p, Icon::Gear, gear.center(), 15.0, MUTED);
+            icons::paint(&p, Icon::Gear, gear.center(), 15.0, pal().muted);
             if gresp.on_hover_text("Settings (Ctrl/Cmd+,)").clicked() {
                 open_settings = true;
             }
@@ -532,20 +532,20 @@ impl App {
             let resp = button(ui, tab, "rundash_tab");
             if active {
                 active_span = (tab.left(), tab.right());
-                p.rect_filled(tab, top_round, WHITE);
-                p.rect_stroke(tab, top_round, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, PRIMARY);
+                p.rect_filled(tab, top_round, pal().panel);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().border), StrokeKind::Inside);
+                p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, pal().primary);
             } else if resp.hovered() {
-                p.rect_filled(tab, top_round, Color32::from_rgba_unmultiplied(98, 93, 114, 18));
+                p.rect_filled(tab, top_round, pal().muted.gamma_multiply(0.07));
             }
-            icons::paint(&p, Icon::Chart, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { PRIMARY } else { MUTED });
-            text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Run viewer", 12.0, if active { W::Semi } else { W::Medium }, false, if active { INK } else { MUTED });
+            icons::paint(&p, Icon::Chart, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { pal().primary } else { pal().muted });
+            text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Run viewer", 12.0, if active { W::Semi } else { W::Medium }, false, if active { pal().ink } else { pal().muted });
             let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
             let cresp = button(ui, close_r, "rundash_close");
             if cresp.hovered() {
-                p.rect_filled(close_r, cr(5.0), BORDER);
+                p.rect_filled(close_r, cr(5.0), pal().border);
             }
-            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { INK } else { FAINT });
+            text(&p, close_r.center(), Align2::CENTER_CENTER, "×", 15.0, W::Medium, false, if cresp.hovered() { pal().ink } else { pal().faint });
             if cresp.on_hover_text("Close Run viewer (Ctrl/Cmd+W)").clicked() || resp.middle_clicked() {
                 close_rundash = true;
             } else if resp.on_hover_text("Run viewer (Ctrl/Cmd+Shift+R)").clicked() {
@@ -555,9 +555,9 @@ impl App {
             let btn = Rect::from_min_size(pos2(rd_right - 30.0, r.top() + 9.0), vec2(30.0, 24.0));
             let bresp = button(ui, btn, "rundash_open");
             if bresp.hovered() {
-                p.rect_filled(btn, cr(6.0), BORDER);
+                p.rect_filled(btn, cr(6.0), pal().border);
             }
-            icons::paint(&p, Icon::Chart, btn.center(), 15.0, MUTED);
+            icons::paint(&p, Icon::Chart, btn.center(), 15.0, pal().muted);
             if bresp.on_hover_text("Run viewer: overview of a run (Ctrl/Cmd+Shift+R)").clicked() {
                 open_rundash = true;
             }
@@ -565,16 +565,16 @@ impl App {
 
         // Baseline under the tabs, open under the active one so it joins the page.
         let y = r.bottom() - 0.5;
-        let line = Stroke::new(1.0, BORDER);
+        let line = Stroke::new(1.0, pal().border);
         p.line_segment([pos2(r.left(), y), pos2(active_span.0, y)], line);
         p.line_segment([pos2(active_span.1, y), pos2(r.right(), y)], line);
 
         let plus = Rect::from_min_size(pos2(x + 2.0, r.top() + 9.0), vec2(plus_w, 24.0));
         let presp = button(ui, plus, "doc_new");
         if presp.hovered() {
-            p.rect_filled(plus, cr(6.0), BORDER);
+            p.rect_filled(plus, cr(6.0), pal().border);
         }
-        icons::paint(&p, Icon::Plus, plus.center(), 14.0, MUTED);
+        icons::paint(&p, Icon::Plus, plus.center(), 14.0, pal().muted);
         if presp.on_hover_text("New workflow tab (Ctrl/Cmd+N)").clicked() {
             self.new_workflow(now);
         }

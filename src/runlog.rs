@@ -43,12 +43,12 @@ pub fn short_status(run: &RunState, now: f64) -> Option<(String, Color32)> {
     let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
     match run.status {
         RunStatus::Idle => None,
-        RunStatus::Running if run.pause_asked => Some((format!("Pausing · {}", secs(elapsed)), AMBER_TEXT)),
-        RunStatus::Running => Some((format!("Running · {}", secs(elapsed)), PRIMARY)),
-        RunStatus::Waiting if run.paused => Some(("Paused".to_string(), AMBER_TEXT)),
-        RunStatus::Waiting => Some(("Needs your reply".to_string(), AMBER_TEXT)),
-        RunStatus::Finished => Some((format!("Finished · {}", secs(elapsed)), SUCCESS)),
-        RunStatus::Failed => Some((format!("Failed · {}", secs(elapsed)), DANGER)),
+        RunStatus::Running if run.pause_asked => Some((format!("Pausing · {}", secs(elapsed)), pal().amber_text)),
+        RunStatus::Running => Some((format!("Running · {}", secs(elapsed)), pal().primary)),
+        RunStatus::Waiting if run.paused => Some(("Paused".to_string(), pal().amber_text)),
+        RunStatus::Waiting => Some(("Needs your reply".to_string(), pal().amber_text)),
+        RunStatus::Finished => Some((format!("Finished · {}", secs(elapsed)), pal().success)),
+        RunStatus::Failed => Some((format!("Failed · {}", secs(elapsed)), pal().danger)),
     }
 }
 
@@ -56,13 +56,13 @@ pub fn short_status(run: &RunState, now: f64) -> Option<(String, Color32)> {
 pub fn status_line(run: &RunState, now: f64) -> (String, Color32) {
     let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
     match run.status {
-        RunStatus::Idle => ("Ready".to_string(), MUTED),
-        RunStatus::Running if run.pause_asked => (format!("Pausing before the next step · {}", secs(elapsed)), AMBER_TEXT),
-        RunStatus::Running => (format!("Running · {}", secs(elapsed)), PRIMARY),
-        RunStatus::Waiting if run.paused => (format!("Paused · {}", secs(elapsed)), AMBER_TEXT),
-        RunStatus::Waiting => (format!("Waiting for your reply · {}", secs(elapsed)), AMBER_TEXT),
-        RunStatus::Finished => (format!("Finished in {}", secs(elapsed)), SUCCESS),
-        RunStatus::Failed => (format!("Failed after {}", secs(elapsed)), DANGER),
+        RunStatus::Idle => ("Ready".to_string(), pal().muted),
+        RunStatus::Running if run.pause_asked => (format!("Pausing before the next step · {}", secs(elapsed)), pal().amber_text),
+        RunStatus::Running => (format!("Running · {}", secs(elapsed)), pal().primary),
+        RunStatus::Waiting if run.paused => (format!("Paused · {}", secs(elapsed)), pal().amber_text),
+        RunStatus::Waiting => (format!("Waiting for your reply · {}", secs(elapsed)), pal().amber_text),
+        RunStatus::Finished => (format!("Finished in {}", secs(elapsed)), pal().success),
+        RunStatus::Failed => (format!("Failed after {}", secs(elapsed)), pal().danger),
     }
 }
 
@@ -149,7 +149,7 @@ pub struct Alert {
 /// The reply of a model call that is still arriving (`llm_token` events), under its node's turns.
 fn live_reply(ui: &mut egui::Ui, text: &str, indent: f32) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: indent as i8, right: 8, top: 2, bottom: 6 }).show(ui, |ui| {
-        ui.label(egui::RichText::new("model is writing…").small().color(MUTED));
+        ui.label(egui::RichText::new("model is writing…").small().color(pal().muted));
         ui.add(egui::Label::new(egui::RichText::new(text).monospace().size(11.5)).wrap());
     });
 }
@@ -188,14 +188,14 @@ fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) {
     let w = (r.width() - gap * (items.len() as f32 - 1.0)) / items.len() as f32;
     for (i, k) in items.iter().enumerate() {
         let tile = Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top()), vec2(w, r.height()));
-        p.rect_filled(tile, cr(8.0), WHITE);
-        p.rect_stroke(tile, cr(8.0), Stroke::new(1.0, NODE_BORDER), egui::StrokeKind::Inside);
+        p.rect_filled(tile, cr(8.0), pal().panel);
+        p.rect_stroke(tile, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
         let spark_w = if k.spark.is_empty() { 0.0 } else { (w * 0.3).min(70.0) };
         let text_w = tile.width() - 20.0 - spark_w;
-        text(p, pos2(tile.left() + 10.0, tile.top() + 11.0), Align2::LEFT_CENTER, k.label, 10.5, W::Medium, false, MUTED);
-        text(p, pos2(tile.left() + 10.0, tile.top() + 29.0), Align2::LEFT_CENTER, &fit(p, &k.value, 17.0, false, text_w), 17.0, W::Bold, false, INK);
+        text(p, pos2(tile.left() + 10.0, tile.top() + 11.0), Align2::LEFT_CENTER, k.label, 10.5, W::Medium, false, pal().muted);
+        text(p, pos2(tile.left() + 10.0, tile.top() + 29.0), Align2::LEFT_CENTER, &fit(p, &k.value, 17.0, false, text_w), 17.0, W::Bold, false, pal().ink);
         if !k.sub.is_empty() {
-            text(p, pos2(tile.left() + 10.0, tile.top() + 46.0), Align2::LEFT_CENTER, &fit(p, &k.sub, 10.5, false, tile.width() - 20.0), 10.5, W::Regular, false, MUTED);
+            text(p, pos2(tile.left() + 10.0, tile.top() + 46.0), Align2::LEFT_CENTER, &fit(p, &k.sub, 10.5, false, tile.width() - 20.0), 10.5, W::Regular, false, pal().muted);
         }
         if spark_w > 0.0 {
             let (lo, hi) = (*k.spark.iter().min().unwrap_or(&0) as f32, *k.spark.iter().max().unwrap_or(&1) as f32);
@@ -206,7 +206,7 @@ fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) {
                 let y = area.bottom() - area.height() * (*v as f32 - lo) / (hi - lo).max(1.0);
                 pos2(x, y)
             }).collect();
-            p.add(Shape::line(pts, Stroke::new(1.5, PRIMARY)));
+            p.add(Shape::line(pts, Stroke::new(1.5, pal().primary)));
         }
     }
 }
@@ -244,11 +244,11 @@ impl RunState {
 
 fn rail_color(s: Option<NodeRun>) -> Color32 {
     match s {
-        Some(NodeRun::Running) => PRIMARY,
-        Some(NodeRun::Waiting) => AMBER_TEXT,
-        Some(NodeRun::Done) => SUCCESS,
-        Some(NodeRun::Failed) => DANGER,
-        None => LABEL_BORDER,
+        Some(NodeRun::Running) => pal().primary,
+        Some(NodeRun::Waiting) => pal().amber_text,
+        Some(NodeRun::Done) => pal().success,
+        Some(NodeRun::Failed) => pal().danger,
+        None => pal().label_border,
     }
 }
 
@@ -258,11 +258,11 @@ fn rail_chip(ui: &mut Ui, n: &RailNode, on: bool) -> bool {
     let mut job = LayoutJob::default();
     let fmt = |color: Color32| TextFormat { font_id: egui::FontId::proportional(11.5), color, ..Default::default() };
     job.append("● ", 0.0, fmt(rail_color(n.state)));
-    job.append(&n.name, 0.0, fmt(if on { PRIMARY } else { INK }));
+    job.append(&n.name, 0.0, fmt(if on { pal().primary } else { pal().ink }));
     if n.runs > 1 {
-        job.append(&format!(" ×{}", n.runs), 0.0, fmt(MUTED));
+        job.append(&format!(" ×{}", n.runs), 0.0, fmt(pal().muted));
     }
-    let (fill, edge) = if on { (PRIMARY_SOFT, LABEL_BORDER) } else { (WHITE, BORDER) };
+    let (fill, edge) = if on { (pal().primary_soft, pal().label_border) } else { (pal().panel, pal().border) };
     let b = egui::Button::new(job).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
     ui.add(b).on_hover_text(format!("{} · click to show only this node's log", n.ident)).clicked()
 }
@@ -273,31 +273,25 @@ fn plural(n: u32, what: &str) -> String {
 
 pub(crate) fn state_color(s: GroupState) -> Color32 {
     match s {
-        GroupState::Running => PRIMARY,
-        GroupState::Waiting => AMBER_TEXT,
-        GroupState::Done => SUCCESS,
-        GroupState::Failed => DANGER,
-        GroupState::Stopped => MUTED,
+        GroupState::Running => pal().primary,
+        GroupState::Waiting => pal().amber_text,
+        GroupState::Done => pal().success,
+        GroupState::Failed => pal().danger,
+        GroupState::Stopped => pal().muted,
     }
 }
 
-/// Text colours that stay readable (>= 4.5:1) on the soft tag backgrounds.
-pub const AMBER_TEXT: Color32 = rgb(0x8a5200);
-const BLUE_TEXT: Color32 = rgb(0x1f5f94);
-const GREY_TAG: Color32 = rgb(0xefedf4);
-const RED_TAG: Color32 = rgb(0xfdf0ee);
-
 fn tag_of(kind: LineKind) -> (&'static str, Color32, Color32) {
     match kind {
-        LineKind::Llm => ("model", BLUE_TEXT, TILE_BLUE),
-        LineKind::Prompt => ("prompt", BLUE_TEXT, TILE_BLUE),
-        LineKind::Tool => ("tool", SUCCESS, TILE_GREEN),
-        LineKind::Update => ("result", PRIMARY, PRIMARY_SOFT),
-        LineKind::Error => ("error", DANGER, RED_TAG),
-        LineKind::Waiting => ("waiting", AMBER_TEXT, TILE_AMBER),
-        LineKind::Done => ("done", SUCCESS, TILE_GREEN),
-        LineKind::Log => ("print", MUTED, GREY_TAG),
-        LineKind::Info | LineKind::Node => ("info", MUTED, GREY_TAG),
+        LineKind::Llm => ("model", pal().blue_text, pal().tile_blue),
+        LineKind::Prompt => ("prompt", pal().blue_text, pal().tile_blue),
+        LineKind::Tool => ("tool", pal().success, pal().tile_green),
+        LineKind::Update => ("result", pal().primary, pal().primary_soft),
+        LineKind::Error => ("error", pal().danger, pal().danger_soft),
+        LineKind::Waiting => ("waiting", pal().amber_text, pal().tile_amber),
+        LineKind::Done => ("done", pal().success, pal().tile_green),
+        LineKind::Log => ("print", pal().muted, pal().grey_tag),
+        LineKind::Info | LineKind::Node => ("info", pal().muted, pal().grey_tag),
     }
 }
 
@@ -469,32 +463,32 @@ fn result_content(ui: &mut Ui, run: &RunState) {
         let Some(last) = all.last() else { continue };
         let id = base.with(("result", node));
         ui.horizontal(|ui| {
-            ui.label(RichText::new(node).size(12.5).strong().color(INK));
+            ui.label(RichText::new(node).size(12.5).strong().color(pal().ink));
             let runs = if all.len() > 1 { format!("run {} of {} · ", last.iteration, all.len()) } else { String::new() };
-            ui.label(RichText::new(format!("{runs}returned at {}", secs(last.at))).size(11.0).color(MUTED));
+            ui.label(RichText::new(format!("{runs}returned at {}", secs(last.at))).size(11.0).color(pal().muted));
             if kit::small_button(ui, "Copy", "Copy this result as JSON") {
                 ui.ctx().copy_text(last.json.clone());
             }
         });
-        block(ui, id.with("latest"), "", &last.text, true, true, INK);
+        block(ui, id.with("latest"), "", &last.text, true, true, pal().ink);
         if all.len() > 1 {
-            egui::CollapsingHeader::new(RichText::new(format!("Earlier runs ({})", all.len() - 1)).size(11.5).color(MUTED)).id_salt(id.with("earlier")).show(ui, |ui| {
+            egui::CollapsingHeader::new(RichText::new(format!("Earlier runs ({})", all.len() - 1)).size(11.5).color(pal().muted)).id_salt(id.with("earlier")).show(ui, |ui| {
                 for r in all[..all.len() - 1].iter().rev() {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("run {} · returned at {}", r.iteration, secs(r.at))).size(11.0).color(MUTED));
+                        ui.label(RichText::new(format!("run {} · returned at {}", r.iteration, secs(r.at))).size(11.0).color(pal().muted));
                         if kit::small_button(ui, "Copy", "Copy this result as JSON") {
                             ui.ctx().copy_text(r.json.clone());
                         }
                     });
-                    block(ui, id.with(("earlier", r.iteration)), "", &r.text, true, true, INK);
+                    block(ui, id.with(("earlier", r.iteration)), "", &r.text, true, true, pal().ink);
                 }
             });
         }
         ui.add_space(10.0);
     }
     if let Some(fs) = &run.final_state {
-        egui::CollapsingHeader::new(RichText::new("Final state (everything together)").size(12.0).strong().color(INK)).id_salt("result_final").default_open(run.results.is_empty()).show(ui, |ui| {
-            block(ui, base.with("result_final_block"), "", fs, true, true, INK);
+        egui::CollapsingHeader::new(RichText::new("Final state (everything together)").size(12.0).strong().color(pal().ink)).id_salt("result_final").default_open(run.results.is_empty()).show(ui, |ui| {
+            block(ui, base.with("result_final_block"), "", fs, true, true, pal().ink);
         });
     }
 }
@@ -504,7 +498,7 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
         return;
     }
     if !label.is_empty() {
-        ui.label(RichText::new(label).size(11.5).color(MUTED));
+        ui.label(RichText::new(label).size(11.5).color(pal().muted));
     }
     let total = content.lines().count();
     let expanded = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
@@ -517,7 +511,7 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
         rt = rt.monospace();
     }
     if mono {
-        egui::Frame::new().fill(SURFACE).stroke(Stroke::new(1.0, BORDER)).corner_radius(cr(5.0)).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+        egui::Frame::new().fill(pal().surface).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(5.0)).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if wrap {
                 ui.add(egui::Label::new(rt).wrap_mode(TextWrapMode::Wrap));
@@ -548,13 +542,13 @@ fn fold_title(ui: &mut Ui, id: egui::Id, title: &str, preview: &str, open: bool)
     let resp = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     let cy = rect.center().y;
-    chevron(p, pos2(rect.left() + 5.0, cy), open, if resp.hovered() { INK } else { MUTED });
-    let t = text(p, pos2(rect.left() + 15.0, cy), Align2::LEFT_CENTER, title, 11.5, W::Bold, false, INK);
+    chevron(p, pos2(rect.left() + 5.0, cy), open, if resp.hovered() { pal().ink } else { pal().muted });
+    let t = text(p, pos2(rect.left() + 15.0, cy), Align2::LEFT_CENTER, title, 11.5, W::Bold, false, pal().ink);
     if !open {
         let first = preview.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
         if !first.is_empty() {
             let shown = fit(p, first, 11.0, false, rect.right() - t.right() - 24.0);
-            text(p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, &shown, 11.0, W::Regular, false, MUTED);
+            text(p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, &shown, 11.0, W::Regular, false, pal().muted);
         }
     }
     resp.on_hover_text(if open { "Fold" } else { "Unfold" }).clicked()
@@ -577,51 +571,51 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
             ui.spacing_mut().item_spacing.y = 3.0;
             match l.kind {
                 LineKind::Llm => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
-                    block(ui, id.with("body"), "", &l.body, false, wrap, INK);
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
+                    block(ui, id.with("body"), "", &l.body, false, wrap, pal().ink);
                     if !l.detail.is_empty() {
-                        egui::CollapsingHeader::new(RichText::new("prompt").size(11.5).color(MUTED)).id_salt(id.with("prompt")).show(ui, |ui| {
-                            block(ui, id.with("prompt-text"), "", &l.detail, false, wrap, MUTED);
+                        egui::CollapsingHeader::new(RichText::new("prompt").size(11.5).color(pal().muted)).id_salt(id.with("prompt")).show(ui, |ui| {
+                            block(ui, id.with("prompt-text"), "", &l.detail, false, wrap, pal().muted);
                         });
                     }
                 }
                 LineKind::Prompt => {
                     clicked = fold_title(ui, id.with("fold"), &l.title, if l.body.is_empty() { &l.detail } else { &l.body }, open);
                     if open {
-                        block(ui, id.with("system"), "system", &l.detail, true, wrap, INK);
-                        block(ui, id.with("user"), "user", &l.body, true, wrap, INK);
+                        block(ui, id.with("system"), "system", &l.detail, true, wrap, pal().ink);
+                        block(ui, id.with("user"), "user", &l.body, true, wrap, pal().ink);
                     }
                 }
                 LineKind::Tool => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
-                    block(ui, id.with("input"), "input", &l.detail, true, wrap, INK);
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
+                    block(ui, id.with("input"), "input", &l.detail, true, wrap, pal().ink);
                     if runturn::is_short(&l.body) {
                         // "ok [exit code 0]" does not need a box of its own.
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("output").size(11.5).color(MUTED));
+                            ui.label(RichText::new("output").size(11.5).color(pal().muted));
                             let one_line = l.body.split_whitespace().collect::<Vec<_>>().join(" ");
-                            ui.add(egui::Label::new(RichText::new(one_line).monospace().size(11.0).color(INK)).wrap_mode(TextWrapMode::Truncate));
+                            ui.add(egui::Label::new(RichText::new(one_line).monospace().size(11.0).color(pal().ink)).wrap_mode(TextWrapMode::Truncate));
                         });
                     } else {
-                        block(ui, id.with("output"), "output", &l.body, true, wrap, INK);
+                        block(ui, id.with("output"), "output", &l.body, true, wrap, pal().ink);
                     }
                 }
                 LineKind::Update => {
                     clicked = fold_title(ui, id.with("fold"), &l.title, &l.body, open);
                     if open {
-                        block(ui, id.with("body"), "", &l.body, true, wrap, INK);
+                        block(ui, id.with("body"), "", &l.body, true, wrap, pal().ink);
                     }
                 }
                 LineKind::Error => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(DANGER)).wrap_mode(TextWrapMode::Wrap));
-                    block(ui, id.with("body"), "", &l.body, true, wrap, INK);
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().danger)).wrap_mode(TextWrapMode::Wrap));
+                    block(ui, id.with("body"), "", &l.body, true, wrap, pal().ink);
                 }
                 LineKind::Log => {
-                    block(ui, id.with("body"), "", &l.body, true, true, MUTED);
+                    block(ui, id.with("body"), "", &l.body, true, true, pal().muted);
                 }
                 LineKind::Info | LineKind::Waiting | LineKind::Done | LineKind::Node => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(INK)).wrap_mode(TextWrapMode::Wrap));
-                    block(ui, id.with("body"), "", &l.body, false, wrap, INK);
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
+                    block(ui, id.with("body"), "", &l.body, false, wrap, pal().ink);
                 }
             }
         });
@@ -631,17 +625,17 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
     let (name, fg, tint) = tag_of(l.kind);
     let p = ui.painter();
     match l.kind {
-        LineKind::Error => p.set(bg, Shape::rect_filled(rect, 0.0, RED_TAG.gamma_multiply(0.6))),
-        LineKind::Waiting => p.set(bg, Shape::rect_filled(rect, 0.0, TILE_AMBER.gamma_multiply(0.4))),
-        LineKind::Done => p.set(bg, Shape::rect_filled(rect, 0.0, TILE_GREEN.gamma_multiply(0.5))),
+        LineKind::Error => p.set(bg, Shape::rect_filled(rect, 0.0, pal().danger_soft.gamma_multiply(0.6))),
+        LineKind::Waiting => p.set(bg, Shape::rect_filled(rect, 0.0, pal().tile_amber.gamma_multiply(0.4))),
+        LineKind::Done => p.set(bg, Shape::rect_filled(rect, 0.0, pal().tile_green.gamma_multiply(0.5))),
         _ => {}
     }
     pill(p, pos2(left + indent, top + 6.0), name, fg, tint);
     if l.kind != LineKind::Log && (l.at > 0.0 || l.group.is_some()) {
-        text(p, pos2(left + width - 8.0, top + 14.0), Align2::RIGHT_CENTER, &format!("+{}", secs(l.at)), 11.0, W::Regular, true, MUTED);
+        text(p, pos2(left + width - 8.0, top + 14.0), Align2::RIGHT_CENTER, &format!("+{}", secs(l.at)), 11.0, W::Regular, true, pal().muted);
     }
     if indent > 0.0 {
-        p.vline(left + indent - 8.0, rect.y_range(), Stroke::new(1.0, BORDER));
+        p.vline(left + indent - 8.0, rect.y_range(), Stroke::new(1.0, pal().border));
     }
     if ui.rect_contains_pointer(rect) && !matches!(l.kind, LineKind::Log) {
         let r = Rect::from_min_size(pos2(left + width - TIME_W - 2.0, top + 24.0), vec2(TIME_W - 2.0, 16.0));
@@ -649,7 +643,7 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
         // merely hovering grew the scroll content, which moved the rows and the pointer with them (jitter
         // while the log follows a running workflow). Interact and paint at a fixed spot instead.
         let copy = ui.interact(r, id.with("copy"), Sense::click());
-        let col = if copy.hovered() { PRIMARY.gamma_multiply(0.75) } else { PRIMARY };
+        let col = if copy.hovered() { pal().primary.gamma_multiply(0.75) } else { pal().primary };
         let tr = text(ui.painter(), r.right_center(), Align2::RIGHT_CENTER, "copy", 11.0, W::Regular, false, col);
         ui.painter().hline(tr.x_range(), tr.bottom() + 0.5, Stroke::new(1.0, col));
         if copy.hovered() {
@@ -673,15 +667,15 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
     }
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, 0.0, SURFACE);
+        p.rect_filled(rect, 0.0, pal().surface);
     }
     let cy = rect.center().y;
-    chevron(p, pos2(rect.left() + 16.0, cy), open, MUTED);
+    chevron(p, pos2(rect.left() + 16.0, cy), open, pal().muted);
     if !g.intro {
         marker(p, pos2(rect.left() + 34.0, cy), g.state, now);
     }
     let name_x = rect.left() + if g.intro { 32.0 } else { 48.0 };
-    let name_r = text(p, pos2(name_x, cy), Align2::LEFT_CENTER, &g.node, 12.5, W::Semi, false, INK);
+    let name_r = text(p, pos2(name_x, cy), Align2::LEFT_CENTER, &g.node, 12.5, W::Semi, false, pal().ink);
     let mut x = name_r.right() + 8.0;
     let mut suffix = String::new();
     if g.iteration > 1 {
@@ -701,7 +695,7 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
         suffix.push_str(state_word);
     }
     if !suffix.is_empty() {
-        let r = text(p, pos2(x, cy), Align2::LEFT_CENTER, &suffix, 11.0, W::Medium, false, if g.iteration > 1 && state_word.is_empty() { MUTED } else { state_color(g.state) });
+        let r = text(p, pos2(x, cy), Align2::LEFT_CENTER, &suffix, 11.0, W::Medium, false, if g.iteration > 1 && state_word.is_empty() { pal().muted } else { state_color(g.state) });
         x = r.right() + 10.0;
     }
 
@@ -726,7 +720,7 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
         if rx - mw < min_x && i > 0 {
             break;
         }
-        let col = if i == 0 { INK } else { MUTED };
+        let col = if i == 0 { pal().ink } else { pal().muted };
         text(p, pos2(rx, cy), Align2::RIGHT_CENTER, m, 11.0, W::Regular, false, col);
         rx -= mw + 14.0;
     }
@@ -742,7 +736,7 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
         };
         if !preview.is_empty() && rx - x > 80.0 {
             let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(rx - 8.0, rect.bottom()));
-            text(&p.with_clip_rect(clip.intersect(p.clip_rect())), pos2(x, cy), Align2::LEFT_CENTER, &preview, 11.0, W::Regular, false, MUTED);
+            text(&p.with_clip_rect(clip.intersect(p.clip_rect())), pos2(x, cy), Align2::LEFT_CENTER, &preview, 11.0, W::Regular, false, pal().muted);
         }
     }
     // A finished node of a run whose process is still there: retry from just before it.
@@ -752,12 +746,12 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
         let w = measure(p, label, 11.0, false) + 20.0;
         let pill = Rect::from_min_size(pos2(rect.right() - 12.0 - w, cy - 10.0), vec2(w, 20.0));
         let pr = ui.interact(pill, ui.scope_id().with(("retry", gi)), Sense::click());
-        p.rect_filled(pill, cr(10.0), if pr.hovered() { PRIMARY_SOFT } else { WHITE });
-        p.rect_stroke(pill, cr(10.0), Stroke::new(1.0, if pr.hovered() { LABEL_BORDER } else { BORDER }), egui::StrokeKind::Inside);
-        text(p, pill.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if pr.hovered() { PRIMARY } else { MUTED });
+        p.rect_filled(pill, cr(10.0), if pr.hovered() { pal().primary_soft } else { pal().panel });
+        p.rect_stroke(pill, cr(10.0), Stroke::new(1.0, if pr.hovered() { pal().label_border } else { pal().border }), egui::StrokeKind::Inside);
+        text(p, pill.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if pr.hovered() { pal().primary } else { pal().muted });
         retry = pr.on_hover_text("Run again from the state saved just before this node. Edits to the workflow count; steps before it are not repeated.").clicked();
     }
-    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, BORDER));
+    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, pal().border));
     (if retry { None } else { resp.clicked().then_some(!open) }, retry)
 }
 
@@ -809,38 +803,38 @@ fn turn_row(ui: &mut Ui, run: &RunState, t: &Turn, open: bool, indent: f32) -> b
     }
     let p = ui.painter();
     if open || resp.hovered() {
-        p.rect_filled(rect, 0.0, SURFACE);
+        p.rect_filled(rect, 0.0, pal().surface);
     }
-    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, BORDER));
+    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, pal().border));
     let cy = rect.center().y;
     let left = rect.left() + indent;
-    chevron(p, pos2(left + 8.0, cy), open, MUTED);
-    text(p, pos2(left + 20.0, cy), Align2::LEFT_CENTER, &format!("#{}", t.n), 11.0, W::Regular, true, MUTED);
+    chevron(p, pos2(left + 8.0, cy), open, pal().muted);
+    text(p, pos2(left + 20.0, cy), Align2::LEFT_CENTER, &format!("#{}", t.n), 11.0, W::Regular, true, pal().muted);
     let mut x = left + 54.0;
     if let Some(li) = t.llm {
         let c = &lines[li].call;
         let label = format!("model {}", c.ms.map(millis).unwrap_or_default());
         let chip = Rect::from_min_size(pos2(x, cy - 9.0), vec2(88.0, 18.0));
-        p.rect_filled(chip, cr(4.0), TILE_BLUE);
-        text(p, chip.center(), Align2::CENTER_CENTER, label.trim_end(), 11.0, W::Medium, false, BLUE_TEXT);
+        p.rect_filled(chip, cr(4.0), pal().tile_blue);
+        text(p, chip.center(), Align2::CENTER_CENTER, label.trim_end(), 11.0, W::Medium, false, pal().blue_text);
         if c.tokens_in + c.tokens_out > 0 {
-            text(p, pos2(chip.right() + 8.0, cy), Align2::LEFT_CENTER, &format!("{} → {}", tokens(c.tokens_in), tokens(c.tokens_out)), 11.0, W::Regular, true, MUTED);
+            text(p, pos2(chip.right() + 8.0, cy), Align2::LEFT_CENTER, &format!("{} → {}", tokens(c.tokens_in), tokens(c.tokens_out)), 11.0, W::Regular, true, pal().muted);
         }
     }
     x += 88.0 + 8.0 + 96.0;
 
     // Right side: when it happened and how it ended.
     let right = rect.right() - 8.0;
-    let at_r = text(p, pos2(right, cy), Align2::RIGHT_CENTER, &format!("+{}", secs(t.at(lines))), 11.0, W::Regular, true, MUTED);
+    let at_r = text(p, pos2(right, cy), Align2::RIGHT_CENTER, &format!("+{}", secs(t.at(lines))), 11.0, W::Regular, true, pal().muted);
     let mut limit = at_r.left() - 12.0;
     if let Some((ok, label)) = runturn::outcome(t, lines) {
-        let col = if ok { SUCCESS } else { DANGER };
+        let col = if ok { pal().success } else { pal().danger };
         let r = text(p, pos2(limit, cy), Align2::RIGHT_CENTER, &label, 11.0, W::Semi, false, col);
         p.circle_filled(pos2(r.left() - 8.0, cy), 3.0, col);
         limit = r.left() - 20.0;
     } else if t.failed() {
-        let r = text(p, pos2(limit, cy), Align2::RIGHT_CENTER, "failed", 11.0, W::Semi, false, DANGER);
-        p.circle_filled(pos2(r.left() - 8.0, cy), 3.0, DANGER);
+        let r = text(p, pos2(limit, cy), Align2::RIGHT_CENTER, "failed", 11.0, W::Semi, false, pal().danger);
+        p.circle_filled(pos2(r.left() - 8.0, cy), 3.0, pal().danger);
         limit = r.left() - 20.0;
     }
 
@@ -850,22 +844,22 @@ fn turn_row(ui: &mut Ui, run: &RunState, t: &Turn, open: bool, indent: f32) -> b
         let name = if l.call.name.is_empty() { "tool" } else { l.call.name.as_str() };
         let nw = measure(p, name, 10.5, false) + 12.0;
         let chip = Rect::from_min_size(pos2(x, cy - 9.0), vec2(nw, 18.0));
-        p.rect_filled(chip, cr(4.0), TILE_GREEN);
-        text(p, chip.center(), Align2::CENTER_CENTER, name, 11.0, W::Medium, false, SUCCESS);
+        p.rect_filled(chip, cr(4.0), pal().tile_green);
+        text(p, chip.center(), Align2::CENTER_CENTER, name, 11.0, W::Medium, false, pal().success);
         let mut sx = chip.right() + 8.0;
         if t.tools.len() > 1 {
-            let more = text(p, pos2(sx, cy), Align2::LEFT_CENTER, &format!("+{} more", t.tools.len() - 1), 11.0, W::Regular, false, MUTED);
+            let more = text(p, pos2(sx, cy), Align2::LEFT_CENTER, &format!("+{} more", t.tools.len() - 1), 11.0, W::Regular, false, pal().muted);
             sx = more.right() + 8.0;
         }
         let summary = runturn::one_line_input(&l.detail);
         let summary = if summary.is_empty() { runturn::first_line(&l.body) } else { summary };
         let shown = fit(p, &summary, 11.0, true, limit - sx);
-        text(p, pos2(sx, cy), Align2::LEFT_CENTER, &shown, 11.0, W::Regular, true, INK);
+        text(p, pos2(sx, cy), Align2::LEFT_CENTER, &shown, 11.0, W::Regular, true, pal().ink);
     } else {
         let (src, col) = match (t.errors.first(), t.llm) {
-            (Some(&e), _) => (runturn::first_line(&lines[e].body), DANGER),
-            (None, Some(li)) => (runturn::first_line(&lines[li].body), INK),
-            _ => (String::new(), INK),
+            (Some(&e), _) => (runturn::first_line(&lines[e].body), pal().danger),
+            (None, Some(li)) => (runturn::first_line(&lines[li].body), pal().ink),
+            _ => (String::new(), pal().ink),
         };
         let shown = fit(p, &src, 11.5, false, limit - x);
         text(p, pos2(x, cy), Align2::LEFT_CENTER, &shown, 11.5, W::Regular, false, col);
@@ -880,21 +874,21 @@ fn earlier_row(ui: &mut Ui, e: &runturn::Earlier, indent: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TURN_H), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(rect, 0.0, SURFACE);
+        ui.painter().rect_filled(rect, 0.0, pal().surface);
     }
     let p = ui.painter();
-    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, BORDER));
+    p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, pal().border));
     let cy = rect.center().y;
     let left = rect.left() + indent;
-    chevron(p, pos2(left + 8.0, cy), !folded, MUTED);
+    chevron(p, pos2(left + 8.0, cy), !folded, pal().muted);
     let head = if folded { format!("{count} earlier turns ({from}–{to})") } else { format!("Earlier turns ({from}–{to})") };
-    let r = text(p, pos2(left + 20.0, cy), Align2::LEFT_CENTER, &head, 11.5, W::Semi, false, INK);
+    let r = text(p, pos2(left + 20.0, cy), Align2::LEFT_CENTER, &head, 11.5, W::Semi, false, pal().ink);
     let mut meta = vec![millis(ms)];
     if tok > 0 {
         meta.push(format!("{} tokens", tokens(tok)));
     }
-    text(p, pos2(r.right() + 10.0, cy), Align2::LEFT_CENTER, &meta.join(" · "), 11.0, W::Regular, false, MUTED);
-    text(p, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, if folded { "Show" } else { "Hide" }, 11.0, W::Medium, false, PRIMARY);
+    text(p, pos2(r.right() + 10.0, cy), Align2::LEFT_CENTER, &meta.join(" · "), 11.0, W::Regular, false, pal().muted);
+    text(p, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, if folded { "Show" } else { "Hide" }, 11.0, W::Medium, false, pal().primary);
     resp.clicked()
 }
 
@@ -905,7 +899,7 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
     if run.lines.is_empty() {
         ui.add_space(30.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("No runs yet").size(15.0).strong().color(INK));
+            ui.label(RichText::new("No runs yet").size(15.0).strong().color(pal().ink));
             kit::hint(ui, "Press “Run workflow”. Each node folds its model and tool calls here as it runs.");
         });
         return toggles;
@@ -1030,18 +1024,18 @@ fn nested_row(ui: &mut Ui, run: &RunState, nested: &runturn::Nested, li: usize, 
 /// The Mock | Live switch. Returns true when the choice changed. Live is amber so it is never missed.
 pub fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
     let seg = |ui: &mut Ui, label: &str, on: bool, fg: Color32, fill: Color32, tip: &str| -> bool {
-        let (fg, fill, edge) = if on { (fg, fill, LABEL_BORDER) } else { (MUTED, WHITE, BORDER) };
+        let (fg, fill, edge) = if on { (fg, fill, pal().label_border) } else { (pal().muted, pal().panel, pal().border) };
         let b = egui::Button::new(RichText::new(label).size(11.5).strong().color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
         ui.add(b).on_hover_text(tip).clicked()
     };
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = 3.0;
     // right to left: Live is added first so it sits at the right of Mock
-    if seg(ui, "Live", !*mock, AMBER_TEXT, TILE_AMBER, "Real models, using your API keys. They cost money, and tools such as bash really run.") && *mock {
+    if seg(ui, "Live", !*mock, pal().amber_text, pal().tile_amber, "Real models, using your API keys. They cost money, and tools such as bash really run.") && *mock {
         *mock = false;
         changed = true;
     }
-    if seg(ui, "Mock", *mock, PRIMARY, PRIMARY_SOFT, "Offline fake model: no keys, no network, no cost.") && !*mock {
+    if seg(ui, "Mock", *mock, pal().primary, pal().primary_soft, "Offline fake model: no keys, no network, no cost.") && !*mock {
         *mock = true;
         changed = true;
     }
@@ -1081,8 +1075,8 @@ impl App {
         top += KPI_H + 10.0;
         if let Some(a) = alert(&self.run, now) {
             let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
-            p.rect_filled(band, cr(8.0), TILE_AMBER);
-            p.rect_stroke(band, cr(8.0), Stroke::new(1.0, LABEL_BORDER), egui::StrokeKind::Inside);
+            p.rect_filled(band, cr(8.0), pal().tile_amber);
+            p.rect_stroke(band, cr(8.0), Stroke::new(1.0, pal().label_border), egui::StrokeKind::Inside);
             let mut btn_w = 12.0;
             let mut stop = false;
             let mut dismiss = false;
@@ -1092,7 +1086,7 @@ impl App {
                 dismiss = kit::small_button(&mut child, "Dismiss", "Hide this hint until a different call repeats");
                 btn_w += 150.0;
             }
-            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &a.text, 12.0, false, band.width() - 24.0 - btn_w), 12.0, W::Medium, false, AMBER_TEXT);
+            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &a.text, 12.0, false, band.width() - 24.0 - btn_w), 12.0, W::Medium, false, pal().amber_text);
             if stop {
                 self.stop_run(now);
             }
@@ -1103,14 +1097,14 @@ impl App {
         }
         if let Some((_, label)) = self.run.viewing.clone() {
             let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
-            p.rect_filled(band, cr(8.0), PRIMARY_HINT);
-            p.rect_stroke(band, cr(8.0), Stroke::new(1.0, LABEL_BORDER), egui::StrokeKind::Inside);
+            p.rect_filled(band, cr(8.0), pal().primary_hint);
+            p.rect_stroke(band, cr(8.0), Stroke::new(1.0, pal().label_border), egui::StrokeKind::Inside);
             let mut close = false;
             let mut child = ui.new_child(UiBuilder::new().max_rect(band.shrink2(vec2(12.0, 4.0))).layout(Layout::right_to_left(Align::Center)));
             if kit::small_button(&mut child, "Close", "Leave the saved run and empty the Run tab") {
                 close = true;
             }
-            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 100.0), 12.0, W::Medium, false, PRIMARY);
+            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 100.0), 12.0, W::Medium, false, pal().primary);
             if close {
                 self.run.clear_view();
             }
@@ -1132,7 +1126,7 @@ impl App {
         let hr = ui.interact(handle, ui.scope_id().with("run_split"), Sense::drag());
         if hr.hovered() || hr.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            p.rect_filled(Rect::from_center_size(handle.center(), vec2(3.0, (handle.height() - 24.0).max(10.0))), cr(1.5), if hr.dragged() { PRIMARY } else { LABEL_BORDER });
+            p.rect_filled(Rect::from_center_size(handle.center(), vec2(3.0, (handle.height() - 24.0).max(10.0))), cr(1.5), if hr.dragged() { pal().primary } else { pal().label_border });
         }
         if hr.dragged() {
             self.run.split += hr.drag_delta().x;
@@ -1148,7 +1142,7 @@ impl App {
         child.set_clip_rect(left.intersect(ui.clip_rect()));
         ScrollArea::vertical().id_salt("run_left").show(&mut child, |ui| {
             ui.set_width(left.width() - 8.0);
-            let head = egui::CollapsingHeader::new(RichText::new("Input state (JSON)").size(11.5).strong().color(INK)).id_salt("run_input").open(Some(self.run.input_open)).show(ui, |ui| {
+            let head = egui::CollapsingHeader::new(RichText::new("Input state (JSON)").size(11.5).strong().color(pal().ink)).id_salt("run_input").open(Some(self.run.input_open)).show(ui, |ui| {
                 kit::hint(ui, "The graph starts with this state. Keys come from the State & tools tab.");
                 let mut text = self.run.input.clone();
                 if kit::area(ui, "", &mut text, 9, true) {
@@ -1160,7 +1154,7 @@ impl App {
                         self.run.input_auto = true;
                     }
                     if json::parse(&self.run.input).is_err() {
-                        ui.label(RichText::new("not valid JSON").size(11.0).color(DANGER));
+                        ui.label(RichText::new("not valid JSON").size(11.0).color(pal().danger));
                     }
                 });
             });
@@ -1173,9 +1167,9 @@ impl App {
                 if one_line.chars().count() > 90 {
                     shown.push('…');
                 }
-                ui.add(egui::Label::new(RichText::new(shown).monospace().size(11.5).color(MUTED)).wrap_mode(TextWrapMode::Wrap));
+                ui.add(egui::Label::new(RichText::new(shown).monospace().size(11.5).color(pal().muted)).wrap_mode(TextWrapMode::Wrap));
                 if json::parse(&self.run.input).is_err() {
-                    ui.label(RichText::new("not valid JSON").size(11.0).color(DANGER));
+                    ui.label(RichText::new("not valid JSON").size(11.0).color(pal().danger));
                 }
             }
 
@@ -1192,7 +1186,7 @@ impl App {
             if !self.run.mock {
                 let missing = self.graph.missing_env(&self.profile_vars());
                 if !missing.is_empty() {
-                    ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(DANGER));
+                    ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(pal().danger));
                 }
             }
             ui.add_space(8.0);
@@ -1233,8 +1227,8 @@ impl App {
 
     /// Tabs, toolbar, summary and the log (or the final state), plus the reply box.
     fn run_right_pane(&mut self, ui: &mut Ui, p: &egui::Painter, right: Rect, now: f64) {
-        p.rect_filled(right, cr(8.0), WHITE);
-        p.rect_stroke(right, cr(8.0), Stroke::new(1.0, NODE_BORDER), egui::StrokeKind::Inside);
+        p.rect_filled(right, cr(8.0), pal().panel);
+        p.rect_stroke(right, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
         let inner = right.shrink(1.0);
         let reply_h = if self.run.status == RunStatus::Waiting { 92.0 } else { 0.0 };
 
@@ -1313,7 +1307,7 @@ impl App {
             }
         }
         let y = child.min_rect().bottom() + 6.0;
-        p.hline(inner.x_range(), y, Stroke::new(1.0, BORDER));
+        p.hline(inner.x_range(), y, Stroke::new(1.0, pal().border));
         let area = Rect::from_min_max(pos2(inner.left(), y + 1.0), pos2(inner.right(), inner.bottom() - reply_h));
 
         match self.run.view {
@@ -1348,7 +1342,7 @@ impl App {
                     false => {
                         child.add_space(30.0);
                         child.vertical_centered(|ui| {
-                            ui.label(RichText::new("No result yet").size(15.0).strong().color(INK));
+                            ui.label(RichText::new("No result yet").size(15.0).strong().color(pal().ink));
                             kit::hint(ui, "The final state of the graph appears here when the run finishes.");
                         });
                     }
@@ -1359,13 +1353,13 @@ impl App {
         // ---- reply box ------------------------------------------------------------------------
         if self.run.status == RunStatus::Waiting {
             let rb = Rect::from_min_max(pos2(right.left() + 1.0, right.bottom() - reply_h), pos2(right.right() - 1.0, right.bottom() - 1.0));
-            p.rect_filled(rb, 0.0, TILE_AMBER.gamma_multiply(0.45));
+            p.rect_filled(rb, 0.0, pal().tile_amber.gamma_multiply(0.45));
             let mut child = ui.new_child(UiBuilder::new().max_rect(rb.shrink2(vec2(12.0, 8.0))));
             let held = self.run.paused;
             let is_bp = held || self.run.prompt.starts_with("Paused before");
             let mut send = false;
             let mut step = false;
-            child.label(RichText::new(&self.run.prompt).size(11.5).color(INK));
+            child.label(RichText::new(&self.run.prompt).size(11.5).color(pal().ink));
             child.horizontal(|ui| {
                 if held && kit::button(ui, "Step", false, false) {
                     step = true;
@@ -1428,7 +1422,7 @@ impl App {
         }
         if !at_bottom && self.run.active() {
             let btn = Rect::from_min_size(pos2(area.right() - 150.0, area.bottom() - 36.0), vec2(136.0, 26.0));
-            let b = egui::Button::new(RichText::new("Jump to latest").size(11.5).strong().color(WHITE)).fill(PRIMARY).corner_radius(cr(13.0));
+            let b = egui::Button::new(RichText::new("Jump to latest").size(11.5).strong().color(ON_ACCENT)).fill(pal().accent_fill).corner_radius(cr(13.0));
             if ui.put(btn, b).clicked() {
                 self.run.jump_latest = true;
             }

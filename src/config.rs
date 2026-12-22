@@ -9,8 +9,8 @@
 //!   which passes nothing to a run and never falls back to Default's value. A new variable therefore starts Not set
 //!   in every profile but the one it was typed in.
 //! * A profile may also have variables of its own (`own`), which exist in that profile only.
-//! * The file also keeps the interpreter list, what new workflows start with, the profile that was active last and the
-//!   auto-stop limit.
+//! * The file also keeps the interpreter list, what new workflows start with, the profile that was active last, the
+//!   auto-stop limit and the appearance (Light / Dark / Auto).
 //!
 //! A file without `version` is the old flat format (`env`, `run_mock`, `responses_api`, `loop_stop`); it is read as if
 //! Default held those, and the next save writes version 2. Keys this build does not know are kept on every save, a
@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use crate::env::EnvVar;
 use crate::json::{self, obj, string, Value};
+use crate::theme::Appearance;
 
 /// The file format this build writes.
 pub const VERSION: u32 = 2;
@@ -27,7 +28,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 15] = ["last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 16] = ["appearance", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +127,8 @@ pub struct Config {
     pub last_open_dir: String,
     /// Stop a run when a node makes this many similar tool calls among its latest calls; `None`: never chosen.
     pub loop_stop: Option<u32>,
+    /// Light, dark or whatever the system says (Settings -> General).
+    pub appearance: Appearance,
     /// The settings came from the old flat format with variables in it: the Profiles page tells so until it is
     /// dismissed (kept in the file as `migrated`).
     pub from_v1: bool,
@@ -133,7 +136,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, from_v1: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, from_v1: false }
     }
 }
 
@@ -565,6 +568,7 @@ impl Config {
         let mut c = Config::default();
         let version = v.f("version", 1.0) as u32;
         c.from_v1 = v.b("migrated");
+        c.appearance = Appearance::from_key(&v.s("appearance"));
         c.loop_stop = v.get("loop_stop").and_then(Value::num).map(|n| n.clamp(0.0, 1000.0) as u32);
         if version < 2 {
             // The flat format of earlier versions: its variables and choices are Default's.
@@ -745,6 +749,9 @@ impl Config {
         if let Some(n) = self.loop_stop {
             items.push(("loop_stop", json::num(n)));
         }
+        if self.appearance != Appearance::Auto {
+            items.push(("appearance", string(self.appearance.key())));
+        }
         if self.from_v1 {
             items.push(("migrated", Value::Bool(true)));
         }
@@ -886,6 +893,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("relay-config-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn the_appearance_is_saved_and_read_back_and_anything_else_means_auto() {
+        assert_eq!(Config::default().appearance, Appearance::Auto);
+        for a in Appearance::ALL {
+            let c = Config { appearance: a, ..Config::default() };
+            assert_eq!(Config::from_json(&c.to_json()).appearance, a);
+        }
+        let odd = json::parse(r#"{"version": 2, "appearance": "sepia"}"#).expect("json");
+        assert_eq!(Config::from_json(&odd).appearance, Appearance::Auto);
     }
 
     #[test]

@@ -48,7 +48,7 @@ impl Page {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Page::General => "Where Relay keeps your settings on this computer.",
+            Page::General => "How Relay looks, and where it keeps your settings on this computer.",
             Page::Profiles => "The variables, keys and run settings of each setup you run with locally.",
             Page::Tools => "Tools you keep on this computer, with versions, to use in any workflow.",
             Page::Share => "Export and import tools and MCP servers, to share a setup with your team.",
@@ -134,7 +134,7 @@ impl App {
     /// The whole page of the Settings tab: the list of pages on the left, the page on the right.
     pub fn settings_tab_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
-        p.rect_filled(r, 0.0, CANVAS_BG);
+        p.rect_filled(r, 0.0, pal().canvas);
         // Results of interpreter checks that finished since the last frame.
         while let Ok((path, report)) = self.settings_tab.rx.try_recv() {
             self.settings_tab.checks.insert(path, Check::Done(report));
@@ -147,9 +147,9 @@ impl App {
 
         let page = self.settings_tab.page;
         let x = nav.right() + 28.0;
-        text_tracked(&p, pos2(x, r.top() + 27.5), "SETTINGS", 10.0, W::Medium, true, 1.15, PRIMARY);
-        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, page.title(), 22.0, W::Bold, false, INK);
-        text(&p, pos2(x, r.top() + 78.0), Align2::LEFT_CENTER, page.subtitle(), 12.0, W::Regular, false, MUTED);
+        text_tracked(&p, pos2(x, r.top() + 27.5), "SETTINGS", 10.0, W::Medium, true, 1.15, pal().primary);
+        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, page.title(), 22.0, W::Bold, false, pal().ink);
+        text(&p, pos2(x, r.top() + 78.0), Align2::LEFT_CENTER, page.subtitle(), 12.0, W::Regular, false, pal().muted);
         let body = Rect::from_min_max(pos2(x, r.top() + 98.0), pos2(r.right() - 24.0, r.bottom() - 8.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
@@ -173,7 +173,7 @@ impl App {
 
     fn settings_nav(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
-        p.rect_filled(r, 0.0, SURFACE);
+        p.rect_filled(r, 0.0, pal().surface);
         border_line(&p, r.right_top(), r.right_bottom());
         let mut y = r.top() + 20.0;
         for page in Page::ALL {
@@ -181,11 +181,11 @@ impl App {
             let resp = button(ui, rect, &format!("settings_page_{}", page.title()));
             let active = self.settings_tab.page == page;
             if active {
-                p.rect_filled(rect, cr(6.0), PRIMARY_SOFT);
+                p.rect_filled(rect, cr(6.0), pal().primary_soft);
             } else if resp.hovered() {
-                p.rect_filled(rect, cr(6.0), BORDER);
+                p.rect_filled(rect, cr(6.0), pal().border);
             }
-            text(&p, pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, page.title(), 12.5, W::Semi, false, if active { PRIMARY } else { INK });
+            text(&p, pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, page.title(), 12.5, W::Semi, false, if active { pal().primary } else { pal().ink });
             if resp.clicked() {
                 self.settings_tab.page = page;
                 self.settings_tab.files = None;
@@ -198,11 +198,22 @@ impl App {
 
     fn general_page(&mut self, ui: &mut Ui, now: f64) {
         let path = crate::config::settings_path();
+        kit::section(ui, "Appearance");
+        ui.horizontal(|ui| {
+            for choice in Appearance::ALL {
+                if kit::toggle_chip(ui, choice.label(), self.config.appearance == choice) && self.config.appearance != choice {
+                    self.config.appearance = choice;
+                    self.save_config(now);
+                }
+            }
+        });
+        kit::hint(ui, "Auto follows your system's light or dark setting, also while Relay is open. The Run viewer follows the same choice.");
+        kit::separator(ui);
         kit::section(ui, "Settings file");
         match &path {
             Some(p) => {
                 kit::card(ui, |ui| {
-                    ui.label(RichText::new(p.display().to_string()).monospace().size(11.5).color(INK));
+                    ui.label(RichText::new(p.display().to_string()).monospace().size(11.5).color(pal().ink));
                     kit::hint(ui, if p.exists() { "Readable only by you. It holds your variables, secrets included, so keep it out of repositories and backups you share." } else { "Not written yet: it is created when you change something that is kept here." });
                 });
                 ui.add_space(6.0);
@@ -224,7 +235,7 @@ impl App {
         }
         kit::separator(ui);
         kit::section(ui, "What is kept here");
-        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), your Mock / Live choice, the auto-stop limit, the Responses API option, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
+        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance, your Mock / Live choice, the auto-stop limit, the Responses API option, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
         kit::separator(ui);
         kit::section(ui, "Reset");
         if !self.settings_tab.reset_confirm {
@@ -232,7 +243,7 @@ impl App {
                 self.settings_tab.reset_confirm = true;
             }
         } else {
-            ui.label(RichText::new("Remove every variable, secret, interpreter and choice saved on this computer? This cannot be undone.").size(12.0).color(DANGER));
+            ui.label(RichText::new("Remove every variable, secret, interpreter and choice saved on this computer? This cannot be undone.").size(12.0).color(pal().danger));
             ui.horizontal(|ui| {
                 if kit::button(ui, "Yes, reset", true, true) {
                     self.reset_settings(now);
@@ -289,9 +300,9 @@ impl App {
         });
         let now_using = self.run_python();
         kit::card(ui, |ui| {
-            ui.label(RichText::new("The open workflow would run with").size(11.0).color(MUTED));
-            ui.label(RichText::new(&now_using.path).monospace().size(11.5).color(INK));
-            ui.label(RichText::new(&now_using.why).size(11.0).color(MUTED));
+            ui.label(RichText::new("The open workflow would run with").size(11.0).color(pal().muted));
+            ui.label(RichText::new(&now_using.path).monospace().size(11.5).color(pal().ink));
+            ui.label(RichText::new(&now_using.why).size(11.0).color(pal().muted));
         });
         kit::hint(ui, "Auto looks for .venv or venv in the project folder and up to four folders above it, then uses python3 from PATH. The Python field in a tab's Run options overrides this for that tab only.");
 
@@ -311,18 +322,18 @@ impl App {
         for i in &list {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&i.label).strong().size(12.0).color(INK));
+                    ui.label(RichText::new(&i.label).strong().size(12.0).color(pal().ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::small_button(ui, "Remove", "Take it out of the list (the Python itself is not touched)") {
                             act = Some(Act::Remove(i.id.clone()));
                         }
                         let running = matches!(self.settings_tab.checks.get(&i.path), Some(Check::Running));
-                        if ui.add_enabled(!running, egui::Button::new(RichText::new("Verify").size(11.0).color(MUTED)).fill(WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(5.0))).on_hover_text("Run this Python once to read its version and packages").clicked() {
+                        if ui.add_enabled(!running, egui::Button::new(RichText::new("Verify").size(11.0).color(pal().muted)).fill(pal().panel).stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(5.0))).on_hover_text("Run this Python once to read its version and packages").clicked() {
                             act = Some(Act::Verify(i.path.clone()));
                         }
                     });
                 });
-                ui.label(RichText::new(&i.path).monospace().size(11.0).color(MUTED));
+                ui.label(RichText::new(&i.path).monospace().size(11.0).color(pal().muted));
                 match self.settings_tab.checks.get(&i.path) {
                     Some(Check::Running) => kit::hint(ui, "Checking…"),
                     Some(Check::Done(rep)) => report_ui(ui, rep),
@@ -390,8 +401,8 @@ impl App {
                     if kit::small_button(ui, "Add", "Add this interpreter to the list") {
                         take = Some(c.clone());
                     }
-                    ui.label(RichText::new(&c.label).size(11.5).color(INK));
-                    ui.label(RichText::new(&c.path).monospace().size(10.5).color(MUTED));
+                    ui.label(RichText::new(&c.label).size(11.5).color(pal().ink));
+                    ui.label(RichText::new(&c.path).monospace().size(10.5).color(pal().muted));
                 });
             }
             if let Some(c) = take {
@@ -443,11 +454,11 @@ impl App {
         let running = self.settings_tab.venv.is_some() && self.settings_tab.venv_result.is_none();
         let (requirements, from) = self.venv_requirements();
         kit::card(ui, |ui| {
-            ui.label(RichText::new(dir.display().to_string()).monospace().size(11.5).color(INK));
-            ui.label(RichText::new(if exists { "Created. Install again to add what another workflow needs." } else { "Not created yet." }).size(11.0).color(MUTED));
+            ui.label(RichText::new(dir.display().to_string()).monospace().size(11.5).color(pal().ink));
+            ui.label(RichText::new(if exists { "Created. Install again to add what another workflow needs." } else { "Not created yet." }).size(11.0).color(pal().muted));
             ui.add_space(4.0);
-            ui.label(RichText::new(&from).size(11.0).color(MUTED));
-            ui.label(RichText::new(requirements.trim_end()).monospace().size(11.0).color(INK));
+            ui.label(RichText::new(&from).size(11.0).color(pal().muted));
+            ui.label(RichText::new(requirements.trim_end()).monospace().size(11.0).color(pal().ink));
         });
         if !exists {
             kit::label(ui, "Python to create it with (3.10 or newer; empty = found automatically)");
@@ -467,18 +478,18 @@ impl App {
         kit::hint(ui, "Creates a virtual environment in your home folder, installs the packages listed above and makes it the Python of the selected profile. Installing a package runs its code: read the list first, above all for a project you did not write.");
         match &self.settings_tab.venv_result {
             Some(Ok(())) => {
-                ui.label(RichText::new("The packages are installed.").size(11.0).color(SUCCESS));
+                ui.label(RichText::new("The packages are installed.").size(11.0).color(pal().success));
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(format!("Not installed: {e}.")).size(11.0).color(DANGER));
+                ui.label(RichText::new(format!("Not installed: {e}.")).size(11.0).color(pal().danger));
             }
             None => {}
         }
         if let Some(job) = &self.settings_tab.venv {
             let out = crate::venv::tail(&job.log, 12);
             kit::card(ui, |ui| {
-                ui.label(RichText::new(out).monospace().size(10.5).color(MUTED));
-                ui.label(RichText::new(job.log.display().to_string()).size(10.5).color(MUTED));
+                ui.label(RichText::new(out).monospace().size(10.5).color(pal().muted));
+                ui.label(RichText::new(job.log.display().to_string()).size(10.5).color(pal().muted));
             });
         }
     }
@@ -657,9 +668,9 @@ impl App {
         for row in &rows {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&row.what).strong().size(12.0).color(INK));
+                    ui.label(RichText::new(&row.what).strong().size(12.0).color(pal().ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(row.size.is_some(), egui::Button::new(RichText::new("Reveal").size(11.0).color(MUTED)).fill(WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(5.0))).clicked() {
+                        if ui.add_enabled(row.size.is_some(), egui::Button::new(RichText::new("Reveal").size(11.0).color(pal().muted)).fill(pal().panel).stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(5.0))).clicked() {
                             if let Err(e) = reveal(&row.path) {
                                 self.show_toast(format!("Couldn't open the folder: {e}"), now);
                             }
@@ -669,10 +680,10 @@ impl App {
                             Some(b) => human_bytes(b),
                             None => "not there yet".to_string(),
                         };
-                        ui.label(RichText::new(size).size(11.0).color(MUTED));
+                        ui.label(RichText::new(size).size(11.0).color(pal().muted));
                     });
                 });
-                ui.label(RichText::new(row.path.display().to_string()).monospace().size(11.0).color(MUTED));
+                ui.label(RichText::new(row.path.display().to_string()).monospace().size(11.0).color(pal().muted));
             });
             ui.add_space(4.0);
         }
@@ -724,7 +735,7 @@ impl App {
 
 fn report_ui(ui: &mut Ui, rep: &Report) {
     if let Some(e) = &rep.error {
-        ui.label(RichText::new(format!("Couldn't check it: {e}")).size(11.0).color(DANGER));
+        ui.label(RichText::new(format!("Couldn't check it: {e}")).size(11.0).color(pal().danger));
         return;
     }
     let mut line = format!("Python {}", rep.version);
@@ -734,15 +745,15 @@ fn report_ui(ui: &mut Ui, rep: &Report) {
             None => line.push_str(&format!(" · {name} –")),
         }
     }
-    ui.label(RichText::new(line).size(11.0).color(INK));
+    ui.label(RichText::new(line).size(11.0).color(pal().ink));
     let missing = rep.missing();
     if missing.is_empty() {
-        ui.label(RichText::new("langgraph and langchain are installed.").size(11.0).color(SUCCESS));
+        ui.label(RichText::new("langgraph and langchain are installed.").size(11.0).color(pal().success));
     } else {
         let cmd = format!("pip install {}", missing.join(" "));
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Missing: {}.", missing.join(", "))).size(11.0).color(DANGER));
-            ui.label(RichText::new(&cmd).monospace().size(11.0).color(INK));
+            ui.label(RichText::new(format!("Missing: {}.", missing.join(", "))).size(11.0).color(pal().danger));
+            ui.label(RichText::new(&cmd).monospace().size(11.0).color(pal().ink));
             if kit::small_button(ui, "Copy", "Copy the command") {
                 ui.ctx().copy_text(cmd.clone());
             }

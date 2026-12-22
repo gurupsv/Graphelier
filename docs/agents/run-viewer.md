@@ -24,9 +24,8 @@ answers are dropped).
 going on now is not a source: the page builds it straight from the tab (`Pick::Live`, rebuilt when lines / groups /
 status change or twice a second while it runs).
 
-`palette.rs` **`Palette`** (dark = the Figma design, light = Relay's colours): the page never uses `theme` constants; it
-follows the system appearance until the app gets its own Light / Dark / Auto setting (`RunDashState::dark_pref` forces
-one). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
+`palette.rs` **`Palette`** (dark = the Figma design, light = Relay's light colours): the page never uses `theme::pal()`;
+it picks its palette from `theme::is_dark()`, so it follows Relay's Light / Dark / Auto setting (`ui.md`). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
 `app::smoke_tests::the_run_viewer_*`.
 
 **Activity view** (`activity.rs` draws it, `steps.rs` builds `RunReport::steps` from the log lines, turns nested with

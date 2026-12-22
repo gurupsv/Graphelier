@@ -8,6 +8,10 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 * Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `DOCTABS_H=38`, `LIBRARY_W=248`,
   `INSPECTOR_W=306`, `GRID=16`. Regions are positioned from the Figma coordinates; keep pixel values
   from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
+* **Light and dark**: never write a colour outside `theme.rs` and `rundash/palette.rs`. Draw with `pal().ink`,
+  `pal().panel` and so on, read in the frame that paints (never stored). `primary` / `danger` are for text, icons and
+  lines; a fill under white text is `accent_fill` / `danger_fill` with `ON_ACCENT`. A new token needs a value in both
+  `LIGHT` and `DARK`. Look at a change in both appearances.
 * Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
   hit areas. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable global ids.
 * The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
@@ -55,7 +59,12 @@ drag-and-drop, Import entry points
 
 ### `src/theme.rs`
 
-colour tokens (from Figma), text helpers: text(), measure(), cr(), rgb(), W weights
+colour tokens: `Colors` with a `LIGHT` (from Figma) and a `DARK` table, read through `pal()`. `Appearance` (Auto /
+Light / Dark, `Config::appearance`, saved as `appearance`, absent = Auto) is resolved by `theme::apply`, which
+`App::app_ui` calls first in every frame: it gives egui both sets of `Visuals`, sets its `ThemePreference` (so Auto
+follows the system live, and the window's title bar matches) and sets the thread-local flag behind `pal()` /
+`is_dark()`. A frame drawn without `app_ui` (some tests) is light. Also text helpers: text(), measure(), cr(), rgb(),
+W weights
 
 ### `src/icons.rs`
 

@@ -1,5 +1,5 @@
-//! Colours of the Run viewer. They come from a `Palette`, never from constants, so the tab renders in a dark or a
-//! light variant (it follows the system until the app gets its own appearance setting, see `Palette::of`).
+//! Colours of the Run viewer. They come from a `Palette`, never from `theme::pal()`, so the tab has a dark and a light
+//! variant of its own (which one follows Relay's appearance setting).
 //! The dark variant follows the Figma design for the viewer; the light one reuses Relay's own colours.
 
 use egui::Color32;
@@ -65,26 +65,26 @@ impl Palette {
     pub fn light() -> Palette {
         Palette {
             dark: false,
-            bg: theme::CANVAS_BG,
-            card: theme::WHITE,
-            inset: theme::SURFACE,
-            border: theme::BORDER,
-            text: theme::INK,
-            muted: theme::MUTED,
-            faint: theme::FAINT,
-            accent: theme::PRIMARY,
-            accent_soft: theme::PRIMARY_SOFT,
-            ok: theme::SUCCESS,
-            ok_bg: theme::TILE_GREEN,
+            bg: theme::LIGHT.canvas,
+            card: theme::LIGHT.panel,
+            inset: theme::LIGHT.surface,
+            border: theme::LIGHT.border,
+            text: theme::LIGHT.ink,
+            muted: theme::LIGHT.muted,
+            faint: theme::LIGHT.faint,
+            accent: theme::LIGHT.primary,
+            accent_soft: theme::LIGHT.primary_soft,
+            ok: theme::LIGHT.success,
+            ok_bg: theme::LIGHT.tile_green,
             ok_border: rgb(0xbfe5d3),
-            bad: theme::DANGER,
+            bad: theme::LIGHT.danger,
             bad_bg: rgb(0xfdeceb),
             bad_border: rgb(0xf3c4c0),
-            warn: theme::GLYPH_AMBER,
-            warn_bg: theme::TILE_AMBER,
+            warn: theme::LIGHT.glyph_amber,
+            warn_bg: theme::LIGHT.tile_amber,
             warn_border: rgb(0xf0d49b),
             bars: rgb(0x2fa88a),
-            series: [theme::GLYPH_BLUE, theme::PRIMARY, theme::GLYPH_AMBER, theme::GLYPH_GREEN, rgb(0xb0457a), rgb(0x2b8a8a)],
+            series: [theme::LIGHT.glyph_blue, theme::LIGHT.primary, theme::LIGHT.glyph_amber, theme::LIGHT.glyph_green, rgb(0xb0457a), rgb(0x2b8a8a)],
         }
     }
 

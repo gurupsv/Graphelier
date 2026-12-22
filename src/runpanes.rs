@@ -5,7 +5,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, ScrollAre
 
 use crate::app::{App, Tab};
 use crate::history::{self, Outcome};
-use crate::runlog::{fit, state_color, tokens, AMBER_TEXT};
+use crate::runlog::{fit, state_color, tokens};
 use crate::runreport::{self, Summary, Tone};
 use crate::runview::*;
 use crate::theme::*;
@@ -26,11 +26,11 @@ fn tick_step(span: f64, width: f32) -> f64 {
 
 fn call_color(llm: bool, failed: bool) -> Color32 {
     if failed {
-        DANGER
+        pal().danger
     } else if llm {
-        GLYPH_BLUE
+        pal().glyph_blue
     } else {
-        GLYPH_GREEN
+        pal().glyph_green
     }
 }
 
@@ -44,7 +44,7 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
     if tl.lanes.is_empty() {
         child.add_space(30.0);
         child.vertical_centered(|ui| {
-            ui.label(RichText::new("Nothing has run yet").size(15.0).strong().color(INK));
+            ui.label(RichText::new("Nothing has run yet").size(15.0).strong().color(pal().ink));
             kit::hint(ui, "Each node's executions appear here as bars, with its model and tool calls underneath.");
         });
         return None;
@@ -62,25 +62,25 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
         let mut t = 0.0;
         while t <= tl.span + 1e-9 {
             let x = x_of(t);
-            p.vline(x, plot.y_range(), Stroke::new(1.0, BORDER));
-            text(&p, pos2(x + 3.0, rect.top() + 12.0), Align2::LEFT_CENTER, &secs(t), 10.5, W::Regular, false, MUTED);
+            p.vline(x, plot.y_range(), Stroke::new(1.0, pal().border));
+            text(&p, pos2(x + 3.0, rect.top() + 12.0), Align2::LEFT_CENTER, &secs(t), 10.5, W::Regular, false, pal().muted);
             t += step;
         }
         for (i, lane) in tl.lanes.iter().enumerate() {
             let top = plot.top() + i as f32 * LANE_H;
             let lane_rect = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + LANE_H));
             if i % 2 == 1 {
-                p.rect_filled(Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + LANE_H)), 0.0, SURFACE.gamma_multiply(0.7));
+                p.rect_filled(Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + LANE_H)), 0.0, pal().surface.gamma_multiply(0.7));
             }
             let name = name_of(&lane.ident);
             let label = if lane.bars.len() > 1 { format!("{name} ×{}", lane.bars.len()) } else { name.clone() };
-            text(&p, pos2(rect.left() + 6.0, top + 14.0), Align2::LEFT_CENTER, &fit(&p, &label, 12.0, false, LABEL_W - 14.0), 12.0, W::Medium, false, INK);
+            text(&p, pos2(rect.left() + 6.0, top + 14.0), Align2::LEFT_CENTER, &fit(&p, &label, 12.0, false, LABEL_W - 14.0), 12.0, W::Medium, false, pal().ink);
             let bar_rect = |b: &runreport::Bar| Rect::from_min_max(pos2(x_of(b.start), top + 6.0), pos2(x_of(b.end).max(x_of(b.start) + 3.0), top + 20.0));
             for b in &lane.bars {
                 let r = bar_rect(b);
                 p.rect_filled(r, cr(3.0), state_color(b.state).gamma_multiply(0.85));
                 if b.iteration > 1 && r.width() > 26.0 {
-                    text(&p, r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, &format!("#{}", b.iteration), 10.0, W::Medium, false, WHITE);
+                    text(&p, r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, &format!("#{}", b.iteration), 10.0, W::Medium, false, pal().panel);
                 }
             }
             for c in &lane.calls {
@@ -112,9 +112,9 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
         // legend
         let ly = rect.bottom() - 12.0;
         let mut lx = rect.left() + 6.0;
-        for (label, color) in [("node ran", SUCCESS), ("running", PRIMARY), ("waiting", AMBER_TEXT), ("failed", DANGER), ("model call", GLYPH_BLUE), ("tool call", GLYPH_GREEN)] {
+        for (label, color) in [("node ran", pal().success), ("running", pal().primary), ("waiting", pal().amber_text), ("failed", pal().danger), ("model call", pal().glyph_blue), ("tool call", pal().glyph_green)] {
             p.rect_filled(Rect::from_center_size(pos2(lx + 5.0, ly), vec2(10.0, 8.0)), cr(2.0), color);
-            text(&p, pos2(lx + 14.0, ly), Align2::LEFT_CENTER, label, 10.5, W::Regular, false, MUTED);
+            text(&p, pos2(lx + 14.0, ly), Align2::LEFT_CENTER, label, 10.5, W::Regular, false, pal().muted);
             lx += 14.0 + measure(&p, label, 10.5, false) + 14.0;
         }
     });
@@ -135,9 +135,9 @@ fn state_word(s: GroupState) -> &'static str {
 
 fn tone_color(t: Tone) -> Color32 {
     match t {
-        Tone::Better => SUCCESS,
-        Tone::Worse => DANGER,
-        Tone::Same | Tone::Plain => MUTED,
+        Tone::Better => pal().success,
+        Tone::Worse => pal().danger,
+        Tone::Same | Tone::Plain => pal().muted,
     }
 }
 
@@ -146,13 +146,13 @@ fn table(ui: &mut Ui, id: &str, head: [&str; 3], rows: &[runreport::Row]) {
     egui::Grid::new(ui.scope_id().with(id)).num_columns(4).spacing([18.0, 5.0]).min_col_width(60.0).striped(true).show(ui, |ui| {
         ui.label(RichText::new("").size(10.5));
         for h in head {
-            ui.label(RichText::new(h).size(10.5).strong().color(MUTED));
+            ui.label(RichText::new(h).size(10.5).strong().color(pal().muted));
         }
         ui.end_row();
         for r in rows {
-            ui.label(RichText::new(&r.label).size(12.0).color(INK));
-            ui.label(RichText::new(&r.a).size(12.0).monospace().color(INK));
-            ui.label(RichText::new(&r.b).size(12.0).monospace().color(MUTED));
+            ui.label(RichText::new(&r.label).size(12.0).color(pal().ink));
+            ui.label(RichText::new(&r.a).size(12.0).monospace().color(pal().ink));
+            ui.label(RichText::new(&r.b).size(12.0).monospace().color(pal().muted));
             ui.label(RichText::new(&r.delta).size(12.0).monospace().color(tone_color(r.tone)));
             ui.end_row();
         }
@@ -166,7 +166,7 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
     let Some(base) = base else {
         child.add_space(30.0);
         child.vertical_centered(|ui| {
-            ui.label(RichText::new("Nothing to compare yet").size(15.0).strong().color(INK));
+            ui.label(RichText::new("Nothing to compare yet").size(15.0).strong().color(pal().ink));
             kit::hint(ui, "Choose a saved run under History on the left (Compare) to see what changed against this one.");
         });
         return;
@@ -174,7 +174,7 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
     let width = area.width() - 36.0;
     ScrollArea::vertical().id_salt("run_compare").auto_shrink([false, false]).show(&mut child, |ui| {
         ui.set_width(width);
-        ui.label(RichText::new("This run against the saved one").size(14.0).strong().color(INK));
+        ui.label(RichText::new("This run against the saved one").size(14.0).strong().color(pal().ink));
         kit::hint(ui, &format!("This run: {} · {}.  Compared with: {} · {}.  Less time, fewer tokens and fewer calls count as better.", cur.label, cur.outcome, base.label, base.outcome));
         ui.add_space(8.0);
         table(ui, "cmp_totals", ["This run", "Saved run", "Change"], &runreport::compare_totals(cur, base));
@@ -191,9 +191,9 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
                 kit::hint(ui, &format!("{n} key{} {}, {same} the same.", if n == 1 { "" } else { "s" }, if n == 1 { "differs" } else { "differ" }));
                 for c in changes {
                     kit::card(ui, |ui| {
-                        ui.label(RichText::new(&c.key).monospace().size(11.5).strong().color(INK));
-                        ui.label(RichText::new(format!("this run:  {}", c.a.as_deref().unwrap_or("(not set)"))).monospace().size(11.0).color(INK));
-                        ui.label(RichText::new(format!("saved run: {}", c.b.as_deref().unwrap_or("(not set)"))).monospace().size(11.0).color(MUTED));
+                        ui.label(RichText::new(&c.key).monospace().size(11.5).strong().color(pal().ink));
+                        ui.label(RichText::new(format!("this run:  {}", c.a.as_deref().unwrap_or("(not set)"))).monospace().size(11.0).color(pal().ink));
+                        ui.label(RichText::new(format!("saved run: {}", c.b.as_deref().unwrap_or("(not set)"))).monospace().size(11.0).color(pal().muted));
                     });
                 }
             }
@@ -205,10 +205,10 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
 
 fn outcome_color(o: Outcome) -> Color32 {
     match o {
-        Outcome::Finished => SUCCESS,
-        Outcome::Failed => DANGER,
-        Outcome::Stopped => MUTED,
-        Outcome::Interrupted => AMBER_TEXT,
+        Outcome::Finished => pal().success,
+        Outcome::Failed => pal().danger,
+        Outcome::Stopped => pal().muted,
+        Outcome::Interrupted => pal().amber_text,
     }
 }
 
@@ -345,7 +345,7 @@ impl App {
                     if kit::small_button(ui, "Cancel", "Keep the runs") {
                         self.hist_confirm = false;
                     }
-                    ui.label(RichText::new(format!("Delete {n} {}? No undo.", if n == 1 { "run" } else { "runs" })).size(11.0).color(DANGER));
+                    ui.label(RichText::new(format!("Delete {n} {}? No undo.", if n == 1 { "run" } else { "runs" })).size(11.0).color(pal().danger));
                     if kit::small_button(ui, "Yes, delete", "Remove the ticked runs from the disk for good") {
                         delete_now = true;
                     }
@@ -364,7 +364,7 @@ impl App {
             let m = &p.meta;
             let label = if m.profile.is_empty() { format!("{} · {}", history::age(unix, m.unix), if m.mock { "Mock" } else { "Live" }) } else { format!("{} · {} · {}", history::age(unix, m.unix), if m.mock { "Mock" } else { "Live" }, m.profile) };
             let on = current.as_deref() == Some(m.id.as_str());
-            egui::Frame::new().fill(if on { PRIMARY_HINT } else { WHITE }).stroke(Stroke::new(1.0, if on { LABEL_BORDER } else { BORDER })).corner_radius(cr(6.0)).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+            egui::Frame::new().fill(if on { pal().primary_hint } else { pal().panel }).stroke(Stroke::new(1.0, if on { pal().label_border } else { pal().border })).corner_radius(cr(6.0)).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let mut ticked = self.hist_sel.contains(&m.id);
@@ -382,7 +382,7 @@ impl App {
                         resp.on_disabled_hover_text("This run is still being recorded");
                     }
                     ui.label(RichText::new("●").size(11.0).color(outcome_color(m.outcome)));
-                    ui.label(RichText::new(&label).size(11.5).color(INK)).on_hover_text(history::utc(m.unix));
+                    ui.label(RichText::new(&label).size(11.5).color(pal().ink)).on_hover_text(history::utc(m.unix));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if kit::small_button(ui, "Compare", "Compare this run (or the one on screen) with that one") {
                             action = Some((false, p.dir.clone(), m.id.clone(), label.clone()));
@@ -398,7 +398,7 @@ impl App {
                     Outcome::Interrupted => "interrupted: Relay was closed during the run".to_string(),
                     o => format!("{} · {} · {} model / {} tool calls · {} in / {} out", o.name(), secs(m.seconds), m.llm_calls, m.tool_calls, tokens(m.tokens_in), tokens(m.tokens_out)),
                 };
-                ui.label(RichText::new(facts).size(10.5).color(MUTED));
+                ui.label(RichText::new(facts).size(10.5).color(pal().muted));
             });
         }
         if let Some((open, dir, id, label)) = action {
@@ -429,9 +429,9 @@ impl App {
     /// The band above the panes: what failed or waits, with the actions that make sense.
     pub fn outcome_row(&mut self, ui: &mut Ui, band: Rect, o: &Band, now: f64) {
         let p = ui.painter_at(band);
-        let (fill, fg) = if o.failed { (rgb(0xfdf0ee), DANGER) } else { (TILE_AMBER, AMBER_TEXT) };
+        let (fill, fg) = if o.failed { (pal().danger_soft, pal().danger) } else { (pal().tile_amber, pal().amber_text) };
         p.rect_filled(band, cr(8.0), fill);
-        p.rect_stroke(band, cr(8.0), Stroke::new(1.0, if o.failed { rgb(0xf3c9c4) } else { LABEL_BORDER }), egui::StrokeKind::Inside);
+        p.rect_stroke(band, cr(8.0), Stroke::new(1.0, if o.failed { pal().danger_border } else { pal().label_border }), egui::StrokeKind::Inside);
         let mut show = false;
         let mut copy = false;
         let mut again = false;

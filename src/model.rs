@@ -101,11 +101,11 @@ impl Kind {
     /// (tile background, glyph colour)
     pub fn colors(self) -> (Color32, Color32) {
         match self {
-            Kind::Start | Kind::End => (TILE_GREEN, GLYPH_GREEN),
-            Kind::Conditional | Kind::Merge | Kind::Human => (TILE_AMBER, GLYPH_AMBER),
-            Kind::Agent | Kind::Model => (TILE_PURPLE, GLYPH_PURPLE),
-            Kind::Tool | Kind::UpdateState | Kind::ToolNode => (TILE_BLUE, GLYPH_BLUE),
-            Kind::Subgraph => (TILE_PURPLE, GLYPH_PURPLE),
+            Kind::Start | Kind::End => (pal().tile_green, pal().glyph_green),
+            Kind::Conditional | Kind::Merge | Kind::Human => (pal().tile_amber, pal().glyph_amber),
+            Kind::Agent | Kind::Model => (pal().primary_soft, pal().primary),
+            Kind::Tool | Kind::UpdateState | Kind::ToolNode => (pal().tile_blue, pal().glyph_blue),
+            Kind::Subgraph => (pal().primary_soft, pal().primary),
         }
     }
 
@@ -2253,9 +2253,9 @@ impl ToolDef {
             ),
             "Fetch a URL" => t(
                 "fetch_url",
-                "Download a web page or API response and return the first 4000 characters.",
+                "Download a web page or API response over http or https and return the first 4000 characters. Other URL schemes (file:, ftp:, ...) are refused.",
                 "url: str",
-                "import urllib.request\n\nwith urllib.request.urlopen(url, timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")",
+                "import urllib.parse\nimport urllib.request\n\nscheme = urllib.parse.urlsplit(url.strip()).scheme.lower()\nif scheme not in (\"http\", \"https\"):\n    return f\"error: only http and https URLs are allowed, not {scheme or 'a URL without a scheme'!r}: this tool does not read files\"\nwith urllib.request.urlopen(url.strip(), timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")",
             ),
             _ => t("my_tool", "Describe what this tool does and when the model should use it.", "query: str", "return query"),
         }
@@ -2263,8 +2263,10 @@ impl ToolDef {
 }
 
 const BASH_CODE: &str = r#"import re
+import signal
 import subprocess
 import sys
+import threading
 
 root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
 # An allowlist, so API keys and tokens never reach the command. RELAY_BASH_KEEP_ENV=NAME1,NAME2 adds variables.
@@ -2275,15 +2277,55 @@ env = {k: v for k, v in os.environ.items() if k in keep or ((k in allow or k.sta
 if sys.prefix != sys.base_prefix:  # inside a virtualenv: `python` means this interpreter
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
 limit = max(1, min(timeout, 600))
+posix = os.name == "posix"
+proc = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=posix)
+kept, total = [["", 0], ["", 0]]  # stdout, stderr: the first 10000 characters and the length of all of it
+
+
+def drain(pipe, box):
+    """Keep the start of a stream and count the rest: a runaway command never fills the memory."""
+    try:
+        while True:
+            chunk = pipe.read(65536)
+            if not chunk:
+                return
+            box[1] += len(chunk)
+            box[0] += chunk[:10000 - len(box[0])]
+    except (OSError, ValueError):
+        pass  # the pipe closed under the reader (the process group was killed)
+
+
+def stop():
+    try:
+        if posix:
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError):
+        pass  # nothing is left of the group
+
+
+readers = [threading.Thread(target=drain, args=(pipe, box), daemon=True) for pipe, box in zip((proc.stdout, proc.stderr), kept)]
+for reader in readers:
+    reader.start()
+timed_out = False
 try:
-    done = subprocess.run(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=limit)
+    proc.wait(timeout=limit)
 except subprocess.TimeoutExpired:
+    timed_out = True
+finally:
+    stop()  # the timed-out command, and what it left in the background (those would hold the pipes open)
+    for reader in readers:
+        reader.join(5)
+if timed_out:
     return f"error: the command did not finish within {limit} seconds"
-out = done.stdout
-if done.stderr:
-    out += ("\n" if out else "") + "[stderr]\n" + done.stderr
-if len(out) > 10000:
-    out = out[:10000] + f"\n[truncated: {len(out)} characters in total]"
+(out, out_len), (err, err_len) = kept
+out += ("\n" if out else "") + "[stderr]\n" + err if err else err_join if False else out
+if err:
+    out = out + ("\n" if out else "") + "[stderr]\n" + err
+whole = out_len + err_len + (9 + (1 if out_len else 0) if err_len else 0)  # what the output would measure without the cap
+if whole > 10000:
+    out = out[:10000] + f"\n[truncated: {whole} characters in total]"
 return f"{out or '(no output)'}\n[exit code {done.returncode}]""#;
 
 /// For tests: Start -> “Split” (for each item of `docs`, as `doc`) -> “Shout” (appends `doc` in capitals to `results`,

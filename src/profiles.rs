@@ -112,11 +112,11 @@ impl App {
         if self.config.from_v1 {
             let project_vars: Vec<String> = PROJECT_SPECIFIC.iter().filter(|n| self.config.def(n).is_some()).map(|n| n.to_string()).collect();
             kit::card(ui, |ui| {
-                ui.label(RichText::new("Your earlier global variables are Default's values now.").size(12.0).strong().color(INK));
+                ui.label(RichText::new("Your earlier global variables are Default's values now.").size(12.0).strong().color(pal().ink));
                 kit::hint(ui, "Every other profile starts with all variables Not set, so nothing is inherited by accident: give each one a value, link it to Default, or use Fill from Default.");
                 for n in &project_vars {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(format!("{n} belongs to a single workflow: in a profile it would apply to every workflow.")).size(11.5).color(DANGER));
+                    ui.label(RichText::new(format!("{n} belongs to a single workflow: in a profile it would apply to every workflow.")).size(11.5).color(pal().danger));
                     ui.horizontal(|ui| {
                         if kit::button(ui, "Move to the open workflow", false, false) {
                             self.move_to_workflow(n, now);
@@ -172,9 +172,9 @@ impl App {
 
         kit::separator(ui);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&prof.name).size(15.0).strong().color(INK));
+            ui.label(RichText::new(&prof.name).size(15.0).strong().color(pal().ink));
             if self.profile_id() == sel {
-                kit::chip(ui, "this tab", PRIMARY, PRIMARY_SOFT);
+                kit::chip(ui, "this tab", pal().primary, pal().primary_soft);
             } else if kit::small_button(ui, "Use in this tab", "Run the open workflow with this profile") {
                 self.select_profile(&sel, now);
             }
@@ -269,7 +269,7 @@ impl App {
                     Confirm::Own(n) => (format!("Remove {n} from this profile?"), "Yes, remove it"),
                     Confirm::Profile(id) => (format!("Delete the profile “{}” with all its values?", self.config.profile(id).map_or("", |p| p.name.as_str())), "Yes, delete it"),
                 };
-                ui.label(RichText::new(msg).size(12.0).color(DANGER));
+                ui.label(RichText::new(msg).size(12.0).color(pal().danger));
                 ui.horizontal(|ui| {
                     if kit::button(ui, ok, true, true) {
                         match &c {
@@ -315,8 +315,8 @@ impl App {
             kit::label(ui, "Add a variable (every profile gets it, Not set)");
             ui.horizontal_wrapped(|ui| {
                 ui.add(TextEdit::singleline(&mut self.settings_tab.prof.new_var).font(egui::FontId::monospace(11.5)).hint_text("NAME").desired_width(200.0));
-                ui.checkbox(&mut self.settings_tab.prof.new_secret, RichText::new("secret").size(11.0).color(MUTED));
-                ui.checkbox(&mut self.settings_tab.prof.new_required, RichText::new("required").size(11.0).color(MUTED));
+                ui.checkbox(&mut self.settings_tab.prof.new_secret, RichText::new("secret").size(11.0).color(pal().muted));
+                ui.checkbox(&mut self.settings_tab.prof.new_required, RichText::new("required").size(11.0).color(pal().muted));
                 if kit::button(ui, "Add", true, false) {
                     let (n, s, r) = (self.settings_tab.prof.new_var.clone(), self.settings_tab.prof.new_secret, self.settings_tab.prof.new_required);
                     match self.config.add_def(&n, s || crate::scrub::secret_name(n.trim()), r, "") {
@@ -344,7 +344,7 @@ impl App {
             kit::label(ui, "Add a variable that exists in this profile only");
             ui.horizontal_wrapped(|ui| {
                 ui.add(TextEdit::singleline(&mut self.settings_tab.prof.new_own).font(egui::FontId::monospace(11.5)).hint_text("NAME").desired_width(200.0));
-                ui.checkbox(&mut self.settings_tab.prof.new_own_secret, RichText::new("secret").size(11.0).color(MUTED));
+                ui.checkbox(&mut self.settings_tab.prof.new_own_secret, RichText::new("secret").size(11.0).color(pal().muted));
                 if kit::button(ui, "Add", true, false) {
                     let (n, s) = (self.settings_tab.prof.new_own.clone(), self.settings_tab.prof.new_own_secret);
                     match self.config.add_own(&sel, &n, s || crate::scrub::secret_name(n.trim())) {
@@ -412,7 +412,7 @@ impl App {
         let cell = self.config.cell(sel, name).cloned();
         let key = format!("{sel}/{name}");
         let shown = self.settings_tab.prof.shown.contains(&key);
-        egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(cr(6.0)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+        egui::Frame::new().stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(6.0)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 if let Some((old, buf)) = self.settings_tab.prof.renaming.clone().filter(|(o, _)| o == name && !o.is_empty()) {
@@ -433,14 +433,14 @@ impl App {
                         self.settings_tab.prof.renaming = None;
                     }
                 } else {
-                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(INK));
+                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(pal().ink));
                 }
                 if secret {
-                    kit::chip(ui, "secret", GLYPH_AMBER, SURFACE);
+                    kit::chip(ui, "secret", pal().glyph_amber, pal().surface);
                 }
                 if shared && is_default {
                     let mut req = required.unwrap_or(true);
-                    if ui.checkbox(&mut req, RichText::new("required").size(11.0).color(MUTED)).on_hover_text("A real run warns when a required variable is Not set in the profile").changed() {
+                    if ui.checkbox(&mut req, RichText::new("required").size(11.0).color(pal().muted)).on_hover_text("A real run warns when a required variable is Not set in the profile").changed() {
                         if let Some(d) = self.config.defs.iter_mut().find(|d| d.name == name) {
                             d.required = req;
                         }
@@ -453,7 +453,7 @@ impl App {
                         self.settings_tab.prof.confirm = Some(Confirm::Variable(name.to_string()));
                     }
                 } else if shared && required == Some(true) {
-                    kit::chip(ui, "required", MUTED, SURFACE);
+                    kit::chip(ui, "required", pal().muted, pal().surface);
                 }
                 if !shared {
                     if kit::small_button(ui, "Share with all profiles", "Default lists it; this profile keeps its value, the others have it Not set") {
@@ -499,7 +499,7 @@ impl App {
                 Some(Cell::Value(v)) => {
                     let mut text = v.clone();
                     ui.horizontal(|ui| {
-                        let edit = TextEdit::singleline(&mut text).password(secret && !shown).font(egui::FontId::monospace(11.5)).text_color(INK).hint_text(if secret { "secret value" } else { "value" }).desired_width((ui.available_width() - 60.0).max(120.0));
+                        let edit = TextEdit::singleline(&mut text).password(secret && !shown).font(egui::FontId::monospace(11.5)).text_color(pal().ink).hint_text(if secret { "secret value" } else { "value" }).desired_width((ui.available_width() - 60.0).max(120.0));
                         if ui.add(edit).changed() {
                             self.config.set_cell(sel, name, Some(Cell::Value(text.clone())));
                             changed = true;
@@ -516,16 +516,16 @@ impl App {
                 Some(Cell::SameAsDefault) => match self.config.value_of(sel, name, &shell_value) {
                     Some((v, _)) => kit::hint(ui, &format!("Follows Default: {}", masked(&v, secret))),
                     None => {
-                        ui.label(RichText::new("Default has no value for it, so this run gets nothing").size(11.0).color(DANGER));
+                        ui.label(RichText::new("Default has no value for it, so this run gets nothing").size(11.0).color(pal().danger));
                     }
                 },
                 Some(Cell::FromShell) => {
                     let set = shell_value(name).is_some();
-                    ui.label(RichText::new(if set { "Read from the shell Relay was started from (set there)" } else { "Not set in the shell Relay was started from: this run gets nothing" }).size(11.0).color(if set { MUTED } else { DANGER }));
+                    ui.label(RichText::new(if set { "Read from the shell Relay was started from (set there)" } else { "Not set in the shell Relay was started from: this run gets nothing" }).size(11.0).color(if set { pal().muted } else { pal().danger }));
                 }
                 None => {
                     let gap = shared && required == Some(true);
-                    ui.label(RichText::new(if gap { "Not set: a real run will probably need it" } else { "Not set: nothing is passed to a run" }).size(11.0).color(if gap { DANGER } else { MUTED }));
+                    ui.label(RichText::new(if gap { "Not set: a real run will probably need it" } else { "Not set: nothing is passed to a run" }).size(11.0).color(if gap { pal().danger } else { pal().muted }));
                 }
             }
         });
@@ -545,13 +545,13 @@ impl App {
                     Source::Default => "Default",
                     Source::Shell => "the shell",
                 };
-                rows.push((d.name.clone(), masked(&v, flag(&d.name, d.secret)), from.to_string(), INK));
+                rows.push((d.name.clone(), masked(&v, flag(&d.name, d.secret)), from.to_string(), pal().ink));
             }
         }
         if let Some(p) = self.config.profile(sel) {
             for o in &p.own {
                 if let Some((v, src)) = self.config.value_of(sel, &o.name, &shell_value) {
-                    rows.push((o.name.clone(), masked(&v, flag(&o.name, o.secret)), format!("this profile ({})", if src == Source::Shell { "shell" } else { "own variable" }), INK));
+                    rows.push((o.name.clone(), masked(&v, flag(&o.name, o.secret)), format!("this profile ({})", if src == Source::Shell { "shell" } else { "own variable" }), pal().ink));
                 }
             }
         }
@@ -565,13 +565,13 @@ impl App {
                         r.1 = shown;
                         r.2 = "this workflow (wins)".to_string();
                     }
-                    None => rows.push((v.name.trim().to_string(), shown, "this workflow".to_string(), INK)),
+                    None => rows.push((v.name.trim().to_string(), shown, "this workflow".to_string(), pal().ink)),
                 }
             }
         }
         for g in self.config.gaps(sel) {
             if !rows.iter().any(|r| r.0 == g) {
-                rows.push((g, "not set".to_string(), "required, no value".to_string(), DANGER));
+                rows.push((g, "not set".to_string(), "required, no value".to_string(), pal().danger));
             }
         }
         kit::card(ui, |ui| {
@@ -581,7 +581,7 @@ impl App {
             for (n, v, from, color) in rows {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{n} = {v}")).monospace().size(11.5).color(color));
-                    ui.label(RichText::new(format!("· {from}")).size(11.0).color(MUTED));
+                    ui.label(RichText::new(format!("· {from}")).size(11.0).color(pal().muted));
                 });
             }
             kit::hint(ui, if this_tab { "Includes the open workflow's own values. The shell Relay was started from is the layer below all of these." } else { "The open workflow's own values are added only when its tab runs with this profile." });

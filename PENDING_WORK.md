@@ -40,7 +40,19 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   durable checkpointer settings.
 * **Where:** `src/ci.rs`, `runner/graph.py` as written by it.
 
+### P40. Appearance on real systems
+* **Why:** Light / Dark / Auto was checked headlessly and, for dark only, in the running app on macOS.
+* **What:** with *Auto* chosen, switch the system appearance while Relay runs, also after having forced Light or Dark;
+  try Windows and Linux (window title bar, menus, tooltips).
+* **Where:** `theme::apply` in `src/theme.rs`.
+
 ## 3. Gaps in built features
+
+### P41. Some symbols draw as empty boxes
+* **Why:** the bundled fonts lack them: seen on *Refresh* and *Overview* in the Run viewer, and on the *Result* view
+  button and node filter chips of the Run tab.
+* **What:** draw them with `src/icons.rs` or use characters the fonts have.
+* **Where:** `src/rundash/mod.rs`, `src/rundash/activity.rs`, `src/runlog.rs`, `src/runpanes.rs`.
 
 ### P7. Guardrails do not cover everything
 * **Why:** personal data can still reach logs, traces or a model.

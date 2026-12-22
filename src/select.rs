@@ -122,7 +122,7 @@ impl App {
         if !query.trim().is_empty() {
             let count = self.find_nodes(&query).len();
             let text = if count == 0 { "no match".to_string() } else { format!("{count} match(es)") };
-            crate::theme::text(ui.painter(), pos2(area.right() + 8.0, area.center().y), egui::Align2::LEFT_CENTER, &text, 11.0, crate::theme::W::Medium, false, crate::theme::MUTED);
+            crate::theme::text(ui.painter(), pos2(area.right() + 8.0, area.center().y), egui::Align2::LEFT_CENTER, &text, 11.0, crate::theme::W::Medium, false, crate::theme::pal().muted);
         }
         self.find = Some(query);
     }

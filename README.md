@@ -396,6 +396,7 @@ The analysis of what LangGraph offers and what is built is in
 | **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Closing a tab or the window with unsaved changes asks first (`Cmd+Q` on macOS too; Quit in the Dock does not ask). |
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
 | **Debugging** | Pause, step and *Retry from here* on a run (IDE only). |
+| **Light / dark** | Settings > General > Appearance: *Auto* (follows the system, also while Relay runs), *Light* or *Dark*, for every screen including the Run viewer; kept in the settings file. |
 | **Run history** | Saved runs with timeline, compare, delete; a Run viewer for one run's steps (see *Run viewer and activity*). |
 | **Profiles** | Per-setup variables, secrets, Mock / Live and Python, chosen per tab; *Use Responses API* for OpenAI models. |
 | **Tool library** | Versioned tools on this computer, a `relay_tools` package mode, and team sharing of tools and MCP servers. |

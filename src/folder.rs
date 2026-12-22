@@ -103,13 +103,13 @@ fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool) -
     let down = enabled && (picked || resp.is_pointer_button_down_on());
     let p = ui.painter();
     let (fill, ink, note, tile, glyph) = if down {
-        (PRIMARY, WHITE, LABEL_BORDER, SELECTED, WHITE)
+        (pal().accent_fill, ON_ACCENT, ON_ACCENT.gamma_multiply(0.8), pal().selected, ON_ACCENT)
     } else if hot {
-        (PRIMARY_SOFT, PRIMARY, MUTED, WHITE, PRIMARY)
+        (pal().primary_soft, pal().primary, pal().muted, pal().panel, pal().primary)
     } else if enabled {
-        (WHITE, INK, MUTED, SURFACE, MUTED)
+        (pal().panel, pal().ink, pal().muted, pal().surface, pal().muted)
     } else {
-        (WHITE, FAINT, FAINT, SURFACE, FAINT)
+        (pal().panel, pal().faint, pal().faint, pal().surface, pal().faint)
     };
     p.rect_filled(rect, cr(7.0), fill);
     // Pressed rows give a little: the content moves down a point.
@@ -722,14 +722,14 @@ impl App {
             .order(egui::Order::Foreground)
             .fixed_pos(pos2(anchor.right() - width, anchor.bottom() + 4.0))
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).fill(WHITE).stroke(Stroke::new(1.0, BORDER)).corner_radius(cr(10.0)).inner_margin(6).show(ui, |ui| {
+                egui::Frame::popup(ui.style()).fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(10.0)).inner_margin(6).show(ui, |ui| {
                     ui.set_width(width - 12.0);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (i, (label, enabled, act)) in items.iter().enumerate() {
                         // The recent workflows start after a thin line, so they read as their own group.
                         if matches!(act, Act::OpenRecent(0)) {
                             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
-                            ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, BORDER));
+                            ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, pal().border));
                             ui.add_space(3.0);
                         }
                         if menu_row(ui, label, act.icon(), *enabled, picked.is_some_and(|(p, _)| p == i)) && picked.is_none() {
@@ -805,13 +805,13 @@ impl App {
             ui.checkbox(&mut d.extras.ci, "GitHub Actions workflow (validate and run offline on pull requests, a manual run with secrets)");
             if let (true, Ok(dir)) = (d.extras.ci, &target) {
                 let (yml, _) = ci::workflow_path(dir, &crate::export::slug(d.name.trim()));
-                ui.label(RichText::new(format!("   writes {}", yml.display())).size(11.0).color(crate::theme::MUTED));
+                ui.label(RichText::new(format!("   writes {}", yml.display())).size(11.0).color(crate::theme::pal().muted));
             }
             ui.checkbox(&mut d.extras.langgraph, "langgraph.json, to serve it with `langgraph dev`");
             ui.add_space(6.0);
             match (&target, &d.error) {
-                (_, Some(e)) | (Err(e), None) => ui.label(RichText::new(e).size(11.0).color(crate::theme::GLYPH_AMBER)),
-                (Ok(dir), None) => ui.label(RichText::new(format!("Creates {} with the workflow and a runner for CI", dir.display())).size(11.0).color(crate::theme::MUTED)),
+                (_, Some(e)) | (Err(e), None) => ui.label(RichText::new(e).size(11.0).color(crate::theme::pal().glyph_amber)),
+                (Ok(dir), None) => ui.label(RichText::new(format!("Creates {} with the workflow and a runner for CI", dir.display())).size(11.0).color(crate::theme::pal().muted)),
             };
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -929,7 +929,7 @@ impl App {
                 } else {
                     format!("{shown} change{}: {a} from this tab, {b} from disk{}", if shown == 1 { "" } else { "s" }, if open > 0 { format!(", {open} still to choose") } else { String::new() })
                 })
-                .color(crate::theme::MUTED),
+                .color(crate::theme::pal().muted),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -963,7 +963,7 @@ impl App {
             });
             ui.add_space(8.0);
             if let Some(e) = &m.error {
-                ui.label(RichText::new(e).color(crate::theme::DANGER));
+                ui.label(RichText::new(e).color(crate::theme::pal().danger));
                 ui.add_space(4.0);
             }
             ui.horizontal(|ui| {
@@ -976,7 +976,7 @@ impl App {
                     act = Some(Do::Back);
                 }
                 if open > 0 {
-                    ui.label(RichText::new(format!("{open} conflict{} still to choose", if open == 1 { "" } else { "s" })).color(crate::theme::DANGER));
+                    ui.label(RichText::new(format!("{open} conflict{} still to choose", if open == 1 { "" } else { "s" })).color(crate::theme::pal().danger));
                 }
             });
         });
@@ -990,28 +990,28 @@ impl App {
 
 /// One change: where it is, what it is, and the two versions side by side with a button to keep each.
 fn hunk_ui(ui: &mut Ui, hk: &mut crate::merge::Hunk) {
-    use crate::theme::{DANGER, GLYPH_AMBER, GLYPH_BLUE, GLYPH_GREEN, MUTED, PRIMARY, PRIMARY_HINT};
+    use crate::theme::pal;
     let (tag, tint) = match hk.kind {
-        ChangeKind::Conflict => ("conflict: both changed it", DANGER),
-        ChangeKind::OnlyMine => ("changed in this tab", GLYPH_GREEN),
-        ChangeKind::OnlyTheirs => ("changed on disk", GLYPH_BLUE),
-        ChangeKind::Same => ("", MUTED),
+        ChangeKind::Conflict => ("conflict: both changed it", pal().danger),
+        ChangeKind::OnlyMine => ("changed in this tab", pal().glyph_green),
+        ChangeKind::OnlyTheirs => ("changed on disk", pal().glyph_blue),
+        ChangeKind::Same => ("", pal().muted),
     };
-    egui::Frame::new().fill(PRIMARY_HINT).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
+    egui::Frame::new().fill(pal().primary_hint).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
         ui.horizontal(|ui| {
             let was: String = hk.base.iter().take(12).map(|l| l.trim_end_matches(['\n', '\r'])).collect::<Vec<_>>().join("\n");
             let was = if hk.base.is_empty() { "Before: nothing (these lines are new)".to_string() } else { format!("Before either side changed it:\n{was}{}", if hk.base.len() > 12 { "\n…" } else { "" }) };
             ui.label(RichText::new(tag).color(tint).strong().size(12.0)).on_hover_text(was);
-            ui.label(RichText::new(format!("line {}", hk.line)).color(MUTED).size(12.0));
+            ui.label(RichText::new(format!("line {}", hk.line)).color(pal().muted).size(12.0));
         });
         ui.add_space(4.0);
         let half = (ui.available_width() - 12.0) / 2.0;
         ui.horizontal_top(|ui| {
-            for (side, name, ink) in [(Side::Mine, "This tab", GLYPH_GREEN), (Side::Theirs, "On disk", GLYPH_BLUE)] {
+            for (side, name, ink) in [(Side::Mine, "This tab", pal().glyph_green), (Side::Theirs, "On disk", pal().glyph_blue)] {
                 ui.vertical(|ui| {
                     ui.set_width(half);
                     let on = hk.choice == Some(side);
-                    let label = RichText::new(if on { format!("● {name}: kept") } else { format!("○ Keep {}", name.to_lowercase()) }).color(if on { PRIMARY } else { GLYPH_AMBER }).strong().size(12.0);
+                    let label = RichText::new(if on { format!("● {name}: kept") } else { format!("○ Keep {}", name.to_lowercase()) }).color(if on { pal().primary } else { pal().glyph_amber }).strong().size(12.0);
                     if ui.selectable_label(on, label).clicked() {
                         hk.choice = Some(side);
                     }
@@ -1019,13 +1019,13 @@ fn hunk_ui(ui: &mut Ui, hk: &mut crate::merge::Hunk) {
                     egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(4.0).inner_margin(6.0).stroke(egui::Stroke::new(if on { 1.5 } else { 0.0 }, ink)).show(ui, |ui| {
                         ui.set_width(half - 14.0);
                         if lines.is_empty() {
-                            ui.label(RichText::new("(nothing: these lines are removed)").italics().color(MUTED).size(12.0));
+                            ui.label(RichText::new("(nothing: these lines are removed)").italics().color(pal().muted).size(12.0));
                         }
                         for l in lines.iter().take(24) {
                             ui.add(egui::Label::new(RichText::new(l.trim_end_matches(['\n', '\r'])).monospace().size(12.0)).wrap());
                         }
                         if lines.len() > 24 {
-                            ui.label(RichText::new(format!("… and {} more lines", lines.len() - 24)).color(MUTED).size(12.0));
+                            ui.label(RichText::new(format!("… and {} more lines", lines.len() - 24)).color(pal().muted).size(12.0));
                         }
                     });
                 });

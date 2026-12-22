@@ -748,11 +748,11 @@ impl RunState {
         }
         match st {
             NodeRun::Running => {
-                ui.label(RichText::new("● Running").size(12.0).strong().color(PRIMARY));
-                ui.label(RichText::new(name).size(11.5).color(MUTED));
+                ui.label(RichText::new("● Running").size(12.0).strong().color(pal().primary));
+                ui.label(RichText::new(name).size(11.5).color(pal().muted));
                 if let Some(a) = self.activity.get(ident) {
                     ui.add_space(3.0);
-                    ui.label(RichText::new(format!("{} · {}", a.what, secs(now - a.what_since))).size(11.5).color(INK));
+                    ui.label(RichText::new(format!("{} · {}", a.what, secs(now - a.what_since))).size(11.5).color(pal().ink));
                     kit::hint(ui, &format!("The node started {} ago.", secs(now - a.node_since)));
                 }
                 if times > 0 {
@@ -760,20 +760,20 @@ impl RunState {
                 }
             }
             NodeRun::Failed => {
-                ui.label(RichText::new("● Failed").size(12.0).strong().color(DANGER));
-                ui.label(RichText::new(name).size(11.5).color(MUTED));
+                ui.label(RichText::new("● Failed").size(12.0).strong().color(pal().danger));
+                ui.label(RichText::new(name).size(11.5).color(pal().muted));
                 if let Some(m) = self.node_err.get(ident) {
                     ui.add_space(3.0);
-                    ui.label(RichText::new(shorten(m, 500)).size(11.5).color(INK));
+                    ui.label(RichText::new(shorten(m, 500)).size(11.5).color(pal().ink));
                 }
                 ui.add_space(4.0);
                 kit::hint(ui, "The traceback is in the Run tab.");
             }
             NodeRun::Done => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("● Finished").size(12.0).strong().color(SUCCESS));
+                    ui.label(RichText::new("● Finished").size(12.0).strong().color(pal().success));
                     let n = if times > 1 { format!("{name} · ran {times} times") } else { name.to_string() };
-                    ui.label(RichText::new(n).size(11.5).color(MUTED));
+                    ui.label(RichText::new(n).size(11.5).color(pal().muted));
                 });
                 if !facts.is_empty() {
                     kit::hint(ui, &format!("{}{}", facts.join(" · "), if times > 1 { " (latest run; calls and tokens add up)" } else { "" }));
@@ -784,8 +784,8 @@ impl RunState {
                 }
                 for (k, v) in items {
                     ui.add_space(3.0);
-                    ui.label(RichText::new(k).monospace().size(10.5).color(PRIMARY));
-                    ui.label(RichText::new(v).size(11.5).color(INK));
+                    ui.label(RichText::new(k).monospace().size(10.5).color(pal().primary));
+                    ui.label(RichText::new(v).size(11.5).color(pal().ink));
                 }
                 if times > 1 {
                     ui.add_space(3.0);
@@ -795,11 +795,11 @@ impl RunState {
                 kit::hint(ui, "Select the node and open “Run data” for the full output.");
             }
             NodeRun::Waiting => {
-                ui.label(RichText::new("● Paused").size(12.0).strong().color(GLYPH_AMBER));
-                ui.label(RichText::new(name).size(11.5).color(MUTED));
+                ui.label(RichText::new("● Paused").size(12.0).strong().color(pal().glyph_amber));
+                ui.label(RichText::new(name).size(11.5).color(pal().muted));
                 if !self.prompt.is_empty() {
                     ui.add_space(3.0);
-                    ui.label(RichText::new(shorten(&self.prompt, 400)).size(11.5).color(INK));
+                    ui.label(RichText::new(shorten(&self.prompt, 400)).size(11.5).color(pal().ink));
                 }
                 ui.add_space(4.0);
                 kit::hint(ui, "Waiting for you: answer or continue in the Run tab.");
