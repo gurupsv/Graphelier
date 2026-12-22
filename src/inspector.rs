@@ -512,6 +512,7 @@ impl App {
             }
             kit::hint(ui, "0 = LLM_KEEP_TOOL_RESULTS (unset: keep all)");
         });
+        kit::hint(ui, "LLM_CLEAR_TOOL_INPUTS=1 also clears the arguments of those calls");
         ui.horizontal(|ui| {
             kit::label(ui, "once context passes");
             let mut t = c.clear_after;

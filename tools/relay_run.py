@@ -47,7 +47,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 29  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 33  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -796,7 +796,18 @@ def chunked_clear_edit():
             total = sum(isinstance(m, ToolMessage) for m in messages)
             step = max(self.keep, 1)
             cleared = max(0, (total - self.keep) // step * step)
-            return ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
+            ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
+            if not self.clear_tool_inputs:
+                return
+            # the Responses API repeats a call's arguments in the message content: empty those of cleared calls too
+            for i, m in enumerate(messages):
+                ids = (getattr(m, "response_metadata", None) or {}).get("context_editing", {}).get("cleared_tool_inputs")
+                if ids and isinstance(m.content, list):
+                    blocks = [
+                        dict(b, arguments="{}") if isinstance(b, dict) and b.get("type") == "function_call" and b.get("call_id") in ids else b
+                        for b in m.content
+                    ]
+                    messages[i] = m.model_copy(update={"content": blocks})
 
     return _ChunkedClearToolUses
 
@@ -820,14 +831,18 @@ def _env_count(name, own):
 def _context_edits(keep=0, trigger=0):
     """Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens. Each number
     comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER; no `keep` = off, no `trigger` = LangChain's
-    default. Same rules as the generated `_context_edits`."""
+    default. LLM_CLEAR_TOOL_INPUTS=1 also empties the arguments of the cleared calls. Same rules as the generated
+    `_context_edits`."""
     keep = _env_count("LLM_KEEP_TOOL_RESULTS", keep)
     if not keep:
         return []
     from langchain.agents.middleware import ContextEditingMiddleware
 
     trigger = _env_count("LLM_CLEAR_AFTER", trigger)
-    edit = chunked_clear_edit()(keep=keep, placeholder=CLEARED_PLACEHOLDER, **({"trigger": trigger} if trigger else {}))
+    inputs = os.environ.get("LLM_CLEAR_TOOL_INPUTS", "").strip()
+    if inputs.lower() not in ("", "0", "false", "no", "1", "true", "yes"):
+        raise ValueError(f"LLM_CLEAR_TOOL_INPUTS must be 1 or 0, got {inputs!r}")
+    edit = chunked_clear_edit()(keep=keep, clear_tool_inputs=inputs.lower() in ("1", "true", "yes"), placeholder=CLEARED_PLACEHOLDER, **({"trigger": trigger} if trigger else {}))
     return [ContextEditingMiddleware(edits=[edit])]
 
 

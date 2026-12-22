@@ -166,7 +166,7 @@
         "use_history": { "type": "boolean" },
         "resume": { "type": "boolean", "description": "continue the agent's own earlier conversation (state key <ident>_conversation) on a later visit" },
         "context_keys": { "type": "array", "items": { "type": "string" } },
-        "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200, "description": "0 = LLM_KEEP_TOOL_RESULTS, else off" },
+        "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200, "description": "0 = LLM_KEEP_TOOL_RESULTS, else off; LLM_CLEAR_TOOL_INPUTS=1 also clears the arguments of those calls" },
         "clear_after": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "0 = LLM_CLEAR_AFTER, else LangChain's default" },
         "answer_fields": {
           "type": "array",

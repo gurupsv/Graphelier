@@ -27,7 +27,8 @@ def _context_edits(keep: int = 0, trigger: int = 0) -> list:
     """Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens.
 
     Each number comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER. No `keep` = off,
-    no `trigger` = LangChain's own default.
+    no `trigger` = LangChain's own default. LLM_CLEAR_TOOL_INPUTS=1 also empties the arguments of the
+    cleared calls.
     """
 
     def setting(name, own):
@@ -48,7 +49,10 @@ def _context_edits(keep: int = 0, trigger: int = 0) -> list:
     if not keep:
         return []
     trigger = setting("LLM_CLEAR_AFTER", trigger)
-    edit = _ChunkedClearToolUses(keep=keep, placeholder=CLEARED_PLACEHOLDER, **({"trigger": trigger} if trigger else {}))
+    inputs = os.environ.get("LLM_CLEAR_TOOL_INPUTS", "").strip()
+    if inputs.lower() not in ("", "0", "false", "no", "1", "true", "yes"):
+        raise ValueError(f"LLM_CLEAR_TOOL_INPUTS must be 1 or 0, got {inputs!r}")
+    edit = _ChunkedClearToolUses(keep=keep, clear_tool_inputs=inputs.lower() in ("1", "true", "yes"), placeholder=CLEARED_PLACEHOLDER, **({"trigger": trigger} if trigger else {}))
     return [ContextEditingMiddleware(edits=[edit])]
 
 
@@ -70,7 +74,18 @@ class _ChunkedClearToolUses(ClearToolUsesEdit):
         total = sum(isinstance(m, ToolMessage) for m in messages)
         step = max(self.keep, 1)
         cleared = max(0, (total - self.keep) // step * step)
-        return ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
+        ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)
+        if not self.clear_tool_inputs:
+            return
+        # the Responses API repeats a call's arguments in the message content: empty those of cleared calls too
+        for i, m in enumerate(messages):
+            ids = (getattr(m, "response_metadata", None) or {}).get("context_editing", {}).get("cleared_tool_inputs")
+            if ids and isinstance(m.content, list):
+                blocks = [
+                    dict(b, arguments="{}") if isinstance(b, dict) and b.get("type") == "function_call" and b.get("call_id") in ids else b
+                    for b in m.content
+                ]
+                messages[i] = m.model_copy(update={"content": blocks})
 
 
 def _model_fallback(make, models=()) -> list:

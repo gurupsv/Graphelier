@@ -608,6 +608,7 @@ print(json.dumps({"answer": out["answer"], "last": seen[-1], "before": seen[-2],
     }
 
     /// Keep / trigger of context clearing come from the node when set, else from LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER;
+    /// LLM_CLEAR_TOOL_INPUTS also empties the arguments of cleared calls (tool_calls and Responses API blocks).
     /// the generated module and the runtime agree. Unset = off; nothing is built in.
     #[test]
     fn clearing_settings_come_from_the_environment_unless_the_node_sets_them() {
@@ -644,12 +645,43 @@ for who, fn in (("gen", m._context_edits), ("rt", relay_run._context_edits)):
         fn(0, 0); out[who + "_bad"] = "no error"
     except ValueError as e:
         out[who + "_bad"] = str(e)
+from langchain_core.messages import AIMessage, ToolMessage
+
+def history():
+    msgs = []
+    for i in range(3):
+        cid = "c%d" % i
+        block = {"type": "function_call", "call_id": cid, "name": "t", "arguments": '{"a": 1}'}
+        msgs.append(AIMessage(content=[block], tool_calls=[{"name": "t", "args": {"a": 1}, "id": cid}]))
+        msgs.append(ToolMessage(content="x" * 400, tool_call_id=cid, name="t"))
+    return msgs
+
+os.environ["LLM_KEEP_TOOL_RESULTS"] = "1"; os.environ["LLM_CLEAR_AFTER"] = "1"
+for who, fn in (("gen", m._context_edits), ("rt", relay_run._context_edits)):
+    for label, value in (("off", ""), ("on", "1")):
+        os.environ["LLM_CLEAR_TOOL_INPUTS"] = value
+        msgs = history()
+        fn(0, 0)[0].edits[0].apply(msgs, count_tokens=lambda x: 1000)
+        ai = msgs[0::2]
+        out[who + "_" + label] = [str(len(a.tool_calls[0]["args"])) + ":" + a.content[0]["arguments"] for a in ai]
+    os.environ["LLM_CLEAR_TOOL_INPUTS"] = "maybe"
+    try:
+        fn(0, 0); out[who + "_flag"] = "no error"
+    except ValueError as e:
+        out[who + "_flag"] = str(e)
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
         let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).stdin(Stdio::null()).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let list = |k: &str| v.get(k).map_or(&[][..], Value::arr).iter().filter_map(|x| x.str().map(str::to_string)).collect::<Vec<_>>();
+        let kept = "1:{\"a\": 1}";
+        for who in ["gen", "rt"] {
+            assert_eq!(list(&format!("{who}_off")), [kept, kept, kept], "{who}: unset keeps the arguments: {v:?}");
+            assert_eq!(list(&format!("{who}_on")), ["0:{}", "0:{}", kept], "{who}: {v:?}");
+            assert!(v.s(&format!("{who}_flag")).contains("LLM_CLEAR_TOOL_INPUTS must be 1 or 0"), "{who}: {v:?}");
+        }
         let pair = |k: &str| v.get(k).map(|x| x.arr().iter().filter_map(Value::num).collect::<Vec<f64>>());
         for who in ["gen", "rt"] {
             assert_eq!(pair(&format!("{who}_unset")), Some(vec![]), "{who}: unset = off: {v:?}");

@@ -35,7 +35,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 16] = [
     ("LLM router temperature", &[("LLM_ROUTER_TEMPERATURE", false)]),
     // secret: a Postgres URL carries a password
     ("Durable checkpoints (SQLite / Postgres)", &[("CHECKPOINT_URL", true)]),
-    ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false)]),
+    ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false), ("LLM_CLEAR_TOOL_INPUTS", false)]),
     ("Summarise long conversations", &[("LLM_SUMMARIZE_AFTER", false), ("LLM_SUMMARIZE_KEEP", false)]),
     ("Fallback models", &[("LLM_FALLBACK_MODELS", false)]),
     ("Output length, top_p and seed", &[("LLM_MAX_TOKENS", false), ("LLM_TOP_P", false), ("LLM_SEED", false)]),
