@@ -2188,12 +2188,12 @@ impl ToolDef {
     }
 
     /// The built-in code search tool: asks the project's CodeGraph index (the `codegraph` command
-    /// line tool) for the symbols and call paths that answer a question about the code. It never
-    /// builds an index itself.
+    /// line tool) for the symbols and call paths that answer a question about the code. A missing
+    /// index is built on first use.
     pub fn codegraph() -> ToolDef {
         ToolDef {
             name: CODEGRAPH_TOOL.into(),
-            description: "Search the project's code with CodeGraph. Give a question or a few symbol or file names (for example 'how does login create a session' or 'AuthService loginUser') and get back the relevant functions' source with line numbers plus the call paths between them. Prefer this over grep or cat to understand or locate code. Needs a CodeGraph index (.codegraph/) in the project directory; an existing index is brought up to date before each query.".into(),
+            description: "Search the project's code with CodeGraph. Give a question or a few symbol or file names (for example 'how does login create a session' or 'AuthService loginUser') and get back the relevant functions' source with line numbers plus the call paths between them. Prefer this over grep or cat to understand or locate code. Uses the project's CodeGraph index (.codegraph/): built on first use when missing, brought up to date before each query.".into(),
             params: "query: str, max_files: int = 0".into(),
             returns: "str".into(),
             code: crate::tooltpl::codegraph_code(),

@@ -1,7 +1,7 @@
 def run():
-    target = resolve(path)
+    target = resolve_read(path)
     if not os.path.exists(target):
-        return f"error: file not found: {path}." + suggest(target)
+        return f"error: file not found: {path}." + missing(target)
     if os.path.isdir(target):
         return f"error: {path} is a folder, not a file. It has: {entries(target)}"
     if os.path.getsize(target) > 20_000_000:

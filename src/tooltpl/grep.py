@@ -13,9 +13,9 @@ def braces(g):
 
 
 def run():
-    start = resolve(path)
+    start = resolve_read(path)
     if not os.path.exists(start):
-        return f"error: path not found: {path}." + suggest(start)
+        return f"error: path not found: {path}." + missing(start)
     # `a\|b` is grep's alternation; in a Python regex it would match a literal pipe, so read it as `a|b`.
     fixed = re.sub(r"(?<!\\)((?:\\\\)*)\\\|", r"\1|", pattern)
     note = "[note: `\\|` was read as `|` (alternation: this is a Python regex, not grep's basic syntax). For a literal pipe write `[|]`.]\n" if fixed != pattern else ""
@@ -44,6 +44,7 @@ def run():
         single = os.path.isfile(base)
         walked = [(os.path.dirname(base), [], [os.path.basename(base)])] if single else os.walk(base)
         out, used, hits, stop = [], 0, 0, ""
+        allowed = inside if inside(base) else in_roots  # a link never leads from one to the other
         seen = kept = secret = skipped = 0
         deadline = time.monotonic() + 30
         for folder, dirs, files in walked:
@@ -53,13 +54,13 @@ def run():
                     break
                 seen += 1
                 full = os.path.join(folder, name)
-                if not wanted(relative(full), name if single else os.path.relpath(full, base).replace(os.sep, "/"), name):
+                if not wanted(shown(full), name if single else os.path.relpath(full, base).replace(os.sep, "/"), name):
                     continue
                 kept += 1
                 if time.monotonic() > deadline:
                     stop = "...[search stopped after 30s: narrow path/glob or simplify the pattern]"
                     break
-                if not inside(os.path.realpath(full)):  # a link that leads out of the project
+                if not allowed(os.path.realpath(full)):  # a link that leads out of the project or the read folders
                     continue
                 if is_secret(name):
                     secret += 1
@@ -81,7 +82,7 @@ def run():
                 if lines and lines[-1] == "":
                     lines.pop()
                 found = [n for n, line in enumerate(lines, 1) if rx.search(line)][:max_hits - hits]
-                rel = relative(full)
+                rel = shown(full)
                 if not ctx:
                     pieces = [(f"{rel}:{n}:{lines[n - 1].strip()[:200]}", 1) for n in found]
                 else:
@@ -125,7 +126,7 @@ def run():
         return note + f"No files matched glob {glob!r} under {path!r} ({seen} files there). A glob without `/` matches file names (like *.py or *.{{ts,tsx}}); one with `/` matches paths (like src/**/*.py)."
     if not hits:
         elsewhere = ""
-        if start != root:  # the same search over the whole project, in case the path was the mistake
+        if start != root and inside(start):  # the same search over the whole project, in case the path was the mistake
             wider = search(root, 1500, 0)
             if wider[1]:
                 elsewhere = "\nElsewhere in the project:\n" + "\n".join("  " + p for p in wider[0][:6])

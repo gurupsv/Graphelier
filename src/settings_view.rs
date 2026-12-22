@@ -446,7 +446,7 @@ impl App {
                     kit::hint(ui, "Runs a shell command (cat, grep, sed, awk, echo, python3, …) and returns its output and exit code. Commands start in the project directory: the folder of the saved .relay.json file (or of the imported .py file), else the folder Relay was started in. Set RELAY_PROJECT_DIR in Environment to use another folder.");
                     kit::hint(ui, "It is not a sandbox: a command can still reach files outside that folder. Give it only to agents you trust to run commands on this computer.");
                 } else {
-                    kit::hint(ui, "Asks the project's CodeGraph index (the `codegraph` command) for the symbols, source and call paths that answer a question about the code. Needs a .codegraph/ index in the project directory: run `codegraph init` there once. Relay never builds the index for you; an existing one is brought up to date (`codegraph sync`) before each query.");
+                    kit::hint(ui, "Asks the project's CodeGraph index (the `codegraph` command) for the symbols, source and call paths that answer a question about the code. A missing .codegraph/ index is built in the project directory on first use (`codegraph init`, kept out of git); an existing one is brought up to date (`codegraph sync`) before each query.");
                 }
                 ui.horizontal(|ui| {
                     if kit::small_button(ui, "Customize…", "Add an editable copy of this tool to the workflow (it replaces the built-in one)") {
@@ -563,7 +563,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Code graph (needs a CodeGraph index: codegraph init)").size(10.0).strong().color(MUTED));
+            ui.label(RichText::new("Code graph (needs the codegraph command)").size(10.0).strong().color(MUTED));
             for preset in ToolDef::CODE_PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
                     self.graph.add_tool_preset(preset);

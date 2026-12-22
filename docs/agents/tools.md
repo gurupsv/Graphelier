@@ -17,7 +17,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human
   replies.
   `codegraph(query, max_files=0)` runs `codegraph --no-color explore --path <root> -- <query>` and answers with an error
-  (never an index build: indexing is the user's decision) when the command or `<root>/.codegraph` is missing.
+  when the command is missing. A missing index is built first, as for the CodeGraph tools below.
   `start_run`
   sets `RELAY_PROJECT_DIR` when an agent uses any tool whose code mentions it (`Graph::project_dir_tools`: the
   built-ins, customized copies
@@ -63,14 +63,21 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   left out) is **not run** and the answer repeats the end of the last result (revision 5); a command that only reads
   (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n` of a file, a shell
   `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a note naming the
-  dedicated tool (revision 3). Left out: the framework's `repeat`, other rerun detection, build-output condensing, pipe
+  dedicated tool (revision 3), unless a path it names is one that tool refuses (`out_of_reach`: an existing path outside
+  the project, and for `read_file` / `grep` also outside the read folders). **Read folders** (`readroots.py`, in
+  `read_file`, `grep` and `run_shell`): `RELAY_READ_ROOTS` (`os.pathsep` separated, absolute or `~`; unset = none) lets
+  `read_file` and `grep` read outside the project, under the same secrets and `.git` rules; a link never leads from the
+  project into them or out of them, and paths there are reported absolute or `~`. `list_dir` and the writing tools
+  ignore it. Left out: the framework's `repeat`, other rerun detection, build-output condensing, pipe
   stripping, the run controller's abort. A guard rail, **not a sandbox**: an interpreter that writes through a path the
   heuristic does not know gets past it. **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin
   wrappers over `codegraph explore | query | node | callers | callees | impact | implementations | affected` (flags
-  checked against codegraph 1.6.7). `cli()` runs `codegraph sync` and then the query under a lock on `.codegraph/` (two
+  checked against codegraph 1.6.7). Without `.codegraph/codegraph.db`, `cli()` first runs
+  `codegraph init --local-only -y` under a lock on the project folder (`--local-only` keeps the index out of git;
+  `RELAY_CODEGRAPH_SYNC_TIMEOUT`, fallback 600 s). It runs `codegraph sync` and then the query under a lock on `.codegraph/` (two
   syncs at once fail), because an index goes stale after every edit (a new function is "not found" until synced; the
-  framework tracked writes with hooks, a template cannot). **Never `init` / `index`**: indexing is the user's decision,
-  as for the built-in `codegraph` tool; a missing command or index is an `error:` text. If the sync fails (for example
+  framework tracked writes with hooks, a template cannot). A missing command, or a failed build
+  (codegraph refuses a home folder or filesystem root), is an `error:` text. If the sync fails (for example
   another process holds the lock) the query still runs, with a note that the answer may be out of date. The program gets
   a reduced environment (no API keys) and `DO_NOT_TRACK=1`; file arguments go through `resolve` (secrets, `.git`,
   outside); empty or `not found` answers get the "static index is not proof" note. The framework also appended a long

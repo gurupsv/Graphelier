@@ -173,7 +173,7 @@ loop.
 ## Canvas, node library and inspector
 
 **For.** Drawing the graph.
-**Use.** Drag a card from the library (Graph tab; `/` searches) or click it. Drag from an output port to an input port
+**Use.** Drag a card from the library (Graph tab; `/` searches) or click it. The library list scrolls when the window is short. Drag from an output port to an input port
 to connect (the Connect tool drags from anywhere on a node). Click an edge to choose *as soon as the source finishes*
 or *after all joined sources finish*. Pan by dragging the background or with the Pan tool; zoom with Ctrl+scroll,
 pinch or the zoom box; fit-to-view; snap to grid; minimap. `Delete` removes the selection; undo and redo.
@@ -274,8 +274,10 @@ the workflow state*; *return errors to the model*; *async body*.
 **not a sandbox**) and `codegraph`.
 **Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
 project folder, secrets and `.git` refused); **Run shell** (a policy that refuses network, privileged and destructive
-commands; `RELAY_SHELL_*` variables tune it; a guard rail, not a sandbox); **Code graph** tools (need `codegraph` and
-`codegraph init`).
+commands; `RELAY_SHELL_*` variables tune it; a guard rail, not a sandbox); **Code graph** tools (need `codegraph`;
+a missing index is built on first use, kept out of git).
+**Read folders:** `RELAY_READ_ROOTS` (absolute or `~` paths, separated like `PATH`) lets Read file and Search files also
+read folders outside the project, such as dependency sources. Unset by default; never writable; secrets stay refused.
 **Output budgets** have overridable defaults: `RELAY_READ_FILE_LINES` 300, `RELAY_READ_FILE_MAX_LINES` 400,
 `RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_LIST_DIR_ENTRIES` 300.
 

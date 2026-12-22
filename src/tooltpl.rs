@@ -28,6 +28,7 @@ pub const LABELS: [&str; 7] = ["List directory", "Read file", "Search files (gre
 pub const CODE_LABELS: [&str; 5] = ["Code explore", "Code search", "Code node", "Code calls", "Code tests"];
 
 const PRELUDE: &str = include_str!("tooltpl/prelude.py");
+const READ_ROOTS: &str = include_str!("tooltpl/readroots.py");
 const FINDER: &str = include_str!("tooltpl/finder.py");
 const LOCK: &str = include_str!("tooltpl/lock.py");
 const WRITER: &str = include_str!("tooltpl/writer.py");
@@ -103,6 +104,14 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_calls", 4, "6a37cc2716c4903f"),
     ("code_tests", 3, "efc59ca369207055"),
     ("code_tests", 4, "6ef7c42853270efd"),
+    ("code_explore", 5, "c56977fb6d9925f7"),
+    ("code_search", 5, "11734c09cff20f9c"),
+    ("code_node", 4, "785a3d921e884ed3"),
+    ("code_calls", 5, "83ff3e9079c10a4a"),
+    ("code_tests", 5, "7e844c3a88a3ee64"),
+    ("grep", 3, "d99684baca8297d5"),
+    ("run_shell", 6, "0f2af7a0e64aac98"),
+    ("read_file", 3, "fb31dec4ff5e6d6b"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -236,15 +245,15 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Read file" => t(
             "read_file",
-            "Read ONE project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which edit_file needs.",
+            "Read ONE project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which edit_file needs. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
             "path: str, start_line: int = 1, end_line: int = 0",
-            compose(&[PRELUDE, FINDER, include_str!("tooltpl/read_file.py")]),
+            compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/read_file.py")]),
         ),
         "Search files (grep)" => t(
             "grep",
-            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files and secrets files are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell.",
+            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files and secrets files are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
             "pattern: str, path: str = \".\", glob: str = \"*\", context: int = 0",
-            compose(&[PRELUDE, FINDER, include_str!("tooltpl/grep.py")]),
+            compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/grep.py")]),
         ),
         "Git diff" => t(
             "git_diff",
@@ -268,7 +277,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
             "run_shell",
             "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). In a git repository, a command that has run three times in a row with no file changed is not run again: change a file or the command.",
             "command: str, timeout: int = 0",
-            compose(&[PRELUDE, include_str!("tooltpl/run_shell.py")]),
+            compose(&[PRELUDE, READ_ROOTS, include_str!("tooltpl/run_shell.py")]),
         ),
         "Code explore" => t(
             "code_explore",

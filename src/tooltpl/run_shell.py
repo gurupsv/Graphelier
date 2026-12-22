@@ -507,6 +507,20 @@ def execute(cmd, limit):
     return ended, proc.returncode, text + last.decode("utf-8", "replace")
 
 
+def out_of_reach(args, may_read):
+    """True when a path argument is one the file tools refuse: outside the project (and, for the reading tools, outside the
+    read folders). Only arguments that look like a path out of the project and exist count, so a search pattern does not."""
+    for arg in args:
+        arg = os.path.expanduser(os.path.expandvars(arg))
+        if not (os.path.isabs(arg) or arg.startswith("..")) or arg.startswith("/dev/"):
+            continue
+        fixed = re.split(r"[*?\[]", arg)[0]  # a wildcard: judge the folder before it
+        full = os.path.realpath(os.path.join(root, fixed if fixed == arg else os.path.dirname(fixed)))
+        if os.path.exists(full) and not inside(full) and not (may_read and in_roots(full)):
+            return True
+    return False
+
+
 def better_tool(cmd):
     """The dedicated tool for a command that only reads (a hint: the command still runs), or None.
     Only the first command of each pipeline counts: what a pipe feeds into (`| grep`, `| tail`) just filters."""
@@ -516,6 +530,8 @@ def better_tool(cmd):
             continue
         name, args = os.path.basename(toks[0]), toks[1:]
         files = [a for a in args if not a.startswith("-")]
+        if name != "git" and out_of_reach(files, may_read=name not in ("ls", "find", "tree")):
+            continue
         if name == "git":
             rest = list(args)
             while rest and rest[0].startswith("-"):

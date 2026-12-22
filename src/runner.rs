@@ -2759,8 +2759,8 @@ print(json.dumps({
         assert!(v.s("limited").contains("AuthService"), "{}", v.s("limited"));
         assert!(!v.s("dashed").starts_with("Usage:"), "a query that looks like an option is still a query: {}", v.s("dashed"));
         let bare = v.s("bare");
-        assert!(bare.starts_with("error:") && bare.contains("codegraph init"), "{bare}");
-        assert!(!bare_dir_has_index(&dir.join("bare")), "the tool never builds an index");
+        assert!(bare.contains("built with `codegraph init`"), "{bare}");
+        assert!(bare_dir_has_index(&dir.join("bare")), "a missing index is built");
     }
 
     fn bare_dir_has_index(p: &Path) -> bool {

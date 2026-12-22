@@ -458,13 +458,39 @@ threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
 final = get("out/race.txt")
 ok(final.count("\n") == 200 and len(set(final.split("\n")) - {""}) == 1, "parallel writes never mix their content", final[:80])
 
+# ------------------------------------------------------------------------------------------------ read folders
+deps = os.path.join(here, "deps")
+dep = put("lib/code.rs", "pub struct Wheel;\n", base=deps)
+put("lib/.env", "TOKEN=sk-dep\n", base=deps)
+os.symlink(os.path.join(outside, "outside.txt"), os.path.join(deps, "lib", "out.txt"))
+ok("outside the project directory" in call("read_file", path=dep), "no read folders by default")
+r = call("run_shell", command=f"cat {dep}")
+ok("this command only reads" not in r, "no hint for a file the tools cannot open", r)
+os.environ["RELAY_READ_ROOTS"] = deps
+r = call("read_file", path=dep)
+ok("pub struct Wheel;" in r, "read_file in a read folder", r)
+r = call("grep", pattern="Wheel|outside text|sk-dep", path=deps)
+ok("code.rs:1:pub struct Wheel;" in r and "outside text" not in r and "sk-dep" not in r, "grep in a read folder: no secrets, no links out", r)
+ok("secrets file" in call("read_file", path=os.path.join(deps, "lib", ".env")), "secrets stay refused")
+ok("outside" in call("read_file", path=os.path.join(outside, "outside.txt")), "other folders stay refused")
+r = call("grep", pattern="x", path=os.path.join(deps, "nope", "src"))
+ok("closest folder that exists" in r, "a wrong path in a read folder is helped", r)
+ok("outside" in call("write_file", path=dep, content="x") and "outside" in call("list_dir", path=deps), "read folders are for grep and read_file only")
+r = call("run_shell", command=f"grep -rn Wheel {deps}")
+ok("If you have grep" in r, "hint for a read folder", r)
+r = call("run_shell", command=f"ls {deps}")
+ok("this command only reads" not in r, "list_dir cannot open a read folder", r)
+del os.environ["RELAY_READ_ROOTS"]
+
 # ------------------------------------------------------------------------------------------------ code graph tools
 noindex = os.path.join(here, "no-index")
 os.makedirs(noindex)
 os.environ["RELAY_PROJECT_DIR"] = noindex
 for tool, kw in (("code_explore", {"query": "x"}), ("code_search", {"query": "x"}), ("code_node", {"symbol": "x"}), ("code_calls", {"symbol": "x"}), ("code_tests", {"paths": ["a.py"]})):
     r = call(tool, **kw)
-    ok(r.startswith("error: ") and ("no CodeGraph index" in r or "not installed" in r) and not os.path.exists(os.path.join(noindex, ".codegraph")), f"{tool} without an index says so and never builds one", r)
+    built_one = os.path.isfile(os.path.join(noindex, ".codegraph", "codegraph.db"))
+    ok((built_one and not r.startswith("error: codegraph init")) or "not installed" in r, f"{tool} without an index builds one", r)
+    shutil.rmtree(os.path.join(noindex, ".codegraph"), ignore_errors=True)
 cg_exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
 if cg_exe:
     cg = os.path.join(here, "cg-project")

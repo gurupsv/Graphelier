@@ -28,20 +28,28 @@ def exec_cli(exe, args, timeout):
 
 
 def cli(*args, cap=9000, timeout=60):
-    """Answer of a read-only codegraph query over the project's index. An existing index is brought up to date first (an
-    incremental sync, well under a second for a few changed files): edits made by other tools would otherwise give wrong
-    answers. The index is never built here: that is the user's decision."""
+    """Answer of a read-only codegraph query over the project's index. A missing index is built first (`codegraph init`, kept
+    out of git). An existing one is brought up to date (an incremental sync, well under a second for a few changed files):
+    edits made by other tools would otherwise give wrong answers."""
     cap = env_limit("RELAY_CODEGRAPH_CHARS", cap)
     timeout = env_limit("RELAY_CODEGRAPH_TIMEOUT", timeout)  # seconds for the query (fallback: this template's)
     exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
     if not exe:
         return "error: the codegraph command is not installed on this computer. Use grep and read_file instead."
     index = os.path.join(root, ".codegraph")
-    if not os.path.isdir(index):
-        return f"error: {root} has no CodeGraph index. Ask the user to run `codegraph init` in that folder, or use grep and read_file instead."
+    database = os.path.join(index, "codegraph.db")
+    note = ""
+    if not os.path.isfile(database):
+        with locked(root):  # parallel calls: the first builds the index, the others wait for it
+            if not os.path.isfile(database):
+                code, out = exec_cli(exe, ["init", "--local-only", "-y", root], env_limit("RELAY_CODEGRAPH_SYNC_TIMEOUT", 600))
+                if code != 0 or not os.path.isfile(database):
+                    return f"error: {root} has no CodeGraph index and `codegraph init` failed (exit code {code}): {out[-600:]}\nUse grep and read_file instead."
+                note = "[note: this project had no CodeGraph index, so one was built with `codegraph init`]\n"
     with locked(index):  # two syncs at once fail with a lock error
         code, out = exec_cli(exe, ["sync", root], env_limit("RELAY_CODEGRAPH_SYNC_TIMEOUT", 120))
-        note = f"[note: the index could not be brought up to date ({out[:200]}); results may be out of date]\n" if code != 0 else ""
+        if code != 0:
+            note += f"[note: the index could not be brought up to date ({out[:200]}); results may be out of date]\n"
         code, out = exec_cli(exe, list(args), timeout)
     if code != 0:
         return f"error: codegraph failed (exit code {code}): {out[:600]}"

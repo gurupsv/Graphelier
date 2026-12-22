@@ -128,8 +128,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). Its commands see only basic variables (`PATH`, `HOME`, locale, toolchain paths),
    never API keys; name any other they need in `RELAY_BASH_KEEP_ENV` (comma separated). It is not a sandbox: it can
    reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
-   the code from the project's CodeGraph index (`codegraph init` once in
-   the project directory; Relay never builds the index).
+   the code from the project's CodeGraph index (built in the project
+   directory on first use when there is none).
    A tool card's **Options** (also in the tool library editor):
    * *What the model is told about each parameter*: a description per parameter, written as
      `name: Annotated[type, "description"]`, so it is part of the tool schema the model sees.
@@ -155,6 +155,10 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    They work inside the project directory (same rule as `bash`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
    and failures come back to the model as `error: …` text. They are adapted from a coding-agent framework and are ordinary tools of
    the workflow, so you can edit their code here. `edit_file` and `write_file` change files: give them only to agents that should.
+   `read_file` and `grep` stay in the project folder unless `RELAY_READ_ROOTS` names more folders they may read, such as
+   your dependencies' sources (`~/.cargo/registry/src`; absolute or `~` paths, separated like `PATH`). Writing tools never
+   use them and secrets files stay refused. What an agent reads there is sent to the model provider, so name only source
+   folders, never your home folder.
    **Run shell** (`run_shell`) runs a command in the project directory with a policy on top of what the built-in `bash` does: git is read-only,
    network / GitHub / privileged tools (curl, gh, ssh, sudo) are refused, destructive commands outside the project, `cd` out of it, secrets files and
    commands that change files (`sed -i`, redirects, `cp`) are refused, API keys and tokens are not in the command's environment, and a long
@@ -164,9 +168,10 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    A command with `\"` outside quotes (escaped twice by the model) is not run: the answer says to write plain quotes. A pipeline that hides an error behind `exit code 0` gets a note. The policy is a guard rail for a model that makes mistakes, not a sandbox.
    A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
    `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
-   impact, which tests to run). They need the `codegraph` command and an index (`codegraph init` once in the project directory); Relay
-   never builds it, but an existing index is brought up to date (`codegraph sync`, well under a second) before each query, so the
-   answers include edits made by the file tools. The built-in `codegraph` tool is the same as **Code explore** without that sync.
+   impact, which tests to run). They need the `codegraph` command. When the project directory has no index, the first query builds one
+   (`codegraph init`, kept out of git); an existing one is brought up to date (`codegraph sync`, well under a second) before
+   each query, so the answers include edits made by the file tools. The built-in `codegraph` tool works the same way as
+   **Code explore**.
 6. **Save** (`Ctrl/Cmd+S`) writes the workflow into its **project folder**; **Export** writes a runner project (below) or a runnable LangGraph module.
    A project folder holds `relay.workflow.json` (the workflow; nodes are addressed by name), `relay.layout.json` (positions only), the prompts, notes
    and tool code as text files (`prompts/`, `nodes/`, `tools/`) and `runner/relay_run.py`, a single-file runner that parses the workflow and runs it
@@ -380,7 +385,7 @@ The analysis of what LangGraph offers and what is built is in
 
 | Area | Behaviour |
 | --- | --- |
-| **Node library** | Shown on the Graph tab only. Live search (`/` focuses it). Drag a card onto the canvas, or click it to drop a node at the centre of the view. |
+| **Node library** | Shown on the Graph tab only. Live search (`/` focuses it). Drag a card onto the canvas, or click it to drop a node at the centre of the view. The list scrolls when the window is too short for it; a new search starts at the top. |
 | **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). *Auto-layout* arranges all nodes; the *Top to bottom / Left to right* button turns the flow and arranges again (saved with the workflow, no effect on the code). Nodes show run badges (green = finished, amber = paused); hover a badge to see what the node produced, and how many times it ran in a loop. |
 | **Nodes & edges** | Drag nodes. Drag from an output port to another node's input port to connect (the Connect tool lets you drag from anywhere on a node). Click an edge to select it. `Delete` removes the selection. Select several nodes with Shift/Cmd+click or Shift+drag on the background and move or delete them together; copy, cut, paste (also into another tab) and duplicate them; `Ctrl/Cmd+F` finds a node by name. |
 | **Inspector** | Shown on the Graph tab only. Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
