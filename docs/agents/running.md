@@ -88,6 +88,8 @@ which emits `{event: "custom", data}`. `get_stream_writer` is in the runtime's `
   characters kept. `llm_start` / `llm_end` / `llm_error` and `reset` clear it.
 * `runlog::live_reply` draws it under a running group.
 * `ingest` does **not** record `llm_token`: saved runs keep the `llm_end` answer only.
+* The mock reports its model to tracers as `mock <model>` (`MockChat._identifying_params`); without a name Langfuse
+  warns, and with the real one it would price mock calls.
 * The mock streams its answer in 4-character pieces (`MockChat._stream`).
 * `relay_run.py run` and generated modules never stream.
 * Tests: `runner::tests::runs_the_authoring_demo_with_a_mock_model_and_human_reply` (pieces before `llm_end`, and none

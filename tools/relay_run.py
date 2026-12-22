@@ -2906,6 +2906,11 @@ def install_mock_llm():
         def _llm_type(self) -> str:
             return "relay-mock"
 
+        @property
+        def _identifying_params(self) -> dict:
+            # Tracers (Langfuse) read the model name from here. "mock" keeps it from being priced as the real model.
+            return {"model_name": f"mock {self.label}"}
+
         answer: dict = {}  # the bound structured-answer tool: {"name", "properties"}
         approval: dict = {}  # the first bound tool that waits for approval: {"name", "properties"}
         route_names: list = []  # an LLM router's choose_route tool (structured routing): the allowed route names
