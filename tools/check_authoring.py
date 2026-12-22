@@ -102,7 +102,8 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     import typing
 
     defn = relay_run.load_definition(folder)
-    check(not relay_run.problems_of(defn, check_env=False) or True, f"{name}: runtime loads the folder")
+    problems = relay_run.problems_of(defn, check_env=False)
+    check(not problems, f"{name}: the runtime finds no problems in the folder" + "".join(f"\n       {p}" for p in problems))
     rt_app = relay_run.build_app(defn)
     rt_drawn = rt_app.get_graph()
     check(set(rt_drawn.nodes) == set(drawn.nodes), f"{name}: runtime graph has the same nodes ({set(rt_drawn.nodes) ^ set(drawn.nodes)})")
