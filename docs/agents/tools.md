@@ -1,0 +1,268 @@
+# Tools, library, sharing and MCP
+
+Read before changing tool templates, the tool library, team sharing or MCP servers. Paths are relative to the repository
+root. Start at [AGENTS.md](../../AGENTS.md).
+
+## Tools agents can call
+
+* **Built-in tools** (`BUILTIN_TOOLS` = `bash`, `codegraph`; `ToolDef::builtin(name)`): not stored in `Graph.tools`.
+  `Graph::available_tools()` / `find_tool()` add them to every workflow, `nodegen::tools_for` writes a built-in's
+  `@tool` only when an agent enables it, and a
+  tool of the workflow with the same name (State & tools -> "Customize…") shadows it. Commands run through
+  `subprocess.run(shell=True, cwd=root, stdin=DEVNULL, timeout)` with `root = $RELAY_PROJECT_DIR or os.getcwd()`, output
+  capped at 10 000 characters, ends with `[exit code N]`. `bash` passes an allowlist of variables only (like
+  `run_shell`'s `child_env`, plus `RELAY_BASH_KEEP_ENV`). `runview::project_dir` (saved `.relay.json` folder, else the
+  imported source's folder, else the working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses
+  `bash`, unless the Environment table already sets it. It is a default directory, **not a sandbox**; the generated
+  module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human
+  replies.
+  `codegraph(query, max_files=0)` runs `codegraph --no-color explore --path <root> -- <query>` and answers with an error
+  (never an index build: indexing is the user's decision) when the command or `<root>/.codegraph` is missing.
+  `start_run`
+  sets `RELAY_PROJECT_DIR` when an agent uses any tool whose code mentions it (`Graph::project_dir_tools`: the
+  built-ins, customized copies
+  and the project file tools below). The run log then starts with a "Project directory" line naming those tools (also
+  when the
+  Environment table supplies the value) and an "Agent tools" line listing each agent's enabled tools: check these first
+  when
+  "the model never called tool X". Tests: `export.rs` (generated code), `runner.rs` (real Python;
+  the codegraph one is skipped without the `codegraph` command).
+* **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
+  `read_file`, `grep`, `git_diff`,
+  `edit_file`, `write_file`, distilled from a coding-agent framework's repository-sandboxed tool set. Unlike the
+  built-ins they are **ordinary workflow
+  tools** (copied into `Graph.tools`, editable, exported with the workflow; `Graph::add_tool_preset` numbers a name that
+  is taken), so each one is
+  a standalone function body with no framework imports: everything resolves inside `RELAY_PROJECT_DIR` (else the current
+  folder), `.git`, links
+  that lead out, and secrets files (`.env`, `*.pem`, `id_rsa*`, ...; `.env.example` and `*.pub` are fine) are refused,
+  output is capped with a hint where to
+  continue, a missing path gets "did you mean" hints, and a failure is returned as `error: ...` (an exception would
+  abort the run).
+  `git_diff` includes new files by adding them intent-to-add to a **throw-away copy of the index**, leaves secrets out,
+  and neutralises hooks, fsmonitor,
+  external diff, textconv and the repository's own clean/smudge filters. `edit_file` has text, line and insert modes:
+  line and insert modes make the model
+  quote the current text of the line (`first_line` / `after_text`) so a stale number is refused; a wrong indentation of
+  `old` is corrected when exactly one
+  place matches; CRLF files and permission bits are kept; writes go through a temp file and rename under a lock on the
+  folder (parallel tool calls); a
+  Python / JSON file that stops parsing gets a warning (`writer.py`: lock, atomic write and parse check, shared with
+  `write_file`, which creates folders and refuses to replace
+  a file of 30+ lines with under half as many unless `allow_shrink=true`: the framework asked for the same call twice,
+  which needs run state, so this is a flag). Left out on purpose: the framework's run-wide state (undo history, "stuck
+  on this file" refusals,
+  write guards, repeat detection), `read_files`, symbol reads, `restore_file`, the cut-off-content check of
+  `write_file`. These tools are a guard rail, **not a sandbox** (a symlink swapped after the check, a
+  hostile repository config beyond the filters named above). **`run_shell`** (`run_shell.py`, from the framework's
+  `run_shell`): the built-in `bash` plus a policy, run through `Popen(shell=True)` in a new session
+  (the whole process group is killed at the end), stdout and stderr merged, output cut to its first 16 kB and last 48 kB
+  with progress / passing-test lines dropped
+  once the head is full, ending with `[exit code N]` (the run log reads that line). `check_policy` is a port of the
+  framework's: git read-only, `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and
+  `sh -c` / `eval` / `find -exec` payloads checked recursively, `rm` / `mv` / `cd` / `find -delete` limited to the
+  project, credential paths (Relay's own settings folder included) and secrets files (`is_secret`) refused;
+  `write_reason` refuses commands that change files (heuristic; only a `.log` redirect is exempt, narrower than the
+  framework's `.txt` / `.out`). The command gets an allowlisted
+  environment (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` /
+  `_DENY_EXTRA` / `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes
+  (escaped twice) is not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0
+  gets a note; the same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating"
+  note (state in `sys.__dict__`, per process); in a git repository the same command (and timeout) that already ran
+  `RELAY_SHELL_REPEAT` times in a row with no file changed (`workspace()`: HEAD plus size and time of every `git status`
+  entry, ignored files left out) is **not run** and the answer repeats the end of the last result (revision 5); a
+  command that only reads (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n`
+  of a file, a shell `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a
+  note naming the dedicated tool (revision 3). Left out: the framework's `repeat`, other rerun
+  detection, build-output condensing, pipe stripping, the run controller's abort. A guard rail, **not a sandbox**: an
+  interpreter that writes through a path the heuristic does not know gets past it.
+  **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin wrappers over `codegraph explore | query |
+  node | callers | callees | impact |
+  implementations | affected` (flags checked against codegraph 1.6.7). `cli()` runs `codegraph sync` and then the query
+  under a lock on `.codegraph/`
+  (two syncs at once fail), because an index goes stale after every edit (a new function is "not found" until synced;
+  the framework tracked writes
+  with hooks, a template cannot). **Never `init` / `index`**: indexing is the user's decision, as for the built-in
+  `codegraph` tool; a missing
+  command or index is an `error:` text. If the sync fails (for example another process holds the lock) the query still
+  runs, with a note that the answer may be
+  out of date. The program gets a reduced environment (no API keys) and `DO_NOT_TRACK=1`; file arguments go through
+  `resolve` (secrets, `.git`,
+  outside); empty or `not found` answers get the "static index is not proof" note. The framework also appended a long
+  `PROMPT_NOTE` to the system prompt
+  of agents with these tools (prefer `code_explore`, then `code_search` / `code_node` / `code_calls`, keep grep for
+  exact text): templates cannot do that,
+  so the advice is in the descriptions; paste more into the agent's system prompt if models keep grepping. **Models
+  reach for the shell by habit**: an agent that has `run_shell` next to `read_file` / `grep` / `git_diff` used it for
+  72% of
+  its shell calls to read and search (measured on a saved run), mostly because its prompt still described a two-tool
+  `bash` + `codegraph` setup
+  ("there is no edit tool"). So every agent prompt must (1) name each tool the agent has, (2) say which tool replaces
+  which shell command,
+  (3) scope `run_shell` to builds, tests, linters and `git status` / `log`, and (4) say commands start in the project
+  root (`cd` out of it is
+  refused). The descriptions of `list_dir`, `read_file`, `grep`, `git_diff` and `run_shell` say the same
+  (`tooltpl::tests`), and
+  `project::tests::the_dev_pipeline_prompts_name_the_tools_their_agents_have` fails when a prompt of
+  `workflows/dev_pipeline.relay.json` drifts. `check.py` tests them when the `codegraph`
+  command is installed. Add a template by adding a label to `tooltpl::LABELS` (or `CODE_LABELS`), a `template` arm and a
+  file;
+  keep it standalone (no imports of its own besides the standard library, `os` comes from `nodegen::IMPORTS`) and extend
+  `tooltpl/check.py`. In nested
+  helper functions never assign to a tool parameter (`old`, `new`, `path`, ...): that makes it a local and breaks the
+  closure.
+* **Tool options** (`ToolDef::arg_docs` / `reads_state` / `errors_to_model`; `toolparams::options_ui` on both tool
+  editors; files
+  and the hash carry them **only when set**, so tools without them, and `tooltpl::SHIPPED`, keep their hashes):
+  * `described_params` writes a described parameter as `Annotated[type, "description"]` (`Any` without a type); the
+    runtime
+    sets the same annotation on the function after `exec`.
+  * A tool that reads the state starts with `state = _state()`; agents with such a tool run inside
+    `with _tools_see(state):` (`nodegen::STATE_HELPER`, same text in `relay_run.py`, which wraps every agent call).
+    This is a context variable, not LangGraph's `InjectedState`: the agent runs its own graph, whose state is its
+    messages. Tool calls in worker threads see it. `toolpkg::from_package` / `relay_run.from_package` keep such tools
+    inline, because a packaged copy would have its own unset variable.
+  * `errors_to_model`: the generated body is wrapped in `try` / `except Exception as e: return f"error: ..."`
+    (`TOOL_ERROR_RETURN`); the runtime wraps the function (`functools.wraps`, so the schema stays).
+  * `is_async` (file key `async`, 4.3b): `@tool async def ..`, then `name = _sync_also(name)`. The helper is
+    `nodegen::SYNC_ALSO_HELPER`, with the same text in `relay_run.py`. It sets the tool's `func` to a function that
+    runs the coroutine with `asyncio.run`, in a worker thread when a loop is running, because agents invoke tools
+    synchronously.
+    * The runtime builds `async def`, wraps errors with an async wrapper, then `_sync_also(tool(fn))`.
+    * Async tools stay inline in Package mode (`toolpkg::from_package` = `relay_run.from_package`).
+  * Checks have the same texts in `ToolDef::option_problems` and `relay_run.tool_option_problems`.
+  * Tests: `runner::tests::tools_describe_their_parameters_read_the_state_and_return_errors_to_the_model` (module and
+    runtime, scripted model) and `toollib::tests::tool_options_round_trip_and_leave_the_hash_of_other_tools_alone`.
+## Modules
+
+### `src/tooltpl.rs`
+
+ready-made project file tools in the "+ Add tool…" menu (`ToolDef::PROJECT_PRESETS`): `list_dir`, `read_file`, `grep`,
+`git_diff`, **Templates have versions**: `SHIPPED` lists `(name, revision, hash)` of every version Relay shipped
+(`toollib::hash` of description, params, returns, body). A tool added from the menu gets `origin { library:
+"relay:<name>", version, hash }` (`origin_of`); `adopt` links a copy that has no origin and matches a shipped version
+byte for byte when a workflow is opened (`project::from_json`, `projectdir::from_files`), so old workflows are
+recognised. **`tooltpl::refresh`** (called by `App::refresh_starter_tools` when `open_project` / `open_folder` open a
+workflow, not by the loaders or the CLI modes) replaces an untouched copy (hash equals `origin.hash`) whose template has
+a higher revision, keeps the copy's name, marks the tab unsaved and puts "name vA → vB" in the toast; edited, detached,
+library and newer-than-this-Relay copies are never touched. `toollib::source` resolves an origin id: `relay:` -> the
+template (`starter`), anything else -> the user's library, so the states (up to date / newer / edited / both / not
+found), Show changes, Update, Revert and Detach work for both. **Change a template (its description, params, return
+type, a `.py` file it includes, `prelude.py`, `cg.py`...) and `tooltpl::tests::the_shipped_table_matches_the_templates`
+fails until you append the next revision with the new hash to `SHIPPED`; never edit or delete an old line** `edit_file`,
+`write_file`, `run_shell`, plus the CodeGraph group (`CODE_LABELS`, `ToolDef::CODE_PRESETS`): `code_explore`,
+`code_search`, `code_node`, `code_calls`, `code_tests`. Python bodies in `tooltpl/*.py` (`prelude.py`, `finder.py`,
+`lock.py`, `writer.py` and `cg.py` are shared, each tool file ends in `def run():`, `TAIL` calls it and turns every
+failure into an `error: ...` text); `tooltpl/check.py` is the end-to-end test. See [tools.md](tools.md), Project file tools
+
+### `src/toollib.rs`
+
+the **tool library** (phase 4): `LibTool { id, revision, updated, requires, def }`, one `<name>.json` per tool (`format:
+relay-tool`) in `<settings folder>/tools` and the folders in `Config::tool_folders` (an earlier folder wins; saves go to
+the first; no folder = memory only, as in tests), `hash(def)` (FNV-1a of description, params, returns, body, trailing
+blanks ignored), `state(copy, lib)` = `UpToDate` / `NewerInLibrary(n)` / `EditedHere` / `BothChanged(n)` / `NotFound`
+from three things (the copy now, `ToolDef::origin.hash`, the library now), `diff` (line LCS). A workflow's tool is a
+**snapshot** with `origin { library, version, hash }` (saved in the project file, schema updated, ignored by the
+runtime), so a project runs without the library
+
+### `src/toolpage.rs`
+
+the library in the app: `Tool library` page of the Settings tab (My tools with Edit / Add to this workflow / Duplicate /
+Delete, Starter tools = the presets and built-ins with Duplicate to My tools, Library folders), `row_ui` (the library
+row of a tool card in State & tools), `App::tool_act` (`TakeLibrary` = Update / Revert / Use library's, `SaveToLibrary`
+= next revision or v1, `Detach`, `ToggleDiff`), `add_library_tool` (declares the variables a tool `requires` in the
+workflow's Environment, no value; `infer_requires` reads `os.environ` / `os.getenv` names, not `RELAY_*`)
+
+### `src/toolsync.rs`
+
+(step 3 of the starter-tool plan) saved workflows without a window: `scan(path, lib)` (`Scan { name, items: Vec<Item {
+tool, origin, state }> }`), `update(path, lib)` (replaces untouched copies: Relay's templates through
+`tooltpl::refresh`, library tools whose state is `NewerInLibrary`; edited / detached / not-found copies stay; writes
+**only the files that differ** between the regenerated folder before and after, or the single `.relay.json`; nothing is
+written when nothing changed), `find(path)` (a project folder, a file, or every project folder and `*.relay.json` below
+a folder, skipping `.git` `node_modules` `target` venvs `.relay`, links not followed).
+
+CLI: `relay --check-tools [--library DIR]... PATH...` and `relay --update-tools ...` print
+`status<TAB>path<TAB>tool<TAB>detail` for every linked tool that is not current and a `summary` line; exit 0 = all
+current, 1 = something out of date (after an update: left, such as an edited copy whose source also moved), 2 = a path
+could not be read or no usage. `--library` folders come before the settings folder's library.
+
+`Config::mcp_servers` (the MCP library) and `Config::share_file` (Team sharing page, `share.rs`) are saved like
+`projects`; `Config::projects` (max 50, most recent first, paths only; `App::remember_project` on open / create / save)
+feeds the **Workflows** section of the Tool library page (`toolpage::workflows_card`: per workflow name, linked /
+out-of-date chips, the out-of-date tools, Update, Update all, Refresh, + Add folder…, Remove from list; scanned when the
+page is shown and again when the library or the list changes; a workflow open in a tab is never written from there) and
+the "Saved in N workflows" line of a library tool
+
+### `src/toolpkg.rs`
+
+the library as the Python package `relay_tools` (phase 5): `files(tools)` (pyproject.toml, README,
+`relay_tools/__init__.py` with `__version__` = `0.<sum of revisions>.0` and `VERSIONS`, one module per tool; tools whose
+id is not a Python name are left out), `write` (replaces the `relay_tools` folder only), `run_dir()` (folder in
+`safefs::runtime_dir`, rebuilt for every local run and put in front of `PYTHONPATH` by `runview::run_env`). **Package
+mode** = `Settings::package_tools` (saved as `"tool_source": "package"`): `from_package(g, t)` is true for a tool with
+an `origin` whose name is still its library id; those are imported (`from relay_tools import x` in
+`export::langgraph_python`, `package_tool` in `tools/relay_run.py`) instead of written / built from the snapshot,
+everything else stays inline. **The Rust rule and the Python rule must stay equal.** `requirements(g)` adds
+`relay-tools>=0.N.0` (N = sum of the revisions the copies were taken at: the package is at least that). A missing
+package is a clean `DefinitionError` (exit 2); a package at another revision than the copy runs with a note on stderr.
+Imported (patched) graphs are not touched by Package mode. Runtime version 4
+
+### `src/toolparams.rs`
+
+the parameter rows of a tool card (State & tools, and the library editor in `toolpage.rs`): `parse` / `join` /
+`problems` are pure, `ui` draws one row per parameter (name, type + type menu, default, up / down / remove, + Add
+parameter). `ToolDef::params` stays **one Python parameter list**, the only thing exporter, runtime, library and project
+files read; the rows are an editing view. The rows are remembered in egui memory (`Memory`, so a row with no name yet
+survives) and the text is rewritten **only on an edit**, so showing a list never changes it; a text that differs from
+what the rows last wrote (library update, revert) is read again. A list `parse` cannot show (`*args`, `**kwargs`, `/`,
+`*`, unbalanced brackets) falls back to the single text field
+
+### `src/share.rs`
+
+**team sharing** (Settings > Team sharing): the share file `relay-share.json` (`format: relay-share`, `version` 1):
+`tools` (a library file's fields plus `id`, no `updated`: files in git must not churn) and `mcp_servers`, sorted by
+name.
+
+`export(tools, servers)` -> `Export { text, notes }` (a header with a secret-looking name (`scrub::secret_name`) and a
+literal value is written as `Scheme ${HEADER_NAME}` and reported in `notes`: a pasted token never reaches the file),
+`parse` / `read` (refuses another format, a newer version, files over `MAX_BYTES`; an entry without id / name goes to
+`Bundle::skipped`), `plan(bundle, library, servers)` -> `Item { kind, name, status, about }` with `Status` = `New` /
+`Same` (tool: `toollib::hash` and `requires`; server: equal) / `Differs` / `Invalid(reason)` (bad tool name = a file
+name, so `../x` is refused, empty code, bad server per `McpServer::problems`, listed twice), `apply(bundle, choices,
+library, servers, now)` -> `Summary`: `Choice` = `Skip` / `Take` / `KeepBoth` (`Choice::default_for`: new comes in,
+**nothing that exists is touched unless chosen**). A new tool keeps the team's revision (`Library::put`), a replaced one
+gets `max(theirs, mine + 1)` so workflows holding the old copy see "newer in library", Keep both uses `Library::free_id`
+/ `name_2`. **Export into an existing file** (`export_into(existing, tools, servers, resolutions)`, `conflicts`):
+entries already in the file stay; one of mine whose name the file has with other content (tool: hash / `requires`;
+server: equal after secret cleaning) needs a `Resolution` (`Replace`, or `Rename(new name)`, checked: valid, not taken
+in the file or the export) and without it the export is an `Err`, so nothing is written; the page (`ShareUi::existing`,
+`resolutions`) blocks the button until each clash is decided and never overwrites a file that is not a share file.
+Importing the same file twice changes nothing (that is the sync). Invalid entries are never written, a bad entry never
+stops the others. Never add timestamps or secret values to the file
+
+### `src/sharepage.rs`
+
+the **Team sharing** page (`Page::Share`; `ShareUi` is on `SettingsState::share`): the **MCP library**
+(`Config::mcp_servers`, saved in `settings.json`: names of variables only; `save_workflow_servers`,
+`add_library_server`, which declares the variables a server reads in the workflow's Environment without a value, as
+`add_library_tool` does), the share file path (`Config::share_file`, remembered), Export (tick tools / servers:
+`export_share`) and Import (`read_share` -> preview with a choice per entry -> `apply_share`). Logic lives in
+`share.rs`; test `settings_tab::tests::a_team_share_file_goes_out_and_comes_in_through_the_settings_page`
+
+### `src/mcp.rs`
+
+MCP servers as a tool source (2.7): `McpServer { name, transport stdio|http, command, args, env (names), url, headers
+($VAR), tools (filter) }` in `Graph::mcp_servers` (saved as `mcp_servers` only when there are any, so older files stay
+byte-identical), `problems` (same texts as the runtime), `vars` (for `ci::contract`, `Origin::Mcp`), `py` (the dict
+`_mcp_tools` gets).
+
+An agent's tool entry `mcp:<name>` enables the server. **A literal secret in a header or URL is refused**: `problems`
+reports it (`literal_secret` / `clean_url`; `_literal_secret` / `_url_secret` in `relay_run.py`, keep the two in step)
+and `McpServer::cleaned` removes it from everything written (`to_json`, `py`, share file, settings). Generated code:
+`tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `relay_run.py`): lists the tools once per
+process with `langchain-mcp-adapters` and wraps each async tool in a synchronous `StructuredTool` that runs one session
+per call and returns its text. UI: State & tools "MCP servers", the inspector's tool list.
+
+Test: `runner::tests::an_agent_calls_the_tools_of_an_mcp_server` (server `fixtures/mcp/echo_server.py`, kept out of the
+`fixtures/*.py` glob: it is not a workflow)

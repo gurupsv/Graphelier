@@ -6,6 +6,8 @@ mod chrome;
 mod mcp;
 mod ci;
 mod config;
+#[cfg(test)]
+mod doc_check;
 mod docs;
 mod env;
 mod export;

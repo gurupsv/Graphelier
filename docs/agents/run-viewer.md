@@ -1,0 +1,61 @@
+# Run viewer and observability
+
+Read before changing the Run viewer, its sources or the Activity view. Paths are relative to the repository root. Start
+at [AGENTS.md](../../AGENTS.md).
+
+## Modules
+
+### `src/rundash/`
+
+the **Run viewer** tab (phase A of the observability plan): a singleton tab left of Settings (`App::rundash:
+RunDashState { open, active, pick, .. }`, `open_rundash` / `close_rundash`, `overlay_active()` = Settings or Run viewer
+in front, which switches the canvas shortcuts and panels off; `Ctrl/Cmd+Shift+R`, `Ctrl/Cmd+W` closes it first;
+`switch_to` and `open_settings` clear `active`).
+
+`report.rs` **`RunReport`** is the one neutral model the page draws (everything but id / title / status optional: a
+source with less data still renders, panels say "not provided"); `from_run(&RunState, ..)` builds it from a live or
+replayed run (passes = log groups, cache per pass from the model lines, per-call samples from `RunState::history`
+(`CallPoint::cached`)), `title_of_input` finds the run's task in its input. `source.rs` **`RunSource`** (`id`, `name`,
+`status` Ready / Needs(why), `caps` {range, workflow_filter}, `list(&Query)`, `load(id)`, `link`) is the interface every
+source implements; `Worker` runs calls on a thread and answers over a channel (`Reply` carries a request number, stale
+answers are dropped).
+
+`local.rs` `LocalSource` = the saved runs of `<project>/.relay/runs` (replayed through `RunState::replay`); the run
+going on now is not a source: the page builds it straight from the tab (`Pick::Live`, rebuilt when lines / groups /
+status change or twice a second while it runs).
+
+`palette.rs` **`Palette`** (dark = the Figma design, light = Relay's colours): the page never uses `theme` constants; it
+follows the system appearance until the app gets its own Light / Dark / Auto setting (`RunDashState::dark_pref` forces
+one). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
+`app::smoke_tests::the_run_viewer_*`.
+
+**Activity view** (`activity.rs` draws it, `steps.rs` builds `RunReport::steps` from the log lines, turns nested with
+`runturn::nest`, plus `RunState::in_flight` for calls that have not ended): replaces the page body
+(`ActivityState::open`; chip / row of *Recent activity*, `view::Action`), a virtualized list (fixed `ROW_H`; a step is
+keyed by pass + place in it) and a detail pane (beside the list from 900 px, else below; long texts cut until *Show
+all*). It draws from `RunReport` only, plus `activity::Live` for the live run (ticking times, streamed reply, Retry,
+Answer in Run tab). A source without steps says so. **Follow** (live only, on until the user clicks, moves by key,
+searches or scrolls up: `ActivityState::paused`), keys (`activity::keys`; `Esc` is handled in `mod.rs`), search (matches
+cached per report in `ActivityState::found`, as texts are large) and **Export** (`activity::markdown`: every step
+through the same `detail_of` as the screen; `App::export_activity` writes it with `safefs::write_atomic`). A provider
+sends them as `run.steps` (`contract.rs` documents the shape; newest `MAX_STEPS` 5000 kept, `dropped` shown). Not built:
+the design's agent filter (`docs/ACTIVITY_VIEWER_DESIGN.md`). Tests `app::smoke_tests::the_activity_view_*`.
+
+**Langfuse (phase B, done)**: `langfuse.rs` `LangfuseSource` runs `tools/relay_obs_langfuse.py` (embedded with
+`include_str!`, standard library only) as `python -I -c <script>` on the tab's interpreter (`App::run_python`);
+`exec.rs` `call` speaks the **provider contract** (one JSON request on stdin, one JSON answer on stdout, a 45 s limit, 8
+MB cap, no shell, answer parsed then scrubbed with `Scrubber::value`; keys and `LANGFUSE_HOST` only through the
+environment, which is just the `LANGFUSE_*` and proxy variables of the workflow / profile / shell); `contract.rs`
+documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
+capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
+**All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `relay-workflow:<name>`:
+`relay_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Relay passes `RELAY_WORKFLOW`
+(`runview::run_env`) so imported graphs get it too. The script maps LangGraph spans to passes (children of the root
+span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
+makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level
+deeper). It keeps at most 2000 steps and cuts the longest texts to fit a shared budget, as Relay reads at most 8 MB.
+Tests: fake HTTP server in `langfuse::tests`, `app::smoke_tests::the_run_viewer_asks_langfuse_*`.
+
+**Planned (phase C):** custom providers configured only in the per-user settings file (never from a workflow, which must
+not make Relay run a program) speaking the same contract, a Settings "Observability" page, the contract documented in
+`docs/`, a sample provider in `fixtures/`, a conformance test; the trace id in a saved run's `meta.json`

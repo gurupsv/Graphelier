@@ -1,0 +1,93 @@
+# Import and export
+
+Read before changing the parser, importer, exporter or layout. Paths are relative to the repository root. Start at
+[AGENTS.md](../../AGENTS.md).
+
+## Import pipeline (`pysrc.rs` -> `importer.rs` -> `layout.rs`)
+
+The importer never executes Python. `import_python(src, path) -> Result<Imported, String>`:
+
+1. `pysrc::lex` / `logical_lines` produce tokens and logical lines (brackets and triple quotes span
+   physical lines). `parse_expr` builds `Expr` (`Str, Name, Attr, Call, Dict, List, Tuple, Subscript,
+   Bin, Other`); anything it does not understand becomes `Expr::Other(raw)`. It must **never panic**
+   and has a recursion cap (64): keep both properties (there are tests).
+2. Scope tracking (def/class stack), collection of function definitions (`DefInfo`: span incl.
+   decorators, docstring, return annotation, first non-self parameter) and module string constants
+   (`resolve_str`; `START`/`END` resolve to `__start__`/`__end__`).
+3. Builder detection: `X = StateGraph|MessageGraph|Graph(...)`, also `self.graph = ...`, builders in
+   functions and chained calls. If there are several builders, the one with most calls wins and a
+   warning is added.
+4. Pass 1 registers nodes (`add_node` variants, `add_sequence`); pass 2 builds edges (`add_edge`,
+   joins, `set_entry_point`, `set_finish_point`, `add_conditional_edges`,
+   `set_conditional_entry_point`); pass 3 adds `Dynamic` edges from `Command[Literal[..]]`, `goto=`,
+   `Send(`, `destinations=`.
+5. Routers: `decompose_router` turns `if/elif/else` + `return "key"` chains into editable rules
+   (conditions normalised by `normalize_cond` to `state.key ...`). Anything else (e.g.
+   `tools_condition`, routers with loops) becomes *opaque* rules named after the map keys. Routers are
+   deduplicated by (function name, destinations) so one router can have several incoming edges.
+6. Node kind: exported docstring marker first, otherwise `infer_kind` name heuristics (default `Tool`).
+   Display names via `humanize`.
+7. `Provenance` (stored in `Graph.provenance`) keeps what Export needs: the full source, the byte spans
+   of the wiring statements, the builder expression (`builder`), indentation, `defs_at` (where new
+   functions may be inserted), the verbatim `add_node(...)` argument text per node (`NodeSrc.args`),
+   per-router info (`RouterSrc`: callable, def span, original rules, `had_map`), `uses_start` /
+   `uses_end`, `module_level`, and a `blocker` string when in-place patching is unsafe.
+   If no `StateGraph` builder exists, `import_workflow_framework` reads a `Workflow(agents=[..], routes={..})`
+   object instead (agents -> `Agent` nodes via `node=`/`name=`, `route(fn, "a", "b")` -> router, `END` -> edge to
+   End, `start=` strings -> Start edges, extra ones dynamic). Such graphs have **no provenance**: Export writes
+   plain LangGraph. After that `import_functional` reads a functional-API module (`decorated`: top-level defs with
+   `@task` / `@entrypoint`, `@task(name=..)` naming the task): tasks -> nodes (`infer_kind`), Start -> tasks -> End
+   chained by **dynamic** edges in the order of the entrypoint's first call of each, warnings for the form, extra
+   entrypoints and tasks never called. No provenance either. Fixture `functional_api.py`; `check_langgraph.py` compares
+   the task names (`task.func.__name__`) with Relay's nodes for such modules and checks that their export compiles.
+   Failed opens set `App.open_error`, shown in a modal (not a toast).
+8. `layout::auto_layout` assigns coordinates (cycle-safe layered layout; End sinks to the bottom).
+
+Everything unsupported must produce a **warning** (shown in the Import notes card), not a silent
+drop. Warnings are `Imported.warnings: Vec<String>`; messages start with `line N:` where known.
+
+Known unsupported (reported): node names or edges built in loops/comprehensions/non-literals,
+`add_edge` with non-literal names, builders created dynamically, subgraph internals.
+
+## Export (`src/export.rs`)
+
+`export::plan(graph, workflow_name, cwd) -> Plan { path, code, note }` decides everything:
+
+* **No provenance** (graph built in the UI): `langgraph_python` generates a full module
+  (`State(TypedDict)`, router defs, stub node functions, wiring, `app = graph.compile()`) in
+  `<cwd>/<slug>.py`. Router function is named exactly the node's `ident`.
+* **Imported graph**: `patch` edits the original source: all wiring statements are deleted except the
+  last, which is replaced by the regenerated wiring; stubs for new nodes and routers are inserted at
+  `defs_at` (before the builder code, so names exist). Only routers whose `rules` differ from
+  `RouterSrc.rules` are rewritten (opaque routers whose rules reference the original function are kept
+  and a `<ident>_relay` function is added). Existing nodes reuse the original `add_node` argument text.
+  Unchanged `add_conditional_edges` calls keep their original "no path_map" form (`had_map`).
+  The output file is always `<stem>.relay.py` next to the source; **the imported file is never
+  written**.
+* If `Provenance.blocker` is set (chained statement, calls in loops/ifs, wiring before the
+  constructor), `append` keeps the file as is and appends `relay_graph` / `relay_app` (only for
+  module-level plain-name builders); otherwise it falls back to `langgraph_python` and says so in
+  `Plan.note`.
+* `EdgeKind::Dynamic` edges are skipped; `Join` edges are grouped into `add_edge([..], to)`.
+* Invariant: an untouched imported graph exports **byte-identically** (tests
+  `untouched_graph_exports_identically`, `relays_own_export_round_trips`). Do not regress this.
+* Known loss: comments located between the original wiring statements, and original constants
+  (`CHECK`) are replaced by their string value in regenerated statements.
+
+## Modules
+
+### `src/pysrc.rs`
+
+dependency-free Python tokenizer + tolerant expression parser
+
+### `src/importer.rs`
+
+LangGraph builder code -> Graph (+ Provenance for patching); importer tests
+
+### `src/layout.rs`
+
+layered auto-layout for graphs without coordinates (imported code)
+
+### `src/export.rs`
+
+Graph -> LangGraph Python: from scratch, or by patching imported source
