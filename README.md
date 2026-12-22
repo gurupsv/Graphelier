@@ -140,7 +140,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    commands that change files (`sed -i`, redirects, `cp`) are refused, API keys and tokens are not in the command's environment, and a long
    output keeps its start and end (progress lines dropped). Tune it in the Environment table: `RELAY_SHELL_TIMEOUT` (default 180 s),
    `RELAY_SHELL_MAX_TIMEOUT` (900 s), `RELAY_SHELL_KEEP_ENV` (variables the command may see), `RELAY_SHELL_DENY_EXTRA` (regexes to refuse),
-   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3: from that many identical runs with identical output the result carries a "stop repeating" note, 0 = off).
+   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3, 0 = off: the same command with the same output that many times in a row gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes).
    A command with `\"` outside quotes (escaped twice by the model) is not run: the answer says to write plain quotes. A pipeline that hides an error behind `exit code 0` gets a note. The policy is a guard rail for a model that makes mistakes, not a sandbox.
    A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
    `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
@@ -247,6 +247,9 @@ The **State & tools** tab has an **Environment** section with two lists:
 * **Global**: stored on this computer in `~/Library/Application Support/Relay/settings.json` (macOS),
   `$XDG_CONFIG_HOME/relay/settings.json` (Linux) or `%APPDATA%\Relay\settings.json` (Windows), readable only by
   you, and applied to **every run from every tab**. Use it for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...
+  The file holds the keys as plain text: do not print or paste it. `relay --show-settings` prints it without
+  secret values. `run_shell` refuses commands that name Relay's settings folder (a guard rail, not a sandbox;
+  the built-in `bash` has no such check).
 
 The **Settings** tab (the gear at the right end of the tab row, or `Ctrl/Cmd+,`) holds what belongs to this computer: where the
 settings file is (with *Reveal* and *Export without secrets*), the **Profiles** (variables, secrets, Mock / Live, Python per setup), the list of **Python** interpreters (add by path, *Detect*, *Verify*

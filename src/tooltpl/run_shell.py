@@ -9,6 +9,7 @@ import time
 #   RELAY_SHELL_TIMEOUT (default 180 s), RELAY_SHELL_MAX_TIMEOUT (900 s), RELAY_SHELL_POLICY=off, RELAY_SHELL_DENY_EXTRA (comma separated regexes
 #   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
 #   RELAY_SHELL_HEAD_BYTES (16000) / RELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
+#   RELAY_SHELL_REPEAT (3): the same command this many times in a row with no file changed, and the next one is not run; 0 = off.
 head_bytes, tail_bytes = env_limit("RELAY_SHELL_HEAD_BYTES", 16000), env_limit("RELAY_SHELL_TAIL_BYTES", 48000)
 git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
 git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
@@ -28,7 +29,7 @@ wrapper_positionals = {"timeout": 1, "gtimeout": 1, "flock": 1, "script": 1, "ta
 wrapper_shell_opts = {"env": {"-S", "--split-string"}, "script": {"-c", "--command"}, "flock": {"-c", "--command"}}
 shell_string_wrappers = {"watch"}
 shells = {"bash", "sh", "zsh", "dash", "ksh"}
-cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b)")
+cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b|(?i:application\\?[ ]support/relay)\b|\.config/relay\b|\bRELAY_CONFIG_DIR\b)")
 git_state_paths = re.compile(r"\.git(/(config|hooks|info)\b|attributes\b|modules\b)", re.IGNORECASE)
 write_hint = re.compile(r"(>|\btee\b|\bsed\b.*\s-i|\bcp\b|\bmv\b|\bln\b|\btouch\b|\bchmod\b|\binstall\b|\bdd\b|\bmkdir\b|\bgit\s+(-C\s+\S+\s+)?config\b|\b(python3?|perl|ruby|node|php|awk|sh|bash|zsh|dash|ksh)\b)")
 secret_word = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|DSN|DATABASE_URL)", re.I)
@@ -322,7 +323,7 @@ def check_policy(cmd, depth=0):
             if name and is_secret(name):
                 return f"{name} looks like a secrets file (keys or credentials); use its template (for example .env.example) to learn the variable names"
     if cred_paths.search(cmd):
-        return "access to credential files (ssh/aws/gh/gpg/netrc/...) is not allowed"
+        return "access to credential files (ssh/aws/gh/gpg/netrc/Relay settings/...) is not allowed"
     if git_state_paths.search(cmd) and write_hint.search(cmd):
         return "writing .git config, hooks or attributes is not allowed (git would run what is written there)"
     for seg in split_segments(cmd):
@@ -531,6 +532,33 @@ def better_tool(cmd):
     return None
 
 
+def workspace():
+    """The repository's uncommitted state (commit, changed and new files with their size and time), or None when it cannot
+    be told: not a git repository. Ignored files (build output) do not count."""
+
+    def git(*args):
+        env = dict(child_env(), GIT_OPTIONAL_LOCKS="0")
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", *args], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=True).stdout
+
+    try:
+        top = git("rev-parse", "--show-toplevel").decode("utf-8", "surrogateescape").rstrip("\n")
+        try:
+            head = git("rev-parse", "HEAD")
+        except subprocess.CalledProcessError:
+            head = b""  # no commit yet
+        state = [head]
+        for entry in git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all").split(b"\0"):
+            if entry:
+                try:
+                    st = os.lstat(os.path.join(top, entry[3:].decode("utf-8", "surrogateescape")))
+                    state.append((entry, st.st_size, st.st_mtime_ns))
+                except OSError:
+                    state.append((entry,))
+        return tuple(state)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def run():
     cmd = command.strip()
     if not cmd:
@@ -544,14 +572,24 @@ def run():
     if escaped_quote(cmd):
         return "error: not run: the command has a backslash before a double quote outside quotes (\\\"). The shell passes that as a literal quote character and splits the arguments (`grep -E \\\"a|b\\\"` becomes several words). Write plain quotes: `grep -E \"a|b\"` or `grep -E 'a|b'`."
     limit = max(1, min(timeout or seconds("RELAY_SHELL_TIMEOUT", 180), seconds("RELAY_SHELL_MAX_TIMEOUT", 900)))
+    seen = sys.__dict__.setdefault("_relay_shell_seen", {})  # per process: the same command again and again is a loop
+    again = seconds("RELAY_SHELL_REPEAT", 3)
+    key = (root, cmd, limit)
+    before = workspace() if again else None
+    unchanged = before is not None and seen.get("key") == key and seen.get("state") == before
+    if unchanged and seen.get("runs", 0) >= again:
+        return (
+            f"error: not run: this exact command has already run {seen['runs']} times in a row and no file has changed since (git-ignored files do not count). "
+            "Another run will tell you nothing new. Change a file first, or run a different command. If you filter a build or test with grep, "
+            "add `error:` to the pattern or use `2>&1 | tail -n 80`: no result line usually means the build failed."
+            f"\nThe end of the last result:\n{seen.get('out', '')[-1500:]}\n[exit code {seen.get('code')}]"
+        )
     ended, code, out = execute(cmd, limit)
     text = f"{ended}. Partial output:\n{out.strip() or '(none)'}" if ended else out.strip() or "(no output)"
     if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
-    seen = sys.__dict__.setdefault("_relay_shell_seen", {})  # per process: the same command with the same output again and again is a loop
-    same = seen.get("cmd") == cmd and seen.get("out") == text
-    seen.update(cmd=cmd, out=text, n=seen.get("n", 0) + 1 if same else 1)
-    again = seconds("RELAY_SHELL_REPEAT", 3)
+    same = seen.get("key") == key and seen.get("out") == text
+    seen.update(key=key, out=text, code=code, n=seen.get("n", 0) + 1 if same else 1, runs=seen.get("runs", 0) + 1 if unchanged else 1, state=workspace() if again else None)
     if again and seen["n"] >= again:
         text += f"\n[note: this exact command has now run {seen['n']} times in a row with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
     tool = better_tool(cmd)

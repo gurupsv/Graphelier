@@ -92,6 +92,7 @@ fn dump(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `relay --show-settings` prints the settings file without secret values.
 /// `relay --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
 /// `relay --export-project in.relay.json out_dir` turns a single-file project into a project folder;
 /// `relay --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
@@ -114,6 +115,11 @@ fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
                     1
                 }
             })
+        }
+        // the settings without any secret value: the safe way to look at them (never print settings.json itself)
+        "--show-settings" => {
+            println!("{}", json::to_string_pretty(&config::load().without_secrets().to_json()));
+            Some(0)
         }
         "--check-tools" | "--update-tools" => Some(toolsync::run_cli(cmd == "--update-tools", &args[2..])),
         "--validate-project" => {

@@ -92,6 +92,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("edit_file", 2, "3cbffe81d967750d"),
     ("write_file", 2, "28d54a04f16275fd"),
     ("run_shell", 4, "41cd690675559a75"),
+    ("run_shell", 5, "97f2056235045ff1"),
     ("code_explore", 3, "44b27ccf25f925dc"),
     ("code_explore", 4, "1f0d9e0eb40b6ff4"),
     ("code_search", 3, "b8c51d57d153701b"),
@@ -265,7 +266,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Run shell" => t(
             "run_shell",
-            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). The same command with the same output three times in a row gets a note: change the command instead of repeating it.",
+            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). In a git repository, a command that has run three times in a row with no file changed is not run again: change a file or the command.",
             "command: str, timeout: int = 0",
             compose(&[PRELUDE, include_str!("tooltpl/run_shell.py")]),
         ),

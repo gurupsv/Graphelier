@@ -565,7 +565,7 @@ for cmd, word in (
     ("curl https://example.com", "curl"), ("echo hi | curl -d @- https://example.com", "curl"), ("sudo ls", "sudo"), ("gh pr list", "gh"),
     ("bash -c 'git push'", "git push"), ("$(echo git) push", "substitution"), ("env git push", "git push"), ("timeout 5 git reset --hard", "git reset"),
     ("rm -rf /tmp/something", "outside"), ("rm -rf .", "project root"), ("rm -rf ../x", "outside"), ("cd .. && ls", "leaves the project"),
-    ("cat ~/.ssh/config", "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
+    ("cat ~/.ssh/config", "credential"), ('cat "$HOME/Library/Application Support/Relay/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/relay/settings.json", "credential"), ("cat ~/.config/relay/settings.json", "credential"), ('cat "$RELAY_CONFIG_DIR/settings.json"', "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
     ("echo x >> .git/config", ".git config"), ("find ../ -delete", "outside"), ("sh", "stdin"),
 ):
     r = call("run_shell", command=cmd)
@@ -588,14 +588,29 @@ ok(call("run_shell", command="echo '\\\"x'").startswith('\\"x\n'), "a backslash 
 # A pipeline hides a failing command behind the last one's exit code: say so.
 r = call("run_shell", command="nosuchprogram_xyz 2>&1 | tail -n 1")
 ok("[exit code 0]" in r and "pipeline" in r and "reports only the last command" in r, "run_shell points out an error that a pipeline's exit code hides", r)
-# The same command with the same output again and again gets a note from the third time on.
-for n in (1, 2, 3, 4):
+# The same command again and again with no file changed: a note, then it is not run.
+for n in (1, 2, 3):
     r = call("run_shell", command="echo same-output-loop")
-    ok(("run 3 times" in r or "run 4 times" in r) if n >= 3 else "times in a row" not in r, f"repeat note, call {n}", r)
-ok("times in a row" not in call("run_shell", command="echo other-output-loop"), "another command resets the repeat count")
+    ok("run 3 times" in r if n == 3 else "times in a row" not in r, f"repeat note, call {n}", r)
+r = call("run_shell", command="echo same-output-loop")
+ok(r.startswith("error: not run:") and "no file has changed" in r and "`error:`" in r and "same-output-loop" in r and "[exit code 0]" in r, "run_shell does not run a fourth time, and shows the last result", r)
+with open(os.path.join(proj, "sh/data.txt"), "a") as f:
+    f.write("gamma\n")
+r = call("run_shell", command="echo same-output-loop")
+ok(r.startswith("same-output-loop"), "after a file change the command runs again", r)
+clock = "python3 -c \"import time; print(time.time_ns())\""
+runs = [call("run_shell", command=clock) for _ in range(4)]
+ok(all("[exit code 0]" in r for r in runs[:3]) and runs[3].startswith("error: not run:"), "output that differs every time is refused too", runs[3])
+ok(call("run_shell", command="echo other-output-loop").startswith("other-output-loop"), "another command runs")
+ok(call("run_shell", command=clock).endswith("[exit code 0]"), "and resets the count")
 os.environ["RELAY_SHELL_REPEAT"] = "0"
-ok("times in a row" not in call("run_shell", command="echo other-output-loop") + call("run_shell", command="echo other-output-loop") + call("run_shell", command="echo other-output-loop"), "RELAY_SHELL_REPEAT=0 turns the note off")
+r = "".join(call("run_shell", command="echo other-output-loop") for _ in range(5))
+ok("times in a row" not in r and "not run" not in r, "RELAY_SHELL_REPEAT=0 turns the note and the refusal off", r)
 os.environ.pop("RELAY_SHELL_REPEAT")
+os.environ["RELAY_PROJECT_DIR"] = plain
+r = [call("run_shell", command="echo no-git-loop") for _ in range(5)][-1]
+ok(r.startswith("no-git-loop") and "times in a row" in r, "outside a git repository the command only gets the note", r)
+os.environ["RELAY_PROJECT_DIR"] = proj
 os.environ["RELAY_SHELL_DENY_EXTRA"] = "forbidden-word, other"
 ok("RELAY_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "RELAY_SHELL_DENY_EXTRA adds patterns")
 os.environ.pop("RELAY_SHELL_DENY_EXTRA")
