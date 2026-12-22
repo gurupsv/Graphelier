@@ -10,6 +10,8 @@ For every fixture it checks that
   2. `relay --export` output compiles and yields the same graph again.
 A module written with the functional API (`@entrypoint` / `@task`) has no graph of tasks to compare: there the task
 names LangGraph knows must be Relay's nodes, and the export (a StateGraph sketch) must compile.
+A fixture in CUSTOM_FRAMEWORK imports a framework that is not installed, so LangGraph cannot load it: there its export
+(plain LangGraph) must load and have the edges `relay --dump` finds, the decided-at-run-time ones left out.
 The fixtures below in KNOWN_GAPS use syntax the importer deliberately reports instead of
 understanding; a difference there is expected and does not fail the run.
 """
@@ -22,6 +24,7 @@ import sys
 import tempfile
 
 KNOWN_GAPS = {"literal_router.py"}  # edges added inside a `for` loop
+CUSTOM_FRAMEWORK = {"workflow_object.py"}  # a `Workflow(agents=.., routes=..)` object
 
 
 def module(path: pathlib.Path):
@@ -58,6 +61,20 @@ def main() -> int:
         for f in files:
             expected_gap = f.name in KNOWN_GAPS
             dump = subprocess.run([args.bin, "--dump", str(f)], capture_output=True, text=True, check=True).stdout
+            if f.name in CUSTOM_FRAMEWORK:
+                edges = [l.split("\t")[1:4] for l in dump.splitlines() if l.startswith("edge\t")]
+                mine = {(a, b) for a, b, kind in edges if kind != "dynamic"}
+                out = pathlib.Path(td) / f.name
+                out.write_text(subprocess.run([args.bin, "--export", str(f)], capture_output=True, text=True, check=True).stdout)
+                try:
+                    exported = load(out)
+                    ok = exported == mine
+                    detail = "" if ok else f"missing={sorted(mine - exported)} extra={sorted(exported - mine)}"
+                except Exception as e:  # noqa: BLE001
+                    ok, detail = False, repr(e)
+                print("ok  " if ok else "FAIL", "export ", f.name, "(custom framework)", detail)
+                failures += not ok
+                continue
             tasks = task_names(module(f))
             if tasks is not None:
                 mine = {l.split("\t")[1] for l in dump.splitlines() if l.startswith("node\t") and l.split("\t")[2] not in ("Start", "End")}

@@ -8,7 +8,7 @@ Read before changing the parser, importer, exporter or layout. Paths are relativ
 The importer never executes Python. `import_python(src, path) -> Result<Imported, String>`:
 
 1. `pysrc::lex` / `logical_lines` produce tokens and logical lines (brackets and triple quotes span
-   physical lines). `parse_expr` builds `Expr` (`Str, Name, Attr, Call, Dict, List, Tuple, Subscript,
+   physical lines). `parse_expr` builds `Expr` (`Str, Name, Num, Attr, Call, Dict, List, Tuple, Subscript,
    Bin, Other`); anything it does not understand becomes `Expr::Other(raw)`. It must **never panic**
    and has a recursion cap (64): keep both properties (there are tests).
 2. Scope tracking (def/class stack), collection of function definitions (`DefInfo`: span incl.

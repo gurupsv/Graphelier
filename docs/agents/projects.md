@@ -13,6 +13,8 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 
 ## Document tabs (`src/docs.rs`)
 
+`Doc` holds everything per workflow; `App::docs` / `active` with switch / open / close.
+
 * The **active** document lives in `App`'s own fields (`graph`, `sel`, `pan`, `zoom`, `run`, `project_path`,
   `unsaved`, ...) so every panel works on "the current workflow". Other documents are parked in `App::docs`
   as `Doc`; `switch_to` swaps them (`capture` / `install`). The slot `docs[active]` is a placeholder: never
@@ -32,8 +34,7 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 
 ### `src/project.rs`
 
-**legacy single-file** `*.relay.json` reader/writer (format v1). Still used by tabs opened from a single file, `--dump`
-/ CLI and the fixture tests; Save / Open of a project use the folder format in `projectdir.rs` / `folder.rs` (see "Project formats" in [projects.md](projects.md))
+The legacy single-file `*.relay.json` reader / writer (format v1). Where each format is used: the table above.
 
 ### `src/projectdir.rs`
 
@@ -98,10 +99,6 @@ and its version comment together), `workflow_path` (repository root = nearest `.
 `langgraph_files` (`langgraph.json` + `runner/graph.py`, which builds the graph from the definition and drops the
 in-memory checkpointer). `Extras { ci, langgraph }`. All of them are written **only when missing**
 (`folder::write_missing`), never owned, never deleted
-
-### `src/docs.rs`
-
-document tabs: `Doc` (everything per workflow), `App::docs` / `active`, switch/open/close
 
 ### `src/json.rs`
 

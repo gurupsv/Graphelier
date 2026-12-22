@@ -27,13 +27,17 @@ Detail events (from a LangChain callback handler, only for work done directly in
                                `cached_tokens` were read from the provider's prompt cache; `output_tokens` is the
                                whole reply, of which `reasoning_tokens` were thinking. Both only when reported;
                                `cleared`: how many old tool results context editing replaced in what was sent)
+    {"event": "llm_token", "node": "ident", "text": "..."}   a piece of a reply while it is still arriving, sent in small
+                               batches; the whole answer still comes with `llm_end`. RELAY_STREAM_TOKENS=0 turns it off
     {"event": "llm_error" | "tool_error", "node": "ident", "message": "..."}
     {"event": "tool_start", "node": "ident", "tool": "name", "input": "...", "id": "run id"}
     {"event": "tool_end", "node": "ident", "tool": "name", "ms": 12, "output": "...", "id": "run id",
      "chars": 12345, "truncated": true}   (`chars`: size of the whole result the model read; `output` is its start)
     (`id` pairs a tool_end / tool_error with its tool_start when a model calls the same tool several times in
      parallel; the UI falls back to first-in-first-out when it is missing)
-`node` is the top-level graph node the work happened in (also for agents that run an inner graph).
+    {"event": "custom", "data": ...}   what a node published with `get_stream_writer()(..)`
+`node` is the top-level graph node the work happened in (also for agents that run an inner graph). The `llm_*` and
+`tool_*` events of a sub-agent (an `ask_*` tool) also carry `agent` (its ident) and `via` (the `id` of the ask call).
 Text is clipped to 600 characters (the system / user prompts of `llm_start`: 20 000) unless RELAY_EVENT_CHARS says
 otherwise (0 = not clipped; Relay sets that for its own runs). The UI treats all of these as optional.
 

@@ -21,34 +21,28 @@ Start at [AGENTS.md](../../AGENTS.md).
   * `Join`: one of several sources in `add_edge([a, b], c)`; the target is typically a `Merge` node.
   * `Dynamic`: decided at run time (`Command(goto=..)`, `Send`, `destinations=`). Drawn dashed,
     **never exported** and not validated.
-* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected
-  outputs, ...). For nodes built in Relay, `node_key_and_rule_issues` also requires that declared state fields and the
-  keys nodes write (output / context / answer / update keys) are Python names, that a rule-based router's branch without
-  a condition is the last one and the last one has none (the generator returns the last branch unconditionally, so a
-  condition there was silently ignored), and that conditions and update values pass `model::expr_problem` (empty,
-  brackets, unterminated string, `=` instead of `==`, several statements; not a full parser). `relay_run.py`
-  `problems_of` reports the same keys and branch order. A declared state type runs as Python when the graph is built, so
-  both accept only plain types (`model::type_allowed` = `relay_run.type_allowed`: names, `[..]`, `|`, constants, no
-  calls), report the same text, and export writes `object` for the rest. `problems_of` reports the same keys and branch
-  order (`node_key_and_rule_problems`) and compiles every expression;
-  **keep the two in step**. LLM routers are exempt from the branch rules (their branches are descriptions).
-  `parallel_write_issues` (runtime: `parallel_write_problems`, identical text) walks every fan-out (one output port with
-  several targets) step by step, as LangGraph's supersteps run: two nodes on different branches that write one key
-  (`Graph::node_writes`; tool nodes count as writing nothing) in the same step without a reducer (`model::has_reducer`:
-  `Annotated[type, reducer]`) are reported. Router destinations are alternatives, a join target merges branches.
-  A reducer field's initial value comes from `model::base_type` (same in `relay_run.default_input`).
-  `Graph::connect` replaces an existing edge on the same output port only for
-  Conditional sources (other nodes may fan out); **`Graph::connect_also`** (Shift-drop on the canvas) adds a destination
-  to a
-  branch instead, and `Graph::targets(from, port)` lists them in edge order. A branch with several destinations is
-  exported as
+* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected outputs, ...). For nodes
+  built in Relay, `node_key_and_rule_issues` also requires that declared state fields and the keys nodes write (output /
+  context / answer / update keys) are Python names, that a rule-based router's branch without a condition is the last
+  one and the last one has none (the generator returns the last branch unconditionally, so a condition there was
+  silently ignored), and that conditions and update values pass `model::expr_problem` (empty, brackets, unterminated
+  string, `=` instead of `==`, several statements; not a full parser). A declared state type runs as Python when the
+  graph is built, so both accept only plain types (`model::type_allowed` = `relay_run.type_allowed`: names, `[..]`, `|`,
+  constants, no calls), report the same text, and export writes `object` for the rest. `problems_of`
+  (`node_key_and_rule_problems`) also compiles every expression; **keep the two in step**. LLM routers are exempt from
+  the branch rules (their branches are descriptions). `parallel_write_issues` (runtime: `parallel_write_problems`,
+  identical text) walks every fan-out (one output port with several targets) step by step, as LangGraph's supersteps
+  run: two nodes on different branches that write one key (`Graph::node_writes`; tool nodes count as writing nothing) in
+  the same step without a reducer (`model::has_reducer`: `Annotated[type, reducer]`) are reported. Router destinations
+  are alternatives, a join target merges branches. A reducer field's initial value comes from `model::base_type` (same
+  in `relay_run.default_input`). `Graph::connect` replaces an existing edge on the same output port only for Conditional
+  sources (other nodes may fan out); **`Graph::connect_also`** (Shift-drop on the canvas) adds a destination to a branch
+  instead, and `Graph::targets(from, port)` lists them in edge order. A branch with several destinations is exported as
   `add_conditional_edges(src, lambda state: {"b": ["b:x", "b:y"], ...}[router(state)], {"b:x": "x", ...})`
   (`export::branch_keys` / `fan_out_lambda`; `relay_run.branch_keys` is the same rule): the router function stays
-  unchanged,
-  a single-destination branch keeps its name as key (so routers without a fan-out export byte-identically as before),
-  and
-  the importer reads the lambda back (`fan_out_path`, fixture `branch_fan_out.py`). Their writes are checked by
-  `parallel_write_issues`.
+  unchanged, a single-destination branch keeps its name as key (so routers without a fan-out export byte-identically as
+  before), and the importer reads the lambda back (`fan_out_path`, fixture `branch_fan_out.py`). Their writes are
+  checked by `parallel_write_issues`.
 * **Map routers** (`Node::maps`: a rule router with `cfg.map_over` set; `cfg.map_as` is the item key): branch 0's nodes
   run once per
   item of the list, in parallel, each with `{**state, map_as: item}` (LangGraph `Send`); branch 1 (the default) is taken
@@ -245,28 +239,20 @@ Start at [AGENTS.md](../../AGENTS.md).
   The inspector lists `Graph::context_candidates` (keys written by other nodes first, then run inputs) as checkboxes.
   Tests: `nodegen::tests::agents_take_earlier_outputs_as_labelled_sections`,
   `runner::tests::context_keys_reach_the_model_and_empty_ones_do_not`.
-* **Reasoning effort**: `NodeCfg.reasoning` (one of `model::REASONING_LEVELS`, empty = environment) and
-  `LLM_REASONING_EFFORT`. `_llm_options(reasoning="")` adds `reasoning_effort=`: the node's value
-  (passed as `**_llm_options("low")` by `nodegen::model_call`, `new_chat_model(.., reasoning)` in the runtime) wins over
-  the variable; unset adds nothing. Same rule in `LLM_OPTIONS_HELPER` and
-  `relay_run._llm_options`; an unknown level is an `issues()` entry and a `ValueError` at run time. Test:
-  `runner::tests::reasoning_effort_comes_from_the_environment_unless_the_node_sets_it`.
-* **Sampling options** (2.5): `LLM_MAX_TOKENS`, `LLM_TOP_P`, `LLM_SEED` join `LLM_TIMEOUT` / `LLM_MAX_RETRIES` /
-  `LLM_REASONING_EFFORT` in `_llm_options` (`nodegen::LLM_OPTIONS_HELPER`, the same text in `relay_run.py`, runtime 18;
-  parity test `runtime::the_runtime_reads_report_status_lines_like_generated_code`). Per node (runtime 19):
-  `NodeCfg::llm_timeout` (0 = env), `llm_max_retries` / `top_p` / `seed` (`None` = env), `max_tokens` (0 = env), passed
-  as keyword arguments that win (`**_llm_options("low", max_tokens=800)`: `nodegen::own_options` / `node_model_call` /
-  `router_node_model_call`; runtime `own_options(c)` -> `new_chat_model(.., own)`), for agents, their fallback models
-  and LLM routers. `top_p` outside 0..1 is an `issues()` / `problems_of` entry (same text).
-* **Model timeout and retries**: every `init_chat_model(..)` the generator writes (`nodegen::model_call`: agents and LLM
-  routers) ends in `**_llm_options()`, a generated
-  helper (`LLM_OPTIONS_HELPER`, added only when missing, like `_fmt`) that reads `LLM_TIMEOUT` (seconds, `timeout=`) and
-  `LLM_MAX_RETRIES` (`max_retries=`) from the environment.
-  Unset adds nothing (provider defaults); a non-number raises a `ValueError` naming the variable. Design rule: the
-  values live in the Environment table (Add variable ->
-  "Model timeout and retries"), never in the code. Providers whose chat class has no `timeout` / `max_retries` field
-  reject them, which is why they are opt-in. Test:
-  `runner::tests::model_timeout_and_retries_come_from_the_environment`.
+* **Model request options** (timeout, retries, reasoning effort, sampling): every `init_chat_model(..)` the generator
+  writes (`nodegen::model_call`: agents, their fallback models and LLM routers) ends in `**_llm_options()`, a helper
+  added only when missing (`nodegen::LLM_OPTIONS_HELPER`, the same text in `relay_run.py`).
+  * Variables: `LLM_TIMEOUT` (seconds, `timeout=`), `LLM_MAX_RETRIES`, `LLM_REASONING_EFFORT`, `LLM_MAX_TOKENS`,
+    `LLM_TOP_P`, `LLM_SEED`. Unset adds nothing (provider defaults); a bad value raises a `ValueError` naming the
+    variable. Providers whose chat class has no such field reject it, which is why they are opt-in.
+  * Per node, and winning over the variable: `NodeCfg::reasoning` (one of `model::REASONING_LEVELS`, empty =
+    environment), `llm_timeout` / `max_tokens` (0 = environment), `llm_max_retries` / `top_p` / `seed` (`None` =
+    environment). Passed as `**_llm_options("low", max_tokens=800)` (`nodegen::own_options` / `node_model_call` /
+    `router_node_model_call`; runtime `own_options(c)` -> `new_chat_model(.., own)`).
+  * An unknown reasoning level, or `top_p` outside 0..1, is an `issues()` / `problems_of` entry (same text).
+  * Tests: `runner::tests::model_timeout_and_retries_come_from_the_environment`,
+    `runner::tests::reasoning_effort_comes_from_the_environment_unless_the_node_sets_it`,
+    `runtime::the_runtime_reads_report_status_lines_like_generated_code` (parity).
 * **Structured answers** (`NodeCfg::answer_fields`: `(name, type, description)`, types `model::ANSWER_TYPES`): the agent
   gets
   `response_format=_answer_format("<ident>_answer", [..])` (`nodegen::ANSWER_FORMAT_HELPER`, the same text in
@@ -278,10 +264,13 @@ Start at [AGENTS.md](../../AGENTS.md).
   the same texts in `issues()` and `problems_of`
   (`runtime::tests::agent_setting_mistakes_read_the_same_in_relay_and_the_runtime`).
   The mock model answers through the bound `*_answer` tool with a placeholder per field.
+* **Agent middleware order** is fixed: `_summarization(..) + _model_fallback(..) + _context_edits(..) +
+  _call_limits(..)`, then `+ _tool_approval(..)` for an agent with "ask first" tools. The first four are written for
+  every generated agent and return `[]` when their setting is off.
 * **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `relay_run.py`):
   `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit),
   per agent run; the model limit ends the agent with LangChain's "run limit (n/n)" message, the tool limit refuses
-  further calls. Middleware order: summarising, fallback, clearing, call limits, approval. Test (limits and request
+  further calls. Test (limits and request
   options, module and runtime): `runner::tests::call_limits_and_request_options_come_from_the_node_or_the_environment`.
 * **Model fallback** (`NodeCfg::fallback_models`, model refs; none = `LLM_FALLBACK_MODELS`, comma separated; unset =
   off):
@@ -313,25 +302,21 @@ Start at [AGENTS.md](../../AGENTS.md).
   when it is on. The subclass exists because LangChain's default (summarise the last 4000 tokens, starting at a user
   message) dropped the task without a model call
   once tool results were large: keep all older messages in the summary call, the latest user message verbatim, and an
-  error instead of an empty summary. Middleware order is fixed: `_summarization(..) + _model_fallback(..) +
-  _context_edits(..)` and, with
-  approval, `+ _tool_approval(..)`. Test (both features, module and runtime):
+  error instead of an empty summary. Test (both features, module and runtime):
   `runner::tests::agents_answer_with_fields_and_long_conversations_are_summarised`.
 * `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there
-  too = off / LangChain's trigger default): every generated agent gets `middleware=_summarization(..) +
-  _model_fallback(..) + _context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`, `relay_run._context_edits`:
-  same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]` or `[]`,
-  so once the conversation passes `clear_after` (approximate) tokens, older tool results are replaced by a placeholder
-  before each model call. `LLM_CLEAR_TOOL_INPUTS=1` (no node setting) also empties the arguments of the cleared calls
-  (`clear_tool_inputs`; the class also empties Responses API `function_call` blocks). The edit is
+  too = off / LangChain's trigger default): `_context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`,
+  `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]`
+  or `[]`, so once the conversation passes `clear_after` (approximate) tokens, older tool results are replaced by a
+  placeholder before each model call. `LLM_CLEAR_TOOL_INPUTS=1` (no node setting) also empties the arguments of the
+  cleared calls (`clear_tool_inputs`; the class also empties Responses API `function_call` blocks). The edit is
   `_ChunkedClearToolUses` (`nodegen::CHUNKED_CLEAR_HELPER`, the same class as `relay_run.chunked_clear_edit`; a
   `runtime` test compares them): it clears **in chunks of N**, so between N and 2N recent results stay and the text sent
   changes only once every N tool results. The plain `ClearToolUsesEdit` changed the middle of the conversation on every
   call, which defeated the provider's prompt cache (a measured run: 119 calls re-read ~5.7M tokens uncached). Every
-  model call re-sends the whole conversation,
-  so in a tool-heavy run this is the biggest input-token saving (a long run measured 43M input tokens against 0.3M
-  output). The prompts of such agents must tell the model to keep what it needs in its own notes. Test:
-  `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
+  model call re-sends the whole conversation, so in a tool-heavy run this is the biggest input-token saving (a long run
+  measured 43M input tokens against 0.3M output). The prompts of such agents must tell the model to keep what it needs
+  in its own notes. Test: `runner::tests::old_tool_results_are_cleared_before_the_model_call`.
 * Agents are generated as `create_agent(init_chat_model(..), tools=[..])` wrapped in a node function
   (runner cached with `lru_cache`); the model call is created lazily so importing the module needs no key.
   Temperature is `Option`: unset means "provider default" (some models reject it).

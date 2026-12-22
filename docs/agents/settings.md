@@ -51,7 +51,8 @@ tab row, **not a `Doc`** (`App::settings_tab: SettingsState { open, active, page
 `Ctrl/Cmd+W` closes it first. While `active`: `app_ui` draws `settings_tab_ui` instead of `canvas_ui` (library /
 inspector hidden), `tabs_ui` shows only a "Settings" header (no Graph / State / Run tabs, no run controls), `status_ui`
 names the settings file, and the canvas shortcuts (Delete, V H C A, Cmd+Enter) are off, so a key never reaches a
-workflow you cannot see. Pages: Team sharing (`sharepage.rs`, below), General (path, Reveal, Export without secrets =
+workflow you cannot see. Pages: Profiles (`profiles.rs`, above), Tool library (`toolpage.rs`, [tools.md](tools.md)),
+Team sharing (`sharepage.rs`, [tools.md](tools.md)), General (path, Reveal, Export without secrets =
 `Config::without_secrets`, two-step Reset), Python (the chosen interpreter = the active profile's `interpreter` or Auto;
 list with Verify / Remove; Add by path; Detect), Run (auto-stop, moved from the Run options), New workflows
 (`Config::defaults` -> `App::new_graph`, used by New, the + tab, the last-tab-closed blank and New project), Files
@@ -59,7 +60,7 @@ list with Verify / Remove; Add by path; Detect), Run (auto-stop, moved from the 
 sizes are counted when the page opens or on Refresh).
 
 Edits are written at once through `config::save`. Verify runs `interp::verify` on a worker thread (result by channel,
-polled each frame). Profiles is phase 2 (`profiles.rs`); later phases add the Tool library, Models and History pages
+polled each frame). The Models and History pages of the design are not built
 
 ### `src/venv.rs`
 

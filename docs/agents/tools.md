@@ -28,89 +28,66 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   "the model never called tool X". Tests: `export.rs` (generated code), `runner.rs` (real Python;
   the codegraph one is skipped without the `codegraph` command).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
-  `read_file`, `grep`, `git_diff`,
-  `edit_file`, `write_file`, distilled from a coding-agent framework's repository-sandboxed tool set. Unlike the
-  built-ins they are **ordinary workflow
-  tools** (copied into `Graph.tools`, editable, exported with the workflow; `Graph::add_tool_preset` numbers a name that
-  is taken), so each one is
-  a standalone function body with no framework imports: everything resolves inside `RELAY_PROJECT_DIR` (else the current
-  folder), `.git`, links
-  that lead out, and secrets files (`.env`, `*.pem`, `id_rsa*`, ...; `.env.example` and `*.pub` are fine) are refused,
-  output is capped with a hint where to
-  continue, a missing path gets "did you mean" hints, and a failure is returned as `error: ...` (an exception would
-  abort the run).
-  `git_diff` includes new files by adding them intent-to-add to a **throw-away copy of the index**, leaves secrets out,
-  and neutralises hooks, fsmonitor,
-  external diff, textconv and the repository's own clean/smudge filters. `edit_file` has text, line and insert modes:
-  line and insert modes make the model
-  quote the current text of the line (`first_line` / `after_text`) so a stale number is refused; a wrong indentation of
-  `old` is corrected when exactly one
-  place matches; CRLF files and permission bits are kept; writes go through a temp file and rename under a lock on the
-  folder (parallel tool calls); a
-  Python / JSON file that stops parsing gets a warning (`writer.py`: lock, atomic write and parse check, shared with
-  `write_file`, which creates folders and refuses to replace
-  a file of 30+ lines with under half as many unless `allow_shrink=true`: the framework asked for the same call twice,
-  which needs run state, so this is a flag). Left out on purpose: the framework's run-wide state (undo history, "stuck
-  on this file" refusals,
-  write guards, repeat detection), `read_files`, symbol reads, `restore_file`, the cut-off-content check of
-  `write_file`. These tools are a guard rail, **not a sandbox** (a symlink swapped after the check, a
-  hostile repository config beyond the filters named above). **`run_shell`** (`run_shell.py`, from the framework's
-  `run_shell`): the built-in `bash` plus a policy, run through `Popen(shell=True)` in a new session
-  (the whole process group is killed at the end), stdout and stderr merged, output cut to its first 16 kB and last 48 kB
-  with progress / passing-test lines dropped
-  once the head is full, ending with `[exit code N]` (the run log reads that line). `check_policy` is a port of the
-  framework's: git read-only, `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and
-  `sh -c` / `eval` / `find -exec` payloads checked recursively, `rm` / `mv` / `cd` / `find -delete` limited to the
-  project, credential paths (Relay's own settings folder included) and secrets files (`is_secret`) refused;
-  `write_reason` refuses commands that change files (heuristic; only a `.log` redirect is exempt, narrower than the
-  framework's `.txt` / `.out`). The command gets an allowlisted
-  environment (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` /
-  `_DENY_EXTRA` / `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes
-  (escaped twice) is not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0
-  gets a note; the same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating"
-  note (state in `sys.__dict__`, per process); in a git repository the same command (and timeout) that already ran
-  `RELAY_SHELL_REPEAT` times in a row with no file changed (`workspace()`: HEAD plus size and time of every `git status`
-  entry, ignored files left out) is **not run** and the answer repeats the end of the last result (revision 5); a
-  command that only reads (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n`
-  of a file, a shell `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a
-  note naming the dedicated tool (revision 3). Left out: the framework's `repeat`, other rerun
-  detection, build-output condensing, pipe stripping, the run controller's abort. A guard rail, **not a sandbox**: an
-  interpreter that writes through a path the heuristic does not know gets past it.
-  **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin wrappers over `codegraph explore | query |
-  node | callers | callees | impact |
-  implementations | affected` (flags checked against codegraph 1.6.7). `cli()` runs `codegraph sync` and then the query
-  under a lock on `.codegraph/`
-  (two syncs at once fail), because an index goes stale after every edit (a new function is "not found" until synced;
-  the framework tracked writes
-  with hooks, a template cannot). **Never `init` / `index`**: indexing is the user's decision, as for the built-in
-  `codegraph` tool; a missing
-  command or index is an `error:` text. If the sync fails (for example another process holds the lock) the query still
-  runs, with a note that the answer may be
-  out of date. The program gets a reduced environment (no API keys) and `DO_NOT_TRACK=1`; file arguments go through
-  `resolve` (secrets, `.git`,
+  `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from a coding-agent framework's
+  repository-sandboxed tool set. Unlike the built-ins they are **ordinary workflow tools** (copied into `Graph.tools`,
+  editable, exported with the workflow; `Graph::add_tool_preset` numbers a name that is taken), so each one is a
+  standalone function body with no framework imports: everything resolves inside `RELAY_PROJECT_DIR` (else the current
+  folder), `.git`, links that lead out, and secrets files (`.env`, `*.pem`, `id_rsa*`, ...; `.env.example` and `*.pub`
+  are fine) are refused, output is capped with a hint where to continue, a missing path gets "did you mean" hints, and a
+  failure is returned as `error: ...` (an exception would abort the run). `git_diff` includes new files by adding them
+  intent-to-add to a **throw-away copy of the index**, leaves secrets out, and neutralises hooks, fsmonitor, external
+  diff, textconv and the repository's own clean/smudge filters. `edit_file` has text, line and insert modes: line and
+  insert modes make the model quote the current text of the line (`first_line` / `after_text`) so a stale number is
+  refused; a wrong indentation of `old` is corrected when exactly one place matches; CRLF files and permission bits are
+  kept; writes go through a temp file and rename under a lock on the folder (parallel tool calls); a Python / JSON file
+  that stops parsing gets a warning (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
+  creates folders and refuses to replace a file of 30+ lines with under half as many unless `allow_shrink=true`: the
+  framework asked for the same call twice, which needs run state, so this is a flag). Left out on purpose: the
+  framework's run-wide state (undo history, "stuck on this file" refusals, write guards, repeat detection),
+  `read_files`, symbol reads, `restore_file`, the cut-off-content check of `write_file`. These tools are a guard rail,
+  **not a sandbox** (a symlink swapped after the check, a hostile repository config beyond the filters named above).
+  **`run_shell`** (`run_shell.py`, from the framework's `run_shell`): the built-in `bash` plus a policy, run through
+  `Popen(shell=True)` in a new session (the whole process group is killed at the end), stdout and stderr merged, output
+  cut to its first 16 kB and last 48 kB with progress / passing-test lines dropped once the head is full, ending with
+  `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only,
+  `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and `sh -c` / `eval` / `find -exec` payloads checked recursively,
+  `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths (Relay's own settings folder included)
+  and secrets files (`is_secret`) refused; `write_reason` refuses commands that change files (heuristic; only a `.log`
+  redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted environment
+  (`child_env`), never keys. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
+  `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is
+  not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the
+  same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in
+  `sys.__dict__`, per process); in a git repository the same command (and timeout) that already ran `RELAY_SHELL_REPEAT`
+  times in a row with no file changed (`workspace()`: HEAD plus size and time of every `git status` entry, ignored files
+  left out) is **not run** and the answer repeats the end of the last result (revision 5); a command that only reads
+  (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n` of a file, a shell
+  `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a note naming the
+  dedicated tool (revision 3). Left out: the framework's `repeat`, other rerun detection, build-output condensing, pipe
+  stripping, the run controller's abort. A guard rail, **not a sandbox**: an interpreter that writes through a path the
+  heuristic does not know gets past it. **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin
+  wrappers over `codegraph explore | query | node | callers | callees | impact | implementations | affected` (flags
+  checked against codegraph 1.6.7). `cli()` runs `codegraph sync` and then the query under a lock on `.codegraph/` (two
+  syncs at once fail), because an index goes stale after every edit (a new function is "not found" until synced; the
+  framework tracked writes with hooks, a template cannot). **Never `init` / `index`**: indexing is the user's decision,
+  as for the built-in `codegraph` tool; a missing command or index is an `error:` text. If the sync fails (for example
+  another process holds the lock) the query still runs, with a note that the answer may be out of date. The program gets
+  a reduced environment (no API keys) and `DO_NOT_TRACK=1`; file arguments go through `resolve` (secrets, `.git`,
   outside); empty or `not found` answers get the "static index is not proof" note. The framework also appended a long
-  `PROMPT_NOTE` to the system prompt
-  of agents with these tools (prefer `code_explore`, then `code_search` / `code_node` / `code_calls`, keep grep for
-  exact text): templates cannot do that,
-  so the advice is in the descriptions; paste more into the agent's system prompt if models keep grepping. **Models
-  reach for the shell by habit**: an agent that has `run_shell` next to `read_file` / `grep` / `git_diff` used it for
-  72% of
-  its shell calls to read and search (measured on a saved run), mostly because its prompt still described a two-tool
-  `bash` + `codegraph` setup
-  ("there is no edit tool"). So every agent prompt must (1) name each tool the agent has, (2) say which tool replaces
-  which shell command,
+  `PROMPT_NOTE` to the system prompt of agents with these tools (prefer `code_explore`, then `code_search` / `code_node`
+  / `code_calls`, keep grep for exact text): templates cannot do that, so the advice is in the descriptions; paste more
+  into the agent's system prompt if models keep grepping. **Models reach for the shell by habit**: an agent that has
+  `run_shell` next to `read_file` / `grep` / `git_diff` used it for 72% of its shell calls to read and search (measured
+  on a saved run), mostly because its prompt still described a two-tool `bash` + `codegraph` setup ("there is no edit
+  tool"). So every agent prompt must (1) name each tool the agent has, (2) say which tool replaces which shell command,
   (3) scope `run_shell` to builds, tests, linters and `git status` / `log`, and (4) say commands start in the project
-  root (`cd` out of it is
-  refused). The descriptions of `list_dir`, `read_file`, `grep`, `git_diff` and `run_shell` say the same
-  (`tooltpl::tests`), and
-  `project::tests::the_dev_pipeline_prompts_name_the_tools_their_agents_have` fails when a prompt of
-  `workflows/dev_pipeline.relay.json` drifts. `check.py` tests them when the `codegraph`
-  command is installed. Add a template by adding a label to `tooltpl::LABELS` (or `CODE_LABELS`), a `template` arm and a
-  file;
+  root (`cd` out of it is refused). The descriptions of `list_dir`, `read_file`, `grep`, `git_diff` and `run_shell` say
+  the same (`tooltpl::tests`), and `project::tests::the_dev_pipeline_prompts_name_the_tools_their_agents_have` fails
+  when a prompt of `workflows/dev_pipeline.relay.json` drifts. `check.py` tests them when the `codegraph` command is
+  installed. **Adding a template:** add a label to `tooltpl::LABELS` (or `CODE_LABELS`), a `template` arm and a file;
   keep it standalone (no imports of its own besides the standard library, `os` comes from `nodegen::IMPORTS`) and extend
-  `tooltpl/check.py`. In nested
-  helper functions never assign to a tool parameter (`old`, `new`, `path`, ...): that makes it a local and breaks the
-  closure.
+  `tooltpl/check.py`. In nested helper functions never assign to a tool parameter (`old`, `new`, `path`, ...): that
+  makes it a local and breaks the closure.
 * **Tool options** (`ToolDef::arg_docs` / `reads_state` / `errors_to_model`; `toolparams::options_ui` on both tool
   editors; files
   and the hash carry them **only when set**, so tools without them, and `tooltpl::SHIPPED`, keep their hashes):
@@ -137,23 +114,25 @@ root. Start at [AGENTS.md](../../AGENTS.md).
 
 ### `src/tooltpl.rs`
 
-ready-made project file tools in the "+ Add tool…" menu (`ToolDef::PROJECT_PRESETS`): `list_dir`, `read_file`, `grep`,
-`git_diff`, **Templates have versions**: `SHIPPED` lists `(name, revision, hash)` of every version Relay shipped
-(`toollib::hash` of description, params, returns, body). A tool added from the menu gets `origin { library:
-"relay:<name>", version, hash }` (`origin_of`); `adopt` links a copy that has no origin and matches a shipped version
-byte for byte when a workflow is opened (`project::from_json`, `projectdir::from_files`), so old workflows are
-recognised. **`tooltpl::refresh`** (called by `App::refresh_starter_tools` when `open_project` / `open_folder` open a
-workflow, not by the loaders or the CLI modes) replaces an untouched copy (hash equals `origin.hash`) whose template has
-a higher revision, keeps the copy's name, marks the tab unsaved and puts "name vA → vB" in the toast; edited, detached,
-library and newer-than-this-Relay copies are never touched. `toollib::source` resolves an origin id: `relay:` -> the
-template (`starter`), anything else -> the user's library, so the states (up to date / newer / edited / both / not
-found), Show changes, Update, Revert and Detach work for both. **Change a template (its description, params, return
-type, a `.py` file it includes, `prelude.py`, `cg.py`...) and `tooltpl::tests::the_shipped_table_matches_the_templates`
-fails until you append the next revision with the new hash to `SHIPPED`; never edit or delete an old line** `edit_file`,
-`write_file`, `run_shell`, plus the CodeGraph group (`CODE_LABELS`, `ToolDef::CODE_PRESETS`): `code_explore`,
-`code_search`, `code_node`, `code_calls`, `code_tests`. Python bodies in `tooltpl/*.py` (`prelude.py`, `finder.py`,
-`lock.py`, `writer.py` and `cg.py` are shared, each tool file ends in `def run():`, `TAIL` calls it and turns every
-failure into an `error: ...` text); `tooltpl/check.py` is the end-to-end test. See [tools.md](tools.md), Project file tools
+The ready-made tools of the "+ Add tool…" menu: the project file tools and `run_shell` (`ToolDef::PROJECT_PRESETS`:
+`list_dir`, `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, `run_shell`) and the CodeGraph group
+(`CODE_LABELS`, `ToolDef::CODE_PRESETS`: `code_explore`, `code_search`, `code_node`, `code_calls`, `code_tests`).
+Python bodies are in `tooltpl/*.py`: `prelude.py`, `finder.py`, `lock.py`, `writer.py` and `cg.py` are shared, each tool
+file ends in `def run():`, and `TAIL` calls it and turns every failure into an `error: ...` text. `tooltpl/check.py` is
+the end-to-end test. What each tool does: "Tools agents can call" above.
+
+**Templates have versions.** `SHIPPED` lists `(name, revision, hash)` of every version Relay shipped (`toollib::hash` of
+description, params, returns, body). A tool added from the menu gets `origin { library: "relay:<name>", version, hash }`
+(`origin_of`); `adopt` links a copy that has no origin and matches a shipped version byte for byte when a workflow is
+opened (`project::from_json`, `projectdir::from_files`), so old workflows are recognised. **`tooltpl::refresh`** (called
+by `App::refresh_starter_tools` when `open_project` / `open_folder` open a workflow, not by the loaders or the CLI
+modes) replaces an untouched copy (hash equals `origin.hash`) whose template has a higher revision, keeps the copy's
+name, marks the tab unsaved and puts "name vA → vB" in the toast; edited, detached, library and newer-than-this-Relay
+copies are never touched. `toollib::source` resolves an origin id: `relay:` -> the template (`starter`), anything else
+-> the user's library, so the states (up to date / newer / edited / both / not found), Show changes, Update, Revert and
+Detach work for both. **Change a template (its description, params, return type, a `.py` file it includes, `prelude.py`,
+`cg.py`...) and `tooltpl::tests::the_shipped_table_matches_the_templates` fails until you append the next revision with
+the new hash to `SHIPPED`; never edit or delete an old line**
 
 ### `src/toollib.rs`
 
@@ -206,7 +185,7 @@ an `origin` whose name is still its library id; those are imported (`from relay_
 everything else stays inline. **The Rust rule and the Python rule must stay equal.** `requirements(g)` adds
 `relay-tools>=0.N.0` (N = sum of the revisions the copies were taken at: the package is at least that). A missing
 package is a clean `DefinitionError` (exit 2); a package at another revision than the copy runs with a note on stderr.
-Imported (patched) graphs are not touched by Package mode. Runtime version 4
+Imported (patched) graphs are not touched by Package mode. Needs runtime 4 or later.
 
 ### `src/toolparams.rs`
 

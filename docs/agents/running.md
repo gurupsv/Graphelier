@@ -38,7 +38,7 @@ Generated modules always compile with `checkpointer=_checkpointer(True|False)`; 
 (`resume_command`: answers open questions through `--human`, or continues a run stopped between steps; refused without a
 durable store, without `--thread-id`, for an unknown or finished thread); the exit-3 message gives the resume command.
 **`tools/relay_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Relay's own runs never write checkpoints
-(rule below). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
+(see "Pause and retry"). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
 `a_run_stopped_for_human_input_is_resumed_by_another_process` (its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
 
@@ -48,9 +48,6 @@ is skipped without it).
 Visual verification without a display (Linux): run under `Xvfb` with `LIBGL_ALWAYS_SOFTWARE=1`,
 take a screenshot with ImageMagick `import -window root out.png`, and simulate input with
 python-xlib's XTEST extension (`Xlib.ext.xtest.fake_input`; wheel = buttons 4/5). Screens are 1440x920.
-
-When you add an importer feature: add a fixture in `fixtures/`, an `include_str!` test in
-`importer.rs`, and confirm with `tools/check_langgraph.py` that real LangGraph agrees.
 
 Running: `runview::start_run` validates (`issues()`), writes what runs and spawns the runner. **A graph built in Relay
 is run by the runtime**
@@ -70,7 +67,7 @@ The runner's module name for the runtime is the same in the process, so an in-ap
 the runtime, never the folder's. The runner protocol (events `start`, `update`,
 `interrupt`, `breakpoint`, `checkpoint`, `paused`, `restart`, `done`, `error` and the detail events; replies as one line
 on stdin) is documented at the top of
-`tools/relay_runner.py`, except `llm_token` and `custom` (see "Streamed replies" and "Custom events" above). `--mock`
+`tools/relay_runner.py`. `--mock`
 replaces `init_chat_model` with an offline fake: an LLM router picks its
 first route. Never run workflow code inside the editor process.
 
