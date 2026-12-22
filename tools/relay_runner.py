@@ -34,7 +34,8 @@ Detail events (from a LangChain callback handler, only for work done directly in
     (`id` pairs a tool_end / tool_error with its tool_start when a model calls the same tool several times in
      parallel; the UI falls back to first-in-first-out when it is missing)
 `node` is the top-level graph node the work happened in (also for agents that run an inner graph).
-Text is clipped to 600 characters (the system / user prompts of `llm_start`: 20 000). The UI treats all of these as optional.
+Text is clipped to 600 characters (the system / user prompts of `llm_start`: 20 000) unless RELAY_EVENT_CHARS says
+otherwise (0 = not clipped; Relay sets that for its own runs). The UI treats all of these as optional.
 
 Control commands (stdin). A line starting with the control character U+001E carries one JSON object; every other
 line is a reply to `interrupt` / `breakpoint`:

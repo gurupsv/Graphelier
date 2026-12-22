@@ -6,6 +6,7 @@
 //! (`local.rs`) and, built straight from the tab, the run that is going on now; Langfuse and custom
 //! observability tools are further sources. Slow calls run on a worker thread (`Worker`).
 
+pub mod activity;
 pub mod contract;
 pub mod exec;
 pub mod langfuse;
@@ -13,6 +14,7 @@ pub mod local;
 pub mod palette;
 pub mod report;
 pub mod source;
+pub mod steps;
 pub mod view;
 
 use std::path::PathBuf;
@@ -95,13 +97,23 @@ pub struct RunDashState {
     stale: bool,
     list_seq: u64,
     pub pick: Pick,
-    report: Option<RunReport>,
+    report: Option<Arc<RunReport>>,
     loading: bool,
     report_seq: u64,
     error: Option<String>,
     worker: Worker,
     filters: view::Filters,
+    /// The Activity view (every step of the run) in place of the overview.
+    pub act: activity::ActivityState,
     live_key: (usize, usize, &'static str, u64),
+}
+
+impl RunDashState {
+    /// Build the report of the run in front again on the next frame, whatever changed.
+    #[cfg(test)]
+    pub fn live_key_reset(&mut self) {
+        self.live_key = (usize::MAX, 0, "", 0);
+    }
 }
 
 impl Default for RunDashState {
@@ -128,6 +140,7 @@ impl Default for RunDashState {
             error: None,
             worker: Worker::default(),
             filters: Default::default(),
+            act: Default::default(),
             live_key: (usize::MAX, 0, "", 0),
         }
     }
@@ -217,6 +230,7 @@ impl App {
         self.rundash.error = None;
         self.rundash.list_error = None;
         self.rundash.pick = Pick::None;
+        self.rundash.act.forget();
     }
 
     fn rundash_load(&mut self, id: &str) {
@@ -255,7 +269,7 @@ impl App {
                     }
                     match result {
                         Ok(r) => {
-                            self.rundash.report = Some(*r);
+                            self.rundash.report = Some(Arc::new(*r));
                             self.rundash.error = None;
                         }
                         Err(e) => {
@@ -269,6 +283,18 @@ impl App {
         }
     }
 
+    /// Ask where to save the run shown, with every step and its texts, and write it.
+    fn export_activity(&mut self, now: f64) {
+        let Some(rep) = self.rundash.report.clone() else { return };
+        let name = format!("{}-activity.md", crate::export::slug(&self.workflow_name));
+        let dir = crate::runview::project_dir(self.project_path.as_deref(), None);
+        let Some(path) = rfd::FileDialog::new().set_title("Save the run's activity").set_file_name(name).set_directory(dir).add_filter("Markdown", &["md"]).save_file() else { return };
+        match crate::safefs::write_atomic(&path, activity::markdown(&rep).as_bytes(), None) {
+            Ok(()) => self.show_toast(format!("Activity saved to {}", path.display()), now),
+            Err(e) => self.show_toast(format!("Couldn't write {}: {e}", path.display()), now),
+        }
+    }
+
     /// Keep the report of the run in front current (cheap: only when something changed, twice a second while it goes).
     fn rundash_live(&mut self, now: f64) {
         let key = (self.run.lines.len(), self.run.groups.len(), self.run.outcome_name(), if self.run.active() { (now * 2.0) as u64 } else { 0 });
@@ -277,7 +303,7 @@ impl App {
         }
         self.rundash.live_key = key;
         let unix = self.run.recording_id().and_then(unix_of);
-        self.rundash.report = Some(report::from_run(&self.run, "live", "local", &self.workflow_name, unix, now));
+        self.rundash.report = Some(Arc::new(report::from_run(&self.run, "live", "local", &self.workflow_name, unix, now)));
     }
 
     pub fn rundash_ui(&mut self, ui: &mut Ui, r: Rect) {
@@ -371,6 +397,7 @@ impl App {
         if let Some(c) = choose {
             self.rundash.pick = c.clone();
             self.rundash.filters = Default::default();
+            self.rundash.act.forget();
             match c {
                 Pick::Saved(id) => self.rundash_load(&id),
                 Pick::Live => {
@@ -391,12 +418,31 @@ impl App {
         let mut filters = std::mem::take(&mut self.rundash.filters);
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
+        let live = (self.rundash.pick == Pick::Live).then(|| activity::Live {
+            elapsed: self.run.started.filter(|_| self.run.active()).map(|s| (now - s).max(0.0)),
+            streaming: &self.run.streaming,
+            retry_ok: self.run.retry_ok,
+            alert: crate::runlog::alert(&self.run, now).map(|a| a.text),
+        });
+        // Esc clears a search, then goes back to the overview, unless a menu or a text field wants it.
+        if self.rundash.act.open && !ui.ctx().egui_wants_keyboard_input() && !egui::Popup::is_any_open(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if !self.rundash.act.query.is_empty() {
+                self.rundash.act.query.clear();
+            } else if !self.rundash.act.search_focused {
+                self.rundash.act.open = false;
+            }
+            self.rundash.act.search_focused = false;
+        }
         match (&self.rundash.report, &self.rundash.error) {
             (Some(rep), _) => {
                 let rep = rep.clone();
-                ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
-                    action = view::page(ui, &pal, &rep, &mut filters);
-                });
+                if self.rundash.act.open {
+                    action = activity::page(&mut child, &pal, &rep, &mut self.rundash.act, live.as_ref());
+                } else {
+                    ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
+                        action = view::page(ui, &pal, &rep, &mut filters);
+                    });
+                }
             }
             (None, err) => {
                 let needs = self.rundash.sources.get(self.rundash.source).map(|s| s.status());
@@ -422,6 +468,25 @@ impl App {
         self.rundash.filters = filters;
 
         match action {
+            Some(view::Action::Activity(pass)) => {
+                if let Some(rep) = &self.rundash.report {
+                    let rep = rep.clone();
+                    self.rundash.act.show(&rep, pass);
+                    ui.ctx().request_repaint();
+                }
+            }
+            Some(view::Action::Overview) => {
+                self.rundash.act.open = false;
+                ui.ctx().request_repaint();
+            }
+            Some(view::Action::Export) => self.export_activity(now),
+            Some(view::Action::Retry(group)) => {
+                self.retry_from(group, now);
+            }
+            Some(view::Action::RunTab) => {
+                self.tab = Tab::RunHistory;
+                self.rundash.active = false;
+            }
             Some(view::Action::Open(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
             Some(view::Action::Replay) => match self.rundash.pick.clone() {
                 Pick::Saved(id) => {

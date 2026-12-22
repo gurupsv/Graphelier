@@ -41,6 +41,16 @@ pub enum Action {
     Replay,
     /// Open this web address.
     Open(String),
+    /// Show the Activity view, at this pass when given.
+    Activity(Option<usize>),
+    /// Back from the Activity view.
+    Overview,
+    /// Run again from before the node of this log group.
+    Retry(usize),
+    /// Go to the Run tab (to answer a question).
+    RunTab,
+    /// Save the run's steps as a file.
+    Export,
 }
 
 /// `21 Dec, 12:46`
@@ -179,7 +189,7 @@ pub fn page(ui: &mut Ui, pal: &Palette, rep: &RunReport, f: &mut Filters) -> Opt
     timeline(ui, &p, pal, col(y, tl_h), rep, f);
     y += tl_h + GAP;
     let act_h = ACT_HEAD + ACT_ROW * rep.activity.len().clamp(1, ACT_MAX) as f32 + 8.0;
-    activity(&p, pal, col(y, act_h), rep);
+    action = activity(ui, &p, pal, col(y, act_h), rep).or(action);
     y += act_h + GAP;
     footer(&p, pal, col(y, FOOT_H), rep);
     action
@@ -458,20 +468,31 @@ fn group(n: u64) -> String {
     out
 }
 
-fn activity(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
+fn activity(ui: &mut Ui, p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) -> Option<Action> {
+    let mut action = None;
     card(p, pal, r);
     card_title(p, pal, r, "Recent activity", "Key updates from the run, newest first.");
-    if let Some(n) = rep.entries {
-        chip(p, r.right() - 24.0, r.top() + 36.0, &format!("{n} entries in the log"), 12.0, pal.muted, pal.inset, pal.border);
+    let name = rep.entries.map_or("Open activity".to_string(), |n| format!("Open activity ({n} entries)"));
+    let open = chip(p, r.right() - 24.0, r.top() + 36.0, &name, 12.0, pal.accent, pal.accent_soft, pal.accent_soft);
+    if ui.interact(open, ui.scope_id().with("rd_activity"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Every step of the run, with its details").clicked() {
+        action = Some(Action::Activity(None));
     }
     let agents = rep.agents();
     let mut y = r.top() + ACT_HEAD;
     if rep.activity.is_empty() {
         p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.border));
         text(p, pos2(r.left() + 26.0, y + ACT_ROW / 2.0), Align2::LEFT_CENTER, "Nothing has happened yet", 13.0, W::Regular, false, pal.faint);
-        return;
+        return action;
     }
-    for a in rep.activity.iter().take(ACT_MAX) {
+    for (i, a) in rep.activity.iter().take(ACT_MAX).enumerate() {
+        let row = Rect::from_min_size(pos2(r.left() + 1.0, y), vec2(r.width() - 2.0, ACT_ROW));
+        let click = ui.interact(row, ui.scope_id().with(("rd_act", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if click.hovered() {
+            p.rect_filled(row, 0.0, pal.inset);
+        }
+        if click.clicked() {
+            action = Some(Action::Activity(a.pass));
+        }
         p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.border));
         let cy = y + ACT_ROW / 2.0;
         let when = rep.started_unix.map_or_else(|| offset(a.t), |u| clock(u + a.t as u64));
@@ -482,6 +503,7 @@ fn activity(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
         text(p, pos2(r.left() + 320.0, cy), Align2::LEFT_CENTER, &fit(p, &a.text, 13.0, r.width() - 320.0 - 26.0), 13.0, W::Regular, false, pal.muted);
         y += ACT_ROW;
     }
+    action
 }
 
 fn footer(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {

@@ -11,7 +11,8 @@ Requests
 Answers
   list -> {"runs": [{"id", "unix", "label", "detail", "status"}]}          newest first
   get  -> {"run": {"title", "input", "unix", "status", "headline", "detail", "seconds", "tokens": {...},
-                    "model_calls", "tool_calls", "model", "link", "passes": [...], "calls": [...], "activity": [...]}}
+                    "model_calls", "tool_calls", "model", "link", "passes": [...], "calls": [...], "activity": [...],
+                    "steps": [...], "dropped", "final_state"}}
   any failure -> {"error": "what went wrong"} and exit code 1
 
 `status` is one of completed, failed, running, stopped, unknown. Everything but the id and the status may be left out.
@@ -29,6 +30,10 @@ from datetime import datetime, timezone
 TAG_PREFIX = "relay-workflow:"
 TIMEOUT = 20
 TEXT_CAP = 4000
+# The steps of one trace: Relay reads at most 8 MB, so the texts share a budget and the longest ones are cut.
+MAX_STEPS = 2000
+STEP_TEXT_CAP = 20000
+STEP_BUDGET = 2_000_000
 
 
 def fail(msg):
@@ -108,6 +113,174 @@ def usage_of(o):
     return inp, cached, out, num("output_reasoning", "reasoning_tokens")
 
 
+def whole(v):
+    """Any value as readable text: a mapping as one `key: value` per field."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict) and v:
+        out = []
+        for k, x in v.items():
+            x = x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str)
+            out.append(f"{k}:\n{x}" if "\n" in x else f"{k}: {x}")
+        return "\n".join(out)
+    return json.dumps(v, ensure_ascii=False, indent=2, default=str)
+
+
+def content_of(m):
+    """The text of a chat message, whether its content is a string or a list of blocks."""
+    if isinstance(m, str):
+        return m
+    if not isinstance(m, dict):
+        return whole(m)
+    c = m.get("content", m)
+    if isinstance(c, list):
+        return "\n".join(b if isinstance(b, str) else str(b.get("text") or "") if isinstance(b, dict) else "" for b in c).strip()
+    return whole(c)
+
+
+def messages_of(v):
+    """[(role, text)] of a model call's input."""
+    if isinstance(v, dict) and isinstance(v.get("messages"), list):
+        v = v["messages"]
+    if isinstance(v, list) and len(v) == 1 and isinstance(v[0], list):
+        v = v[0]
+    if not isinstance(v, list):
+        return [("user", whole(v))] if v else []
+    return [(str(m.get("role") or m.get("type") or ""), content_of(m)) for m in v if isinstance(m, dict)]
+
+
+def asked_tools(out):
+    """Names of the tools a model's reply asks for."""
+    if not isinstance(out, dict):
+        return []
+    calls = out.get("tool_calls") or (out.get("additional_kwargs") or {}).get("tool_calls") or []
+    names = [c.get("name") or (c.get("function") or {}).get("name") for c in calls if isinstance(c, dict)]
+    return [str(n) for n in names if n]
+
+
+def first_line(s):
+    return next((line.strip() for line in s.splitlines() if line.strip()), "")
+
+
+def took(secs):
+    if secs < 1:
+        return f"{secs * 1000:.0f}ms"
+    return f"{secs:.1f}s" if secs < 60 else f"{int(secs) // 60}m {int(secs) % 60:02d}s"
+
+
+def count_text(n):
+    return str(n) if n < 1000 else f"{n / 1000:.1f}k" if n < 1_000_000 else f"{n / 1_000_000:.1f}M"
+
+
+def steps_of(obs, by_id, pass_of, t0, running):
+    """The model calls, tool calls and errors of a trace, as the Activity view lists them."""
+    ordered = sorted(obs, key=lambda o: o.get("startTime") or "")
+
+    def ancestors(o):
+        for _ in range(50):
+            o = by_id.get(o.get("parentObservationId"))
+            if o is None:
+                return
+            yield o
+
+    # A failure shows on every span around it: only the innermost one is a row of its own.
+    covered = {a.get("id") for o in ordered if o.get("level") == "ERROR" for a in ancestors(o)}
+    asked, prompted, depth_at, steps = set(), set(), {}, []
+    for o in ordered:
+        kind, failed = o.get("type"), o.get("level") == "ERROR"
+        if kind == "EVENT":
+            row = "note"
+        elif kind in ("GENERATION", "TOOL"):
+            row = "model" if kind == "GENERATION" else "tool"
+        elif failed and o.get("id") not in covered and o.get("parentObservationId"):
+            row = "error"
+        else:
+            continue
+        s, e = parse_time(o.get("startTime")), parse_time(o.get("endTime"))
+        if s is None:
+            continue
+        index = pass_of(o)
+        # Inside a tool call (a sub-agent) everything sits below that call.
+        outer = next((a.get("id") for a in ancestors(o) if a.get("type") == "TOOL"), None)
+        depth = depth_at.get(outer, -1) + 1
+        figures, blocks = [], []
+        step = {"pass": index, "kind": row, "depth": depth, "start": max(0.0, s - t0), "failed": failed, "figures": figures, "blocks": blocks}
+        if e is not None and row != "note":
+            step["secs"] = max(0.0, e - s)
+            figures.append(["Took", took(step["secs"])])
+        elif e is None and running and row in ("model", "tool"):
+            step["running"] = True
+        name = str(o.get("name") or "")
+        if row == "model":
+            asked.add((index, outer))
+            sent = messages_of(o.get("input"))
+            if (index, outer) not in prompted:
+                prompted.add((index, outer))
+                blocks.append(["System prompt", "\n\n".join(t for r, t in sent if r == "system")])
+                blocks.append(["User prompt", "\n\n".join(t for r, t in sent if r in ("user", "human"))])
+            elif sent:
+                blocks.append(["Last message sent", sent[-1][1]])
+            out = o.get("output")
+            reply = content_of(out) if out is not None else ""
+            names = asked_tools(out)
+            if names and not reply:
+                reply = "calls " + ", ".join(names)
+            blocks.insert(0, ["Reply", reply])
+            step["title"] = first_line(reply) or str(o.get("model") or name or "model call")
+            i, c, n, r = usage_of(o)
+            if i:
+                figures.extend([["Input tokens", count_text(i)], ["Cached", f"{min(c, i) * 100 // i}%"]])
+            if n:
+                figures.append(["Output tokens", count_text(n)])
+            if r:
+                figures.append(["Thinking", count_text(r)])
+            if o.get("model"):
+                figures.append(["Model", str(o["model"])])
+        elif row == "tool":
+            step["depth"] = depth + ((index, outer) in asked)
+            depth_at[o.get("id")] = step["depth"]
+            given = o.get("input")
+            values = list(given.values()) if isinstance(given, dict) else [given]
+            step["title"] = f"{name or 'tool'}  {' '.join(whole(v)[:200] for v in values if v is not None)}".strip()
+            result = content_of(o.get("output")) if o.get("output") is not None else ""
+            code = result.rstrip().rpartition("[exit code ")[2]
+            if result.rstrip().endswith("]") and code[:-1].lstrip("-").isdigit():
+                figures.append(["Exit code", code[:-1]])
+                step["failed"] = failed or code[:-1] != "0"
+            blocks.extend([["Input", whole(given)], ["Output", result]])
+        elif row == "note":
+            step["title"] = name or "event"
+            blocks.append(["Text", whole(o.get("input") if o.get("input") is not None else o.get("output"))])
+        else:
+            step["title"] = f"{name or 'step'} failed"
+        if failed and o.get("statusMessage"):
+            blocks.append(["Message", str(o["statusMessage"])])
+            if row == "error":
+                step["title"] = f"{step['title']}: {first_line(str(o['statusMessage']))}"
+        step["title"] = step["title"][:200]
+        steps.append(step)
+    return steps
+
+
+def fit(texts):
+    """The longest length each text may keep for all of them to fit the budget."""
+    lengths = [min(len(t), STEP_TEXT_CAP) for t in texts]
+    low, high = 200, STEP_TEXT_CAP
+    while low < high:
+        mid = (low + high + 1) // 2
+        if sum(min(n, mid) for n in lengths) <= STEP_BUDGET:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def cut(s, cap):
+    return s if len(s) <= cap else s[:cap] + "\n… (cut: open the trace in Langfuse for the rest)"
+
+
 def status_of_trace(t, obs):
     if any((o.get("level") == "ERROR") for o in obs if not o.get("parentObservationId")):
         return "failed"
@@ -169,6 +342,15 @@ def get_run(req):
         index[o.get("id")] = p
         passes.append(p)
 
+    number = {key: n for n, key in enumerate(index)}
+
+    def pass_of(o):
+        return number.get(top_of(o).get("id"))
+
+    for o in nodes:
+        if o.get("output") is not None:
+            index[o.get("id")]["update"] = whole(o.get("output"))
+
     calls, activity, model = [], [], None
     totals = [0, 0, 0, 0]
     for o in sorted(obs, key=lambda o: o.get("startTime") or ""):
@@ -191,17 +373,29 @@ def get_run(req):
             if p is not None:
                 p["tools"] += 1
             if s:
-                activity.append({"t": max(0.0, s - t0), "agent": (p or {}).get("agent", ""), "text": f"Called {o.get('name') or 'a tool'}"})
+                activity.append({"t": max(0.0, s - t0), "pass": pass_of(o), "agent": (p or {}).get("agent", ""), "text": f"Called {o.get('name') or 'a tool'}"})
         if o.get("level") == "ERROR" and s:
-            activity.append({"t": max(0.0, s - t0), "agent": (p or {}).get("agent", ""), "text": text_of(o.get("statusMessage") or f"{o.get('name')} failed")[:200]})
-    for p in passes:
-        activity.append({"t": p["start"] + p["secs"], "agent": p["agent"], "text": "Failed" if p["result"] == "failed" else "Finished" if p["result"] == "done" else "Started"})
+            activity.append({"t": max(0.0, s - t0), "pass": pass_of(o), "agent": (p or {}).get("agent", ""), "text": text_of(o.get("statusMessage") or f"{o.get('name')} failed")[:200]})
+    for n, p in enumerate(passes):
+        activity.append({"t": p["start"] + p["secs"], "pass": n, "agent": p["agent"], "text": "Failed" if p["result"] == "failed" else "Finished" if p["result"] == "done" else "Started"})
     activity.sort(key=lambda a: -a["t"])
 
     status = "failed" if any(p["result"] == "failed" for p in passes) else status_of_trace(t, obs)
     lat = t.get("latency")
     seconds = float(lat) if isinstance(lat, (int, float)) else (max((p["start"] + p["secs"] for p in passes), default=0.0) or None)
     host = env("LANGFUSE_HOST").rstrip("/")
+    steps = steps_of(obs, by_id, pass_of, t0, status == "running")
+    dropped = len(steps) > MAX_STEPS
+    steps = steps[-MAX_STEPS:]
+    cap = fit([b[1] for s in steps for b in s["blocks"]] + [p["update"] for p in passes if "update" in p])
+    for s in steps:
+        s["blocks"] = [[label, cut(text, cap)] for label, text in s["blocks"] if text]
+    for p in passes:
+        if "update" in p:
+            p["update"] = cut(p["update"], cap)
+    final = t.get("output")
+    if final is not None and len(json.dumps(final, default=str)) > STEP_TEXT_CAP * 5:
+        final = None
     return {"run": {
         "title": "", "input": text_of(t.get("input")), "name": t.get("name") or "", "unix": int(t0) if t0 else None,
         "status": status, "seconds": seconds,
@@ -209,6 +403,7 @@ def get_run(req):
         "model_calls": len(calls) if calls else None, "tool_calls": sum(p["tools"] for p in passes), "model": model,
         "output": text_of(t.get("output")), "link": f"{host}/trace/{urllib.parse.quote(str(t['id']), safe='')}",
         "passes": passes, "calls": calls, "activity": activity[:30],
+        "steps": steps, "dropped": dropped, "final_state": final,
     }}
 
 

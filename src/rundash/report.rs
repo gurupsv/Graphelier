@@ -2,6 +2,7 @@
 //! Langfuse or a custom provider) fills one in; the screen knows nothing else. Apart from the id, the title and the
 //! status everything is optional, so a source with less data still renders and the panels it cannot fill say so.
 
+use super::steps::{self, Step};
 use crate::json::{self, Value};
 use crate::runview::{GroupState, LineKind, RunState, RunStatus, Tokens};
 
@@ -65,6 +66,13 @@ pub struct Pass {
     pub input: Option<u64>,
     pub cached: Option<u64>,
     pub output: Option<u64>,
+    /// 1 for the node's first execution, 2 for the next, ...
+    pub iteration: u32,
+    /// The state update the node returned.
+    pub update: Option<String>,
+    /// Its log group in the run it came from, and whether the runner saved a checkpoint before it (Retry from here).
+    pub group: Option<usize>,
+    pub checkpoint: bool,
 }
 
 /// One model call, for the cache-hit chart.
@@ -81,6 +89,8 @@ pub struct Activity {
     pub t: f64,
     pub agent: String,
     pub text: String,
+    /// Index into `passes`, when the line is about one.
+    pub pass: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +123,14 @@ pub struct RunReport {
     pub link: Option<String>,
     /// It is going on right now (the screen keeps refreshing).
     pub live: bool,
+    /// What happened inside the passes (empty when the source does not say).
+    pub steps: Vec<Step>,
+    /// What Relay noted before the run began: `(title, text)`.
+    pub intro: Vec<(String, String)>,
+    /// The state the run ended with: `(readable, JSON)`.
+    pub final_state: Option<(String, String)>,
+    /// The oldest log lines of a very long run were dropped, so steps are missing.
+    pub dropped: bool,
 }
 
 impl RunReport {
@@ -141,6 +159,10 @@ impl RunReport {
             model: None,
             link: None,
             live: false,
+            steps: vec![],
+            intro: vec![],
+            final_state: None,
+            dropped: false,
         }
     }
 
@@ -273,7 +295,10 @@ pub fn from_run(run: &RunState, id: &str, source: &str, workflow: &str, started_
             cached[g] += l.call.cached.min(l.call.tokens_in);
         }
     }
+    let mut groups = vec![];
     for (gi, g) in run.groups.iter().enumerate().filter(|(_, g)| !g.intro) {
+        let pass = r.passes.len();
+        groups.push(gi);
         let end = g.end.unwrap_or(run_end).max(g.start);
         r.passes.push(Pass {
             n: r.passes.len() + 1,
@@ -291,6 +316,10 @@ pub fn from_run(run: &RunState, id: &str, source: &str, workflow: &str, started_
             input: Some(g.tokens_in),
             cached: Some(cached[gi]),
             output: Some(g.tokens_out),
+            iteration: g.iteration,
+            update: run.lines.iter().rev().find(|l| l.kind == LineKind::Update && l.group == Some(gi)).map(|l| l.body.clone()),
+            group: Some(gi),
+            checkpoint: g.checkpoint.is_some(),
         });
         let name = label(&g.node);
         let tools = match g.tools {
@@ -299,17 +328,21 @@ pub fn from_run(run: &RunState, id: &str, source: &str, workflow: &str, started_
             n => format!("{n} tool calls"),
         };
         match g.state {
-            GroupState::Done => r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass finished in {} with {tools}.", dur(end - g.start)) }),
+            GroupState::Done => r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass finished in {} with {tools}.", dur(end - g.start)), pass: Some(pass) }),
             GroupState::Failed => {
                 let why = run.node_err.get(&g.node).map(|e| format!(": {}", one_line(e, 140))).unwrap_or_default();
-                r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass failed after {}{why}", dur(end - g.start)) });
+                r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass failed after {}{why}", dur(end - g.start)), pass: Some(pass) });
             }
-            GroupState::Waiting => r.activity.push(Activity { t: g.start, agent: name.clone(), text: "The pass is waiting for input.".to_string() }),
-            GroupState::Running => r.activity.push(Activity { t: g.start, agent: name.clone(), text: "The pass started.".to_string() }),
-            GroupState::Stopped => r.activity.push(Activity { t: end, agent: name.clone(), text: "The pass was stopped.".to_string() }),
+            GroupState::Waiting => r.activity.push(Activity { t: g.start, agent: name.clone(), text: "The pass is waiting for input.".to_string(), pass: Some(pass) }),
+            GroupState::Running => r.activity.push(Activity { t: g.start, agent: name.clone(), text: "The pass started.".to_string(), pass: Some(pass) }),
+            GroupState::Stopped => r.activity.push(Activity { t: end, agent: name.clone(), text: "The pass was stopped.".to_string(), pass: Some(pass) }),
         }
     }
     r.activity.reverse();
+    r.steps = steps::build(run, &groups);
+    r.intro = run.lines.iter().filter(|l| l.kind != LineKind::Node && l.group.and_then(|g| run.groups.get(g)).is_some_and(|g| g.intro)).map(|l| (l.title.clone(), l.body.clone())).collect();
+    r.final_state = run.final_state.clone().zip(run.final_json.clone());
+    r.dropped = run.dropped;
 
     r.tokens = Some(run.tok);
     let (llm, tools, _, _) = run.totals();

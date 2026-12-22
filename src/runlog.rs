@@ -25,6 +25,7 @@ const TAG_W: f32 = 50.0;
 const TIME_W: f32 = 58.0;
 /// Lines of a text block shown before "Show more".
 const BLOCK_LINES: usize = 12;
+const BLOCK_CHARS: usize = 4000;
 
 // ---- small helpers -----------------------------------------------------------------------------
 
@@ -523,8 +524,10 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
     }
     let total = content.lines().count();
     let expanded = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-    let cut = !expanded && total > BLOCK_LINES;
-    let shown: String = if cut { content.lines().take(BLOCK_LINES).collect::<Vec<_>>().join("\n") } else { content.to_string() };
+    // Long texts are cut until asked for: laying out megabytes every frame would stall the window.
+    let long = total > BLOCK_LINES || content.len() > BLOCK_CHARS;
+    let cut = !expanded && long;
+    let shown: String = if cut { content.lines().take(BLOCK_LINES).collect::<Vec<_>>().join("\n").chars().take(BLOCK_CHARS).collect() } else { content.to_string() };
     let mut rt = RichText::new(shown).size(11.0).color(color);
     if mono {
         rt = rt.monospace();
@@ -545,10 +548,11 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
         ui.add(egui::Label::new(rt).wrap_mode(TextWrapMode::Wrap));
     }
     if cut {
-        if ui.link(RichText::new(format!("Show {} more lines", total - BLOCK_LINES)).size(11.5)).clicked() {
+        let more = if total > BLOCK_LINES { format!("Show {} more lines", total - BLOCK_LINES) } else { "Show all".to_string() };
+        if ui.link(RichText::new(more).size(11.5)).clicked() {
             ui.data_mut(|d| d.insert_temp(id, true));
         }
-    } else if expanded && total > BLOCK_LINES && ui.link(RichText::new("Show less").size(11.5)).clicked() {
+    } else if expanded && long && ui.link(RichText::new("Show less").size(11.5)).clicked() {
         ui.data_mut(|d| d.insert_temp(id, false));
     }
 }

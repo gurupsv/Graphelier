@@ -1336,6 +1336,152 @@ mod smoke_tests {
     }
 
     #[test]
+    fn the_activity_view_lists_every_step_and_shows_the_selected_one() {
+        let feed = |s: &mut crate::runview::RunState, t: f64, e: &str| s.ingest(&crate::json::parse(e).unwrap(), t);
+        let mut run = crate::runview::RunState::new();
+        run.status = crate::runview::RunStatus::Running;
+        run.started = Some(0.0);
+        feed(&mut run, 0.5, r#"{"event":"node_start","node":"dev_agent"}"#);
+        feed(&mut run, 0.6, r#"{"event":"llm_start","node":"dev_agent","model":"m-1","prompt":"Go","system":"Be careful"}"#);
+        feed(&mut run, 1.0, r#"{"event":"llm_end","node":"dev_agent","model":"m-1","ms":400,"text":"I will run the tests","input_tokens":1000,"output_tokens":20,"tool_calls":["run_shell"]}"#);
+        feed(&mut run, 1.1, r#"{"event":"tool_start","node":"dev_agent","tool":"run_shell","id":"a","input":"{\"command\": \"cargo test\"}"}"#);
+        feed(&mut run, 3.0, r#"{"event":"tool_end","node":"dev_agent","tool":"run_shell","id":"a","ms":1900,"output":"2 failed\n[exit code 101]","chars":24}"#);
+        feed(&mut run, 3.1, r#"{"event":"tool_start","node":"dev_agent","tool":"read_file","id":"b","input":"{\"path\": \"src/lib.rs\"}"}"#);
+        let rep = crate::rundash::report::from_run(&run, "live", "local", "wf", None, 4.0);
+        let titles: Vec<&str> = rep.steps.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["I will run the tests", "run_shell  cargo test", "read_file  src/lib.rs"]);
+        assert!(rep.steps[1].failed && rep.steps[1].depth == 1, "a tool sits under the call that asked for it");
+        assert!(rep.steps[0].blocks.iter().any(|(l, t)| *l == "System prompt" && t == "Be careful"));
+        assert!(rep.steps[2].running && rep.steps[2].secs.is_none(), "a call in flight is a step too");
+
+        let mut app = demo();
+        app.run = run;
+        app.open_rundash();
+        app.rundash.act.open = true;
+        let t = window_texts(&mut app, Tab::Graph);
+        for want in ["← Overview", "Activity", "Errors", "Dev agent", "cargo test", "read_file"] {
+            assert!(t.iter().any(|x| x.contains(want)), "{want} missing: {t:?}");
+        }
+        // the selected step shows everything recorded about it
+        app.rundash.act.paused = true;
+        app.rundash.act.selected = Some(crate::rundash::activity::Key::Step(Some(0), 1));
+        for dark in [true, false] {
+            app.rundash.dark_pref = Some(dark);
+            let t = window_texts(&mut app, Tab::Graph);
+            for want in ["Exit code", "101", "Input", "Output", "command: cargo test", "2 failed"] {
+                assert!(t.iter().any(|x| x.contains(want)), "{want} missing: {t:?}");
+            }
+        }
+        // a click on a row selects it
+        let ctx = egui::Context::default();
+        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0)));
+        let draw = |app: &mut App, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ui| app.app_ui(ui));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        draw(&mut app, vec![]);
+        let at = draw(&mut app, vec![])
+            .iter()
+            .find_map(|cs| match &cs.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("read_file  src") => Some(t.pos + vec2(4.0, 4.0)),
+                _ => None,
+            })
+            .expect("the running call is listed");
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        draw(&mut app, vec![egui::Event::PointerMoved(at)]);
+        draw(&mut app, vec![button(true)]);
+        draw(&mut app, vec![button(false)]);
+        assert_eq!(app.rundash.act.selected, Some(crate::rundash::activity::Key::Step(Some(0), 2)));
+        app.rundash.act.filter = crate::rundash::activity::Filter::Model;
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(!t.iter().any(|x| x.starts_with("run_shell")), "tool rows are filtered out: {t:?}");
+        key_press(&mut app, Key::Escape, Modifiers::NONE);
+        assert!(!app.rundash.act.open, "Esc goes back to the overview");
+        let t = window_texts(&mut app, Tab::Graph);
+        assert!(t.iter().any(|x| x.contains("Open activity")), "{t:?}");
+    }
+
+    #[test]
+    fn the_activity_view_follows_searches_moves_by_key_and_exports() {
+        use crate::rundash::activity::Key as Row;
+        let feed = |app: &mut App, t: f64, e: &str| app.run.ingest(&crate::json::parse(e).unwrap(), t);
+        let mut app = demo();
+        app.run = crate::runview::RunState::new();
+        app.run.status = crate::runview::RunStatus::Running;
+        app.run.started = Some(0.0);
+        feed(&mut app, 0.5, r#"{"event":"node_start","node":"dev_agent"}"#);
+        feed(&mut app, 1.0, r#"{"event":"llm_end","node":"dev_agent","model":"m-1","ms":400,"text":"I will run the tests","tool_calls":["run_shell"]}"#);
+        feed(&mut app, 3.0, r#"{"event":"tool_end","node":"dev_agent","tool":"run_shell","id":"a","ms":1900,"output":"Needle ``` 2 failed\n[exit code 101]","chars":24}"#);
+        app.open_rundash();
+        let ctx = egui::Context::default();
+        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0)));
+        let draw = |app: &mut App, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ui| app.app_ui(ui));
+            out.textures_delta.clear();
+            out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>()
+        };
+        let press = |key| egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        draw(&mut app, vec![]);
+        let rep = crate::rundash::report::from_run(&app.run, "live", "local", "wf", None, 4.0);
+        app.rundash.act.show(&rep, None);
+
+        // follow: the newest step stays selected
+        draw(&mut app, vec![]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Step(Some(0), 1)));
+        feed(&mut app, 3.2, r#"{"event":"llm_end","node":"dev_agent","model":"m-1","ms":100,"text":"Fixing it"}"#);
+        app.rundash.live_key_reset();
+        draw(&mut app, vec![]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Step(Some(0), 2)));
+
+        // moving by key stops following, and says what is new since
+        draw(&mut app, vec![press(Key::ArrowUp)]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Step(Some(0), 1)));
+        assert!(app.rundash.act.paused);
+        feed(&mut app, 3.5, r#"{"event":"llm_end","node":"dev_agent","model":"m-1","ms":100,"text":"Done"}"#);
+        app.rundash.live_key_reset();
+        draw(&mut app, vec![]);
+        let t = draw(&mut app, vec![]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Step(Some(0), 1)));
+        assert!(t.iter().any(|x| x == "Jump to latest (1 new)"), "{t:?}");
+
+        // left goes to the pass, then closes it; right opens it and steps in
+        draw(&mut app, vec![press(Key::ArrowLeft)]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Pass(0)));
+        draw(&mut app, vec![press(Key::ArrowLeft)]);
+        assert!(!draw(&mut app, vec![]).iter().any(|x| x == "Fixing it"), "the pass is closed");
+        draw(&mut app, vec![press(Key::ArrowRight)]);
+        draw(&mut app, vec![press(Key::ArrowRight)]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Step(Some(0), 0)));
+        draw(&mut app, vec![press(Key::E)]);
+        assert_eq!(app.rundash.act.selected, Some(Row::Step(Some(0), 1)), "E goes to the failed call");
+
+        // `/` searches titles and texts; Esc clears, then leaves the field, then the view
+        draw(&mut app, vec![egui::Event::Text("/".into())]);
+        draw(&mut app, vec![egui::Event::Text("needle".into())]);
+        assert_eq!(app.rundash.act.query, "needle");
+        let t = draw(&mut app, vec![]);
+        assert!(t.iter().any(|x| x.starts_with("run_shell")) && !t.iter().any(|x| x == "Fixing it"), "{t:?}");
+        draw(&mut app, vec![press(Key::Escape)]);
+        draw(&mut app, vec![]);
+        assert!(app.rundash.act.open);
+        if !app.rundash.act.query.is_empty() {
+            draw(&mut app, vec![press(Key::Escape)]);
+        }
+        assert!(app.rundash.act.query.is_empty() && app.rundash.act.open);
+        draw(&mut app, vec![]);
+        draw(&mut app, vec![press(Key::Escape)]);
+        assert!(!app.rundash.act.open);
+
+        // export holds every step, whatever is on screen
+        let rep = crate::rundash::report::from_run(&app.run, "live", "local", "wf", None, 4.0);
+        let md = crate::rundash::activity::markdown(&rep);
+        for want in ["# wf: Running", "I will run the tests", "### run_shell", "Exit code: 101", "````\nNeedle ``` 2 failed", "Fixing it", "Done"] {
+            assert!(md.contains(want), "{want} missing:\n{md}");
+        }
+    }
+
+    #[test]
     fn the_run_viewer_asks_langfuse_when_it_is_the_source_and_says_why_it_cannot() {
         let mut app = demo();
         app.graph.env = vec![crate::env::EnvVar::new("LANGFUSE_PUBLIC_KEY", "pk", false), crate::env::EnvVar::new("LANGFUSE_SECRET_KEY", "sk-unreachable", true), crate::env::EnvVar::new("LANGFUSE_HOST", "http://127.0.0.1:1", false)];

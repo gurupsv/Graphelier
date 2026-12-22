@@ -83,6 +83,7 @@ impl RunSource for LangfuseSource {
 mod tests {
     use super::*;
     use crate::rundash::report::{PassResult, Status};
+    use crate::rundash::steps::StepKind;
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -93,8 +94,8 @@ mod tests {
     const TRACE: &str = r#"{"id":"t1","name":"LangGraph","timestamp":"2026-12-21T12:00:00.000Z","latency":42.5,"input":{"task":"Fix the login"},"observations":[
       {"id":"r","type":"SPAN","name":"LangGraph","startTime":"2026-12-21T12:00:00.000Z","endTime":"2026-12-21T12:00:42.500Z","parentObservationId":null},
       {"id":"n1","type":"SPAN","name":"developer","startTime":"2026-12-21T12:00:01.000Z","endTime":"2026-12-21T12:00:20.000Z","parentObservationId":"r"},
-      {"id":"g1","type":"GENERATION","name":"ChatAnthropic","model":"claude-x","startTime":"2026-12-21T12:00:02.000Z","endTime":"2026-12-21T12:00:05.000Z","parentObservationId":"n1","usageDetails":{"input":100,"output":20,"input_cache_read":600}},
-      {"id":"t","type":"TOOL","name":"grep","startTime":"2026-12-21T12:00:06.000Z","endTime":"2026-12-21T12:00:07.000Z","parentObservationId":"n1"},
+      {"id":"g1","type":"GENERATION","name":"ChatAnthropic","model":"claude-x","startTime":"2026-12-21T12:00:02.000Z","endTime":"2026-12-21T12:00:05.000Z","parentObservationId":"n1","input":[{"role":"system","content":"Be careful sk-test-secret"},{"role":"user","content":"Go"}],"output":{"role":"assistant","content":"","tool_calls":[{"name":"grep"}]},"usageDetails":{"input":100,"output":20,"input_cache_read":600}},
+      {"id":"t","type":"TOOL","name":"grep","startTime":"2026-12-21T12:00:06.000Z","endTime":"2026-12-21T12:00:07.000Z","parentObservationId":"n1","input":{"pattern":"login"},"output":{"role":"tool","content":"none\n[exit code 1]"}},
       {"id":"n2","type":"SPAN","name":"tester","startTime":"2026-12-21T12:00:21.000Z","endTime":"2026-12-21T12:00:40.000Z","parentObservationId":"r","level":"ERROR"}]}"#;
 
     /// A fake Langfuse: answers the list and the trace, and records the request line and the Basic auth header.
@@ -137,6 +138,13 @@ mod tests {
         assert_eq!((r.passes[0].agent.as_str(), r.passes[0].input, r.passes[0].cached, r.passes[1].result), ("developer", Some(700), Some(600), PassResult::Failed));
         assert_eq!(r.seconds, Some(42.5));
         assert!(r.link.as_deref().is_some_and(|l| l.ends_with("/trace/t1")));
+        // the steps: the model call, the tool it asked for below it, and the node that failed with nothing inside
+        let steps: Vec<_> = r.steps.iter().map(|s| (s.kind, s.pass, s.depth, s.title.as_str(), s.failed)).collect();
+        assert_eq!(steps, [(StepKind::Model, Some(0), 0, "calls grep", false), (StepKind::Tool, Some(0), 1, "grep login", true), (StepKind::Error, Some(1), 0, "tester failed", true)]);
+        let block = |i: usize, label: &str| r.steps[i].blocks.iter().find(|(l, _)| l == label).map(|(_, t)| t.as_str());
+        assert_eq!((block(0, "User prompt"), block(1, "Input"), block(1, "Output")), (Some("Go"), Some("pattern: login"), Some("none\n[exit code 1]")));
+        assert!(block(0, "System prompt").is_some_and(|t| t.starts_with("Be careful") && !t.contains("sk-test-secret")), "scrubbed");
+        assert!(r.steps[1].figures.iter().any(|(n, v)| n == "Exit code" && v == "1"));
         let seen = server.join().expect("server");
         assert!(seen[0].contains("fromTimestamp=2026-12-") && seen[0].contains("tags=relay-workflow%3Amy+wf"), "{}", seen[0]);
         // base64 of pk-test:sk-test-secret

@@ -17,8 +17,12 @@ use crate::json::{self, num, obj, string, Value};
 
 /// How many runs a folder keeps; starting one more removes the oldest.
 pub const KEEP_RUNS: usize = 30;
-/// A recording stops growing past this size (model prompts can be large).
+/// Past this size a recording keeps every record but cuts its long texts (model prompts can be large).
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// What is left of a long text past `MAX_BYTES`.
+const CUT_CHARS: usize = 600;
+/// A recording never grows past this (`read_run` reads 80 MB).
+const HARD_BYTES: u64 = 78 * 1024 * 1024;
 const RUN_FILE: &str = "run.jsonl";
 const META_FILE: &str = "meta.json";
 
@@ -88,10 +92,14 @@ impl Recorder {
         let Some(f) = self.file.as_mut() else { return };
         let mut line = json::to_string(v);
         line.push('\n');
-        if self.bytes + line.len() as u64 > MAX_BYTES {
+        if self.truncated || self.bytes + line.len() as u64 > MAX_BYTES {
             self.truncated = true;
-            self.file = None;
-            return;
+            line = json::to_string(&cut_texts(v));
+            line.push('\n');
+            if self.bytes + line.len() as u64 > HARD_BYTES {
+                self.file = None;
+                return;
+            }
         }
         if f.write_all(line.as_bytes()).is_err() {
             self.file = None;
@@ -102,6 +110,19 @@ impl Recorder {
 
     pub fn write_meta(&self, m: &Meta) {
         let _ = crate::safefs::write_atomic(&self.dir.join(META_FILE), json::to_string_pretty(&m.to_value()).as_bytes(), Some(0o600));
+    }
+}
+
+/// `v` with every text cut to `CUT_CHARS`.
+fn cut_texts(v: &Value) -> Value {
+    match v {
+        Value::Str(s) => match s.char_indices().nth(CUT_CHARS) {
+            Some((at, _)) => Value::Str(format!("{}…", &s[..at])),
+            None => v.clone(),
+        },
+        Value::Arr(a) => Value::Arr(a.iter().map(cut_texts).collect()),
+        Value::Obj(o) => Value::Obj(o.iter().map(|(k, x)| (k.clone(), cut_texts(x))).collect()),
+        _ => v.clone(),
     }
 }
 
@@ -372,6 +393,24 @@ pub mod tests {
         assert_eq!(left, vec![b.id.clone()]);
         assert!(base.join("keep.txt").is_file() && runs.join("notes").is_dir(), "nothing else is touched");
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_recording_past_its_size_keeps_every_record_with_long_texts_cut() {
+        let base = temp("hist-big");
+        let mut r = Recorder::start(&base.join(".relay").join("runs"), "Big", true, "{}").unwrap();
+        let big = "x".repeat(1 << 20);
+        for i in 0..70 {
+            r.write(&rec_event(i as f64, &json::parse(&format!(r#"{{"event":"tool_end","n":{i},"output":"{big}"}}"#)).unwrap()));
+        }
+        assert!(r.truncated);
+        let text = std::fs::read_to_string(r.dir.join(RUN_FILE)).unwrap();
+        assert_eq!(text.lines().count(), 71, "no record is lost");
+        assert!(text.len() as u64 <= HARD_BYTES);
+        let last = json::parse(text.lines().last().unwrap()).unwrap();
+        assert_eq!(last.get("e").map(|e| e.s("output").chars().count()), Some(CUT_CHARS + 1));
+        assert!(read_run(&r.dir).is_ok(), "the file can still be read");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

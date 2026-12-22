@@ -179,6 +179,20 @@ pub struct RunLine {
     pub call: CallInfo,
 }
 
+/// A model or tool call that has started and not ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InFlight {
+    pub node: String,
+    pub tool: bool,
+    /// The tool's or the model's name.
+    pub name: String,
+    /// The tool's input, or the last message sent to the model.
+    pub input: String,
+    pub at: f64,
+    /// The tool's run id; for a model call, the `ask_*` call it runs under.
+    pub id: String,
+}
+
 /// The numbers of one model or tool call (all zero / empty for other lines).
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct CallInfo {
@@ -194,6 +208,9 @@ pub struct CallInfo {
     pub repeat: u32,
     /// Tools: the call's run id.
     pub id: String,
+    /// Tools: size of the whole result. Model calls: old tool results replaced in what was sent.
+    pub chars: u64,
+    pub cleared: u64,
     /// Inside a sub-agent: its ident, and the `id` of the `ask_*` call that runs it.
     pub agent: String,
     pub via: String,
@@ -314,6 +331,10 @@ pub struct RunState {
     /// Use an offline fake chat model (no API key, no network).
     pub mock: bool,
     pub lines: Vec<RunLine>,
+    /// Old lines were dropped from `lines` to keep a very long run responsive.
+    pub dropped: bool,
+    /// Model and tool calls that started and have not ended.
+    pub in_flight: Vec<InFlight>,
     pub status: RunStatus,
     /// Text the user types to answer a human-input node.
     pub reply: String,
@@ -430,6 +451,8 @@ impl RunState {
             python: String::new(), // empty = auto (`interp::resolve`)
             mock: true,
             lines: vec![],
+            dropped: false,
+            in_flight: vec![],
             status: RunStatus::Idle,
             reply: String::new(),
             prompt: String::new(),
@@ -496,6 +519,8 @@ impl RunState {
         self.streaming.clear();
         self.clock_offset = None;
         self.lines.clear();
+        self.dropped = false;
+        self.in_flight.clear();
         self.groups.clear();
         self.active_group.clear();
         self.intro = None;
@@ -536,6 +561,7 @@ impl RunState {
     /// Nodes still marked running when the run ends or is stopped are no longer running.
     pub(crate) fn settle(&mut self, finished: bool) {
         self.activity.clear();
+        self.in_flight.clear();
         self.paused = false;
         self.pause_asked = false;
         let end = self.finished.zip(self.started).map(|(f, s)| f - s);
@@ -584,6 +610,7 @@ impl RunState {
     fn add(&mut self, line: RunLine) {
         if self.lines.len() > 3000 {
             self.lines.drain(..500); // a group whose header went with them shows its lines as plain lines
+            self.dropped = true;
         }
         self.lines.push(line);
     }
@@ -916,6 +943,7 @@ impl RunState {
                 r.set_what(&node, what, now);
                 let (agent, via) = (e.s("agent"), e.s("via"));
                 r.pending.entry(format!("{node}\u{0}llm{via}")).or_default().push_back(e.s("prompt"));
+                r.in_flight.push(InFlight { node: node.clone(), tool: false, name: model.clone(), input: e.s("prompt"), at, id: via.clone() });
                 let (system, user) = (e.s("system"), e.s("user"));
                 if !node.is_empty() && !(system.is_empty() && user.is_empty()) {
                     let call = CallInfo { agent, via, ..CallInfo::default() };
@@ -923,6 +951,7 @@ impl RunState {
                 }
             }
             "llm_end" => {
+                r.landed(&node, false, &e.s("via"));
                 r.streaming.remove(&node);
                 let model = e.s("model");
                 let (tin, tout) = (e.f("input_tokens", 0.0) as u64, e.f("output_tokens", 0.0) as u64);
@@ -971,7 +1000,7 @@ impl RunState {
                     }
                     body.push_str(&format!("→ calls {}", calls.join(", ")));
                 }
-                let call = CallInfo { ms, tokens_in: tin, tokens_out: tout, name: model, cached, reasoning, agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
+                let call = CallInfo { ms, tokens_in: tin, tokens_out: tout, name: model, cached, reasoning, cleared, agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
                 r.push_call(&node, LineKind::Llm, title, body, prompt, at, call);
             }
             "tool_start" => {
@@ -979,9 +1008,11 @@ impl RunState {
                 r.set_what(&node, format!("tool {tool}"), now);
                 let key = tool_key(&node, &tool, &e.s("id"));
                 r.pending.entry(key).or_default().push_back(e.s("input"));
+                r.in_flight.push(InFlight { node: node.clone(), tool: true, name: tool.clone(), input: e.s("input"), at, id: e.s("id") });
             }
             "tool_end" => {
                 let tool = e.s("tool");
+                r.landed(&node, true, &e.s("id"));
                 r.node_stats.entry(node.clone()).or_default().tool_calls += 1;
                 if let Some(g) = r.group_of(&node) {
                     g.tools += 1;
@@ -994,6 +1025,7 @@ impl RunState {
                 let call = CallInfo { ms, name: tool.clone(), repeat, id: e.s("id"), agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
                 // `chars` is the size of the whole result (what the model read); the event text is only its start.
                 let chars = e.f("chars", 0.0) as u64;
+                let call = CallInfo { chars, ..call };
                 let size = if e.b("truncated") { format!(" · {} chars, start shown", crate::runlog::tokens(chars)) } else { String::new() };
                 r.push_call(&node, LineKind::Tool, format!("{tool}{took}{size}"), e.s("output"), input, at, call);
             }
@@ -1002,6 +1034,7 @@ impl RunState {
                     r.streaming.remove(&node);
                 }
                 r.set_what(&node, "running".into(), now);
+                r.landed(&node, ev == "tool_error", &e.s(if ev == "llm_error" { "via" } else { "id" }));
                 let what = if ev == "llm_error" {
                     r.take_pending(&format!("{node}\u{0}llm{}", e.s("via")));
                     "model call".to_string()
@@ -1025,7 +1058,7 @@ impl RunState {
                 r.node_preview.insert(node.clone(), preview(&upd));
                 r.end_group(&node, GroupState::Done, at);
                 let took = r.node_stats.get(&node).and_then(|s| s.last_ms).map(|m| format!(" · {}", millis(m))).unwrap_or_default();
-                r.push_in_node(&node, LineKind::Update, format!("result{took}"), shorten(&pretty, 6000), String::new(), at);
+                r.push_in_node(&node, LineKind::Update, format!("result{took}"), pretty, String::new(), at);
             }
             ev @ ("interrupt" | "breakpoint") => {
                 let is_bp = ev == "breakpoint";
@@ -1083,6 +1116,13 @@ impl RunState {
             self.pending.remove(key);
         }
         v
+    }
+
+    /// A call ended: forget the oldest one in flight that matches.
+    fn landed(&mut self, node: &str, tool: bool, id: &str) {
+        if let Some(i) = self.in_flight.iter().position(|c| c.node == node && c.tool == tool && c.id == id) {
+            self.in_flight.remove(i);
+        }
     }
 
     fn record(&mut self, p: CallPoint) {
@@ -1219,7 +1259,7 @@ impl RunState {
         let was_full = rec.truncated;
         rec.write(&v);
         if rec.truncated && !was_full {
-            self.push(LineKind::Info, "Run history", "This run is larger than 64 MB: the saved copy stops here.");
+            self.push(LineKind::Info, "Run history", "This run is larger than 64 MB: from here on the saved copy keeps every step with its long texts cut.");
         }
     }
 
@@ -1556,6 +1596,10 @@ impl App {
                     env.push((v, "mock:offline".to_string()));
                 }
             }
+        }
+        // Saved runs keep whole prompts, replies and tool results (the runtime clips them to 600 characters otherwise).
+        if !env.iter().any(|(k, _)| k == "RELAY_EVENT_CHARS") {
+            env.push(("RELAY_EVENT_CHARS".to_string(), "0".to_string()));
         }
         // Names the workflow on its Langfuse traces (tag `relay-workflow:<name>`), which the Run viewer filters by.
         env.retain(|(k, _)| k != "RELAY_WORKFLOW");

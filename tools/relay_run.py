@@ -48,7 +48,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 35  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 36  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -2374,13 +2374,23 @@ def _plain(obj):
 
 
 def _clip(value, limit=600):
+    """`value` as text, cut to `limit` characters (0 = not cut)."""
     if not isinstance(value, str):
         try:
             value = json.dumps(value, default=_plain, ensure_ascii=False)
         except Exception:  # noqa: BLE001
             value = repr(value)
     value = value.strip()
-    return value if len(value) <= limit else value[:limit] + "…"
+    return value if not limit or len(value) <= limit else value[:limit] + "…"
+
+
+def _event_chars(default=600):
+    """How much of a prompt, reply, tool input or output an event carries: `RELAY_EVENT_CHARS` (0 = all of it),
+    else `default`. A value that is not a number counts as unset. Relay sets 0 for its own runs."""
+    try:
+        return max(0, int(os.environ.get("RELAY_EVENT_CHARS", "").strip()))
+    except ValueError:
+        return default
 
 
 def _content_text(content):
@@ -2556,8 +2566,8 @@ def make_tracer():
             extra = {}
             if given and owner is not None and seen not in self.prompted:
                 self.prompted.add(seen)
-                extra = {k: _clip(v, 20000) for k, v in given.items() if v}
-            emit(event="llm_start", node=owner, model=model, prompt=_clip(prompt), **extra, **sub)
+                extra = {k: _clip(v, _event_chars(20000)) for k, v in given.items() if v}
+            emit(event="llm_start", node=owner, model=model, prompt=_clip(prompt, _event_chars()), **extra, **sub)
 
         def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, metadata=None, **kwargs):
             try:
@@ -2625,7 +2635,7 @@ def make_tracer():
                 calls = [c.get("name") for c in (getattr(msg, "tool_calls", None) or []) if isinstance(c, dict)]
                 if calls:
                     info["tool_calls"] = calls
-                emit(event="llm_end", node=owner, model=model, ms=ms, text=_clip(text), **info)
+                emit(event="llm_end", node=owner, model=model, ms=ms, text=_clip(text, _event_chars()), **info)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -2648,7 +2658,7 @@ def make_tracer():
                 asked = (kwargs.get("metadata") or {}).get("relay_agent")
                 if asked:
                     self.asking[run_id] = {"agent": asked, "via": str(run_id)}
-                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str), **sub)
+                emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str, _event_chars()), **sub)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -2658,9 +2668,10 @@ def make_tracer():
                 owner, name, ms = self._end(run_id)
                 out = getattr(output, "content", output)
                 out = _content_text(out) if isinstance(out, list) else out
-                full = out if isinstance(out, str) else _clip(out, 10**9)
-                # `chars`: the size of the whole result the model reads (the event carries only its start)
-                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(out), chars=len(full.strip()), truncated=len(full.strip()) > 600, **sub)
+                full = out if isinstance(out, str) else _clip(out, 0)
+                # `chars`: the size of the whole result the model reads (the event may carry only its start)
+                limit = _event_chars()
+                emit(event="tool_end", node=owner, tool=name, id=str(run_id), ms=ms, output=_clip(out, limit), chars=len(full.strip()), truncated=bool(limit) and len(full.strip()) > limit, **sub)
             except Exception:  # noqa: BLE001
                 pass
 

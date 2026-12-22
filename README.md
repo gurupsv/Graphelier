@@ -198,6 +198,17 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
 
    *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
    common key formats, `password=…` and private keys are replaced by `••••••` before they reach the log.
+   **Run viewer and activity.** The chart button at the right of the tab row (`Ctrl/Cmd+Shift+R`) opens an overview of
+   one run, the one going now or a saved one. *Open activity* (or a row of *Recent activity*) shows every step: passes,
+   model calls, tool calls, waits and errors with their times. Select one for all that was recorded about it (prompts,
+   reply, tool input and output, tokens, exit code, state update); filter by Model, Tools or Errors, or search (`/`)
+   the titles and texts. `Up` / `Down` move, `Right` / `Left` open and close a pass, `E` goes to the next failed step.
+   A live run is followed: the newest step stays selected until you pick another or scroll up (*Follow* or *Jump to
+   latest* turns it back on). *Export* saves the whole run, with prompts and tool output, as a Markdown file (secrets
+   are masked as on screen). `Esc` clears the search, then goes back, as *Overview* does. With Langfuse as the source the steps come from the trace; very long texts are cut there. Relay records prompts, replies and tool results whole, so run files can get large: delete the runs you
+   do not need in History. Past 64 MB a run file keeps every step with its texts cut to 600 characters. Runs saved by
+   earlier versions hold only the start of long texts. A run of the project folder (CI) still logs 600 characters unless
+   `RELAY_EVENT_CHARS` says otherwise (0 = everything).
    **History, timeline and compare.** Every run is saved (after the scrubber) in a hidden `.relay/runs` folder next to
    the project (the last 30; the folder ignores itself in git). *History* on the left lists them with outcome, time,
    calls and tokens: *Open* shows a saved run as if it had just run (log, result, node colours on the canvas), *Compare*

@@ -8,17 +8,26 @@
 //!               "passes": [{"agent", "result", "start", "secs", "tools", "input", "cached", "output"}],
 //!               "calls": [{"input", "cached"}], "activity": [{"t", "agent", "text"}]}}`
 //!
+//! `get` may also carry the steps of the Activity view (without them it says they are not provided):
+//! `"steps": [{"pass": <index into passes>, "kind": "model|tool|waiting|error|note", "depth", "title", "start", "secs",
+//! "failed", "running", "figures": [["name", "value"]], "blocks": [["label", "text"]]}]`, plus `"dropped": true` when
+//! older steps were left out, `"final_state"` (any JSON), a pass `"update"` text and an activity `"pass"` index.
+//!
 //! `status` is completed / failed / running / waiting / stopped / unknown; a pass `result` is done / failed /
 //! running / waiting / stopped.
 
 use super::report::{dur, label, title_of_input, Activity, CallSample, Pass, PassResult, RunReport, Status};
 use super::source::RunEntry;
-use crate::json::Value;
+use super::steps::{Named, Step, StepKind};
+use crate::json::{self, Value};
 use crate::runview::Tokens;
 
 const MAX_PASSES: usize = 500;
 const MAX_CALLS: usize = 5000;
 const MAX_ACTIVITY: usize = 100;
+const MAX_STEPS: usize = 5000;
+/// Figures and texts of one step.
+const MAX_NAMED: usize = 16;
 
 pub fn status_of(s: &str) -> Status {
     match s.trim().to_ascii_lowercase().as_str() {
@@ -71,6 +80,53 @@ pub fn entries(v: &Value) -> Vec<RunEntry> {
     out
 }
 
+/// `[["name", "value"], ..]`; anything else is skipped.
+fn named(v: &Value, key: &str) -> Named {
+    v.get(key)
+        .map(Value::arr)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|pair| match pair.arr() {
+            [name, value] => {
+                let name = name.str().filter(|n| !n.trim().is_empty())?;
+                let value = value.str().filter(|t| !t.trim().is_empty())?;
+                Some((name.to_string().into(), value.to_string()))
+            }
+            _ => None,
+        })
+        .take(MAX_NAMED)
+        .collect()
+}
+
+/// The newest `MAX_STEPS` of them, in the order they started; true when some were left out.
+fn steps_of(r: &Value, passes: &[Pass]) -> (Vec<Step>, bool) {
+    let all = r.get("steps").map(Value::arr).unwrap_or_default();
+    let mut out: Vec<Step> = all[all.len().saturating_sub(MAX_STEPS)..]
+        .iter()
+        .filter_map(|v| {
+            let kind = match text(v, "kind")?.to_ascii_lowercase().as_str() {
+                "model" => StepKind::Model,
+                "tool" => StepKind::Tool,
+                "waiting" => StepKind::Waiting,
+                "error" => StepKind::Error,
+                _ => StepKind::Note,
+            };
+            let pass = count(v, "pass").map(|n| n as usize).filter(|n| *n < passes.len());
+            let node = pass.map_or("", |p| passes[p].agent.as_str());
+            let mut s = Step::new(kind, pass, node, count(v, "depth").unwrap_or(0).min(8) as u8, secs(v, "start").unwrap_or(0.0));
+            s.title = crate::rundash::report::one_line(&text(v, "title").unwrap_or_default(), 160);
+            s.secs = secs(v, "secs");
+            s.failed = kind == StepKind::Error || v.get("failed").and_then(Value::bool) == Some(true);
+            s.running = v.get("running").and_then(Value::bool) == Some(true);
+            s.figures = named(v, "figures");
+            s.blocks = named(v, "blocks");
+            Some(s)
+        })
+        .collect();
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    (out, all.len() > MAX_STEPS)
+}
+
 /// The answer to `get`.
 pub fn report(v: &Value, id: &str, source: &str, workflow: &str) -> Result<RunReport, String> {
     let r = v.get("run").filter(|r| matches!(r, Value::Obj(_))).ok_or("the provider's answer has no run")?;
@@ -111,6 +167,10 @@ pub fn report(v: &Value, id: &str, source: &str, workflow: &str) -> Result<RunRe
             input: count(p, "input"),
             cached: count(p, "cached"),
             output: count(p, "output"),
+            iteration: 1,
+            update: p.get("update").and_then(Value::str).filter(|u| !u.trim().is_empty()).map(str::to_string),
+            group: None,
+            checkpoint: false,
         })
         .collect();
     rep.calls = r.get("calls").map(Value::arr).unwrap_or_default().iter().take(MAX_CALLS).map(|c| CallSample { input: count(c, "input").unwrap_or(0), cached: count(c, "cached").unwrap_or(0) }).filter(|c| c.input > 0).collect();
@@ -120,8 +180,12 @@ pub fn report(v: &Value, id: &str, source: &str, workflow: &str) -> Result<RunRe
         .unwrap_or_default()
         .iter()
         .take(MAX_ACTIVITY)
-        .filter_map(|a| Some(Activity { t: secs(a, "t").unwrap_or(0.0), agent: text(a, "agent").unwrap_or_default(), text: text(a, "text")? }))
+        .filter_map(|a| Some(Activity { t: secs(a, "t").unwrap_or(0.0), agent: text(a, "agent").unwrap_or_default(), text: text(a, "text")?, pass: count(a, "pass").map(|n| n as usize).filter(|n| *n < rep.passes.len()) }))
         .collect();
+    let (steps, cut) = steps_of(r, &rep.passes);
+    rep.steps = steps;
+    rep.dropped = cut || r.get("dropped").and_then(Value::bool) == Some(true);
+    rep.final_state = r.get("final_state").filter(|s| !matches!(s, Value::Null)).map(|s| (json::to_string_readable(s), json::to_string_pretty(s)));
     let (head, detail) = (text(r, "headline"), text(r, "detail"));
     let (h, d) = describe(&rep);
     rep.headline = head.unwrap_or(h);
@@ -145,6 +209,22 @@ fn describe(r: &RunReport) -> (String, String) {
 mod tests {
     use super::*;
     use crate::json::parse;
+
+    #[test]
+    fn steps_are_read_in_start_order_and_odd_values_are_skipped() {
+        let g = parse(
+            r#"{"run":{"status":"completed","final_state":{"report":"ok"},"passes":[{"agent":"dev","update":"{}"}],"activity":[{"t":1,"text":"x","pass":0},{"t":1,"text":"y","pass":9}],
+              "steps":[{"pass":0,"kind":"tool","depth":1,"title":"grep\nsecond","start":2,"secs":1,"failed":true,"figures":[["Took","1s"],["bad"],[1,"x"]],"blocks":[["Output","found"],["Input",""]]},
+                       {"pass":7,"kind":"model","start":1},{"title":"no kind"},5]}}"#,
+        )
+        .expect("json");
+        let r = report(&g, "t", "custom", "wf").expect("report");
+        assert_eq!(r.steps.iter().map(|s| (s.kind, s.pass, s.node.as_str())).collect::<Vec<_>>(), [(StepKind::Model, None, ""), (StepKind::Tool, Some(0), "dev")]);
+        let t = &r.steps[1];
+        assert_eq!((t.title.as_str(), t.depth, t.secs, t.failed, t.figures.len(), t.blocks.len()), ("grep second", 1, Some(1.0), true, 1, 1));
+        assert_eq!((r.activity[0].pass, r.activity[1].pass, r.passes[0].update.as_deref(), r.dropped), (Some(0), None, Some("{}"), false));
+        assert!(r.final_state.is_some_and(|(_, j)| j.contains("\"report\"")));
+    }
 
     #[test]
     fn a_list_and_a_run_are_read_and_odd_values_are_skipped() {

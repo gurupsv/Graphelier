@@ -261,6 +261,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Events carry the start of long texts, or all of them with `RELAY_EVENT_CHARS=0` (what Relay sets for its runs).
+    #[test]
+    fn events_are_clipped_unless_the_environment_asks_for_the_whole_text() {
+        if python().is_none() {
+            return;
+        }
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let a = g.add_node(Kind::Agent, pos2(0.0, 100.0));
+        let e = g.add_node(Kind::End, pos2(0.0, 200.0));
+        if let Some(n) = g.node_mut(a) {
+            n.cfg.system_prompt = "s".repeat(30_000);
+            n.cfg.prompt = "u".repeat(2_000);
+        }
+        assert!(g.connect(s, 0, a, 0) && g.connect(a, 0, e, 0));
+        let dir = folder(&g, "event-chars");
+        let lengths = |env: &[(&str, &str)]| {
+            let r = run(&dir, &["run", "--mock", "--events", "events.jsonl"], env);
+            assert_eq!(r.code, 0, "{}", r.stderr);
+            let text = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+            let start = text.lines().map(|l| json::parse(l).unwrap()).find(|v| v.s("event") == "llm_start").unwrap();
+            (start.s("system").chars().count(), start.s("prompt").chars().count())
+        };
+        assert_eq!(lengths(&[("RELAY_EVENT_CHARS", "")]), (20_001, 601), "cut, with an ellipsis");
+        assert_eq!(lengths(&[("RELAY_EVENT_CHARS", "0")]), (30_000, 2_000));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_runtime_reads_report_status_lines_like_generated_code() {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
