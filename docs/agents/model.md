@@ -333,3 +333,25 @@ Graph / Node / Edge / Rule / Kind / EdgeKind, validation (issues()), port geomet
 
 Python for nodes built in Relay: agent / router / tool / human functions, `@tool` defs, import lines + `_fmt` / `_text`
 helpers (added only when missing from the target module)
+
+## Drawn agent loop (`Kind::Model`, `Kind::ToolNode`)
+
+A Model node is `_{ident}_llm()` (cached `init_chat_model(..)`, `.bind_tools([..])`) and a function that calls
+`_model_step` (`nodegen::MODEL_STEP_HELPER`, same text in `relay_run.py`): system prompt + `state.messages` (+ the user
+message unless the last message is a tool result), guardrails on the way in and out. A reply with tool calls goes to
+`messages` only; a final reply also goes to `output_key`, and history is trimmed then. A Tool node is
+`{ident} = ToolNode([..])`, not a function. The branch is an ordinary Conditional. `Kind::takes_tools()` marks the
+kinds whose `cfg.tools` count. Neither node supports tools that read the state.
+
+## History trimming and remaining steps
+
+`use_history` agents return `_trim_history(state, new, keep_history)` for `messages` (`nodegen::TRIM_HISTORY_HELPER`,
+same function in `relay_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once the list passes the limit. A state
+read of `remaining_steps` gets the type `RemainingSteps` (`model::REMAINING_STEPS`); it is left out of the default
+input and writing it is an issue.
+
+## Guardrails
+
+`_guardrails(types, strategy, pattern)` is the first middleware of every agent (before summarising, so the summary
+model sees redacted text). `nodegen::GUARDRAILS_HELPER` and `relay_run.py` hold the same text. It subclasses
+`PIIMiddleware` to check **every** message of a call: the plain one checks only the latest user message and reply.

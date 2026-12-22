@@ -1,0 +1,386 @@
+# Feature reference (source for user documentation)
+
+The raw material for Relay's user documentation: one entry per feature, written from the user's side. `README.md` is
+the current user-facing description and `docs/agents/` explains the code; this file collects what a documentation
+writer needs for each feature.
+
+Each entry has: **What it is for**, **How to use**, **Settings** (node setting, then environment variable, then the
+default), **Limits**, and **Verified** (what has been tried, so the docs do not promise more).
+
+Add or update an entry when a user-visible feature changes.
+
+**Two kinds of entry.** *Part 1* (newest features) records what was verified. *Part 2* (everything else) is condensed
+from `README.md`; its features have not been re-tried one by one, so check behaviour in the app before writing
+step-by-step instructions from it.
+
+# Part 1: newest features
+
+---
+
+## Agent loop drawn as blocks (Model and Tool node)
+
+**What it is for.** The loop inside an *AI agent* (model asks for tools, tools run, model reads the results) drawn on
+the canvas, so each step can be seen and edited. The tool requests and results are kept in the shared conversation
+history.
+
+**How to use.**
+1. Add **Start → Model → Conditional**.
+2. On the Conditional, give one branch the rule `state.messages[-1].tool_calls` and connect it to a **Tool node**.
+3. Connect the Tool node back to the Model, and the default branch to whatever comes next.
+4. Tick the same tools on the Model and on the Tool node.
+
+*Model* settings: tools, model, temperature, reasoning, guardrails, system prompt, user message, the state key for the
+final answer, history size. The user message is added when a turn starts, not when the run comes back from the tools.
+*Tool node* settings: the tools it can run (MCP servers included).
+
+**Choosing between this and AI agent.** AI agent is shorter and has more options. Use the drawn loop when you need to
+see or change the steps between the model and its tools.
+
+**Limits.**
+* AI agent only: summarising, fallback models, call limits, clearing old tool results, "ask first", handoffs,
+  sub-agents, structured answer fields, context from earlier steps.
+* Tools that read the workflow state work only with an AI agent (validation says so).
+* A Tool node has no timeout.
+* No action turns an existing AI agent into the drawn loop.
+* In **Mock** runs the model never asks for a tool, so the loop ends after one call.
+
+**Import.** Code that uses `ToolNode(...)`, with a model-calling node that branches to it and is called back, opens as
+these two blocks.
+
+**Verified.** Exported code and the runner on real LangGraph with a fake model: history is user message, tool request,
+tool result, answer. The new blocks have not been looked at in the running app.
+
+## Guardrails: personal data and blocked text
+
+**What it is for.** Keep personal data away from the model and stop a run on forbidden text.
+
+**How to use.** On an AI agent or Model block open **Guardrails**, tick the kinds of data, choose what to do, and
+optionally give a regular expression that stops the run.
+
+**Settings.**
+
+| What | Variable | Unset |
+| --- | --- | --- |
+| Kinds: `email`, `credit_card`, `ip`, `mac_address`, `url` (comma separated) | `LLM_PII_TYPES` | off |
+| Action: `redact`, `mask`, `hash`, `block` | `LLM_PII_STRATEGY` | redact |
+| Regular expression that stops the run | `LLM_BLOCK_PATTERN` | off |
+
+**Limits.** It covers what the model is given and what it answers. The workflow state, run logs and traces keep the
+original text. LLM routers, tool-call arguments and structured answer fields are not checked.
+
+**Verified.** Tested on real LangGraph in the exported code and the runner. The inspector controls have not been
+checked in the running app.
+
+## Limiting the conversation history
+
+**What it is for.** Stop `state.messages` from growing without end.
+
+**How to use.** On an AI agent turn on *Keep conversation history* and set *keeping at most N messages*. On a Model
+block set *History keeps at most*.
+
+**Settings.** Node value, else `LLM_HISTORY_MESSAGES`; unset keeps everything.
+
+**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). It rewrites the
+whole list, so set it on one of the agents that run side by side, not on several.
+
+## Ending a loop before the step limit
+
+**What it is for.** Leave a loop cleanly instead of failing at LangGraph's recursion limit.
+
+**How to use.** Add a branch rule such as `state.remaining_steps < 3`. Relay declares the value itself; it is not a
+run input and no step may write it. The limit is *Recursion limit* on the State & tools tab.
+
+## Checkpoints that survive a restart
+
+**What it is for.** Stop a run for human input and finish it later, from another process.
+
+**How to use.** Set `CHECKPOINT_URL` (Add variable → *Durable checkpoints*) to `sqlite:PATH` (or a path ending in
+`.db`) or a `postgresql://` address. The run prints its thread id. To continue:
+
+```bash
+python runner/relay_run.py run relay.workflow.json --thread-id ID --resume --human file:answers.json
+```
+
+The exported module reads the same variable and takes the thread id as its second argument.
+
+**Packages.** A project's `requirements.txt` lists the SQLite one. An exported `.py` needs it installed by hand.
+Postgres needs `langgraph-checkpoint-postgres` and `psycopg[binary]`.
+
+**Limits.** Runs started inside Relay never write checkpoints to disk. The address is treated as a secret.
+
+**Verified.** SQLite: yes. Postgres: never run.
+
+## Tracing
+
+**Langfuse.** Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (and `LANGFUSE_HOST` if self-hosted) and install
+`langfuse`. Runs from Relay and from a project's runner are traced. An exported `.py` traces only when the workflow
+declares `LANGFUSE_PUBLIC_KEY` in Environment and the file is run as a script; code that imports `app` passes its own
+callbacks. `RELAY_LANGFUSE=0` turns tracing off.
+
+**LangSmith.** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`; nothing to set in Relay.
+
+## Serving with LangGraph Server
+
+**How to use.** *Export → Add langgraph.json*, then in the project folder:
+
+```bash
+pip install -U "langgraph-cli[inmem]"
+```
+
+Copy `.env.example` to `.env`, then:
+
+```bash
+langgraph dev
+```
+
+Needs Python 3.11 or newer (the file asks for 3.12). The server brings its own persistence.
+
+**Verified.** Neither `langgraph dev` nor `langgraph build` has been run. A built image may leave out
+`relay.workflow.json`; check before documenting deployment.
+
+## Importing graphs with `compile()` options and builder loops
+
+**What it is for.** Show more of an existing LangGraph file as it really runs.
+
+**What is read.**
+* `for name in [...]:` loops over a literal list that add nodes or edges.
+* `interrupt_before` / `interrupt_after` given as literal node names or `"*"`: shown as breakpoints.
+* `checkpointer=InMemorySaver()` or `MemorySaver()`: turns the checkpointer setting on.
+
+Other `compile()` options stay in the source and the import warns about them. Relay does not rewrite an imported
+file's `compile()` call, so **changing a breakpoint on an imported graph makes Export refuse**, with a message.
+
+## Unsaved work
+
+Closing a tab or the window with unsaved changes asks first, `Cmd+Q` included. Quitting from the macOS Dock does not
+ask. Exporting does not count as saving.
+
+## Recently opened workflows
+
+**Open** is a drop-down: **File…**, **Folder…**, then up to 10 recently opened workflows.
+
+# Part 2: the rest of Relay
+
+## Workflows and tabs
+
+**For.** Working on several workflows at once.
+**Use.** `Ctrl/Cmd+N` or **+** opens the New dialog (name and folder, or **Without a folder**). **Open** puts a file or
+project folder in a new tab, or switches to it if it is open. `Ctrl/Cmd+W` or **×** closes; `Ctrl+Tab` /
+`Ctrl+Shift+Tab` cycle. Graph, selection, zoom, unsaved state and run are per tab; a run continues while you work
+elsewhere. An example, `workflows/dev_pipeline.relay.json`, shows a preflight, developer, tester, reviewer and finalizer
+loop.
+
+## Canvas, node library and inspector
+
+**For.** Drawing the graph.
+**Use.** Drag a card from the library (Graph tab; `/` searches) or click it. Drag from an output port to an input port
+to connect (the Connect tool drags from anywhere on a node). Click an edge to choose *as soon as the source finishes*
+or *after all joined sources finish*. Pan by dragging the background or with the Pan tool; zoom with Ctrl+scroll,
+pinch or the zoom box; fit-to-view; snap to grid; minimap. `Delete` removes the selection; undo and redo. The
+inspector holds each block's settings, name, connections, last output and notes. The status bar lists validation
+problems (unconnected outputs, unreachable nodes, bad or duplicate names, missing model or output key, unknown tools).
+**Shortcuts.** `Ctrl/Cmd+,` Settings, `N` new tab, `W` close, `O` open, `S` save (`Shift+S` save as), `Enter` run,
+`Z` undo (`Shift+Z` or `Ctrl+Y` redo); `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
+**Limits.** "Top to bottom" orientation is display-only.
+
+## Block types
+
+| Block | What it does |
+| --- | --- |
+| Start / End | where the run begins and ends |
+| AI agent | a model with tools and its own loop |
+| Model / Tool node | the same loop drawn out (Part 1) |
+| Tool | a Python step |
+| Update state | sets state keys; can pick the next node itself |
+| Human input | pauses and asks a question; the reply goes into a state key |
+| Conditional | branches, by Python rules or by a model |
+| Merge | joins paths |
+| Subgraph | runs another Relay project folder as one step |
+
+## AI agent
+
+**Basics.** Model (`provider:model`), system prompt, user message with `{state.key}` placeholders, temperature, tools,
+conversation history, output key.
+**Options.**
+* *Context from earlier steps*: ticked outputs are added under the message as labelled sections; empty ones left out.
+* *Answer with fields*: a structured answer (str, int, float, bool, list[str]); the output key holds a dict.
+* *Continue its own conversation when a loop comes back*: kept in `state.<ident>_conversation`.
+* *Sub-agents* (*Agents it may ask*): one `ask_<agent>(task)` tool each. The asked agent starts empty, returns only its
+  answer, writes nothing to state. Give it a *When to ask it* text. No cycles, no handoffs or "ask first" inside it.
+* *Agent handoffs* (*Can hand off to*): `transfer_to_<node>(task)` ends the agent and the run continues at that node.
+* *Ask first* (per tool): each call waits for approval. Reply `approve`/`yes`, `{"args": {...}}`, or a reason to reject.
+  In the runner, `--human file:answers.json` answers; otherwise exit code 3; `--human default` rejects.
+
+**Settings** (node value wins, then the variable, then off or the provider's default):
+
+| Option | Variable |
+| --- | --- |
+| Model calls / tool calls per run | `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS` |
+| Answer tokens, top_p, seed | `LLM_MAX_TOKENS`, `LLM_TOP_P`, `LLM_SEED` |
+| Request timeout, retries | `LLM_TIMEOUT`, `LLM_MAX_RETRIES` |
+| Reasoning effort (`none` to `max`, provider dependent) | `LLM_REASONING_EFFORT` |
+| Fallback models (tried when a call fails) | `LLM_FALLBACK_MODELS` |
+| Summarise after N tokens, keep last M messages | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` |
+| Keep last tool results, clear after | `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` (`LLM_CLEAR_TOOL_INPUTS=1` also empties call arguments) |
+
+## Models and providers
+
+The workflow's **Default model** (State & tools → Workflow) is used by every agent and LLM router with an empty model
+field. It starts as `$LLM_MODEL|anthropic:claude-sonnet-5-5`. A model field takes `provider:model`, `$NAME` or
+`$NAME|fallback`. Set `LLM_MODEL` (with the provider's key and, for a compatible server, base URL) to switch every
+agent. Before a real run Relay lists keys that look missing. *Use Responses API* (Options, Live runs) switches OpenAI
+and Azure OpenAI models made with `init_chat_model`.
+
+## Conditional routing
+
+Branches are named and ordered; the last is the default. A branch may have several targets (hold **Shift** while
+dropping on its port), which run in parallel.
+* **Rules:** Python over `state.key`. `status(state.report) == "pass"` matches a `STATUS:` or `VERDICT:` line.
+* **LLM router:** a model reads the branch descriptions. Temperature from the node, else `LLM_ROUTER_TEMPERATURE`.
+  *How to answer* replaces the closing instruction; *Answer through a tool* forces a valid branch name. A reply naming
+  no branch or several takes the last one and logs a line.
+* **Once for each item of a list** (map-reduce): the first branch runs once per item in parallel; the second is taken
+  for an empty list. Keys the workers write need a reducer.
+
+## Update state, Human input, Subgraph
+
+**Update state** can *Pick the next node here*: conditions are checked on the state before the update.
+**Human input** pauses the run and asks in the Run tab (checkpointer required, set up for you).
+**Subgraph:** *Choose folder…* (relative to this workflow), *Open in a tab*. *Passed in* / *Taken back* map keys; with
+no rows, shared keys go both ways. Exported Python embeds it; the runner loads the folder at run start. Ship the folder
+with the project and add its model packages to `requirements.txt`.
+
+## Reliability and debugging (any block)
+
+Retries (first wait, backoff, longest wait, exact waits, which exceptions); cache results for the same input (in
+memory); **Run last**; **Timeout (s)** (not Human input or Tool node; synchronous code is abandoned, not stopped);
+**Async code** for Python steps; **On failure go to** another node, with `node: ErrorType: message` in a state key;
+pause before / after. Unset means LangGraph's defaults. These are per node, not environment variables.
+
+## State and tools
+
+**State:** fields with types and reducers (chat messages, append lists, merging dicts, adding numbers). Nodes running in
+parallel that write one key need a reducer. **Checkpointer** and **recursion limit** are set here; the tab previews the
+generated Python.
+**Tools:** `@tool` functions with one row per parameter (name, type, default). Options: parameter descriptions; *reads
+the workflow state*; *return errors to the model*; *async body*.
+**Built-in:** `bash` (runs in the project folder; sees only basic variables, add others with `RELAY_BASH_KEEP_ENV`;
+**not a sandbox**) and `codegraph`.
+**Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
+project folder, secrets and `.git` refused); **Run shell** (a policy that refuses network, privileged and destructive
+commands; `RELAY_SHELL_*` variables tune it; a guard rail, not a sandbox); **Code graph** tools (need `codegraph` and
+`codegraph init`).
+**Output budgets** have overridable defaults: `RELAY_READ_FILE_LINES` 300, `RELAY_READ_FILE_MAX_LINES` 400,
+`RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_LIST_DIR_ENTRIES` 300.
+
+## MCP servers
+
+State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). An agent
+enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. Secrets stay
+out of the project: name the variables a command gets; write `$VAR` in an HTTP header.
+
+## Tool library and tool updates
+
+**Settings > Tool library:** tools kept on this computer, versioned. A workflow gets a **copy** whose card shows whether
+it is current, edited or behind (*Update*, *Save to library*, *Revert*, *Show changes*, *Detach*). *Tool source:
+Package (relay_tools)* imports them from a package (*Build tool package…*). *Workflows* updates outdated copies.
+Command line: `relay --check-tools PATH...` (exit 1 when outdated), `relay --update-tools PATH...`, `--library DIR`.
+Relay's starter tools are versioned too: untouched copies update on open (unsaved until you save); edited ones are
+never replaced without a click.
+
+## Team sharing
+
+**Settings > Team sharing:** an MCP library for this computer; **Export** ticked tools and servers to
+`relay-share.json`; **Import** with a preview (new / same / differs / can't import; *Replace mine*, *Keep both*).
+No secret values are written. Tool code and server arguments are exported as written: review them first.
+
+## Environment variables, profiles, settings
+
+**State & tools > Environment:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
+The settings file holds keys as plain text: do not share it; `relay --show-settings` prints it without secrets.
+**Variables this workflow uses:** descriptions, *optional* marks, *Check against profile*, copy `.env.example`,
+`requirements.txt` or a CI `env:` block.
+**Profiles** (Settings > Profiles): per-setup values (a value, *Same as Default*, *From shell*, *Not set*), Mock or Live,
+Python; choose one beside **Mock | Live**. A workflow's value overrides the profile, which overrides the environment
+Relay started from. *Effective environment* and *Import a .env file…* are there too. `RELAY_CONFIG_DIR` moves the file.
+Secret values never reach project files or exported Python.
+**Settings tab** also has: Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
+the files Relay keeps.
+
+## Python used for runs
+
+Automatic: a `.venv` or `venv` in the project folder or up to four above, else `python3`; override per tab under
+Run > Options. **Relay's environment** (Settings > Python) creates `~/.relay/venv`: review the package list, then
+*Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.relay/venv-install.log`.
+
+## Running a workflow
+
+`Ctrl/Cmd+Enter` or **Run workflow** (becomes **Stop**). **Mock** (default; offline fake model, no key) or **Live**.
+Needs `langgraph`, `langchain` and the provider package. Human input and approvals are answered in the Run tab.
+
+## The Run log
+
+One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
+search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip; a warning when a node repeats itself
+or a call is unusually slow (*Auto-stop on repeats*: 5, 8, 12 or 20). The canvas marks the running, finished and failed
+nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off). A Python step can report progress with
+`get_stream_writer()`. Secrets are masked in all output.
+
+## Run viewer, history, timeline, compare
+
+**Viewer** (`Ctrl/Cmd+Shift+R`): an overview of one run; *Open activity* lists every step with details, filters and
+search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut).
+**History:** the last 30 runs, in `.relay/runs` next to the project (scrubbed, ignored by git): *Open*, *Compare*,
+delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
+`RELAY_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
+
+## Pause, step, retry
+
+**Pause** holds before the next step; **Step**, **Continue**; *Pause after each step*. *Retry from here* re-runs from the
+state before a node, reading your edits, while that run's process is alive (not for runs from an earlier session;
+same Mock / Live mode). `RELAY_CHECKPOINTS=0` turns Pause and Retry off. IDE only.
+
+## Saving: project folders
+
+**Save** writes `relay.workflow.json`, `relay.layout.json`, `prompts/`, `nodes/`, `tools/` and `runner/relay_run.py`;
+a new folder also gets `README.md`, `.env.example` and `.gitignore` (written once). Outside edits are noticed within a
+second; with unsaved changes, **Review changes…** merges side by side, or *Reload from disk* / *Keep my changes*.
+`.relay.json` single files still open and save.
+
+## Running outside Relay (CI, servers)
+
+```bash
+python runner/relay_run.py run relay.workflow.json
+```
+
+Also `validate` and `graph`. No Relay install needed; variables come from the environment. Human input needs
+`--human file:answers.json` or `default`, else exit code 3. `--events`, `--output`, `$GITHUB_STEP_SUMMARY`. No pause,
+step, breakpoints or retry. *Export > Save and update runner* refreshes the runner.
+**GitHub Actions** (New dialog or Export): a `smoke` job (mock model, no secrets) and a manual `run` job.
+Relay runs use the same runner code; `RELAY_RUN_MODE=codegen` runs the generated module instead.
+
+## Export to Python
+
+A graph built in Relay: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.relay.py`
+beside the original, which is never changed. Only wiring statements (and routers you edited) are rewritten, new nodes
+get stubs; comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is
+appended as `relay_app`. An untouched import exports byte for byte.
+
+## Importing Python
+
+Open a `.py`, drop it on the window, or pass it on the command line. Nothing is executed.
+Read: `StateGraph` / `MessageGraph` / `Graph` builders, `add_node`, `add_sequence`, edges and joins, conditional edges
+(simple `if/elif/else` routers become editable rules; others stay opaque), `Command` / `Send` targets (dashed,
+display only), `Workflow(agents=…, routes=…)` objects, and the functional API (`@entrypoint` / `@task`, as a picture).
+What cannot be mapped is listed in *Import notes*.
+
+## Command line
+
+`relay [file.py]`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--show-settings`,
+`--check-tools`, `--update-tools`.
+
+## Installing and building
+
+From source: `cargo run --release`. `./build_production.sh [macos|linux|windows|all]` writes archives to `dist/`
+(macOS needs a Mac; the signature is ad-hoc unless `CODESIGN_IDENTITY` is set; no notarisation).
+**Limits.** Windows builds have not been tested. Icons and fonts are stand-ins for the design's.

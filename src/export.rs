@@ -233,6 +233,30 @@ fn name_list(g: &Graph, pred: impl Fn(&Node) -> bool) -> String {
 }
 
 /// Generate a complete module from scratch.
+const LANGFUSE_HELPER: &str = r#"
+
+def _langfuse_callbacks() -> list:
+    """The Langfuse handler when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set (RELAY_LANGFUSE=0 turns it off)."""
+    if os.environ.get("RELAY_LANGFUSE") == "0":
+        return []
+    if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
+        return []
+    try:
+        from langfuse.langchain import CallbackHandler
+    except ImportError:
+        import sys
+
+        print("Langfuse keys are set but the langfuse package is missing: pip install langfuse", file=sys.stderr)
+        return []
+    try:
+        return [CallbackHandler()]
+    except Exception as e:  # noqa: BLE001 - tracing must never break a run
+        import sys
+
+        print(f"Langfuse tracing is off: {type(e).__name__}: {e}", file=sys.stderr)
+        return []
+"#;
+
 pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     // State schema: declared fields first, then every key that a node reads or writes.
     let fields = g.all_state_fields();
@@ -286,8 +310,16 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     wiring.push_str(&format!("\napp = graph.compile({})\n", opts.join(", ")));
 
     let initial = crate::json::to_string(&crate::json::parse(&g.default_input_json()).unwrap_or(crate::json::Value::Obj(vec![])));
+    // Tracing is opt-in: only a workflow whose Environment declares the Langfuse key gets the code (the same rule
+    // `runtime::requirements` uses to add the package). It runs as a script; an importer passes its own callbacks.
+    let traced = g.env.iter().any(|v| v.name.trim() == "LANGFUSE_PUBLIC_KEY");
+    let (helper, attach, flush) = if traced {
+        (LANGFUSE_HELPER, "    config[\"callbacks\"] = _langfuse_callbacks()\n", "    for handler in config[\"callbacks\"]:\n        from langfuse import get_client\n\n        get_client().flush()  # a short-lived process must send what is still queued\n")
+    } else {
+        ("", "", "")
+    };
     let tail = format!(
-        "\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n",
+        "{helper}\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n{attach}    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n{flush}",
         py_str(&initial),
         g.settings.recursion_limit.max(1)
     );
@@ -463,6 +495,9 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
     if let Some(b) = &p.blocker {
         return Err(b.clone());
     }
+    if crate::importer::breakpoints_of(g) != p.breakpoints {
+        return Err("breakpoints changed, and the source's compile() call isn't rewritten".into());
+    }
     let prep = prepare(g, p, true);
     let lines = wiring_lines(
         g,
@@ -551,7 +586,18 @@ pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
         out.push_str(&l);
         out.push('\n');
     }
-    out.push_str("relay_app = relay_graph.compile()\n");
+    // breakpoints need a checkpointer; the source's own compile() keeps whatever else it was given
+    let mut opts = vec![];
+    for (key, list) in [("interrupt_before", name_list(g, |n| n.cfg.pause_before)), ("interrupt_after", name_list(g, |n| n.cfg.pause_after))] {
+        if list != "[]" {
+            opts.push(format!("{key}={list}"));
+        }
+    }
+    if !opts.is_empty() {
+        out.push_str("from langgraph.checkpoint.memory import InMemorySaver as _RelayInMemorySaver\n");
+        opts.insert(0, "checkpointer=_RelayInMemorySaver()".into());
+    }
+    out.push_str(&format!("relay_app = relay_graph.compile({})\n", opts.join(", ")));
     Some(out)
 }
 

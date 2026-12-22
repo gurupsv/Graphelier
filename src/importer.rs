@@ -42,8 +42,17 @@ pub struct RouterSrc {
     pub had_map: bool,
 }
 
+/// Which nodes pause, as `compile()` of the imported source says it.
+pub fn breakpoints_of(g: &Graph) -> Vec<(NodeId, bool, bool)> {
+    let mut v: Vec<_> = g.nodes.iter().filter(|n| n.cfg.pause_before || n.cfg.pause_after).map(|n| (n.id, n.cfg.pause_before, n.cfg.pause_after)).collect();
+    v.sort_by_key(|x| x.0);
+    v
+}
+
 #[derive(Clone, Debug)]
 pub struct Provenance {
+    /// The breakpoints read from `compile()`; a patch keeps that call, so a changed set blocks patching.
+    pub breakpoints: Vec<(NodeId, bool, bool)>,
     pub path: Option<PathBuf>,
     pub source: String,
     /// Receiver expression of the builder calls (`builder`, `self.graph`).
@@ -338,6 +347,56 @@ fn parse_stmt(src: &str, l: &Line) -> Option<Stmt> {
     parse_expr(src, t).map(Stmt::Value)
 }
 
+/// The bindings of each pass when the line sits directly in `for a in [..]:` (or `for a, b in [(..), ..]:`) over a
+/// literal list of strings and names, written in place or assigned to a name in the file.
+fn loop_rows(cx: &Cx, src: &str, li: usize) -> Option<Vec<Vec<(String, Expr)>>> {
+    let indent = cx.lines[li].indent;
+    let header = cx.lines[..li].iter().rev().find(|l| l.indent < indent)?;
+    let t = &header.toks;
+    if header.first_name() != Some("for") || !matches!(t.last().map(|x| &x.tok), Some(Tok::Op(":"))) {
+        return None;
+    }
+    let at = t.iter().position(|x| matches!(&x.tok, Tok::Name(n) if n == "in"))?;
+    let names: Vec<String> = t[1..at].iter().filter_map(|x| if let Tok::Name(n) = &x.tok { Some(n.clone()) } else { None }).collect();
+    let mut over = parse_expr(src, &t[at + 1..t.len() - 1])?;
+    if let Expr::Name(list) = &over {
+        over = cx.lines.iter().find_map(|l| match parse_stmt(src, l) {
+            Some(Stmt::Assign { target, value }) if target == *list => Some(value),
+            _ => None,
+        })?;
+    }
+    let (Expr::List(items) | Expr::Tuple(items)) = over else { return None };
+    let literal = |e: &Expr| matches!(e, Expr::Str(_) | Expr::Name(_) | Expr::Attr(..));
+    items
+        .into_iter()
+        .map(|item| match item {
+            Expr::Tuple(parts) if parts.len() == names.len() && names.len() > 1 && parts.iter().all(literal) => Some(names.iter().cloned().zip(parts).collect()),
+            one if names.len() == 1 && literal(&one) => Some(vec![(names[0].clone(), one)]),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `l` with the loop's names replaced; its argument span is emptied, since the source text no longer says it.
+fn bind_link(l: &Link, row: &[(String, Expr)]) -> Link {
+    fn bind(e: &Expr, row: &[(String, Expr)]) -> Expr {
+        let all = |v: &[Expr]| v.iter().map(|x| bind(x, row)).collect::<Vec<_>>();
+        match e {
+            Expr::Name(n) => row.iter().find(|(k, _)| k == n).map_or_else(|| e.clone(), |(_, v)| v.clone()),
+            Expr::List(v) => Expr::List(all(v)),
+            Expr::Tuple(v) => Expr::Tuple(all(v)),
+            Expr::Dict(v) => Expr::Dict(v.iter().map(|(k, x)| (bind(k, row), bind(x, row))).collect()),
+            _ => e.clone(),
+        }
+    }
+    Link {
+        method: l.method.clone(),
+        args: l.args.iter().map(|a| bind(a, row)).collect(),
+        kwargs: l.kwargs.iter().map(|(k, v)| (k.clone(), bind(v, row))).collect(),
+        args_span: 0..0,
+    }
+}
+
 /// Peel `root.m1(...).m2(...)` into `(root, [m1, m2])`.
 fn flatten_chain(e: &Expr) -> (Expr, Vec<Link>) {
     let mut links = vec![];
@@ -423,7 +482,7 @@ pub fn humanize(key: &str) -> String {
     out
 }
 
-const ALL_KINDS: [Kind; 9] = [
+const ALL_KINDS: [Kind; 11] = [
     Kind::Start,
     Kind::Conditional,
     Kind::Merge,
@@ -433,6 +492,8 @@ const ALL_KINDS: [Kind; 9] = [
     Kind::UpdateState,
     Kind::Human,
     Kind::Subgraph,
+    Kind::Model,
+    Kind::ToolNode,
 ];
 
 /// `Priority agent (AI agent)` -> ("Priority agent", Kind::Agent). This is the docstring the
@@ -457,7 +518,7 @@ fn infer_kind(key: &str, hint: &str, body: &str) -> Kind {
     let b = body.to_lowercase();
     let has = |s: &str, words: &[&str]| words.iter().any(|w| s.contains(w));
     if has(&h, &["toolnode", "tool_node"]) {
-        return Kind::Tool;
+        return Kind::ToolNode;
     }
     if has(&h, &["create_react_agent", "create_agent", "agent"]) {
         return Kind::Agent;
@@ -719,6 +780,7 @@ struct Group {
     ctor_chain: Vec<Link>,
     wiring: Vec<(usize, Vec<Link>)>,
     compile_lines: Vec<usize>,
+    compiles: Vec<Link>,
     mixed: bool,
     unknown: Vec<(usize, String)>,
 }
@@ -731,6 +793,8 @@ struct B<'a, 'b> {
     incoming: HashMap<NodeId, usize>,
     warnings: Vec<String>,
     nodes_src: HashMap<NodeId, NodeSrc>,
+    /// Nodes taken for agents from their code alone (no Relay docstring, no agent constructor).
+    inferred_agents: Vec<NodeId>,
     routers_src: HashMap<NodeId, RouterSrc>,
     routers_seen: HashMap<(String, String), NodeId>,
     router_count: usize,
@@ -812,6 +876,38 @@ impl<'a, 'b> B<'a, 'b> {
         }
     }
 
+    /// Whether a node's callable is LangGraph's `ToolNode`: the call itself, or a name assigned from one.
+    fn tool_node(&self, callable: &Expr) -> bool {
+        match callable {
+            Expr::Call { func, .. } => func.last_name() == Some("ToolNode"),
+            Expr::Name(n) => self.cx.src.lines().any(|l| {
+                l.trim_start().strip_prefix(n.as_str()).and_then(|r| r.trim_start().strip_prefix('=')).is_some_and(|r| r.trim_start().starts_with("ToolNode("))
+            }),
+            _ => false,
+        }
+    }
+
+    /// A node that calls a model itself, whose branch leads to a tool node that comes back to it, is the model step of
+    /// a drawn agent loop, not an agent of its own.
+    fn model_steps(&mut self) {
+        let next = |g: &Graph, from: NodeId| g.edges.iter().filter(move |e| e.from == from).map(|e| e.to).collect::<Vec<_>>();
+        let is = |g: &Graph, id: NodeId, k: Kind| g.node(id).is_some_and(|n| n.kind == k);
+        let looped: Vec<NodeId> = self
+            .inferred_agents
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let branch = next(&self.g, id).into_iter().flat_map(|t| if is(&self.g, t, Kind::Conditional) { next(&self.g, t) } else { vec![t] }).collect::<Vec<_>>();
+                branch.into_iter().any(|t| is(&self.g, t, Kind::ToolNode) && next(&self.g, t).contains(&id))
+            })
+            .collect();
+        for id in looped {
+            if let Some(n) = self.g.node_mut(id) {
+                n.kind = Kind::Model;
+            }
+        }
+    }
+
     fn register(&mut self, key: &str, callable: Option<&Expr>, args_text: String, extra_dest: Vec<String>, line: usize) {
         if key == START_KEY || key == END_KEY {
             return;
@@ -827,14 +923,21 @@ impl<'a, 'b> B<'a, 'b> {
             .map(|d| self.cx.src[d.span.clone()].to_string())
             .unwrap_or_default();
         let marker = def.as_ref().and_then(|d| d.docstring.as_deref()).and_then(parse_marker);
+        let marker_free = marker.is_none();
         let (name, kind) = match marker {
             Some((n, k)) => (n, k),
             None if callable.is_some_and(|c| self.compiled_graph(c)) => (humanize(key), Kind::Subgraph),
+            None if callable.is_some_and(|c| self.tool_node(c)) => (humanize(key), Kind::ToolNode),
             None => (humanize(key), infer_kind(key, &hint, &body)),
         };
+        // an agent only by the look of its code: `model_steps` may find it is one model step of a drawn loop
+        let guessed = marker_free && kind == Kind::Agent && !hint.to_lowercase().contains("agent") && !body.contains("create_agent(") && !body.contains("create_react_agent(");
         let ident = self.unique_ident(key);
         let id = self.g.push_node(kind, name, ident, vec![]);
         self.by_key.insert(key.to_string(), id);
+        if guessed {
+            self.inferred_agents.push(id);
+        }
         self.nodes_src.insert(id, NodeSrc { args: args_text });
         let mut dest = extra_dest;
         if let Some(d) = &def {
@@ -876,8 +979,60 @@ impl<'a, 'b> B<'a, 'b> {
                 other => self.cx.collect_keys(other, &mut dest),
             }
         }
-        let args_text = src.get(l.args_span.clone()).unwrap_or("").to_string();
+        let mut args_text = src.get(l.args_span.clone()).unwrap_or("").to_string();
+        if l.args_span.is_empty() {
+            // expanded from a loop: the source text names the loop variable, so write the values
+            args_text = format!("{}, {}", crate::nodegen::py_str(&key), callable.and_then(|c| c.dotted()).unwrap_or_else(|| key.clone()));
+            if !l.kwargs.is_empty() {
+                self.warn(line, "add_node options inside a loop aren't kept if the builder calls are regenerated");
+            }
+        }
         self.register(&key, callable, args_text, dest, line);
+    }
+
+    /// The arguments of `compile()`: what a workflow setting can show is read, the rest is said to stay in the source.
+    fn compile_options(&mut self, l: &Link) {
+        for (name, value) in &l.kwargs {
+            let call = match value {
+                Expr::Call { func, args, .. } => func.last_name().map(|f| (f, args.first())),
+                _ => None,
+            };
+            if matches!(value, Expr::Name(n) if n == "None") {
+                continue;
+            }
+            match (name.as_str(), call) {
+                ("interrupt_before" | "interrupt_after", _) => {
+                    let ids: Option<Vec<NodeId>> = match value {
+                        Expr::Str(all) if all == "*" => Some(self.g.nodes.iter().filter(|n| !matches!(n.kind, Kind::Start | Kind::End)).map(|n| n.id).collect()),
+                        Expr::List(v) | Expr::Tuple(v) => v.iter().map(|e| self.cx.resolve_str(e).and_then(|k| self.by_key.get(&k).copied())).collect(),
+                        _ => None,
+                    };
+                    let Some(ids) = ids else {
+                        self.warnings.push(format!("compile({name}=…) isn't a literal list of node names: its breakpoints aren't shown"));
+                        continue;
+                    };
+                    for id in ids {
+                        if let Some(n) = self.g.node_mut(id) {
+                            if name == "interrupt_before" {
+                                n.cfg.pause_before = true;
+                            } else {
+                                n.cfg.pause_after = true;
+                            }
+                        }
+                    }
+                }
+                ("checkpointer", Some(("InMemorySaver" | "MemorySaver", _))) => self.g.settings.checkpointer = true,
+                // Relay's own helper: `True` says the graph needs one; the setting only when nothing else explains it
+                ("checkpointer", Some(("_checkpointer", arg))) => {
+                    let explained = self.g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || !n.cfg.approve_tools.is_empty());
+                    if matches!(arg, Some(Expr::Name(v)) if v == "True") && !explained {
+                        self.g.settings.checkpointer = true;
+                    }
+                }
+                ("cache", Some(("InMemoryCache", _))) => {}
+                _ => self.warnings.push(format!("compile({name}=…) stays in the source and isn't shown; Run in Relay doesn't use it")),
+            }
+        }
     }
 
     fn register_sequence(&mut self, l: &Link, line: usize) -> Vec<String> {
@@ -1163,6 +1318,7 @@ fn import_workflow_framework(cx: &Cx, src: &str, path: Option<&Path>) -> Option<
         incoming: HashMap::new(),
         warnings: vec![],
         nodes_src: HashMap::new(),
+        inferred_agents: vec![],
         routers_src: HashMap::new(),
         routers_seen: HashMap::new(),
         router_count: 0,
@@ -1333,6 +1489,7 @@ fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<I
         incoming: HashMap::new(),
         warnings: vec![],
         nodes_src: HashMap::new(),
+        inferred_agents: vec![],
         routers_src: HashMap::new(),
         routers_seen: HashMap::new(),
         router_count: 0,
@@ -1404,6 +1561,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
                 key: target,
                 ctor_line: i,
                 state_arg,
+                compiles: links.iter().filter(|l| l.method == "compile").cloned().collect(),
                 ctor_chain: links.into_iter().filter(|l| l.method != "compile").collect(),
                 wiring: vec![],
                 compile_lines: vec![],
@@ -1434,6 +1592,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
         let Some(gi) = gi else { continue };
         let g = &mut groups[gi];
         let has_compile = links.iter().any(|l| l.method == "compile");
+        g.compiles.extend(links.iter().filter(|l| l.method == "compile").cloned());
         let has_wiring = links.iter().any(|l| WIRING.contains(&l.method.as_str()));
         if has_compile && has_wiring {
             g.mixed = true;
@@ -1476,6 +1635,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
         incoming: HashMap::new(),
         warnings: vec![],
         nodes_src: HashMap::new(),
+        inferred_agents: vec![],
         routers_src: HashMap::new(),
         routers_seen: HashMap::new(),
         router_count: 0,
@@ -1499,8 +1659,14 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
         ordered.push((group.ctor_line, l.clone()));
     }
     for (li, links) in &group.wiring {
-        for l in links {
-            ordered.push((*li, l.clone()));
+        match loop_rows(&cx, src, *li) {
+            // a loop over a literal list: the calls once per item, with the loop's names replaced
+            Some(rows) => {
+                for row in rows {
+                    ordered.extend(links.iter().map(|l| (*li, bind_link(l, &row))));
+                }
+            }
+            None => ordered.extend(links.iter().map(|l| (*li, l.clone()))),
         }
     }
     let line_of = |li: usize| line_no(src, cx.lines[li].span.start);
@@ -1611,6 +1777,12 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
     let state_name = group.state_arg.clone().unwrap_or_else(|| "State".into());
     b.g.state_fields = state_fields(&cx, &state_name);
 
+    for l in &group.compiles {
+        b.compile_options(l);
+    }
+    b.model_steps();
+    let breakpoints = breakpoints_of(&b.g);
+
     // ---- provenance ----
     let ctor_indent = cx.lines[group.ctor_line].indent;
     let mut blocker: Option<String> = None;
@@ -1662,6 +1834,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
         indent,
         defs_at,
         blocker,
+        breakpoints,
         nodes: b.nodes_src.clone(),
         routers: b.routers_src.clone(),
         uses_start,
@@ -1814,6 +1987,17 @@ mod tests {
         assert!(has(g, "chatbot", "tools") && has(g, "chatbot", "END"));
         assert_eq!(g.nodes.iter().filter(|n| n.kind == Kind::Conditional).count(), 1);
         assert_eq!(g.state_fields.len(), 1);
+        let kind = |ident: &str| g.nodes.iter().find(|n| n.ident == ident).unwrap().kind;
+        assert_eq!((kind("chatbot"), kind("tools")), (Kind::Model, Kind::ToolNode), "the drawn agent loop");
+    }
+
+    /// The loop Relay exports for its Model and Tool node types imports back as those types.
+    #[test]
+    fn an_exported_agent_loop_imports_back() {
+        let src = "from typing import TypedDict\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.prebuilt import ToolNode\n\n\nclass State(TypedDict):\n    messages: list\n\n\ndef think(state: State) -> dict:\n    \"\"\"Think (Model)\"\"\"\n    return {}\n\n\nrun = ToolNode([])\n\nbuilder = StateGraph(State)\nbuilder.add_node(\"think\", think)\nbuilder.add_node(\"act\", run)\nbuilder.add_edge(START, \"think\")\nbuilder.add_edge(\"think\", \"act\")\nbuilder.add_edge(\"act\", END)\napp = builder.compile()\n";
+        let g = imp(src).graph;
+        let kind = |ident: &str| g.nodes.iter().find(|n| n.ident == ident).unwrap().kind;
+        assert_eq!((kind("think"), kind("act")), (Kind::Model, Kind::ToolNode));
     }
 
     #[test]
@@ -1857,7 +2041,8 @@ mod tests {
         let router = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
         assert_eq!(router.rules.len(), 3);
         assert!(router.rules[0].expr.as_deref().is_some_and(|e| e.contains("state.kind")));
-        assert!(i.warnings.iter().any(|w| w.contains("non-literal")), "{:?}", i.warnings);
+        // the edges added in its `for` loop over a literal tuple are read too
+        assert!(["handle_a", "handle_b", "handle_other"].iter().all(|n| has(&i.graph, n, "END")), "{:?}", i.warnings);
     }
 
     #[test]
@@ -2063,5 +2248,39 @@ mod tests {
         assert!(import_python("", None).is_err());
         assert!(import_python("print('hello')\n", None).is_err());
         assert!(import_python("def f(:\n  ((((\n", None).is_err());
+    }
+
+    /// Loops over literal lists are written out, and `compile()`'s breakpoints and checkpointer become settings.
+    #[test]
+    fn compile_options_and_literal_loops_are_read() {
+        let src = include_str!("../fixtures/compile_options.py");
+        let imported = import_python(src, None).unwrap();
+        let g = &imported.graph;
+        let node = |name: &str| g.nodes.iter().find(|n| n.ident == name).unwrap_or_else(|| panic!("no node {name}: {:?}", imported.warnings));
+        assert_eq!(g.nodes.len(), 5, "{:?}", imported.warnings);
+        assert_eq!(g.edges.len(), 4, "{:?}", imported.warnings);
+        assert!(node("shout").cfg.pause_before && !node("shout").cfg.pause_after && !node("clean").cfg.pause_before);
+        assert!(g.settings.checkpointer);
+        assert_eq!(imported.warnings, vec!["compile(name=…) stays in the source and isn't shown; Run in Relay doesn't use it".to_string()]);
+
+        // the loop keeps the builder from being patched, so Export appends and the source stays as it was
+        let dir = std::env::temp_dir();
+        assert!(crate::export::plan(g, "Shout", &dir).code.starts_with(src));
+        // a changed breakpoint is written to the appended graph's compile()
+        let mut changed = import_python(src, None).unwrap().graph;
+        let sign = node("sign").id;
+        changed.node_mut(sign).unwrap().cfg.pause_after = true;
+        let code = crate::export::plan(&changed, "Shout", &dir).code;
+        assert!(code.contains("interrupt_before=[\"shout\"], interrupt_after=[\"sign\"]"), "{code}");
+
+        // without loops the builder is patched: untouched is byte identical, changed breakpoints are not dropped
+        let plain = "from typing import TypedDict\nfrom langgraph.graph import END, START, StateGraph\n\n\nclass State(TypedDict):\n    x: int\n\n\ndef a(state):\n    return {}\n\n\nbuilder = StateGraph(State)\nbuilder.add_node(\"a\", a)\nbuilder.add_edge(START, \"a\")\nbuilder.add_edge(\"a\", END)\ngraph = builder.compile(interrupt_after=[\"a\"])\n";
+        let g = import_python(plain, None).unwrap().graph;
+        let p = g.provenance.as_deref().unwrap();
+        assert_eq!(crate::export::patch(&g, p).unwrap(), plain);
+        let mut changed = import_python(plain, None).unwrap().graph;
+        let id = changed.nodes.iter().find(|n| n.ident == "a").unwrap().id;
+        changed.node_mut(id).unwrap().cfg.pause_after = false;
+        assert!(crate::export::patch(&changed, p).is_err(), "the source's compile() still pauses");
     }
 }

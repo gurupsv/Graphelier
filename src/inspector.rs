@@ -252,6 +252,8 @@ impl App {
                 Kind::UpdateState => self.update_form(ui, idx),
                 Kind::Human => self.human_form(ui, idx),
                 Kind::Subgraph => self.subgraph_form(ui, idx, act),
+                Kind::Model => self.model_form(ui, idx),
+                Kind::ToolNode => self.tool_node_form(ui, idx),
                 Kind::Conditional => false,
                 Kind::Merge => {
                     kit::hint(ui, "Joins alternative paths. Add more edges into it; use “after all” on an edge to wait for parallel branches.");
@@ -323,7 +325,7 @@ impl App {
                 });
             }
             changed |= kit::check(ui, &mut c.defer, "Run last (wait for every other branch)");
-            if kind != Kind::Human {
+            if !matches!(kind, Kind::Human | Kind::ToolNode) {
                 ui.horizontal(|ui| {
                     kit::label(ui, "Timeout (s)");
                     changed |= ui.add(egui::DragValue::new(&mut c.timeout).range(0.0..=86400.0).speed(0.5).max_decimals(1)).changed();
@@ -432,6 +434,67 @@ impl App {
         changed
     }
 
+    /// One tick box per tool (and per MCP server) the workflow offers.
+    fn tool_ticks(&self, ui: &mut Ui, idx: usize, chosen: &mut Vec<String>) -> bool {
+        let mut names: Vec<String> = self.graph.available_tools();
+        names.extend(self.graph.mcp_servers.iter().map(|m| format!("{}{}", crate::mcp::PREFIX, m.name)));
+        let mut changed = false;
+        ui.push_id(("tool_ticks", self.graph.nodes[idx].id), |ui| {
+            for t in &names {
+                let mut on = chosen.contains(t);
+                let label = crate::mcp::server_of(t).map_or_else(|| t.clone(), |s| format!("{s}  (MCP server: its tools)"));
+                if kit::check(ui, &mut on, &label) {
+                    if on {
+                        chosen.push(t.clone());
+                    } else {
+                        chosen.retain(|x| x != t);
+                    }
+                    changed = true;
+                }
+            }
+        });
+        changed
+    }
+
+    fn model_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let mut tools = self.graph.nodes[idx].cfg.tools.clone();
+        let nid = self.graph.nodes[idx].id;
+        let default_model = self.graph.settings.default_model.clone();
+        kit::hint(ui, "One model call over state.messages. For a loop: connect it to a Conditional with the rule “state.messages[-1].tool_calls” going to a Tool node that comes back here.");
+        kit::label(ui, "Tools the model may ask for");
+        let mut changed = self.tool_ticks(ui, idx, &mut tools);
+        let c = &mut self.graph.nodes[idx].cfg;
+        c.tools = tools;
+        ui.add_space(4.0);
+        changed |= Self::model_picker(ui, ("model", nid), &mut c.model, &default_model);
+        ui.add_space(4.0);
+        changed |= Self::temperature_picker(ui, &mut c.temperature, None);
+        changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
+        changed |= Self::guardrails(ui, nid, c);
+        ui.add_space(4.0);
+        changed |= kit::area(ui, "System prompt", &mut c.system_prompt, 3, false);
+        ui.add_space(4.0);
+        changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
+        kit::hint(ui, "Added to state.messages when the step starts a turn, not when it comes back from the tools.");
+        ui.add_space(4.0);
+        changed |= kit::field(ui, "Write final answer to state key", &mut c.output_key, true);
+        ui.horizontal(|ui| {
+            kit::label(ui, "History keeps at most");
+            changed |= ui.add(egui::DragValue::new(&mut c.keep_history).range(0..=10_000).speed(0.2).suffix(" messages")).changed();
+            kit::hint(ui, "0 = LLM_HISTORY_MESSAGES (unset: all)");
+        });
+        changed
+    }
+
+    fn tool_node_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
+        let mut tools = self.graph.nodes[idx].cfg.tools.clone();
+        kit::hint(ui, "Runs the tool calls of the latest model message and adds the results to state.messages. Tick the same tools as the Model step.");
+        kit::label(ui, "Tools it can run");
+        let changed = self.tool_ticks(ui, idx, &mut tools);
+        self.graph.nodes[idx].cfg.tools = tools;
+        changed
+    }
+
     fn agent_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let mut changed = false;
         let mut tool_names: Vec<String> = self.graph.available_tools();
@@ -468,6 +531,7 @@ impl App {
         changed |= Self::temperature_picker(ui, &mut c.temperature, None);
         changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
         changed |= Self::fallback_models(ui, nid, &mut c.fallback_models);
+        changed |= Self::guardrails(ui, nid, c);
         changed |= Self::limits_and_options(ui, nid, c);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(INK)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
@@ -512,6 +576,17 @@ impl App {
         changed |= kit::field(ui, "Write answer to state key", &mut c.output_key, true);
         changed |= Self::answer_fields(ui, nid, &mut c.answer_fields);
         changed |= kit::check(ui, &mut c.use_history, "Keep conversation history (state.messages)");
+        if c.use_history {
+            ui.horizontal(|ui| {
+                kit::label(ui, "keeping at most");
+                let mut k = c.keep_history;
+                if ui.add(egui::DragValue::new(&mut k).range(0..=10_000).speed(0.2).suffix(" messages")).changed() {
+                    c.keep_history = k;
+                    changed = true;
+                }
+                kit::hint(ui, "0 = LLM_HISTORY_MESSAGES (unset: all)");
+            });
+        }
         changed |= kit::check(ui, &mut c.resume, "Continue its own conversation when a loop comes back");
         if c.resume {
             kit::hint(ui, "A later visit picks up where this agent left off (its reads, edits and results), so nothing is read again and the prompt cache matches. Kept in state.<ident>_conversation; pair with \"Keep last tool results\".");
@@ -709,6 +784,39 @@ impl App {
                 (false, None) => false,
             });
             kit::hint(ui, "A value set here wins over the variable. A provider that does not know an option (seed, top_p) rejects the call.");
+        });
+        changed
+    }
+
+    /// Personal data kept from the model, and text that stops the run.
+    fn guardrails(ui: &mut Ui, nid: u32, c: &mut crate::model::NodeCfg) -> bool {
+        let mut changed = false;
+        let on = !c.pii_types.is_empty() || !c.block_pattern.is_empty();
+        egui::CollapsingHeader::new(RichText::new("Guardrails").size(11.5).strong().color(INK)).id_salt(("guardrails", nid)).default_open(on).show(ui, |ui| {
+            kit::hint(ui, "Personal data the model must not see or say. None ticked = LLM_PII_TYPES.");
+            for t in crate::model::PII_TYPES {
+                let mut ticked = c.pii_types.iter().any(|x| x == t);
+                if kit::check(ui, &mut ticked, t) {
+                    if ticked {
+                        c.pii_types.push(t.to_string());
+                    } else {
+                        c.pii_types.retain(|x| x != t);
+                    }
+                    changed = true;
+                }
+            }
+            ui.horizontal(|ui| {
+                kit::label(ui, "When found");
+                let shown = if c.pii_strategy.is_empty() { "LLM_PII_STRATEGY" } else { c.pii_strategy.as_str() };
+                egui::ComboBox::from_id_salt(("pii_strategy", nid)).selected_text(shown).show_ui(ui, |ui| {
+                    for s in std::iter::once("").chain(crate::model::PII_STRATEGIES) {
+                        let label = if s.is_empty() { "LLM_PII_STRATEGY (unset: redact)" } else { s };
+                        changed |= ui.selectable_value(&mut c.pii_strategy, s.to_string(), label).changed();
+                    }
+                });
+            });
+            changed |= kit::field(ui, "Stop the run on text matching (regex)", &mut c.block_pattern, true);
+            kit::hint(ui, "Checked on every message of the model call. The workflow state and logs keep the original text.");
         });
         changed
     }

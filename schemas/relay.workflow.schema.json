@@ -133,7 +133,7 @@
       "additionalProperties": false,
       "properties": {
         "ident": { "type": "string", "minLength": 1, "description": "Unique name; edges refer to it. For nodes with code it is the Python function name." },
-        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph"] },
+        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph", "model", "tool_node"] },
         "name": { "type": "string", "description": "Display name on the canvas." },
         "rules": {
           "type": "array",
@@ -164,6 +164,7 @@
         "tools": { "type": "array", "items": { "type": "string" } },
         "output_key": { "type": "string" },
         "use_history": { "type": "boolean" },
+        "keep_history": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "messages kept in the shared history; 0 = LLM_HISTORY_MESSAGES, else all" },
         "resume": { "type": "boolean", "description": "continue the agent's own earlier conversation (state key <ident>_conversation) on a later visit" },
         "context_keys": { "type": "array", "items": { "type": "string" } },
         "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200, "description": "0 = LLM_KEEP_TOOL_RESULTS, else off; LLM_CLEAR_TOOL_INPUTS=1 also clears the arguments of those calls" },
@@ -183,6 +184,9 @@
           }
         },
         "summarize_after": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "0 = LLM_SUMMARIZE_AFTER, unset there too = no summarising" },
+        "pii_types": { "type": "array", "items": { "enum": ["email", "credit_card", "ip", "mac_address", "url"] }, "description": "Agents: personal data kept from the model; empty = LLM_PII_TYPES" },
+        "pii_strategy": { "enum": ["", "redact", "mask", "hash", "block"], "description": "Empty = LLM_PII_STRATEGY, else redact" },
+        "block_pattern": { "type": "string", "description": "A regex that stops the run when a message of an agent matches; empty = LLM_BLOCK_PATTERN" },
         "fallback_models": { "type": "array", "items": { "type": "string" }, "description": "Agents: models tried in turn when a model call fails (provider:model, $VAR, $VAR|fallback); empty = LLM_FALLBACK_MODELS" },
         "approve_tools": { "type": "array", "items": { "type": "string" }, "description": "Agents: tools whose calls wait for a person's approval (approve, edit or reject) before they run" },
         "max_model_calls": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Agents: model calls one run may make; 0 = LLM_MAX_MODEL_CALLS, unset = no limit" },

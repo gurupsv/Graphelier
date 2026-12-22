@@ -42,7 +42,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Async tools (`async def` + `@tool`) | Tools that await async clients | Tool option "Async body" | **Done** (agents call them through a synchronous entry) |
 | Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `RELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
-| Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (runs from Relay only) | **Done** |
+| Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (Relay runs, the project runner, and an exported module whose workflow declares the key) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
@@ -53,13 +53,13 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `BaseStore` (long-term memory) | Cross-thread memory | Store setting + read/write blocks | **Not yet** |
 | Durable checkpointers (SQLite / Postgres) | Resume after a restart | `CHECKPOINT_URL` in the Environment table; the runtime resumes with `--thread-id` / `--resume` | **Done** (in-app runs never write checkpoints to disk) |
 | `input_schema` / output schema / `context_schema` | Narrow what a node sees; runtime context | State tab sections | **Not yet** |
-| `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | Agent "expanded" view | **Not yet** (agents embed the loop via `create_agent`) |
+| `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | *Model* and *Tool node* blocks | **Done** (placed by hand; no one-click expansion of an agent) |
 | MCP servers as tools | Tools from external servers | MCP servers (stdio / streamable HTTP) in State & tools, enabled per agent; `langchain-mcp-adapters` | **Done** (tools only: no MCP resources, prompts or sampling; no server-side OAuth flow) |
 | Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Hand-offs on the agent; a supervisor can be wired as LLM router → agents → back; no templates | **Partial** |
 | Agent as a tool (sub-agents) | An agent calls another agent and gets only its result | "Agents it may ask" on the agent: `ask_<agent>(task)` tools | **Done** (no approval inside a sub-agent) |
 | `max_concurrency` | Cap how many parallel branches run at once | Workflow setting | **Not yet** |
 | Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Saved run history (view, compare); retry from a node while an in-app run's process is alive | **Partial** (no forking or editing state from a saved run) |
-| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (no LangSmith settings in Relay) |
+| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (LangSmith works through its own `LANGSMITH_*` variables; no OpenTelemetry) |
 
 ## 2. Design decisions
 

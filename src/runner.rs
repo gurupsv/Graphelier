@@ -402,6 +402,273 @@ mod tests {
         assert_eq!(log, "", "RELAY_LANGFUSE=0 switches tracing off");
     }
 
+    /// The exported module traces when its workflow declares the Langfuse key and both keys are set; without the
+    /// declaration it holds no tracing code at all.
+    #[test]
+    fn the_exported_module_traces_only_when_the_workflow_declares_the_langfuse_key() {
+        let mut g = crate::docs::blank_graph();
+        let id = |g: &crate::model::Graph, kind| g.nodes.iter().find(|n| n.kind == kind).unwrap().id;
+        let (start, end) = (id(&g, crate::model::Kind::Start), id(&g, crate::model::Kind::End));
+        let step = g.add_node(crate::model::Kind::UpdateState, eframe::egui::pos2(0.0, 0.0));
+        g.connect(start, 0, step, 0);
+        g.connect(step, 0, end, 0);
+        assert!(!crate::export::langgraph_python(&g, "Plain").to_lowercase().contains("langfuse"));
+        g.env.push(crate::env::EnvVar::new("LANGFUSE_PUBLIC_KEY", "", false));
+        let code = crate::export::langgraph_python(&g, "Traced");
+        assert!(code.contains("config[\"callbacks\"] = _langfuse_callbacks()") && code.contains("import os"), "{code}");
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-export-trace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pkg = dir.join("langfuse");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("__init__.py"), "import os\nclass C:\n    def flush(self): open(os.environ['TRACE_LOG'], 'a').write('flush\\n')\ndef get_client(): return C()\n").unwrap();
+        std::fs::write(pkg.join("langchain.py"), "import os\nfrom langchain_core.callbacks import BaseCallbackHandler\nclass CallbackHandler(BaseCallbackHandler):\n    def on_chain_start(self, *a, **k): open(os.environ['TRACE_LOG'], 'a').write('chain\\n')\n").unwrap();
+        std::fs::write(dir.join("traced.py"), code).unwrap();
+        let run = |keys: bool| {
+            let log = dir.join(if keys { "on.log" } else { "off.log" });
+            let mut c = Command::new(&py);
+            c.arg(dir.join("traced.py")).env("PYTHONPATH", &dir).env("TRACE_LOG", &log).env_remove("LANGFUSE_PUBLIC_KEY").env_remove("LANGFUSE_SECRET_KEY").env_remove("RELAY_LANGFUSE").env_remove("CHECKPOINT_URL");
+            if keys {
+                c.env("LANGFUSE_PUBLIC_KEY", "pk").env("LANGFUSE_SECRET_KEY", "sk");
+            }
+            let o = c.output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            std::fs::read_to_string(log).unwrap_or_default()
+        };
+        let on = run(true);
+        assert!(on.starts_with("chain\n") && on.ends_with("flush\n"), "{on:?}");
+        assert_eq!(run(false), "", "no keys, no tracing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A loop ends itself on `state.remaining_steps`, and the shared history stays at the size asked for (node
+    /// setting, else LLM_HISTORY_MESSAGES), in the exported module and the runtime.
+    #[test]
+    fn a_loop_ends_on_remaining_steps_and_the_history_is_trimmed() {
+        use crate::model::Kind;
+        let mut g = crate::docs::blank_graph();
+        let id = |g: &crate::model::Graph, kind| g.nodes.iter().find(|n| n.kind == kind).unwrap().id;
+        let (start, end) = (id(&g, Kind::Start), id(&g, Kind::End));
+        let chat = g.add_node(Kind::Agent, eframe::egui::pos2(0.0, 0.0));
+        let gate = g.add_node(Kind::Conditional, eframe::egui::pos2(200.0, 0.0));
+        {
+            let n = g.node_mut(chat).unwrap();
+            n.ident = "chat".into();
+            n.name = "chat".into();
+            n.cfg.model = "openai:gpt-4o-mini".into();
+            n.cfg.prompt = "go".into();
+            n.cfg.output_key = "reply".into();
+            n.cfg.use_history = true;
+        }
+        g.node_mut(gate).unwrap().rules[0].expr = Some("state.remaining_steps < 4".into());
+        g.connect(start, 0, chat, 0);
+        g.connect(chat, 0, gate, 0);
+        g.connect(gate, 0, end, 0);
+        g.connect(gate, 1, chat, 0);
+        g.settings.recursion_limit = 12;
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(g.all_state_fields().contains(&("remaining_steps".into(), "RemainingSteps".into())));
+        assert!(!g.default_input_json().contains("remaining_steps"));
+        let code = crate::export::langgraph_python(&g, "Loop");
+        assert!(code.contains("remaining_steps: RemainingSteps") && code.contains("from langgraph.managed import RemainingSteps"), "{code}");
+        assert!(code.contains("def _trim_history(") && code.contains("REMOVE_ALL_MESSAGES"), "{code}");
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-loop-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("loop_mod.py"), code).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Loop", "").unwrap() {
+            let p = dir.join("rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+import loop_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
+out = []
+for name, app in (("gen", loop_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    for keep in ("", "3"):
+        os.environ["LLM_HISTORY_MESSAGES"] = keep
+        final = app.invoke({}, {"recursion_limit": 12, "configurable": {"thread_id": name + keep}})
+        out.append(f"{name}{keep}:{len(final['messages'])}")
+print(" ".join(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        // the gate is an edge, not a step: 9 agent turns fit before fewer than 4 of 12 steps remain (2 messages each)
+        let out = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        assert_eq!(out, "gen:18 gen3:3 rt:18 rt3:3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent loop drawn out (Model, Conditional on the reply's tool calls, Tool node) runs the tool and keeps the
+    /// request, its result and the answer in the history, in the exported module and the runtime.
+    #[test]
+    fn a_drawn_agent_loop_runs_tools_and_keeps_their_messages() {
+        use crate::model::Kind;
+        let mut g = crate::docs::blank_graph();
+        let id = |g: &crate::model::Graph, kind| g.nodes.iter().find(|n| n.kind == kind).unwrap().id;
+        let (start, end) = (id(&g, Kind::Start), id(&g, Kind::End));
+        let think = g.add_node(Kind::Model, eframe::egui::pos2(0.0, 0.0));
+        let gate = g.add_node(Kind::Conditional, eframe::egui::pos2(200.0, 0.0));
+        let act = g.add_node(Kind::ToolNode, eframe::egui::pos2(400.0, 0.0));
+        let mut tool = crate::model::ToolDef::preset("Calculator");
+        tool.name = "lookup".into();
+        tool.params = "word: str".into();
+        tool.returns = "str".into();
+        tool.code = "return \"found \" + word".into();
+        tool.arg_docs.clear();
+        g.tools.push(tool);
+        for (node, ident) in [(think, "think"), (act, "act")] {
+            let n = g.node_mut(node).unwrap();
+            n.ident = ident.into();
+            n.name = ident.into();
+            n.cfg.tools = vec!["lookup".into()];
+        }
+        {
+            let c = &mut g.node_mut(think).unwrap().cfg;
+            c.model = "openai:gpt-4o-mini".into();
+            c.system_prompt = "Be brief.".into();
+            c.prompt = "go".into();
+            c.output_key = "reply".into();
+        }
+        g.node_mut(gate).unwrap().rules[0].expr = Some("state.messages[-1].tool_calls".into());
+        g.connect(start, 0, think, 0);
+        g.connect(think, 0, gate, 0);
+        g.connect(gate, 0, act, 0);
+        g.connect(gate, 1, end, 0);
+        g.connect(act, 0, think, 0);
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(g.all_state_fields().iter().any(|(k, _)| k == "messages"));
+        let code = crate::export::langgraph_python(&g, "Drawn loop");
+        assert!(code.contains("def _model_step(") && code.contains("act = ToolNode([lookup])") && code.contains(".bind_tools([lookup])"), "{code}");
+        let back = crate::importer::import_python(&code, None).unwrap().graph;
+        let kinds: Vec<Kind> = ["think", "act"].iter().map(|i| back.nodes.iter().find(|n| n.ident == *i).unwrap().kind).collect();
+        assert_eq!(kinds, [Kind::Model, Kind::ToolNode]);
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-drawn-loop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("drawn_mod.py"), code).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Drawn loop", "").unwrap() {
+            let p = dir.join("rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import langchain.chat_models as chat_models
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+class Fake(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return "fake"
+    def bind_tools(self, tools, **kwargs):
+        return self
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        assert messages[0].type == "system", messages
+        if messages[-1].type == "tool":
+            msg = AIMessage(content="answer: " + messages[-1].content)
+        else:
+            msg = AIMessage(content="", tool_calls=[{"name": "lookup", "args": {"word": "x"}, "id": "c1", "type": "tool_call"}])
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+chat_models.init_chat_model = lambda *a, **k: Fake()
+import relay_run
+import drawn_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
+for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
+    final = app.invoke({}, {"configurable": {"thread_id": "t"}})
+    print(",".join(m.type for m in final["messages"]), final["reply"])
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_HISTORY_MESSAGES").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let line = "human,ai,tool,ai answer: found x";
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), format!("{line}\n{line}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Personal data is redacted from every message the model gets (history included) and from its reply, and a
+    /// blocked pattern stops the run: the helper of the exported module and of the runtime.
+    #[test]
+    fn guardrails_redact_every_message_and_block_a_pattern() {
+        let mut g = crate::docs::blank_graph();
+        let agent = g.add_node(crate::model::Kind::Agent, eframe::egui::pos2(0.0, 0.0));
+        g.node_mut(agent).unwrap().cfg.pii_types = vec!["email".into()];
+        let id = |g: &crate::model::Graph, kind| g.nodes.iter().find(|n| n.kind == kind).unwrap().id;
+        let (start, end) = (id(&g, crate::model::Kind::Start), id(&g, crate::model::Kind::End));
+        g.connect(start, 0, agent, 0);
+        g.connect(agent, 0, end, 0);
+        let code = crate::export::langgraph_python(&g, "Guard");
+        assert!(code.contains("middleware=_guardrails([\"email\"], \"\", \"\")") && code.contains("def _guardrails("), "{code}");
+        g.node_mut(agent).unwrap().cfg.pii_types = vec!["phone".into()];
+        assert!(g.issues().iter().any(|i| i.contains("not a kind of personal data")), "{:?}", g.issues());
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("guard_mod.py"), code).unwrap();
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run, guard_mod
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+
+seen = []
+class Model(GenericFakeChatModel):
+    def _generate(self, messages, *a, **k):
+        seen.append(" ".join(str(m.content) for m in messages))
+        return super()._generate(messages, *a, **k)
+
+out = {}
+for name, module in (("gen", guard_mod), ("rt", relay_run)):
+    seen.clear()
+    model = Model(messages=iter([AIMessage(content="write to boss@corp.com"), AIMessage(content="ok")]))
+    agent = create_agent(model, middleware=module._guardrails(["email"]))
+    history = [HumanMessage("I am old@corp.com"), AIMessage("noted"), HumanMessage("and new@corp.com")]
+    result = agent.invoke({"messages": history})
+    os.environ["LLM_BLOCK_PATTERN"] = "secret-\\d+"
+    try:
+        create_agent(model, middleware=module._guardrails([])).invoke({"messages": [HumanMessage("secret-42")]})
+        blocked = False
+    except Exception as e:
+        blocked = type(e).__name__
+    os.environ.pop("LLM_BLOCK_PATTERN")
+    out[name] = [seen[0], result["messages"][-1].content, blocked, len(result["messages"]), module._guardrails([])]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for name in ["gen", "rt"] {
+            let r = v.get(name).unwrap().arr();
+            assert!(!r[0].str().unwrap().contains("@corp.com") && r[0].str().unwrap().matches("[REDACTED_EMAIL]").count() == 2, "{v:?}");
+            assert_eq!(r[1].str(), Some("write to [REDACTED_EMAIL]"), "{v:?}");
+            assert_eq!(r[2].str(), Some("PIIDetectionError"), "{v:?}");
+            assert!(r[3] == json::Value::Num(4.0) && r[4] == json::Value::Arr(vec![]), "{v:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Runs the generated `bash` tool with real LangChain: commands start in RELAY_PROJECT_DIR.
     #[test]
     fn the_bash_tool_runs_commands_in_the_project_directory() {
@@ -2167,36 +2434,40 @@ print(json.dumps(out))
         assert_eq!(code, Some(2), "{err}");
         assert!(err.contains("--resume needs a durable CHECKPOINT_URL"), "{err}");
 
-        if !has_sqlite_saver(&py) {
-            eprintln!("skipped the resume part: langgraph-checkpoint-sqlite is not installed");
-            return;
+        // SQLite when its package is installed; a real Postgres server too when RELAY_TEST_POSTGRES_URL names one
+        let mut urls = vec![];
+        if has_sqlite_saver(&py) {
+            urls.push(format!("sqlite:{}", dir.join("cp.db").display()));
+        } else {
+            eprintln!("skipped SQLite resume: langgraph-checkpoint-sqlite is not installed");
         }
-        let url = format!("sqlite:{}", dir.join("cp.db").display());
-        // 1. the run stops at the question, says its thread id and how to resume
-        let (code, _, err) = run(&[], Some(&url));
-        assert_eq!(code, Some(3), "{err}");
-        let thread = err.lines().find_map(|l| l.split("thread id: ").nth(1)).map(str::trim).unwrap_or_default().to_string();
-        assert_eq!(thread.len(), 32, "a new id per run: {err}");
-        assert!(err.contains(&format!("--thread-id {thread} --resume")), "{err}");
-        // 2. another process answers and finishes it
-        let answers = format!("file:{}", dir.join("answers.json").display());
-        let (code, out, err) = run(&["--thread-id", &thread, "--resume", "--human", &answers], Some(&url));
-        assert_eq!(code, Some(0), "{err}");
-        let state = json::parse(out.trim()).unwrap();
-        assert_eq!(state.s("approval"), "yes", "{out}");
-        // 3. a finished thread has nothing to resume; an unknown one has no checkpoint
-        let (code, _, err) = run(&["--thread-id", &thread, "--resume", "--human", &answers], Some(&url));
-        assert!(code == Some(2) && err.contains("already finished"), "{err}");
-        let (code, _, err) = run(&["--thread-id", "nope", "--resume"], Some(&url));
-        assert!(code == Some(2) && err.contains("no saved checkpoint"), "{err}");
+        urls.extend(std::env::var("RELAY_TEST_POSTGRES_URL").ok().filter(|u| !u.is_empty()));
+        for url in urls {
+            // 1. the run stops at the question, says its thread id and how to resume
+            let (code, _, err) = run(&[], Some(&url));
+            assert_eq!(code, Some(3), "{err}");
+            let thread = err.lines().find_map(|l| l.split("thread id: ").nth(1)).map(str::trim).unwrap_or_default().to_string();
+            assert_eq!(thread.len(), 32, "a new id per run: {err}");
+            assert!(err.contains(&format!("--thread-id {thread} --resume")), "{err}");
+            // 2. another process answers and finishes it
+            let answers = format!("file:{}", dir.join("answers.json").display());
+            let (code, out, err) = run(&["--thread-id", &thread, "--resume", "--human", &answers], Some(&url));
+            assert_eq!(code, Some(0), "{err}");
+            let state = json::parse(out.trim()).unwrap();
+            assert_eq!(state.s("approval"), "yes", "{out}");
+            // 3. a finished thread has nothing to resume; an unknown one has no checkpoint
+            let (code, _, err) = run(&["--thread-id", &thread, "--resume", "--human", &answers], Some(&url));
+            assert!(code == Some(2) && err.contains("already finished"), "{err}");
+            let (code, _, err) = run(&["--thread-id", "nope", "--resume"], Some(&url));
+            assert!(code == Some(2) && err.contains("no saved checkpoint"), "{err}");
 
-        // the generated module: stop in one process, resume in another, on the same thread
-        let module = r##"
+            // the generated module: stop in one process, resume in another, on the same thread
+            let module = r##"
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import approve_mod as m
 from langgraph.types import Command
-config = {"configurable": {"thread_id": "gen-1"}}
+config = {"configurable": {"thread_id": sys.argv[3]}}
 if sys.argv[2] == "start":
     out = m.app.invoke({"input": "x"}, config)
     print(json.dumps({"stopped": "__interrupt__" in out}))
@@ -2204,10 +2475,11 @@ else:
     out = m.app.invoke(Command(resume="ok"), config)
     print(json.dumps({"approval": out.get("approval")}))
 "##;
-        for (step, want) in [("start", r#"{"stopped": true}"#), ("resume", r#"{"approval": "ok"}"#)] {
-            let o = Command::new(&py).arg("-c").arg(module).arg(&dir).arg(step).env("CHECKPOINT_URL", &url).stdin(Stdio::null()).output().unwrap();
-            assert!(o.status.success(), "{step}: {}", String::from_utf8_lossy(&o.stderr));
-            assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), want, "{step}");
+            for (step, want) in [("start", r#"{"stopped": true}"#), ("resume", r#"{"approval": "ok"}"#)] {
+                let o = Command::new(&py).arg("-c").arg(module).arg(&dir).arg(step).arg(format!("gen-{}", std::process::id())).env("CHECKPOINT_URL", &url).stdin(Stdio::null()).output().unwrap();
+                assert!(o.status.success(), "{step}: {}", String::from_utf8_lossy(&o.stderr));
+                assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), want, "{step}");
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

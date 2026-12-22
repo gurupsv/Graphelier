@@ -415,7 +415,7 @@ impl App {
         let mut packages: Vec<&str> = vec![];
         for n in &self.graph.nodes {
             let spec = match n.kind {
-                crate::model::Kind::Agent => Some(&n.cfg.model),
+                crate::model::Kind::Agent | crate::model::Kind::Model => Some(&n.cfg.model),
                 crate::model::Kind::Conditional if n.cfg.llm_router => Some(&n.cfg.router_model),
                 _ => None,
             };

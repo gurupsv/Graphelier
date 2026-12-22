@@ -22,9 +22,18 @@ pub enum Kind {
     Human,
     /// Runs another Relay project folder as one step (`NodeCfg::subgraph`).
     Subgraph,
+    /// One model call over `state.messages`: with `ToolNode` and a Conditional it is an agent loop drawn out.
+    Model,
+    /// Runs the tools the latest model reply asked for (LangGraph's `ToolNode`).
+    ToolNode,
 }
 
 impl Kind {
+    /// Has a list of tools (`NodeCfg::tools`).
+    pub fn takes_tools(self) -> bool {
+        matches!(self, Kind::Agent | Kind::Model | Kind::ToolNode)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::Start => "Start",
@@ -36,6 +45,8 @@ impl Kind {
             Kind::UpdateState => "Update state",
             Kind::Human => "Human input",
             Kind::Subgraph => "Subgraph",
+            Kind::Model => "Model",
+            Kind::ToolNode => "Tool node",
         }
     }
 
@@ -50,6 +61,8 @@ impl Kind {
             Kind::UpdateState => "Write to graph state",
             Kind::Human => "Pause and ask a person",
             Kind::Subgraph => "Run another workflow",
+            Kind::Model => "One model call",
+            Kind::ToolNode => "Run requested tools",
         }
     }
 
@@ -59,7 +72,7 @@ impl Kind {
             Kind::Start | Kind::End => vec2(150.0, 54.0),
             Kind::Conditional => vec2(220.0, 70.0),
             Kind::Merge => vec2(220.0, 66.0),
-            Kind::Agent | Kind::Tool | Kind::UpdateState | Kind::Human | Kind::Subgraph => vec2(218.0, 74.0),
+            Kind::Agent | Kind::Tool | Kind::UpdateState | Kind::Human | Kind::Subgraph | Kind::Model | Kind::ToolNode => vec2(218.0, 74.0),
         }
     }
 
@@ -77,8 +90,8 @@ impl Kind {
             Kind::End => Icon::Stop,
             Kind::Conditional => Icon::Conditional,
             Kind::Merge => Icon::Merge,
-            Kind::Agent => Icon::Agent,
-            Kind::Tool => Icon::Tool,
+            Kind::Agent | Kind::Model => Icon::Agent,
+            Kind::Tool | Kind::ToolNode => Icon::Tool,
             Kind::UpdateState => Icon::Database,
             Kind::Human => Icon::Keyboard,
             Kind::Subgraph => Icon::FrameworkGraph,
@@ -90,8 +103,8 @@ impl Kind {
         match self {
             Kind::Start | Kind::End => (TILE_GREEN, GLYPH_GREEN),
             Kind::Conditional | Kind::Merge | Kind::Human => (TILE_AMBER, GLYPH_AMBER),
-            Kind::Agent => (TILE_PURPLE, GLYPH_PURPLE),
-            Kind::Tool | Kind::UpdateState => (TILE_BLUE, GLYPH_BLUE),
+            Kind::Agent | Kind::Model => (TILE_PURPLE, GLYPH_PURPLE),
+            Kind::Tool | Kind::UpdateState | Kind::ToolNode => (TILE_BLUE, GLYPH_BLUE),
             Kind::Subgraph => (TILE_PURPLE, GLYPH_PURPLE),
         }
     }
@@ -108,11 +121,13 @@ impl Kind {
             Kind::UpdateState => "update_state",
             Kind::Human => "human",
             Kind::Subgraph => "subgraph",
+            Kind::Model => "model",
+            Kind::ToolNode => "tool_node",
         }
     }
 
     pub fn from_key(s: &str) -> Option<Kind> {
-        [Kind::Start, Kind::Conditional, Kind::Merge, Kind::End, Kind::Agent, Kind::Tool, Kind::UpdateState, Kind::Human, Kind::Subgraph]
+        [Kind::Start, Kind::Conditional, Kind::Merge, Kind::End, Kind::Agent, Kind::Tool, Kind::UpdateState, Kind::Human, Kind::Subgraph, Kind::Model, Kind::ToolNode]
             .into_iter()
             .find(|k| k.key() == s)
     }
@@ -185,8 +200,17 @@ pub struct NodeCfg {
     pub summarize_after: u32,
     /// Latest messages kept word for word when summarising. 0 = `LLM_SUMMARIZE_KEEP`, else LangChain's default.
     pub summarize_keep: u32,
+    /// Messages the shared `messages` history holds after this agent; older ones are removed. 0 =
+    /// `LLM_HISTORY_MESSAGES`, else all of them. Only with `use_history`.
+    pub keep_history: u32,
     /// Models tried in turn when a model call fails (`provider:model`, `$VAR`, `$VAR|fallback`). Empty = `LLM_FALLBACK_MODELS`.
     pub fallback_models: Vec<String>,
+    /// Personal data the agent's model must not see or say (`PII_TYPES`); empty = `LLM_PII_TYPES`.
+    pub pii_types: Vec<String>,
+    /// `PII_STRATEGIES`; empty = `LLM_PII_STRATEGY`, else LangChain's own (redact).
+    pub pii_strategy: String,
+    /// A regex that stops the run when a message matches it; empty = `LLM_BLOCK_PATTERN`.
+    pub block_pattern: String,
     /// Tools of this agent whose calls wait for a person's approval (approve / edit / reject) before they run.
     pub approve_tools: Vec<String>,
     /// Model calls one agent run may make; 0 = `LLM_MAX_MODEL_CALLS`, unset there too = no limit (the agent ends at it).
@@ -303,7 +327,11 @@ impl Default for NodeCfg {
             answer_fields: vec![],
             summarize_after: 0,
             summarize_keep: 0,
+            keep_history: 0,
             fallback_models: vec![],
+            pii_types: vec![],
+            pii_strategy: String::new(),
+            block_pattern: String::new(),
             approve_tools: vec![],
             max_model_calls: 0,
             max_tool_calls: 0,
@@ -355,6 +383,10 @@ impl NodeCfg {
         let mut c = NodeCfg::default();
         match kind {
             Kind::Agent => c.output_key = format!("{ident}_output"),
+            Kind::Model => {
+                c.output_key = format!("{ident}_output");
+                c.prompt = "{state.input}".into();
+            }
             Kind::Human => c.answer_key = format!("{ident}_answer"),
             Kind::Tool => c.code = "# `state` holds the graph state; return the keys to update.\nreturn {}".into(),
             Kind::UpdateState => c.updates = vec![("counter".into(), "state.counter + 1".into())],
@@ -615,6 +647,13 @@ const PY_RESERVED: [&str; 40] = [
 ];
 
 /// Type text for the `messages` field (LangGraph's message list reducer).
+/// What LangChain's `PIIMiddleware` detects and does (`relay_run.py` has the same lists).
+pub const PII_TYPES: [&str; 5] = ["email", "credit_card", "ip", "mac_address", "url"];
+pub const PII_STRATEGIES: [&str; 4] = ["redact", "mask", "hash", "block"];
+
+/// LangGraph's managed value: reading `state.remaining_steps` declares it with this type.
+pub const REMAINING_STEPS: (&str, &str) = ("remaining_steps", "RemainingSteps");
+
 pub const MESSAGES_TYPE: &str = "Annotated[list[AnyMessage], add_messages]";
 
 pub fn is_py_ident(s: &str) -> bool {
@@ -625,7 +664,7 @@ pub fn is_py_ident(s: &str) -> bool {
 }
 
 /// Names a state field's type may use, next to `operator.<name>`: what the runtime (`relay_run.TYPE_NAMES`) knows.
-const TYPE_NAMES: [&str; 23] = ["str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage"];
+const TYPE_NAMES: [&str; 24] = ["str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage", "RemainingSteps"];
 
 /// Is `t` plainly a type? A state type is Python that runs when the graph is built, so it may hold names, `[..]`,
 /// `|` and constants, never a call. A string is only allowed where typing does not evaluate it: in `Literal[..]` and
@@ -1308,6 +1347,8 @@ impl Graph {
                 }
                 v
             }
+            Kind::Model => vec![c.output_key.trim().to_string(), "messages".into()],
+            Kind::ToolNode => vec!["messages".into()],
             Kind::Human => vec![c.answer_key.trim().to_string()],
             Kind::Subgraph => c.subgraph_outputs.iter().map(|(k, _)| k.trim().to_string()).collect(),
             Kind::UpdateState => c.updates.iter().map(|(k, _)| k.trim().to_string()).collect(),
@@ -1433,15 +1474,44 @@ impl Graph {
     /// (the generator returns the last branch unconditionally, so a condition there would be ignored), and
     /// its conditions and update expressions are single, complete Python expressions.
     /// `tools/relay_run.py` `problems_of` reports the same, with Python's own syntax check for expressions.
+    fn guardrail_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let c = &n.cfg;
+        for t in c.pii_types.iter().map(|t| t.trim()) {
+            if !PII_TYPES.contains(&t) {
+                out.push(format!("{}: “{t}” is not a kind of personal data Relay can find; use one of {}", n.name, PII_TYPES.join(", ")));
+            }
+        }
+        let strategy = c.pii_strategy.trim();
+        if !strategy.is_empty() && !PII_STRATEGIES.contains(&strategy) {
+            out.push(format!("{}: “{strategy}” is not one of {}", n.name, PII_STRATEGIES.join(", ")));
+        }
+    }
+
     fn node_key_and_rule_issues(&self, n: &Node, out: &mut Vec<String>) {
         let c = &n.cfg;
         if n.kind == Kind::Subgraph && c.subgraph.trim().is_empty() {
             out.push(format!("{} has no subgraph project", n.name));
         }
+        if n.kind == Kind::ToolNode {
+            // `relay_run.py` `tool_node_problems` has the same texts
+            if c.tools.is_empty() {
+                out.push(format!("{}: has no tools to run", n.name));
+            }
+            for t in &c.tools {
+                if self.find_tool(t).is_some_and(|t| t.reads_state) {
+                    out.push(format!("{}: “{t}” reads the workflow state, which only an AI agent's tools can", n.name));
+                }
+            }
+        }
+        if n.kind.takes_tools() && n.kind != Kind::ToolNode {
+            self.guardrail_issues(n, out);
+        }
         let mut key = |what: &str, k: &str| {
             let k = k.trim();
             if !k.is_empty() && !is_py_ident(k) {
                 out.push(format!("{}: {what} “{k}” is not a valid Python name", n.name));
+            } else if k == REMAINING_STEPS.0 {
+                out.push(format!("{}: {what} “{k}” is set by LangGraph and can't be written", n.name));
             }
         };
         match n.kind {
@@ -1477,6 +1547,7 @@ impl Graph {
                     }
                 }
             }
+            Kind::Model => key("output key", &c.output_key),
             Kind::Human => key("answer key", &c.answer_key),
             Kind::UpdateState => {
                 for (k, _) in &c.updates {
@@ -1576,6 +1647,9 @@ impl Graph {
         }
         if c.timeout > 0.0 && n.kind == Kind::Human {
             out.push(format!("{}: a timeout does not apply to a human input node", n.name));
+        }
+        if c.timeout > 0.0 && n.kind == Kind::ToolNode {
+            out.push(format!("{}: a timeout does not apply to a tool node", n.name));
         }
         if c.code_async && n.kind != Kind::Tool {
             out.push(format!("{}: only a Python step can have async code", n.name));
@@ -1799,6 +1873,7 @@ impl Graph {
         let mut add = |k: &str, t: &str| {
             let k = k.trim();
             if !k.is_empty() && !fields.iter().any(|(f, _)| f == k) {
+                let t = if k == REMAINING_STEPS.0 { REMAINING_STEPS.1 } else { t };
                 fields.push((k.to_string(), t.to_string()));
             }
         };
@@ -1844,6 +1919,16 @@ impl Graph {
                         add(&conversation_key(&n.ident), "list");
                     }
                 }
+                Kind::Model => {
+                    add(&c.output_key, "str");
+                    for text in [&c.prompt, &c.system_prompt] {
+                        for k in state_refs(text) {
+                            add(&k, "str");
+                        }
+                    }
+                    add("messages", MESSAGES_TYPE);
+                }
+                Kind::ToolNode => add("messages", MESSAGES_TYPE),
                 Kind::Human => {
                     add(&c.answer_key, "str");
                     for k in state_refs(&c.question) {
@@ -1889,6 +1974,7 @@ impl Graph {
         let kv = self
             .all_state_fields()
             .into_iter()
+            .filter(|(_, t)| t != REMAINING_STEPS.1) // LangGraph fills it in
             .map(|(k, t)| {
                 let t = base_type(&t).to_string(); // `Annotated[int, operator.add]` starts at 0 like `int`
                 let v = if k == "input" {
@@ -2046,7 +2132,7 @@ impl Graph {
     pub fn project_dir_tools(&self) -> Vec<String> {
         self.available_tools()
             .into_iter()
-            .filter(|name| self.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.contains(name)))
+            .filter(|name| self.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.contains(name)))
             .filter(|name| self.find_tool(name).is_some_and(|t| t.code.contains(PROJECT_DIR_VAR)))
             .collect()
     }
@@ -2074,7 +2160,7 @@ impl Graph {
 
     /// True when the built-in `name` is in use by an agent and the workflow has no tool of that name.
     pub fn uses_builtin(&self, name: &str) -> bool {
-        !self.tools.iter().any(|t| t.name == name) && self.nodes.iter().any(|n| n.kind == Kind::Agent && n.cfg.tools.iter().any(|t| t == name))
+        !self.tools.iter().any(|t| t.name == name) && self.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.iter().any(|t| t == name))
     }
 }
 

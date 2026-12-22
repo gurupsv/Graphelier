@@ -39,7 +39,7 @@ Generated modules always compile with `checkpointer=_checkpointer(True|False)`; 
 durable store, without `--thread-id`, for an unknown or finished thread); the exit-3 message gives the resume command.
 **`tools/relay_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Relay's own runs never write checkpoints
 (see "Pause and retry"). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
-`a_run_stopped_for_human_input_is_resumed_by_another_process` (its resume part needs `langgraph-checkpoint-sqlite` and
+`a_run_stopped_for_human_input_is_resumed_by_another_process` (set `RELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
 
 `--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
@@ -219,7 +219,8 @@ Generated/exported code is deliberately free of Langfuse code.
 ### `src/runtime.rs`
 
 the standalone runtime that ships in every project folder: embeds `tools/relay_run.py` (`RELAY_RUN_PY`),
-`runner_files(g)` (runner/relay_run.py + runner/requirements.txt from the providers of the models in use). The runtime
+`runner_files(g)` (runner/relay_run.py +
+runner/requirements.txt: LangGraph, LangChain, the SQLite checkpointer and the providers of the models in use). The runtime
 is data-driven: it reads `relay.workflow.json` and builds the LangGraph at start-up (exit codes 0 ok / 1 failed / 2 bad
 definition / 3 human input needed / 4 timeout; `run`, `validate`, `graph`). Its node semantics are a Python port of
 `nodegen.rs` / `export.rs` / the state inference of `model.rs`: **change one, change the other**,

@@ -33,7 +33,7 @@ pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 37;
+pub const RUNTIME: u32 = 40;
 pub const MANIFEST: &str = "relay.workflow.json";
 pub const LAYOUT: &str = "relay.layout.json";
 pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
@@ -844,7 +844,7 @@ mod tests {
         let schema = json::parse(SCHEMA).expect("the schema is valid JSON");
         let node = schema.get("$defs").and_then(|d| d.get("node")).expect("node definition");
         let kinds: Vec<&str> = node.get("properties").and_then(|p| p.get("kind")).and_then(|k| k.get("enum")).map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
-        for k in [Kind::Start, Kind::Conditional, Kind::Merge, Kind::End, Kind::Agent, Kind::Tool, Kind::UpdateState, Kind::Human, Kind::Subgraph] {
+        for k in [Kind::Start, Kind::Conditional, Kind::Merge, Kind::End, Kind::Agent, Kind::Tool, Kind::UpdateState, Kind::Human, Kind::Subgraph, Kind::Model, Kind::ToolNode] {
             assert!(kinds.contains(&k.key()), "schema lacks node kind {}", k.key());
         }
         let cfg = schema.get("$defs").and_then(|d| d.get("cfg")).and_then(|c| c.get("properties")).expect("cfg definition");

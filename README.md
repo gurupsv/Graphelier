@@ -19,13 +19,22 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
 `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle through them.
 
 1. **New** gives an empty canvas with Start and End.
-2. Drag blocks from the library: **AI agent**, **Tool** (a Python step), **Update state**,
+2. Drag blocks from the library: **AI agent**, **Model** and **Tool node** (an agent loop drawn out), **Tool** (a Python step), **Update state**,
    **Human input**, **Conditional** (a decision), **Merge**, **End**.
 3. Drag from a block's output port to another block's input to set the flow. Click an edge to choose
    *as soon as the source finishes* or *after all joined sources finish* (parallel branches).
 4. Select a block to configure it in the inspector:
    * **AI agent** – model (`provider:model`), system prompt, user message with `{state.key}`
      placeholders, temperature, tools, conversation history, the state key that receives the answer.
+   * **Model** and **Tool node** – the loop inside an AI agent, drawn as blocks so each part can be seen and edited.
+     *Model* makes one call over `state.messages` with the ticked tools attached; *Tool node* runs the calls the reply
+     asked for (LangGraph `ToolNode`) and adds the results to `state.messages`. Wire Start → Model → *Conditional* with
+     the rule `state.messages[-1].tool_calls` → Tool node → back to Model, and the default branch onwards; tick the same
+     tools on both. The user message is added when a turn starts, not when the run comes back from the tools; the output
+     key gets the final answer. The Model block has the model, temperature, reasoning, guardrail and history settings;
+     summarising, fallbacks, call limits, “ask first”, handoffs and sub-agents are AI-agent only. Tools that read the
+     state need an AI agent, and a tool node takes no timeout. A loop written with `ToolNode` imports as these blocks.
+     In mock runs the model asks for no tools, so the loop ends after one call.
    * **Conditional** – branches named and ordered by you, decided either by Python rules over
      `state.key` or by a model that reads each branch's description. A branch may have several destinations:
      hold **Shift** while dropping a connection on its port to add one (a plain drop re-routes the branch); the
@@ -73,6 +82,16 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      by a summary the agent's own model writes (LangChain `SummarizationMiddleware`, one extra model call each time).
      0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never. The summary is written from all older messages, the latest user message (the task) is kept word for word, and a summary that comes back empty stops the run.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins. Only results are cleared unless `LLM_CLEAR_TOOL_INPUTS=1`, which also empties the arguments of those calls (the text of old file edits and commands): smaller requests, but the model can no longer see what it sent.
+   * AI agent – with *Keep conversation history*, *keeping at most* N messages (node, else `LLM_HISTORY_MESSAGES`;
+     unset keeps all) removes older ones from `state.messages`. It replaces the whole list, so set it on one of the
+     agents that run side by side, not on several.
+   * AI agent – **Guardrails**: personal data (`email`, `credit_card`, `ip`, `mac_address`, `url`) is redacted (or
+     masked, hashed, refused) in every message the agent's model is given or answers with, and a regex can stop the run.
+     Node, else `LLM_PII_TYPES` (comma separated) / `LLM_PII_STRATEGY` / `LLM_BLOCK_PATTERN`; unset = off. The
+     workflow state, run logs and traces keep the original text; LLM routers, tool-call arguments and structured
+     answer fields are not checked.
+   * A loop can end itself before LangGraph's recursion limit: a rule such as `state.remaining_steps < 3` declares
+     LangGraph's managed `RemainingSteps` value.
    * Subgraph – runs another Relay project **folder** as one step. Its path is relative to this workflow's folder
      (*Choose folder…*; *Open in a tab* edits it). *Passed in* fills the subgraph's keys from this workflow's,
      *Taken back* copies its results into this workflow's keys; with no rows, every key both workflows have goes both
@@ -153,7 +172,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    with no Relay installed: `python runner/relay_run.py run relay.workflow.json` (also `validate` and `graph`; the workflow file is a required argument,
    every variable it needs comes from the environment, and a human-input node stops the run with exit code 3 unless `--human file:answers.json` answers it).
    **Durable checkpoints:** set `CHECKPOINT_URL` (Add variable → *Durable checkpoints*; secret, a Postgres URL holds a password) to `sqlite:PATH`
-   (or a path ending in `.db`; `pip install langgraph-checkpoint-sqlite`) or `postgresql://...` (`pip install langgraph-checkpoint-postgres psycopg[binary]`).
+   (or a path ending in `.db`; the project's `requirements.txt` lists `langgraph-checkpoint-sqlite`; an exported `.py` module needs it installed by hand) or `postgresql://...` (`pip install langgraph-checkpoint-postgres psycopg[binary]`).
    A run then prints its `thread id` (a new one per run unless you pass `--thread-id`), and one that stopped for human input can be finished later,
    by another process: `python runner/relay_run.py run relay.workflow.json --thread-id ID --resume --human file:answers.json`. Unset keeps
    checkpoints in memory (only when the graph needs them); `memory` asks for that explicitly. The exported Python module reads the same
@@ -163,7 +182,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    A new folder also gets `README.md`, `.env.example` (names only) and `.gitignore`, written once and then yours. The New dialog can add a **GitHub Actions
    workflow** (`.github/workflows/<name>.yml` at the repository root): a `smoke` job validates and runs the workflow with the offline mock model and no secrets (safe on pull
    requests), and a manually started `run` job receives the repository secrets and variables the workflow names and the text you type, passed as an environment
-   variable. Export > *Add GitHub Actions workflow* and *Add langgraph.json* (serves the graph with `langgraph dev`) do the same later; neither overwrites an existing file.
+   variable. Export > *Add GitHub Actions workflow* and *Add langgraph.json* (serves the graph with `langgraph dev`) do the same later; neither overwrites an existing file. To serve it: `pip install -U "langgraph-cli[inmem]"`, copy `.env.example` to `.env`, then `langgraph dev` in the project folder (Python 3.11 or newer). The server brings its own persistence. A `langgraph build` image has not been tried: check that it holds `relay.workflow.json`, which sits outside `runner/`.
    Run in Relay builds the graph with that same runner code (from the workflow on screen, unsaved edits included), so what you test is what CI runs; the Run tab says which runtime it used. Set `RELAY_RUN_MODE=codegen` in the environment Relay starts in to run the generated Python module instead.
    `.relay.json` single files still open and save as before.
 7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, the **Mock | Live** switch and the run status sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
@@ -348,8 +367,10 @@ the final state.
 "Add variable…"; add `LANGFUSE_HOST` for a self-hosted instance) in Environment or in the shell that started
 Relay, and install `langfuse` in the Python you run with (`pip install langfuse`). Every run from Relay is then
 traced: nodes, LLM calls and tool calls. The State & tools tab (Observability) and the Run tab show whether
-tracing is on. `RELAY_LANGFUSE=0` turns it off. Only runs from Relay are traced; the exported module has no
-Langfuse code, so a graph you run yourself needs its own callback handler.
+tracing is on. `RELAY_LANGFUSE=0` turns it off. A project folder's runner traces too. The exported `.py` module gets the
+same handler only when the workflow declares `LANGFUSE_PUBLIC_KEY` in Environment, and attaches it when run as a
+script; code that imports `app` passes its own callbacks. LangSmith needs nothing from Relay: set
+`LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` and LangChain traces by itself.
 
 The analysis of what LangGraph offers and what is built is in
 [`docs/LANGGRAPH_CAPABILITIES.md`](docs/LANGGRAPH_CAPABILITIES.md).
@@ -408,6 +429,7 @@ executes your code. It understands the LangGraph *builder* API:
 | --- | --- |
 | `StateGraph(State)` / `MessageGraph` / `Graph`, incl. `self.graph`, a builder inside a function, constants for node names | the graph (the builder with the most calls wins; others are reported) |
 | `add_node("name", fn)`, `add_node(fn)`, `add_sequence([...])` | nodes (kind guessed from the name; exported docstrings `Name (AI agent)` restore it) |
+| `ToolNode(...)`; a model-calling node that branches to it and is called back | *Tool node* and *Model* blocks |
 | `add_edge(a, b)`, `set_entry_point`, `set_finish_point`, `START` / `END` | edges |
 | `add_edge(["a", "b"], "c")` | a *Merge* node with join edges |
 | `add_conditional_edges(src, router, {...})`, `set_conditional_entry_point` | a *Conditional* node; `if/elif/else` routers become editable rules, other routers (e.g. `tools_condition`) are kept as opaque rules |

@@ -1232,6 +1232,17 @@ mod smoke_tests {
     }
 
     #[test]
+    fn model_and_tool_node_inspectors_render() {
+        let mut app = App::new();
+        app.new_workflow(0.0);
+        for kind in [Kind::Model, Kind::ToolNode] {
+            let id = app.graph.add_node(kind, pos2(100.0, 100.0));
+            app.sel = Sel::Node(id);
+            frame(&mut app, |a, ui, r| a.inspector_ui(ui, r));
+        }
+    }
+
+    #[test]
     fn running_state_renders_with_log_lines_and_a_waiting_prompt() {
         use crate::runview::{LineKind, RunLine, RunStatus};
         let mut app = demo();

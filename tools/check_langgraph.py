@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 
-KNOWN_GAPS = {"literal_router.py"}  # edges added inside a `for` loop
+KNOWN_GAPS = set()  # fixtures whose edges the importer is known not to read
 CUSTOM_FRAMEWORK = {"workflow_object.py"}  # a `Workflow(agents=.., routes=..)` object
 
 

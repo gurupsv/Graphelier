@@ -25,7 +25,9 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
    (conditions normalised by `normalize_cond` to `state.key ...`). Anything else (e.g.
    `tools_condition`, routers with loops) becomes *opaque* rules named after the map keys. Routers are
    deduplicated by (function name, destinations) so one router can have several incoming edges.
-6. Node kind: exported docstring marker first, otherwise `infer_kind` name heuristics (default `Tool`).
+6. Node kind: exported docstring marker first, then `ToolNode(..)` (call or assigned name) -> Tool node, otherwise
+   `infer_kind` name heuristics (default `Tool`). `model_steps` turns a node that only looks like an agent into a Model
+   when its branch leads to a Tool node that comes back to it.
    Display names via `humanize`.
 7. `Provenance` (stored in `Graph.provenance`) keeps what Export needs: the full source, the byte spans
    of the wiring statements, the builder expression (`builder`), indentation, `defs_at` (where new
@@ -46,8 +48,14 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
 Everything unsupported must produce a **warning** (shown in the Import notes card), not a silent
 drop. Warnings are `Imported.warnings: Vec<String>`; messages start with `line N:` where known.
 
-Known unsupported (reported): node names or edges built in loops/comprehensions/non-literals,
-`add_edge` with non-literal names, builders created dynamically, subgraph internals.
+Builder calls directly inside `for x in <literal list>:` (also `for a, b in [(..), ..]`, or a name assigned such a list)
+are expanded (`loop_rows`); the file then has a blocker, so Export appends. `compile()` (`compile_options`):
+literal `interrupt_before` / `interrupt_after` become the nodes' breakpoints, an in-memory checkpointer the workflow
+setting, anything else a warning. The source's `compile()` is never rewritten, so changed breakpoints block patching
+(`Provenance::breakpoints`).
+
+Known unsupported (reported): comprehensions, other loops, non-literal names, builders created dynamically, subgraph
+internals.
 
 ## Export (`src/export.rs`)
 

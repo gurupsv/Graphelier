@@ -48,7 +48,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 37  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 40  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -92,6 +92,7 @@ CFG_DEFAULTS = {
     "answer_fields": [],
     "summarize_after": 0,
     "summarize_keep": 0,
+    "keep_history": 0,
     "code": "",
     "updates": [],
     "llm_router": False,
@@ -105,6 +106,9 @@ CFG_DEFAULTS = {
     "subagents": [],
     "ask_description": "",
     "fallback_models": [],
+    "pii_types": [],
+    "pii_strategy": "",
+    "block_pattern": "",
     "approve_tools": [],
     "max_model_calls": 0,
     "max_tool_calls": 0,
@@ -138,8 +142,8 @@ CFG_DEFAULTS = {
 SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed"}
 REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")  # model.rs REASONING_LEVELS
 TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
-KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph")
-KIND_LABELS = {"start": "Start", "conditional": "Conditional", "merge": "Merge", "end": "End", "agent": "AI agent", "tool": "Tool", "update_state": "Update state", "human": "Human input", "subgraph": "Subgraph"}
+KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph", "model", "tool_node")
+KIND_LABELS = {"start": "Start", "conditional": "Conditional", "merge": "Merge", "end": "End", "agent": "AI agent", "tool": "Tool", "update_state": "Update state", "human": "Human input", "subgraph": "Subgraph", "model": "Model", "tool_node": "Tool node"}
 PY_RESERVED = {"state", "print", "tool", "app", "graph"}
 SECRET_ENV_WORDS = ("password", "passwd", "secret", "token", "apikey", "privatekey", "credential", "authorization", "accesskey", "cookie")
 
@@ -346,13 +350,14 @@ def load_definition(arg):
                     cfg[k] = x
                 else:
                     d.warnings.append(f"node “{ident}”: reasoning effort “{x}” is not one of {', '.join(REASONING_LEVELS)}; the environment's is used")
-            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "max_model_calls", "max_tool_calls", "max_tokens"):
+            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "keep_history", "max_model_calls", "max_tool_calls", "max_tokens"):
                 lo, hi = {
                     "keep_tool_results": (0, 200),
                     "clear_after": (0, 1000000),
                     "retry": (0, 50),
                     "summarize_after": (0, 10000000),
                     "summarize_keep": (0, 10000),
+                    "keep_history": (0, 10000),
                     "max_model_calls": (0, 100000),
                     "max_tool_calls": (0, 100000),
                     "max_tokens": (0, 10000000),
@@ -365,7 +370,7 @@ def load_definition(arg):
                 cfg[k] = max(0, min(31536000, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
             elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured", "retry_no_jitter", "cache", "defer", "code_async"):
                 cfg[k] = x is True
-            elif k in ("tools", "context_keys", "handoffs", "subagents", "fallback_models", "approve_tools", "retry_on"):
+            elif k in ("tools", "context_keys", "handoffs", "subagents", "fallback_models", "approve_tools", "retry_on", "pii_types"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
             elif k == "answer_fields":
                 cfg[k] = [(str(f.get("name", "")), str(f.get("type", "")), str(f.get("description", ""))) for f in x if isinstance(f, dict)] if isinstance(x, list) else []
@@ -442,7 +447,7 @@ def all_state_fields(d):
     def add(k, t):
         k = k.strip()
         if k and not any(f == k for f, _ in fields):
-            fields.append((k, t))
+            fields.append((k, "RemainingSteps" if k == "remaining_steps" else t))
 
     for n in d.nodes:  # a map router's list and item first (model::Graph::all_state_fields)
         if maps(n):
@@ -471,6 +476,14 @@ def all_state_fields(d):
                 add("messages", MESSAGES_TYPE)
             if c["resume"]:
                 add(conversation_key(n.ident), "list")
+        elif n.kind == "model":
+            add(c["output_key"], "str")
+            for text in (c["prompt"], c["system_prompt"]):
+                for k in state_refs(text):
+                    add(k, "str")
+            add("messages", MESSAGES_TYPE)
+        elif n.kind == "tool_node":
+            add("messages", MESSAGES_TYPE)
         elif n.kind == "human":
             add(c["answer_key"], "str")
             for k in state_refs(c["question"]):
@@ -519,6 +532,8 @@ def has_reducer(t):
 def default_input(d):
     out = {}
     for k, t in all_state_fields(d):
+        if t == "RemainingSteps":  # LangGraph fills it in
+            continue
         t = base_type(t)  # `Annotated[int, operator.add]` starts at 0 like `int`
         if "list" in t or "List" in t or "Sequence" in t:
             out[k] = []
@@ -977,11 +992,13 @@ def _type_namespace():
     from langgraph.graph.message import add_messages
 
     ns = {k: getattr(typing, k) for k in ("Annotated", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable")}
-    ns.update(AnyMessage=AnyMessage, add_messages=add_messages, operator=operator)
+    from langgraph.managed import RemainingSteps
+
+    ns.update(AnyMessage=AnyMessage, add_messages=add_messages, operator=operator, RemainingSteps=RemainingSteps)
     return ns
 
 
-TYPE_NAMES = ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage")
+TYPE_NAMES = ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage", "RemainingSteps")
 
 
 def type_allowed(t):
@@ -1188,7 +1205,8 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             # in order: summarising (rewrites the conversation), then clearing of old tool results, call limits (nodegen: same order)
             make = lambda: new_chat_model(spec, c["temperature"], c["reasoning"], own_options(c))  # noqa: E731
             middleware = (
-                _summarization(make, c["summarize_after"], c["summarize_keep"])
+                _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
+                + _summarization(make, c["summarize_after"], c["summarize_keep"])
                 + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"], own_options(c)), [m.strip() for m in c["fallback_models"] if m.strip()])
                 + _context_edits(c["keep_tool_results"], c["clear_after"])
                 + _call_limits(c["max_model_calls"], c["max_tool_calls"])
@@ -1256,13 +1274,33 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             reply = result["structured_response"] if c["answer_fields"] else _text(result["messages"][-1].content)
             out = {c["output_key"]: reply}
             if c["use_history"]:
-                out["messages"] = [HumanMessage(prompt), AIMessage(json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply)]
+                said = json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply
+                out["messages"] = _trim_history(state, [HumanMessage(prompt), AIMessage(said)], c["keep_history"])
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
             return out
 
         node.__name__ = n.ident
         node.__doc__ = f"{n.name} ({KIND_LABELS['agent']})"
+        return node
+
+    def model_node(n):
+        c = n.cfg
+        spec = d.model_of(c["model"])
+        bound = tools_of(c["tools"], f"model “{n.name}”")
+
+        @lru_cache(maxsize=None)
+        def llm():
+            model = new_chat_model(spec, c["temperature"], c["reasoning"], own_options(c))
+            return model.bind_tools(bound) if bound else model
+
+        def node(state):
+            system = _fmt(c["system_prompt"], state) if c["system_prompt"].strip() else ""
+            prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
+            guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
+            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, c["keep_history"])
+
+        node.__name__ = n.ident
         return node
 
     def llm_router(n):
@@ -1337,6 +1375,12 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             continue
         if n.kind == "agent":
             funcs[n.ident] = agent_node(n)
+        elif n.kind == "model":
+            funcs[n.ident] = model_node(n)
+        elif n.kind == "tool_node":
+            from langgraph.prebuilt import ToolNode
+
+            funcs[n.ident] = ToolNode(tools_of(n.cfg["tools"], f"tool node “{n.name}”"))
         elif n.kind == "tool":
             funcs[n.ident] = user_function(tool_node_unit(n, d.base), n.ident)
         elif n.kind == "update_state":
@@ -1468,7 +1512,7 @@ def missing_env(d, env):
             out.append(key)
 
     for n in d.nodes:
-        if n.kind == "agent":
+        if n.kind in ("agent", "model"):
             need(d.model_of(n.cfg["model"]))
         elif n.kind == "conditional" and n.cfg["llm_router"]:
             need(d.model_of(n.cfg["router_model"]))
@@ -1530,6 +1574,108 @@ def _answer_format(name: str, fields: list):
 
 
 ANSWER_TYPES = ("str", "int", "float", "bool", "list[str]")  # model::ANSWER_TYPES
+
+
+def _guard(messages: list, guards: list) -> list:
+    """`messages` as the guardrails leave them (they redact, or raise)."""
+    for guard in guards:
+        messages = [((guard._clean({"messages": [m]}) or {}).get("messages") or [m])[0] for m in messages]
+    return messages
+
+
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0) -> dict:
+    """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
+    nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    messages = list(state.get("messages", []))
+    new = []
+    if prompt and not (messages and getattr(messages[-1], "type", "") == "tool"):
+        new.append(HumanMessage(prompt))
+    asked = [*([SystemMessage(system)] if system else []), *messages, *new]
+    reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+    if getattr(reply, "tool_calls", None):
+        return {"messages": [*new, reply]}
+    out = {"messages": _trim_history(state, [*new, reply], keep)}
+    if key:
+        out[key] = _text(reply.content)
+    return out
+
+
+def _trim_history(state, new: list, keep: int = 0) -> list:
+    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages, the older
+    ones are removed. `keep` comes from the node, else LLM_HISTORY_MESSAGES; neither = keep everything. It replaces
+    the whole list, so use it on one of the agents that run side by side, not several."""
+    from langchain_core.messages import RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES
+
+    if not keep:
+        value = os.environ.get("LLM_HISTORY_MESSAGES", "").strip()
+        if not value:
+            return new
+        try:
+            keep = int(value)
+        except ValueError:
+            raise ValueError(f"LLM_HISTORY_MESSAGES must be a whole number, got {value!r}") from None
+        if keep < 0:
+            raise ValueError(f"LLM_HISTORY_MESSAGES must not be negative, got {value!r}")
+    messages = [*state.get("messages", []), *new]
+    if not keep or len(messages) <= keep:
+        return new
+    kept = messages[-keep:]
+    while kept and getattr(kept[0], "type", "") == "tool":  # a tool result without its request is refused by providers
+        kept = kept[1:]
+    return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]
+
+
+def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
+    """Guardrails of an agent's model calls: personal data (email, credit_card, ip, mac_address, url) is redacted,
+    masked, hashed or refused, and text matching `pattern` stops the run. Each comes from the node, else
+    LLM_PII_TYPES / LLM_PII_STRATEGY / LLM_BLOCK_PATTERN; neither = off. Every message the model is given or answers
+    with is checked, history included. The workflow state and the logs keep what they were given."""
+    types = types or [t.strip() for t in os.environ.get("LLM_PII_TYPES", "").split(",") if t.strip()]
+    strategy = strategy or os.environ.get("LLM_PII_STRATEGY", "").strip()
+    pattern = pattern or os.environ.get("LLM_BLOCK_PATTERN", "")
+    known = ("email", "credit_card", "ip", "mac_address", "url")
+    for t in types:
+        if t not in known:
+            raise ValueError(f"LLM_PII_TYPES: {t!r} is not one of {', '.join(known)}")
+    if strategy and strategy not in ("redact", "mask", "hash", "block"):
+        raise ValueError(f"LLM_PII_STRATEGY must be redact, mask, hash or block, got {strategy!r}")
+    if not types and not pattern:
+        return []
+    from langchain.agents.middleware import PIIMiddleware
+
+    class _EveryMessage(PIIMiddleware):
+        """PIIMiddleware checks only the latest user message and reply; earlier history would reach the model."""
+
+        def _clean(self, state):
+            changed = []
+            for message in state["messages"]:
+                blocks = message.content if isinstance(message.content, list) else [message.content]
+                out, hit = [], False
+                for block in blocks:
+                    text = block if isinstance(block, str) else block.get("text") if isinstance(block, dict) else None
+                    if text:
+                        new, found = self._process_content(text)
+                        if found:
+                            block, hit = new if isinstance(block, str) else {**block, "text": new}, True
+                    out.append(block)
+                if hit:
+                    changed.append(message.model_copy(update={"content": out if isinstance(message.content, list) else out[0]}))
+            return {"messages": changed} if changed else None
+
+        def before_model(self, state, runtime):
+            return self._clean(state)
+
+        def after_model(self, state, runtime):
+            return self._clean(state)
+
+    how = {"strategy": strategy} if strategy else {}
+    found = [_EveryMessage(t, **how) for t in types]
+    if pattern:
+        found.append(_EveryMessage("blocked_text", detector=pattern, strategy="block"))
+    return found
 
 
 def _summarization(model, after: int = 0, keep: int = 0) -> list:
@@ -1911,6 +2057,8 @@ def reliability_problems(d, n):
         out.append(f"{n.name}: a cache lifetime is set but caching is off")
     if c["timeout"] > 0 and n.kind == "human":
         out.append(f"{n.name}: a timeout does not apply to a human input node")
+    if c["timeout"] > 0 and n.kind == "tool_node":
+        out.append(f"{n.name}: a timeout does not apply to a tool node")
     if c["code_async"] and n.kind != "tool":
         out.append(f"{n.name}: only a Python step can have async code")
     target = c["on_error"].strip()
@@ -2044,6 +2192,10 @@ def node_writes(n):
     c = n.cfg
     if n.kind == "agent":
         out = [c["output_key"].strip()] + (["messages"] if c["use_history"] else []) + ([conversation_key(n.ident)] if c["resume"] else [])
+    elif n.kind == "model":
+        out = [c["output_key"].strip(), "messages"]
+    elif n.kind == "tool_node":
+        out = ["messages"]
     elif n.kind == "human":
         out = [c["answer_key"].strip()]
     elif n.kind == "update_state":
@@ -2099,6 +2251,19 @@ def parallel_write_problems(d):
     return out
 
 
+def guardrail_problems(n):
+    """model::Graph::guardrail_issues, same texts."""
+    out, c = [], n.cfg
+    known = ("email", "credit_card", "ip", "mac_address", "url")
+    for t in (t.strip() for t in c["pii_types"]):
+        if t not in known:
+            out.append(f"{n.name}: “{t}” is not a kind of personal data Relay can find; use one of {', '.join(known)}")
+    strategy = c["pii_strategy"].strip()
+    if strategy and strategy not in ("redact", "mask", "hash", "block"):
+        out.append(f"{n.name}: “{strategy}” is not one of redact, mask, hash, block")
+    return out
+
+
 def node_key_and_rule_problems(n):
     """src/model.rs `Graph::node_key_and_rule_issues`: state keys a node writes are Python names, and a rule-based
     router's default branch is last and only last (the last branch is returned unconditionally). Expression syntax is
@@ -2109,6 +2274,8 @@ def node_key_and_rule_problems(n):
         k = k.strip()
         if k and not is_py_ident(k):
             out.append(f"{n.name}: {what} “{k}” is not a valid Python name")
+        elif k == "remaining_steps":
+            out.append(f"{n.name}: {what} “{k}” is set by LangGraph and can't be written")
 
     if n.kind == "agent":
         key("output key", c["output_key"])
@@ -2122,6 +2289,9 @@ def node_key_and_rule_problems(n):
                 out.append(f"{n.name}: two answer fields are named “{f}”")
             if t.strip() not in ANSWER_TYPES:
                 out.append(f"{n.name}: answer field “{f}” has the type “{t.strip()}”; use one of {', '.join(ANSWER_TYPES)}")
+    elif n.kind == "model":
+        key("output key", c["output_key"])
+        out.extend(guardrail_problems(n))
     elif n.kind == "human":
         key("answer key", c["answer_key"])
     elif n.kind == "update_state":
@@ -2185,6 +2355,7 @@ def problems_of(d, check_env=True):
             for t in (t.strip() for t in c["approve_tools"]):
                 if not any(x.strip() == t for x in c["tools"]):
                     out.append(f"{n.name}: asks for approval of “{t}”, a tool it does not use")
+            out.extend(guardrail_problems(n))
             for m in (m.strip() for m in c["fallback_models"]):
                 if not m or (not m.startswith("$") and ":" not in m):
                     out.append(f"{n.name}: fallback model “{m}” is not provider:model or $VARIABLE")
@@ -2203,6 +2374,12 @@ def problems_of(d, check_env=True):
             if c["llm_router"] and not d.model_of(c["router_model"]):
                 out.append(f"{n.name} has no router model")
         out.extend(node_key_and_rule_problems(n))
+        if n.kind == "tool_node":
+            if not n.cfg["tools"]:
+                out.append(f"{n.name}: has no tools to run")
+            for t in n.cfg["tools"]:
+                if any(x.name == t and x.reads_state for x in d.tools):
+                    out.append(f"{n.name}: “{t}” reads the workflow state, which only an AI agent's tools can")
         if maps(n) and n.rules:
             out.extend(map_problems(d, n))
         if n.kind == "agent":

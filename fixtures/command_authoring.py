@@ -88,6 +88,55 @@ class _ChunkedClearToolUses(ClearToolUsesEdit):
                 messages[i] = m.model_copy(update={"content": blocks})
 
 
+def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
+    """Guardrails of an agent's model calls: personal data (email, credit_card, ip, mac_address, url) is redacted,
+    masked, hashed or refused, and text matching `pattern` stops the run. Each comes from the node, else
+    LLM_PII_TYPES / LLM_PII_STRATEGY / LLM_BLOCK_PATTERN; neither = off. Every message the model is given or answers
+    with is checked, history included. The workflow state and the logs keep what they were given."""
+    types = types or [t.strip() for t in os.environ.get("LLM_PII_TYPES", "").split(",") if t.strip()]
+    strategy = strategy or os.environ.get("LLM_PII_STRATEGY", "").strip()
+    pattern = pattern or os.environ.get("LLM_BLOCK_PATTERN", "")
+    known = ("email", "credit_card", "ip", "mac_address", "url")
+    for t in types:
+        if t not in known:
+            raise ValueError(f"LLM_PII_TYPES: {t!r} is not one of {', '.join(known)}")
+    if strategy and strategy not in ("redact", "mask", "hash", "block"):
+        raise ValueError(f"LLM_PII_STRATEGY must be redact, mask, hash or block, got {strategy!r}")
+    if not types and not pattern:
+        return []
+    from langchain.agents.middleware import PIIMiddleware
+
+    class _EveryMessage(PIIMiddleware):
+        """PIIMiddleware checks only the latest user message and reply; earlier history would reach the model."""
+
+        def _clean(self, state):
+            changed = []
+            for message in state["messages"]:
+                blocks = message.content if isinstance(message.content, list) else [message.content]
+                out, hit = [], False
+                for block in blocks:
+                    text = block if isinstance(block, str) else block.get("text") if isinstance(block, dict) else None
+                    if text:
+                        new, found = self._process_content(text)
+                        if found:
+                            block, hit = new if isinstance(block, str) else {**block, "text": new}, True
+                    out.append(block)
+                if hit:
+                    changed.append(message.model_copy(update={"content": out if isinstance(message.content, list) else out[0]}))
+            return {"messages": changed} if changed else None
+
+        def before_model(self, state, runtime):
+            return self._clean(state)
+
+        def after_model(self, state, runtime):
+            return self._clean(state)
+
+    how = {"strategy": strategy} if strategy else {}
+    found = [_EveryMessage(t, **how) for t in types]
+    if pattern:
+        found.append(_EveryMessage("blocked_text", detector=pattern, strategy="block"))
+    return found
+
 def _model_fallback(make, models=()) -> list:
     """Model fallback: when a model call fails, the same call goes to each of these models in turn.
 
@@ -309,7 +358,8 @@ def _writer_agent():
     return create_agent(
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
         tools=[_handoff("editor", "draft")],
-        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
+        middleware=_guardrails([], "", "")
+        + _summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
         + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
         + _context_edits(0, 0)
         + _call_limits(0, 0),
@@ -328,7 +378,8 @@ def writer(state: State) -> dict:
 def _editor_agent():
     return create_agent(
         init_chat_model("openai:gpt-4o-mini", **_llm_options()),
-        middleware=_summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
+        middleware=_guardrails([], "", "")
+        + _summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
         + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
         + _context_edits(0, 0)
         + _call_limits(0, 0),

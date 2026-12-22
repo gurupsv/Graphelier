@@ -1708,7 +1708,7 @@ impl App {
                 if let Some(dir) = work_dir {
                     r.intro("Project directory", format!("{} in {dir}", start_phrase(&self.graph.project_dir_tools())));
                 }
-                let enabled: Vec<String> = self.graph.nodes.iter().filter(|n| n.kind == crate::model::Kind::Agent && !n.cfg.tools.is_empty()).map(|n| format!("{}: {}", n.ident, n.cfg.tools.join(", "))).collect();
+                let enabled: Vec<String> = self.graph.nodes.iter().filter(|n| n.kind.takes_tools() && !n.cfg.tools.is_empty()).map(|n| format!("{}: {}", n.ident, n.cfg.tools.join(", "))).collect();
                 if !enabled.is_empty() {
                     r.intro("Agent tools", enabled.join(" · "));
                 }

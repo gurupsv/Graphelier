@@ -28,7 +28,13 @@ area** (see "Where the detail is"). `README.md` is the user-facing description.
   `cargo build`). It cannot load `fixtures/workflow_object.py`, which targets a custom framework: pass the other files
   explicitly.
 * Code generation or `tools/relay_run.py` changed: `python tools/check_authoring.py` exits 0.
-* Behaviour changed: update `README.md`, and the file under `docs/agents/` that describes it.
+* Behaviour changed: update `README.md`, and the file under `docs/agents/` that describes it. A user-visible feature
+  also gets its entry in `docs/USER_FEATURES.md` (the source for user documentation).
+
+## Pending work
+
+`PENDING_WORK.md` is the single list of open work. Anything you find or leave undone goes there after review (check it
+is real and still open), with why, what and where; remove the entry when it is done.
 
 ## Hard rules
 
@@ -96,7 +102,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | Anything on screen (egui 0.38 gotchas, layout constants) | [docs/agents/ui.md](docs/agents/ui.md) |
 | What is missing or deliberately left out | [docs/agents/gaps.md](docs/agents/gaps.md) |
 
-Other documents: `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Relay), the design notes in `docs/*_DESIGN.md` and
+Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Relay), the design notes in `docs/*_DESIGN.md` and
 `docs/EXPORT_RUNNER_PLAN.md`, and `IMPROVEMENTS_21DEC.md` (checklist of gaps).
 
 ## File map

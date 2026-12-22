@@ -46,7 +46,7 @@ pub fn needs(g: &Graph) -> Needs {
     let lookup = |k: &str| g.env.iter().find(|e| e.name.trim() == k && !e.is_secret() && !e.value.is_empty()).map(|e| e.value.clone());
     for node in g.nodes.iter().filter(|n| !g.is_imported(n.id)) {
         let spec = match node.kind {
-            Kind::Agent => g.model_of(&node.cfg.model),
+            Kind::Agent | Kind::Model => g.model_of(&node.cfg.model),
             Kind::Conditional if node.cfg.llm_router => g.model_of(&node.cfg.router_model),
             _ => continue,
         };
@@ -320,7 +320,7 @@ The definition contains code that is executed (tool bodies, Tool-node code, rout
 
 /// `langgraph.json` and the small module it points at, so `langgraph dev` can serve the graph of the definition.
 pub fn langgraph_files(slug: &str) -> Files {
-    let json = format!("{{\n  \"dependencies\": [\"./runner\"],\n  \"graphs\": {{\n    \"{slug}\": \"./runner/graph.py:graph\"\n  }},\n  \"env\": \".env\"\n}}\n");
+    let json = format!("{{\n  \"dependencies\": [\"./runner\"],\n  \"graphs\": {{\n    \"{slug}\": \"./runner/graph.py:graph\"\n  }},\n  \"env\": \".env\",\n  \"python_version\": \"3.12\"\n}}\n");
     let graph = format!(
         "\"\"\"LangGraph entry point: the graph of {MANIFEST}, for `langgraph dev` and LangGraph Platform.\n\n\
 The server brings its own persistence, so the in-memory checkpointer the runner adds is removed.\n\"\"\"\n\
@@ -441,6 +441,8 @@ mod tests {
     fn langgraph_files_point_at_each_other() {
         let f = langgraph_files("triage");
         assert!(f["langgraph.json"].contains("\"triage\": \"./runner/graph.py:graph\""));
+        let v = crate::json::parse(&f["langgraph.json"]).unwrap();
+        assert_eq!(v.s("python_version"), "3.12"); // the server needs 3.11 or newer; the CI workflow uses 3.12
         assert!(f["runner/graph.py"].contains("relay.workflow.json") && f["runner/graph.py"].contains("checkpointer = None"));
     }
 
