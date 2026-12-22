@@ -48,7 +48,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 40  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 41  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -1819,12 +1819,27 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro):
+        raw = os.environ.get("RELAY_MCP_TIMEOUT", "").strip()
+        try:
+            seconds = float(raw) if raw else None  # unset: no timeout of Relay's own
+        except ValueError:
+            seconds = 0
+        if seconds is not None and not seconds > 0:
+            coro.close()
+            raise ValueError(f"MCP server {name}: RELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
+
+        async def limited():
+            try:
+                return await asyncio.wait_for(coro, seconds)
+            except asyncio.TimeoutError:
+                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (RELAY_MCP_TIMEOUT)") from None
+
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(coro)
+            return asyncio.run(limited())
         with concurrent.futures.ThreadPoolExecutor(1) as pool:  # called from inside an event loop
-            return pool.submit(asyncio.run, coro).result()
+            return pool.submit(asyncio.run, limited()).result()
 
     def need(k):
         if k not in os.environ:

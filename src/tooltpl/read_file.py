@@ -4,8 +4,9 @@ def run():
         return f"error: file not found: {path}." + missing(target)
     if os.path.isdir(target):
         return f"error: {path} is a folder, not a file. It has: {entries(target)}"
-    if os.path.getsize(target) > 20_000_000:
-        return f"error: {path} is larger than 20 MB; search it with a grep tool instead"
+    largest, line_chars = env_limit("RELAY_READ_FILE_MAX_BYTES", 20_000_000), env_limit("RELAY_READ_FILE_LINE_CHARS", 2000)
+    if os.path.getsize(target) > largest:
+        return f"error: {path} is larger than {largest} bytes; search it with a grep tool instead"
     first = max(start_line, 1)
     window, most = env_limit("RELAY_READ_FILE_LINES", 300), env_limit("RELAY_READ_FILE_MAX_LINES", 400)
     stop = first + window - 1 if end_line == 0 else end_line if end_line > 0 else first + most - 1
@@ -19,11 +20,20 @@ def run():
         f.seek(0)
         for number, raw in enumerate(f, 1):
             total = number
-            if number < first or number > stop or full:
+            if number > stop or full:  # only the number of lines is still wanted: count the rest in large blocks
+                last = raw[-1:]
+                while block := f.read(1 << 20):
+                    total += block.count(b"\n")
+                    last = block[-1:]
+                total += last != b"\n"
+                if last != b"\n" and raw[-1:] != b"\n":
+                    total -= 1
+                break
+            if number < first:
                 continue
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
-            if len(line) > 2000:
-                line = line[:2000] + f"...[+{len(line) - 2000} characters on this line]"
+            if len(line) > line_chars:
+                line = line[:line_chars] + f"...[+{len(line) - line_chars} characters on this line]"
             row = f"{number:>5}→{line}"
             if rows and used + len(row) + 1 > env_limit("RELAY_READ_FILE_CHARS", 19000):  # stop on a line boundary and say where to go on
                 full = True

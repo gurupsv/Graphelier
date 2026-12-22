@@ -35,7 +35,7 @@ def resolve_read(rel):
         raise ValueError("`path` must be one path (no file contents, line numbers or second path)")
     if any(part.lower() == ".git" for part in full.split(os.sep)):
         raise ValueError(f"access to .git is not allowed: {rel}")
-    if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))):
+    if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))) or in_secret_folder(full):
         raise ValueError(f"{rel} looks like a secrets file (keys or credentials), so it is not read here")
     return full
 

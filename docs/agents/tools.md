@@ -37,6 +37,16 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   that resolves differently between the check and the request (DNS rebinding) is not covered. A preset is copied into
   the workflow and never refreshed, so `ToolDef::outdated_warning` flags the earlier bodies (`OLD_FETCH_URL_CODE`) in
   the notes card when a project is opened: add the body there when you change the preset for a safety reason.
+* **Bounds added by the tool scan**: `grep` matches a pattern with a repeat (`*`, `+`, `{`)
+  in a child Python that is killed after `RELAY_GREP_TIMEOUT` (a running match cannot be interrupted from a thread).
+  `edit_file` line / insert mode compares every quoted line and refuses an anchor that also stands within 20 lines,
+  unless the other anchor tells. A file in a `secrets/`, `.secrets/` or `.env/` folder is a secrets file unless it is
+  source code. `run_shell` judges `cp` / `mv` / `install` / `touch` ... in command position only, and redirects by their
+  target; it remembers its last six commands, so two that take turns are a loop too. CodeGraph tools sync only when the
+  names, sizes or times of the project's files changed since the last sync of the process. `calculator` limits whole
+  numbers to 10 000 bits. MCP calls have no timeout unless `RELAY_MCP_TIMEOUT` is set (helper text in `nodegen.rs` and
+  `relay_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
+  and process trees are ended with `taskkill` (not tried on Windows).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
   `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from a coding-agent framework's
   repository-sandboxed tool set. Unlike the built-ins they are **ordinary workflow tools** (copied into `Graph.tools`,

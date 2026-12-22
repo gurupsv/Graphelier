@@ -1,2 +1,2 @@
 def run():
-    return cli("explore", "-p", root, "--max-files", "5", "--", *one_line(query, "query").split(), cap=18000)
+    return cli("explore", "-p", root, "--max-files", str(env_limit("RELAY_CODEGRAPH_MAX_FILES", 5)), "--", *one_line(query, "query").split(), cap=18000)

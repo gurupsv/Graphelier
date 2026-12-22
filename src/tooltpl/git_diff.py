@@ -1,8 +1,10 @@
+import glob
 import io
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 
 empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -55,7 +57,7 @@ def run():
         command += ["-c", f"{key}.clean=cat", "-c", f"{key}.smudge=cat", "-c", f"{key}.process=cat", "-c", f"{key}.required=false"]
     specs = [relative(resolve(p)) for p in paths] if paths else ["."]
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout.split("\0")
-    left_out = [":(exclude)*.pyc", ":(exclude)**/__pycache__/**"] + [f":(exclude,literal){n}" for n in names if n and is_secret(n.rsplit("/", 1)[-1])]
+    left_out = [":(exclude)*.pyc", ":(exclude)**/__pycache__/**"] + [f":(exclude,literal){n}" for n in names if n and (is_secret(n.rsplit("/", 1)[-1]) or in_secret_folder(n))]
     flags = ["--no-ext-diff", "--no-textconv", "--relative"]
     lines = env_limit("RELAY_GIT_DIFF_LINES", 3000)
 
@@ -70,6 +72,12 @@ def run():
                 big.append(parts[2])
         return big
 
+    for old in glob.glob(os.path.join(tempfile.gettempdir(), "relay-index-*")):  # left by a call that was killed
+        try:
+            if time.time() - os.path.getmtime(old) > 3600:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
     scratch = tempfile.mkdtemp(prefix="relay-index-")
     try:
         env = None
@@ -86,7 +94,7 @@ def run():
             what = ["diff", "HEAD" if has_head else empty_tree]
         big = [] if stat or paths else huge(what, specs, left_out, env)  # asked for by path: shown, capped like any other
         budget = env_limit("RELAY_GIT_DIFF_CHARS", 8000)
-        code, out, total, errors = capped(max(budget, 8000), *what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, *[f":(exclude,literal){p}" for p in big], env=env)
+        code, out, total, errors = capped(budget, *what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, *[f":(exclude,literal){p}" for p in big], env=env)
         if code != 0:
             return f"error: git diff failed (exit code {code}): {(errors or out).strip()[:500]}"
         out = out or "(no changes)"
@@ -96,13 +104,13 @@ def run():
         total = max(total, len(out)) + len(note)
         if total > budget and not stat:
             out += note
-            summary = git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:1500]
+            summary = git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:env_limit("RELAY_GIT_DIFF_SUMMARY_CHARS", 1500)]
             keep = max(0, budget - len(summary) - 200)
             cut = out.rfind("\n", 0, keep)
             keep = cut if cut > keep // 2 else keep  # end on a line boundary when one is near
             return out[:keep] + f"\n...[diff truncated: {total - keep} more characters. Call again with paths=[...] for specific files, or stat=True. Changed files:\n{summary}]"
-        if total > 8000:
-            return out[:8000] + f"\n...[truncated {total - 8000} characters]"
+        if total > budget:
+            return out[:budget] + f"\n...[truncated {total - budget} characters]"
         return out + note
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

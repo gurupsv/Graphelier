@@ -79,14 +79,29 @@ def near_miss(tl, want):
 
 def check_line(tl, n, quoted, which):
     """Raises ValueError unless line n (1-indexed) still reads `quoted`; several quoted lines are fine (first_line: the first
-    one is line n, otherwise the last one is). A stale line number is caught here instead of editing the wrong lines."""
-    quoted_lines = [l for l in quoted.split("\n") if l.strip()]
-    want = bare(quoted_lines[0 if which == "first_line" else -1]) if quoted_lines else ""
+    one is line n, otherwise the last one is) and all of them are compared. A stale line number is caught here instead of
+    editing the wrong lines. True when the same text stands elsewhere nearby, so that it proves little on its own."""
+    quoted_lines = [bare(l) for l in quoted.split("\n") if l.strip()]
+    want = quoted_lines[0 if which == "first_line" else -1] if quoted_lines else ""
     if not want:
         raise ValueError(f"this edit needs {which}: the current text of line {n}, as read_file showed it")
     have = bare(tl[n - 1])
-    if have == want or (len(want) >= 20 and have.startswith(want)):  # a long line need not be retyped: its start identifies it
-        return
+    def same(line, quote):  # a long line need not be retyped: its start identifies it
+        return line == quote or (len(quote) >= 20 and line.startswith(quote))
+
+    if same(have, want):
+        step = 1 if which == "first_line" else -1
+        rows = [(i, bare(tl[i])) for i in range(max(0, n - 21), min(len(tl), n + 20)) if tl[i].strip()]
+        texts = [t for _, t in rows][::step]
+        at = [i for i, _ in rows][::step].index(n - 1)
+        block = quoted_lines[::step]
+
+        def stands(k):
+            return len(texts) - k >= len(block) and all(map(same, texts[k:], block))
+
+        if not stands(at) and len(block) > 1:
+            raise ValueError(f"the lines of {which} are not the ones at line {n}: the file changed since you read it, or the line numbers are off. Read the region again and retry with the current numbers.")
+        return sum(stands(k) for k in range(len(texts))) > 1
     near = sorted((i + 1 for i in range(max(0, n - 200), min(len(tl), n + 200)) if bare(tl[i]) == want), key=lambda m: abs(m - n))
     where = f" That text is at line {near[0]} now." if near else " That text is not near there."
     raise ValueError(f"line {n} does not read {want[:80]!r} ({which}): the file changed since you read it, or the line numbers are off.{where} Read the region again and retry with the current numbers.")
@@ -134,9 +149,11 @@ def replace_lines(tl, repl, start, end, first_text, last_text):
     end = end or start
     if start < 1 or end < start or end > total:
         raise ValueError(f"invalid line range {start}-{end}: the file has {total} lines (1-indexed, end_line inclusive)")
-    check_line(tl, start, first_text, "first_line")
+    weak = check_line(tl, start, first_text, "first_line")
     if end > start:
-        check_line(tl, end, last_text, "last_line")
+        weak = check_line(tl, end, last_text, "last_line") and weak
+    if weak:
+        raise ValueError(f"{first_text.strip()[:60]!r} stands in several places near line {start}, so it does not show that the number is current: send first_line with two or three lines (line {start} and those after it)")
     if repl and (plain := unnumbered(repl, repl)):
         repl = plain[0]
     lines = (repl[:-1] if repl.endswith("\n") else repl).split("\n") if repl else []
@@ -152,7 +169,8 @@ def insert_lines(tl, repl, after, anchor, at_end):
     if after < 0 or after > total:
         raise ValueError(f"insert_after_line={after} is outside the file (it has {total} lines; 0 inserts before line 1; append=true adds at the end)")
     if after and not at_end:
-        check_line(tl, after, anchor, "after_text")
+        if check_line(tl, after, anchor, "after_text"):
+            raise ValueError(f"{anchor.strip()[:60]!r} stands in several places near line {after}, so it does not show that the number is current: send after_text with two or three lines (line {after} and those before it)")
     if repl and (plain := unnumbered(repl, repl)):
         repl = plain[0]
     body = repl[:-1] if repl.endswith("\n") else repl

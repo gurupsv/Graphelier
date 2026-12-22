@@ -339,7 +339,7 @@ impl App {
         let mut changed = false;
         kit::separator(ui);
         kit::section(ui, &format!("MCP servers ({})", self.graph.mcp_servers.len()));
-        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here.");
+        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here. RELAY_MCP_TIMEOUT (seconds) limits how long a server may take; unset, there is no limit.");
         let mut remove: Option<usize> = None;
         for (i, m) in self.graph.mcp_servers.iter_mut().enumerate() {
             kit::card(ui, |ui| {

@@ -144,12 +144,11 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** find the publishing node, for example from LangGraph's subgraph or task metadata.
 * **Where:** `custom_event` in `tools/relay_run.py`, the `custom` case in `src/runview.rs`.
 
-### P43. Agent tool scan: open items
-* **Why:** Tool scan items #6–#17 and N1–N5 are still open (#1–#5 are fixed).
-* **What:** among them: `grep` cannot interrupt a slow regex, `calculator` has no bound on `**`, MCP calls have no
-  timeout, `run_shell` refuses `npm install` and lets `> Makefile` through. For #6 a per-line deadline is not enough
-  (one match cannot be interrupted); for #14 require more lines of context, not a unique `}` or `return`.
-* **Where:** `src/tooltpl/`, `src/model.rs`, `tools/relay_run.py`.
+### P43. Agent tools: what the scan fixes did not try
+* **Why:** the Windows branches (folder lock, `taskkill`) have never run. An MCP server still gets a new session per
+  call, which for stdio starts the process again.
+* **What:** run `check.py`'s tools on Windows; consider a session that stays open.
+* **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`, `_mcp_tools`.
 
 ## 4. Documentation
 

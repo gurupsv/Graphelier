@@ -306,11 +306,18 @@ read folders outside the project, such as dependency sources. Unset by default; 
 **Output budgets** have overridable defaults: `RELAY_READ_FILE_LINES` 300, `RELAY_READ_FILE_MAX_LINES` 400,
 `RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_GIT_DIFF_LINES` 3000,
 `RELAY_LIST_DIR_ENTRIES` 300.
+Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS` 200, `RELAY_GREP_TIMEOUT` 30 (seconds),
+`RELAY_READ_FILE_LINE_CHARS` 2000, `RELAY_READ_FILE_MAX_BYTES` 20000000, `RELAY_GIT_DIFF_SUMMARY_CHARS` 1500,
+`RELAY_FETCH_URL_CHARS` 4000, `RELAY_CODEGRAPH_MAX_FILES` 5.
+
+**Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
+source code. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted.
+The calculator refuses numbers over about 3000 digits.
 
 ## MCP servers
 
 State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). An agent
-enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. Secrets stay
+enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. `RELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, no limit. Secrets stay
 out of the project: name the variables a command gets; write `$VAR` in an HTTP header.
 
 ## Tool library and tool updates

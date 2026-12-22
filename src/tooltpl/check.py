@@ -193,6 +193,33 @@ r = call("grep", pattern="(")
 ok(r.startswith("error: invalid regular expression"), "grep bad regex", r)
 r = call("grep", pattern="hit", path="many.txt")
 ok(r.count("many.txt:") == 60 and "60 hit limit" in r, "grep stops at 60 hits", r[-100:])
+put("slow/one.txt", "a" * 60 + "!\n")
+os.environ["RELAY_GREP_TIMEOUT"] = "2"
+import time as clock  # noqa: E402
+
+t0 = clock.monotonic()
+r = call("grep", pattern=r"(\w+\s?)*$", path="slow")
+ok("search stopped after 2s" in r and clock.monotonic() - t0 < 10, "grep stops a match that backtracks for ever", r)
+del os.environ["RELAY_GREP_TIMEOUT"]
+os.environ["RELAY_GREP_HITS"] = "3"
+ok(call("grep", pattern="h+it", path="many.txt").count("many.txt:") == 3, "RELAY_GREP_HITS moves the hit limit", call("grep", pattern="h+it", path="many.txt"))
+del os.environ["RELAY_GREP_HITS"]
+put("cfg/secrets/prod.txt", "needle-secret\n")
+put("cfg/secrets/load.py", "needle = 1\n")
+r = call("grep", pattern="needle", path="cfg")
+ok("needle-secret" not in r and "load.py" in r, "a file in a secrets folder is left out, source code is not", r)
+ok("looks like a secrets file" in call("read_file", path="cfg/secrets/prod.txt"), "read_file refuses a file in a secrets folder")
+shutil.rmtree(os.path.join(proj, "slow"))
+shutil.rmtree(os.path.join(proj, "cfg"))
+os.environ["RELAY_LIST_DIR_ENTRIES"] = "\u00b2"
+ok("...[50 more entries" in call("list_dir", path="manyfiles"), "a limit written as a superscript digit is ignored", call("list_dir", path="manyfiles")[-200:])
+del os.environ["RELAY_LIST_DIR_ENTRIES"]
+os.environ["RELAY_READ_FILE_LINES"] = "2"
+for text, total in (("1\n2\n3\n4\n", 4), ("1\n2\n3\n4", 4), ("1\n2\n3\n", 3)):
+    put("count.txt", text)
+    ok(f"file has {total} lines" in call("read_file", path="count.txt"), f"read_file counts {text!r}", call("read_file", path="count.txt"))
+del os.environ["RELAY_READ_FILE_LINES"]
+os.remove(os.path.join(proj, "count.txt"))
 ok(call("grep", pattern="x", path="src", glob="*.rs").startswith("No files matched glob '*.rs'"), "grep glob matches nothing")
 ok("Did you mean: src" in call("grep", pattern="x", path="sr"), "grep did-you-mean")
 ok("outside the project directory" in call("grep", pattern="x", path=".."), "grep ..")
@@ -388,6 +415,16 @@ ok(get("edit/l.txt") == "l1\nl2\nl3\nl4\nlast\n", "edit line mode: last line kee
 put("edit/long.txt", "the quick brown fox jumps over the lazy dog\nnext\n")
 call("edit_file", path="edit/long.txt", start_line=1, first_line="the quick brown fox jumps", new="short")
 ok(get("edit/long.txt") == "short\nnext\n", "edit line mode: the start of a long line identifies it", get("edit/long.txt"))
+
+# ---- line mode: an anchor that stands in several places nearby needs more lines
+W = "def a():\n    x = 1\n    return\n\ndef b():\n    return\n"
+put("edit/w.py", W)
+r = call("edit_file", path="edit/w.py", start_line=6, first_line="return", new="    return 2")
+ok("several places near line 6" in r and get("edit/w.py") == W, "edit line mode: a weak anchor is refused", r)
+r = call("edit_file", path="edit/w.py", start_line=6, first_line="return\n    x = 1", new="    return 2")
+ok("not the ones at line 6" in r and get("edit/w.py") == W, "edit line mode: every quoted line is compared", r)
+call("edit_file", path="edit/w.py", start_line=5, end_line=6, first_line="def b():", last_line="return", new="def c():\n    return 3")
+ok(get("edit/w.py").endswith("def c():\n    return 3\n"), "edit line mode: one telling anchor of two is enough", get("edit/w.py"))
 
 # ---- insert mode
 put("edit/l.txt", L)
@@ -639,6 +676,20 @@ for cmd in ("echo x > created.txt", "echo x >> sh/data.txt", "sed -i s/alpha/gam
 ok(not any(os.path.exists(os.path.join(proj, f)) for f in ("created.txt", "copy.txt", "made.txt", "w.txt", "sh/t.txt")) and open(os.path.join(proj, "sh/data.txt")).read() == "alpha\nbeta\n", "a refused command did not run")
 ok(call("run_shell", command="python3 -c \"print(1 > 0)\"").startswith("True\n"), "a comparison inside quotes is no redirect")
 ok(call("run_shell", command="ls sh > /dev/null").endswith("[exit code 0]"), "a redirect to /dev/null is fine")
+for cmd in ("echo x > Makefile", "> Dockerfile", "ls 2> errors.txt", "ls 1> out.txt", "ls &> out.txt", "ls &>> out.txt", "echo x >| made", 'echo x > "my file"',
+            "ls | tee --append out.txt", "sed --in-place s/a/b/ sh/data.txt", "perl --in-place x sh/data.txt", "patch -p1 < fix.diff", "sort -o s.txt sh/data.txt",
+            "tar xf a.tar", "tar -xzf a.tgz", "unzip a.zip", "for f in sh/*; do mv $f made; done", "find sh -name data.txt -exec cp {} made ;"):
+    r = call("run_shell", command=cmd)
+    ok(r.startswith("error: refused: this command changes files"), f"run_shell refuses `{cmd}`", r)
+for cmd in ("echo npm install", "grep -c install README.md", "echo pip install requests", "git log --grep=touch -1", "echo man mv", "echo pytest -k touch",
+            "(( 2 > 1 )) && echo yes", "echo a 2>&1", "echo a > /tmp/relay-check-out", "tar tf nothing.tar", "unzip -l nothing.zip", "sort sh/data.txt"):
+    r = call("run_shell", command=cmd)
+    ok(not r.startswith("error: refused"), f"run_shell runs `{cmd}`", r)
+# commands that take turns are a loop too
+for n in range(4):
+    for word in ("turn-a", "turn-b"):
+        r = call("run_shell", command=f"echo {word}")
+    ok(("times with the same output" in r) == (n == 2) or "not run" in r, f"alternating commands, round {n + 1}", r)
 # A backslash before a double quote outside quotes (a command escaped twice) is refused with the fix; the same in quotes is fine.
 r = call("run_shell", command='cat sh/data.txt | grep -E \\"alpha|beta\\" | tail -n 3')
 ok(r.startswith("error: not run:") and "plain quotes" in r and "[exit code" not in r, "run_shell refuses a command with \\\" outside quotes", r)
@@ -650,7 +701,7 @@ ok("[exit code 0]" in r and "pipeline" in r and "reports only the last command" 
 # The same command again and again with no file changed: a note, then it is not run.
 for n in (1, 2, 3):
     r = call("run_shell", command="echo same-output-loop")
-    ok("run 3 times" in r if n == 3 else "times in a row" not in r, f"repeat note, call {n}", r)
+    ok("run 3 times" in r if n == 3 else "times with the same output" not in r, f"repeat note, call {n}", r)
 r = call("run_shell", command="echo same-output-loop")
 ok(r.startswith("error: not run:") and "no file has changed" in r and "`error:`" in r and "same-output-loop" in r and "[exit code 0]" in r, "run_shell does not run a fourth time, and shows the last result", r)
 with open(os.path.join(proj, "sh/data.txt"), "a") as f:
@@ -664,11 +715,11 @@ ok(call("run_shell", command="echo other-output-loop").startswith("other-output-
 ok(call("run_shell", command=clock).endswith("[exit code 0]"), "and resets the count")
 os.environ["RELAY_SHELL_REPEAT"] = "0"
 r = "".join(call("run_shell", command="echo other-output-loop") for _ in range(5))
-ok("times in a row" not in r and "not run" not in r, "RELAY_SHELL_REPEAT=0 turns the note and the refusal off", r)
+ok("times with the same output" not in r and "not run" not in r, "RELAY_SHELL_REPEAT=0 turns the note and the refusal off", r)
 os.environ.pop("RELAY_SHELL_REPEAT")
 os.environ["RELAY_PROJECT_DIR"] = plain
 r = [call("run_shell", command="echo no-git-loop") for _ in range(5)][-1]
-ok(r.startswith("no-git-loop") and "times in a row" in r, "outside a git repository the command only gets the note", r)
+ok(r.startswith("no-git-loop") and "times with the same output" in r, "outside a git repository the command only gets the note", r)
 os.environ["RELAY_PROJECT_DIR"] = proj
 os.environ["RELAY_SHELL_DENY_EXTRA"] = "forbidden-word, other"
 ok("RELAY_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "RELAY_SHELL_DENY_EXTRA adds patterns")
@@ -706,6 +757,35 @@ ok("outside the project directory" in call("read_file", path="../notes.txt"), "t
 del os.environ["RELAY_PROJECT_DIR"]
 os.chdir(os.path.join(proj, "emptydir"))
 ok(call("list_dir") == "(empty folder)", "without RELAY_PROJECT_DIR the current folder is used", call("list_dir"))
+
+# What a killed write left behind goes with the next write once it is an hour old; a newer one may be in use
+for name, age in ((".left.txt.relay-old.tmp", 7200), (".left.txt.relay-new.tmp", 0)):
+    put(name, "x")
+    then = os.path.getmtime(os.path.join(proj, name)) - age
+    os.utime(os.path.join(proj, name), (then, then))
+os.environ["RELAY_PROJECT_DIR"] = proj
+call("write_file", path="left.txt", content="y")
+ok(not os.path.exists(os.path.join(proj, ".left.txt.relay-old.tmp")) and os.path.exists(os.path.join(proj, ".left.txt.relay-new.tmp")), "stale temp files are removed")
+os.remove(os.path.join(proj, ".left.txt.relay-new.tmp"))
+os.remove(os.path.join(proj, "left.txt"))
+
+# The index is synced when the files changed since the last sync, not before every query
+if os.name == "posix":
+    fake, synced = os.path.join(here, "fake-cg"), os.path.join(here, "cg-calls")
+    put("codegraph", f'#!/bin/sh\necho "$2" >> "{synced}"\necho answer\n', base=fake)
+    os.chmod(os.path.join(fake, "codegraph"), 0o755)
+    counted = os.path.join(here, "counted")
+    put(".codegraph/codegraph.db", "x", base=counted)
+    put("a.py", "one = 1\n", base=counted)
+    was = os.environ["PATH"]
+    os.environ["PATH"], os.environ["RELAY_PROJECT_DIR"] = fake + os.pathsep + was, counted
+    for change in (None, None, "two = 22\n", None):
+        if change:
+            put("a.py", change, base=counted)
+        call("code_search", query="one")
+    os.environ["PATH"], os.environ["RELAY_PROJECT_DIR"] = was, proj
+    ran = open(synced).read().split()
+    ok(ran == ["sync", "query", "query", "sync", "query", "query"], "codegraph syncs only after a change", ran)
 
 if failures:
     print(f"{len(failures)} check(s) failed:\n")

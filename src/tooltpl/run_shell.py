@@ -10,7 +10,7 @@ import time
 #   RELAY_SHELL_TIMEOUT (default 180 s), RELAY_SHELL_MAX_TIMEOUT (900 s), RELAY_SHELL_POLICY=off, RELAY_SHELL_DENY_EXTRA (comma separated regexes
 #   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
 #   RELAY_SHELL_HEAD_BYTES (16000) / RELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
-#   RELAY_SHELL_REPEAT (3): the same command this many times in a row with no file changed, and the next one is not run; 0 = off.
+#   RELAY_SHELL_REPEAT (3): the same command run this many times with no file changed, and the next one is not run; 0 = off.
 head_bytes, tail_bytes = env_limit("RELAY_SHELL_HEAD_BYTES", 16000), env_limit("RELAY_SHELL_TAIL_BYTES", 48000)
 git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
 git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
@@ -41,15 +41,48 @@ noise = re.compile(r"^\s*(?:\[\d+\s*/\s*\d+\]|Test Case '.*' (?:started|passed)\
 # A command that changes files is refused: file changes go through edit_file / write_file, which check the result.
 # Heuristic, on the command's shell surface (quoted text and heredoc bodies removed), so `print(a > b.c)` is no redirect.
 surface_writes = [
-    (re.compile(r"\bsed\s+(?:-[^\s]+\s+)*-i|\bsed\s+-\w*i\b"), "`sed -i` edits the file in place"),
-    (re.compile(r"\bperl\s+-\w*i"), "`perl -i` edits the file in place"),
+    (re.compile(r"\bsed\s+(?:-[^\s]+\s+)*(?:-i|--in-place)|\bsed\s+-\w*i\b"), "`sed -i` edits the file in place"),
+    (re.compile(r"\bperl\s+(?:-\w*i|--in-place)"), "`perl -i` edits the file in place"),
     (re.compile(r"\bplutil\b(?=.*\s-(?:insert|replace|remove|convert)\b)(?!.*\s-o\s)"), "`plutil -insert/-replace/-remove/-convert` rewrites the whole file in place"),
-    (re.compile(r"\btee\s+(?:-a\s+)?(?!/dev/|/tmp/)[\w.]"), "`tee` writes the file"),
-    (re.compile(r"(?<![\d&>=<-])>>?\s*(?!&|/dev/|/tmp/|\.build/|build/)(?=[\w./-]*[./])(?![\w./-]*\.log\b)[\w./-]+"), "a `>`/`>>` redirect writes {m}"),
-    (re.compile(r"\b(?:cp|mv|install|ln)\b"), "a copy/move/install/link command changes files"),
-    (re.compile(r"\b(?:touch|truncate|chmod|chown|chgrp|unlink|rename)\b"), "a file-mutating command changes files"),
+    (re.compile(r"\btee\s+(?:-[^\s]+\s+)*(?!-|/dev/|/tmp/)[\w.]"), "`tee` writes the file"),
     (re.compile(r"\bdd\b[^\n]*\bof="), "`dd ... of=...` changes the output file"),
 ]
+# `>`, `>>`, `>|`, `2>`, `&>`: the target decides. `->`, `=>`, `<>` and `>&2` are no file.
+redirect = re.compile(r"(?<![<=>-])(?:\d+|&)?>>?\|?[ \t]*(?![&(])([^\s;&|()<>]+)")
+redirect_exempt = re.compile(r"(?:/dev/|/tmp/|\.build/|build/|\$\{?TMPDIR\b)|.*\.log$")
+arithmetic = re.compile(r"\(\(.*?\)\)|\[\[.*?\]\]")  # `(( a > b ))` compares, it writes nothing
+# Commands that change files when they are what is run. As an argument (`npm install`, `man mv`, `pytest -k touch`) they are words.
+copying = {"cp", "mv", "install", "ln"}
+mutating = {"touch", "truncate", "chmod", "chown", "chgrp", "unlink", "rename", "patch"}
+keywords = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
+
+
+def command_writes(words):
+    """What a simple command does to files, going by its name and options, or None."""
+    while words and words[0] in keywords:
+        words = words[1:]
+    words, _ = strip_wrappers(words, 1)
+    if not words:
+        return None
+    head, args = os.path.basename(words[0]), words[1:]
+    short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    if head in copying:
+        return "a copy/move/install/link command changes files"
+    if head in mutating and not (head == "patch" and "--dry-run" in args):
+        return "a file-mutating command changes files"
+    if head == "sort" and ("o" in short or any(a.startswith("--output") for a in args)):
+        return "`sort -o` writes the file"
+    if head == "tar" and args and ("x" in short or "--extract" in args or "--get" in args or re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", args[0])) and "O" not in short:
+        return "`tar x` writes the files of the archive"
+    if head == "unzip" and not set(short) & set("lptvZ"):
+        return "`unzip` writes the files of the archive"
+    if head == "find":
+        for i, a in enumerate(args[:-1]):
+            if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                return command_writes(args[i + 1:])
+    return None
+
+
 script_writes = re.compile(
     r"\.write_(?:text|bytes)\(|\b(?:open|io\.open)\([^)]*,\s*[\"'][wax]\+?b?[\"']|\.open\(\s*[\"'][wax]"
     r"|\.?(?:touch|unlink|rmdir|mkdir|makedirs|chmod|chown|rename|replace)\("
@@ -62,12 +95,28 @@ quoted = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 
 
 def write_reason(cmd):
-    surface = quoted.sub("''", heredoc_body.sub(r"\1", cmd))
+    literals = []
+
+    def hide(m):
+        literals.append(m.group(0)[1:-1])
+        return f"\x00{len(literals) - 1}\x00"
+
+    def show(text):
+        return re.sub("\x00(\\d+)\x00", lambda m: literals[int(m.group(1))], text)
+
+    surface = quoted.sub(hide, heredoc_body.sub(r"\1", cmd))
+    for m in redirect.finditer(arithmetic.sub(" ", surface)):
+        target = show(m.group(1))
+        if not redirect_exempt.match(target):
+            return f"a `>`/`>>` redirect writes {target}"
     for seg in segment_split.split(surface):
         for rx, what in surface_writes:
-            m = rx.search(seg)
-            if m and ("{m}" in what or "/tmp/" not in seg):
-                return what.format(m=m.group(0).lstrip(">").strip())
+            if rx.search(seg) and "/tmp/" not in seg:
+                return what
+    for seg in split_segments(surface):
+        what = command_writes(tokens(seg))
+        if what and "/tmp/" not in show(seg):
+            return what
     for line in cmd.split("\n"):
         if script_writes.search(line) and "/tmp/" not in line:
             return "a script writes the file"
@@ -631,7 +680,8 @@ def execute(cmd, limit):
         try:
             if os.name == "posix":
                 os.killpg(proc.pid, signal.SIGKILL)
-            else:
+            else:  # Windows has no process group to signal: end the tree
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
                 proc.kill()
         except (ProcessLookupError, PermissionError):
             pass
@@ -747,26 +797,30 @@ def run():
     if escaped_quote(cmd):
         return "error: not run: the command has a backslash before a double quote outside quotes (\\\"). The shell passes that as a literal quote character and splits the arguments (`grep -E \\\"a|b\\\"` becomes several words). Write plain quotes: `grep -E \"a|b\"` or `grep -E 'a|b'`."
     limit = max(1, min(timeout or seconds("RELAY_SHELL_TIMEOUT", 180), seconds("RELAY_SHELL_MAX_TIMEOUT", 900)))
-    seen = sys.__dict__.setdefault("_relay_shell_seen", {})  # per process: the same command again and again is a loop
+    seen = sys.__dict__.setdefault("_relay_shell_history", {})  # per process: the same command again and again is a loop
     again = seconds("RELAY_SHELL_REPEAT", 3)
     key = (root, cmd, limit)
-    before = workspace() if again else None
-    unchanged = before is not None and seen.get("key") == key and seen.get("state") == before
-    if unchanged and seen.get("runs", 0) >= again:
+    last = seen.get(key)  # the last few commands are remembered, so that two that take turns are seen too
+    before = workspace() if again and last else None  # only a repeat needs it
+    unchanged = before is not None and last["state"] == before
+    if unchanged and last["runs"] >= again:
         return (
-            f"error: not run: this exact command has already run {seen['runs']} times in a row and no file has changed since (git-ignored files do not count). "
+            f"error: not run: this exact command has already run {last['runs']} times and no file has changed since (git-ignored files do not count). "
             "Another run will tell you nothing new. Change a file first, or run a different command. If you filter a build or test with grep, "
             "add `error:` to the pattern or use `2>&1 | tail -n 80`: no result line usually means the build failed."
-            f"\nThe end of the last result:\n{seen.get('out', '')[-1500:]}\n[exit code {seen.get('code')}]"
+            f"\nThe end of the last result:\n{last['out'][-1500:]}\n[exit code {last['code']}]"
         )
     ended, code, out = execute(cmd, limit)
     text = f"{ended}. Partial output:\n{out.strip() or '(none)'}" if ended else out.strip() or "(no output)"
     if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
-    same = seen.get("key") == key and seen.get("out") == text
-    seen.update(key=key, out=text, code=code, n=seen.get("n", 0) + 1 if same else 1, runs=seen.get("runs", 0) + 1 if unchanged else 1, state=workspace() if again else None)
-    if again and seen["n"] >= again:
-        text += f"\n[note: this exact command has now run {seen['n']} times in a row with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
+    n = last["n"] + 1 if last and last["out"] == text else 1
+    seen.pop(key, None)
+    seen[key] = {"out": text, "code": code, "n": n, "runs": last["runs"] + 1 if unchanged else 1, "state": workspace() if again else None}
+    while len(seen) > 6:
+        del seen[next(iter(seen))]
+    if again and n >= again:
+        text += f"\n[note: this exact command has now run {n} times with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
     tool = better_tool(cmd)
     if tool:
         text += f"\n[note: this command only reads. If you have {tool.split(' ')[0]}, use it instead of run_shell: {tool}. Every character of shell output stays in the conversation.]"

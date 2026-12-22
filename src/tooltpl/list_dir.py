@@ -13,4 +13,4 @@ def run():
     shown = "\n".join(rows[:most])
     if len(rows) > most:
         shown += f"\n...[{len(rows) - most} more entries: list a narrower folder]"
-    return clip(shown)
+    return clip(shown, env_limit("RELAY_LIST_DIR_CHARS", 8000))

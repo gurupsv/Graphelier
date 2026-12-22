@@ -15,6 +15,16 @@ def is_secret(name):
     return not name.endswith(public_endings) and any(fnmatch.fnmatchcase(name, g) for g in secret_names)
 
 
+secret_dirs = {"secrets", ".secrets", ".env"}
+code_endings = (".py", ".rs", ".js", ".ts", ".tsx", ".jsx", ".go", ".java", ".kt", ".swift", ".rb", ".c", ".h", ".cpp", ".cs", ".md")
+
+
+def in_secret_folder(rel):
+    """True for a file inside a `secrets/` or `.env/` folder, unless it is source code (a module that handles secrets)."""
+    parts = rel.lower().replace(os.sep, "/").split("/")
+    return any(p in secret_dirs for p in parts[:-1]) and not parts[-1].endswith(code_endings + public_endings)
+
+
 def inside(full):
     """True when an absolute, resolved path is the project directory or below it."""
     up = os.path.relpath(full, root)
@@ -35,7 +45,7 @@ def resolve(rel):
         raise ValueError(f"{rel} is outside the project directory")
     if any(part.lower() == ".git" for part in relative(full).split("/")):
         raise ValueError(f"access to .git is not allowed: {rel}")
-    if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))):
+    if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))) or in_secret_folder(relative(full)):
         raise ValueError(f"{rel} looks like a secrets file (keys or credentials), so it is not read or written here. Use its template (for example .env.example) to learn the variable names")
     return full
 
@@ -44,7 +54,7 @@ def env_limit(name, fallback):
     """A size limit: the environment variable `name` (the workflow's Environment table) when it is a positive whole number,
     else this template's fallback. Every output budget of these tools goes through here, so none is fixed."""
     raw = os.environ.get(name, "").strip().replace("_", "")
-    return int(raw) if raw.isdigit() and int(raw) > 0 else fallback
+    return int(raw) if raw.isdecimal() and int(raw) > 0 else fallback
 
 
 def clip(text, cap=8000):

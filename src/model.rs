@@ -2213,7 +2213,7 @@ impl ToolDef {
     pub fn bash() -> ToolDef {
         ToolDef {
             name: BASH_TOOL.into(),
-            description: "Run a shell command (cat, ls, grep, sed, awk, echo, python3, git, ...) in the project directory and return its output, error output and exit code. Use it to read, search and change files in the project. Each call starts a new shell, so `cd` does not carry over. The shell sees only basic environment variables (PATH, HOME, ...), no API keys.".into(),
+            description: "Run a shell command (cat, ls, grep, sed, awk, echo, python3, git, ...) in the project directory and return its output, error output and exit code. When you have tools that read, search or edit files, use those for that and the shell for the rest (tests, builds, git). Each call starts a new shell, so `cd` does not carry over. The shell sees only basic environment variables (PATH, HOME, ...), no API keys.".into(),
             params: "command: str, timeout: int = 60".into(),
             returns: "str".into(),
             code: BASH_CODE.into(),
@@ -2247,9 +2247,9 @@ impl ToolDef {
         match which {
             "Calculator" => t(
                 "calculator",
-                "Evaluate an arithmetic expression such as '2 * (3 + 4)'.",
+                "Evaluate an arithmetic expression such as '2 * (3 + 4)'. Whole numbers are limited to about 3000 digits.",
                 "expression: str",
-                "import ast\nimport operator as op\n\nops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow, ast.USub: op.neg}\n\n\ndef ev(node):\n    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):\n        return node.value\n    if isinstance(node, ast.BinOp) and type(node.op) in ops:\n        return ops[type(node.op)](ev(node.left), ev(node.right))\n    if isinstance(node, ast.UnaryOp) and type(node.op) in ops:\n        return ops[type(node.op)](ev(node.operand))\n    raise ValueError(\"unsupported expression\")\n\n\nreturn str(ev(ast.parse(expression, mode=\"eval\").body))",
+                CALCULATOR_CODE,
             ),
             "Current time" => t(
                 "current_time",
@@ -2259,7 +2259,7 @@ impl ToolDef {
             ),
             "Fetch a URL" => t(
                 "fetch_url",
-                "Download a web page or API response over http or https and return the first 4000 characters. Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
+                "Download a web page or API response over http or https and return the first 4000 characters (RELAY_FETCH_URL_CHARS). Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
                 "url: str",
                 FETCH_URL_CODE,
             ),
@@ -2268,7 +2268,35 @@ impl ToolDef {
     }
 }
 
+const CALCULATOR_CODE: &str = r#"import ast
+import operator as op
+
+ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow, ast.USub: op.neg}
+most_bits = 10_000  # about 3000 digits: `9 ** 9 ** 9` would compute for hours
+
+
+def ev(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in ops:
+        a, b = ev(node.left), ev(node.right)
+        if isinstance(a, int) and isinstance(b, int):
+            bits = a.bit_length() * b if type(node.op) is ast.Pow and abs(a) > 1 else a.bit_length() + b.bit_length() if type(node.op) is ast.Mult else 0
+            if bits > most_bits:
+                raise ValueError("the result is too large")
+        return ops[type(node.op)](a, b)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
+        return ops[type(node.op)](ev(node.operand))
+    raise ValueError("unsupported expression")
+
+
+try:
+    return str(ev(ast.parse(expression, mode="eval").body))
+except (ArithmeticError, ValueError, TypeError, SyntaxError, RecursionError, MemoryError) as e:
+    return f"error: {e}""#;
+
 const FETCH_URL_CODE: &str = r#"import ipaddress
+import os
 import socket
 import urllib.parse
 import urllib.request
@@ -2304,7 +2332,8 @@ if why:
     return f"error: {why}"
 try:
     with urllib.request.build_opener(Checked).open(url.strip(), timeout=10) as response:
-        return response.read(4000).decode("utf-8", "replace")
+        size = os.environ.get("RELAY_FETCH_URL_CHARS", "").strip()
+        return response.read(int(size) if size.isdecimal() and int(size) > 0 else 4000).decode("utf-8", "replace")
 except ValueError as e:
     return f"error: {e}""#;
 
@@ -2359,7 +2388,8 @@ def stop():
     try:
         if posix:
             os.killpg(proc.pid, signal.SIGKILL)
-        else:
+        else:  # Windows has no process group to signal: end the tree
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
             proc.kill()
     except (ProcessLookupError, PermissionError):
         pass  # nothing is left of the group

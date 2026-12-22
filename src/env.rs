@@ -38,7 +38,7 @@ pub fn looks_secret(name: &str) -> bool {
 }
 
 /// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 20] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 22] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
@@ -56,7 +56,9 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 20] = [
     ("Folders grep and read_file may also read (dependency sources)", &[("RELAY_READ_ROOTS", false)]),
     ("Output length, top_p and seed", &[("LLM_MAX_TOKENS", false), ("LLM_TOP_P", false), ("LLM_SEED", false)]),
     ("Limit model and tool calls per run", &[("LLM_MAX_MODEL_CALLS", false), ("LLM_MAX_TOOL_CALLS", false)]),
-    ("CodeGraph limits (output, timeouts)", &[("RELAY_CODEGRAPH_CHARS", false), ("RELAY_CODEGRAPH_TIMEOUT", false), ("RELAY_CODEGRAPH_SYNC_TIMEOUT", false)]),
+    ("CodeGraph limits (output, timeouts)", &[("RELAY_CODEGRAPH_CHARS", false), ("RELAY_CODEGRAPH_MAX_FILES", false), ("RELAY_CODEGRAPH_TIMEOUT", false), ("RELAY_CODEGRAPH_SYNC_TIMEOUT", false)]),
+    ("Tool output limits", &[("RELAY_READ_FILE_LINE_CHARS", false), ("RELAY_READ_FILE_MAX_BYTES", false), ("RELAY_LIST_DIR_CHARS", false), ("RELAY_GREP_HITS", false), ("RELAY_GREP_LINE_CHARS", false), ("RELAY_GREP_TIMEOUT", false), ("RELAY_GIT_DIFF_SUMMARY_CHARS", false), ("RELAY_FETCH_URL_CHARS", false)]),
+    ("MCP server timeout (seconds)", &[("RELAY_MCP_TIMEOUT", false)]),
     ("Groq (key)", &[("GROQ_API_KEY", true)]),
     ("Google Gemini (key)", &[("GOOGLE_API_KEY", true)]),
     ("Langfuse tracing (keys + host)", &LANGFUSE_VARS),

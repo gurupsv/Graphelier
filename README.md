@@ -145,7 +145,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    **MCP servers** (State & tools, below the tools) are a second tool source: a `stdio` server is a command Relay
    starts (arguments one per line), an `http` server a streamable-HTTP URL. An agent enables a server in the inspector
    and gets every tool it offers, or only the ones listed under *Only these tools*. Needs
-   `pip install langchain-mcp-adapters` (the project's `requirements.txt` lists it). Keys stay out of the project:
+   `pip install langchain-mcp-adapters` (the project's `requirements.txt` lists it). `RELAY_MCP_TIMEOUT` (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit. Keys stay out of the project:
    a stdio server gets the variables you **name** (plus PATH and HOME), an http header value may contain `$VAR`
    (`Authorization: Bearer $GITHUB_TOKEN`), read when the run starts; the Production check lists them. The server's
    tools are listed once per run; each call opens its own session.
@@ -171,7 +171,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    output keeps its start and end (progress lines dropped). Git history is not filtered: a secret file that was committed can still be shown by `git grep` or
    `git log -p`, so keep secrets out of the repository. Tune it in the Environment table: `RELAY_SHELL_TIMEOUT` (default 180 s),
    `RELAY_SHELL_MAX_TIMEOUT` (900 s), `RELAY_SHELL_KEEP_ENV` (variables the command may see), `RELAY_SHELL_DENY_EXTRA` (regexes to refuse),
-   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3, 0 = off: the same command with the same output that many times in a row gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes).
+   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3, 0 = off: a command (one of the last few) that gave the same output that many times gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes).
    A command with `\"` outside quotes (escaped twice by the model) is not run: the answer says to write plain quotes. A pipeline that hides an error behind `exit code 0` gets a note. The policy is a guard rail for a model that makes mistakes, not a sandbox.
    A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
    `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
@@ -346,7 +346,7 @@ outside Relay. This is the model-call level; a node's *Retry attempts* in the in
 
 **Looping agents:** tick *Continue its own conversation when a loop comes back* on an agent that a loop sends back (a developer after a failed test): the next visit continues where it left off instead of re-reading the same files. Its conversation is kept in `state.<ident>_conversation`.
 
-**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_GIT_DIFF_LINES` (3000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_CODEGRAPH_CHARS` (per tool), and the CodeGraph timeouts `RELAY_CODEGRAPH_TIMEOUT` (query, 120 s) / `RELAY_CODEGRAPH_SYNC_TIMEOUT` (index sync, 120 s) (the fallbacks are the template's; the timeouts are not output budgets, so this is the one place a timeout has a fallback), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
+**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_GIT_DIFF_LINES` (3000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_LIST_DIR_CHARS` (8000), `RELAY_GREP_HITS` (60), `RELAY_GREP_LINE_CHARS` (200), `RELAY_GREP_TIMEOUT` (30 s), `RELAY_READ_FILE_LINE_CHARS` (2000), `RELAY_READ_FILE_MAX_BYTES` (20000000), `RELAY_GIT_DIFF_SUMMARY_CHARS` (1500), `RELAY_FETCH_URL_CHARS` (4000), `RELAY_CODEGRAPH_MAX_FILES` (Code explore: 5), `RELAY_CODEGRAPH_CHARS` (per tool), and the CodeGraph timeouts `RELAY_CODEGRAPH_TIMEOUT` (query, 120 s) / `RELAY_CODEGRAPH_SYNC_TIMEOUT` (index sync, 120 s) (the fallbacks are the template's; the timeouts are not output budgets, so this is the one place a timeout has a fallback), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
 
 **Reasoning effort:** `LLM_REASONING_EFFORT` (Add variable → *Reasoning effort*: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`
 or `max`) is passed to every model call as `reasoning_effort=`; an agent or LLM router can set its own in the inspector (*Reasoning

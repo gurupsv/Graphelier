@@ -803,6 +803,21 @@ server.shutdown()
         assert!(r[4].starts_with("error: redirect refused:") && r[4].contains("link-local"), "{r:?}");
     }
 
+    /// `calculator` answers or says why not; it never computes a number that would take hours.
+    #[test]
+    fn calculator_bounds_the_size_of_its_numbers() {
+        let Some(py) = python() else { return };
+        let code = crate::model::ToolDef::preset("Calculator").code;
+        let body = code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect::<String>();
+        let script = format!("def calculator(expression: str):\n{body}\nimport json\nprint(json.dumps([calculator(e) for e in ['2 * (3 + 4)', '2 ** 100', '1 ** 10**9', '9 ** 9 ** 9', '(10**3000) * (10**3000)', '1 / 0', '2.0 ** 100000', 'x']]))");
+        let out = Command::new(&py).arg("-c").arg(script).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        let r: Vec<&str> = v.arr().iter().map(|x| x.str().unwrap()).collect();
+        assert_eq!(r[..3], ["14", "1267650600228229401496703205376", "1"]);
+        assert!(r[3..].iter().all(|x| x.starts_with("error: ")), "{r:?}");
+    }
+
     /// The reasoning effort comes from LLM_REASONING_EFFORT, a node's own setting wins, and the runtime follows the same rule.
     #[test]
     fn reasoning_effort_comes_from_the_environment_unless_the_node_sets_it() {
@@ -2192,6 +2207,15 @@ relay_run._MCP_LISTED.clear()
 app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
 out["rt"] = app.invoke({})["reply"]
 out["bound"] = bound
+server = {"transport": "stdio", "command": sys.executable, "args": [sys.argv[3]], "env": []}
+out["late"] = []
+for seconds in ("0.001", "soon"):
+    os.environ["RELAY_MCP_TIMEOUT"] = seconds
+    for make in (mcp_mod._mcp_tools, relay_run._mcp_tools):
+        try:
+            make("late", server)
+        except (TimeoutError, ValueError) as e:
+            out["late"].append(str(e))
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -2200,6 +2224,7 @@ print(json.dumps(out))
             .arg(script)
             .arg(&dir)
             .arg(&tools)
+            .arg(&server)
             .env("RELAY_TEST_MCP", "passed")
             .env_remove("CHECKPOINT_URL")
             .stdin(Stdio::null())
@@ -2210,6 +2235,10 @@ print(json.dumps(out))
         let v = json::parse(&text).unwrap();
         assert_eq!([v.s("gen"), v.s("rt")], ["HI! [passed]", "HI! [passed]"], "{text}");
         assert!(!text.contains("whisper"), "the server's tools list keeps only shout: {text}");
+        let late: Vec<&str> = v.get("late").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
+        assert_eq!(late.len(), 4, "{text}");
+        assert!(late[..2].iter().all(|m| m.contains("did not answer within 0.001 seconds (RELAY_MCP_TIMEOUT)")) && late[2..].iter().all(|m| m.contains("must be a number of seconds")), "{late:?}");
+        assert_eq!((late[0], late[2]), (late[1], late[3]), "the generated module and the runtime say the same");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

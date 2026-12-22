@@ -116,6 +116,18 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("run_shell", 7, "43018adb8967551c"),
     ("git_diff", 4, "7c18e9229a94ced6"),
     ("run_shell", 8, "0ff9f01b7692a369"),
+    ("list_dir", 3, "b74bb767bb0d5698"),
+    ("read_file", 4, "fd8f8fe819076c57"),
+    ("grep", 4, "10a3c938d71261de"),
+    ("git_diff", 5, "17cfde2e1964e9c7"),
+    ("edit_file", 3, "447e1c48d1319ed1"),
+    ("write_file", 3, "ab3fdbd965cff358"),
+    ("run_shell", 9, "f0658674307fe725"),
+    ("code_explore", 6, "9881133371dbe215"),
+    ("code_search", 6, "b7a341955dedd6cc"),
+    ("code_node", 5, "850dee50477d7233"),
+    ("code_calls", 6, "5057c8a65b26150c"),
+    ("code_tests", 6, "94aad315c98da774"),
 ];
 
 /// A template as it is in this version of Relay.
