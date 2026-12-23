@@ -1056,7 +1056,7 @@ impl App {
                 changed |= ui.add(egui::TextEdit::singleline(a).id_salt((salt, i, 0)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
                 ui.label(RichText::new("←").color(pal().muted));
                 changed |= ui.add(egui::TextEdit::singleline(b).id_salt((salt, i, 1)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
-                if ui.small_button("✕").on_hover_text("Remove this row").clicked() {
+                if ui.small_button("×").on_hover_text("Remove this row").clicked() {
                     remove = Some(i);
                 }
             });

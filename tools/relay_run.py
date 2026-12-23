@@ -49,7 +49,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 43  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 44  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -1315,6 +1315,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
     def agent_node(n):
         c = n.cfg
         runner, user_prompt = agent_parts(n)
+        beside = _history_beside(d, n)
 
         def node(state):
             prompt = user_prompt(state)
@@ -1326,11 +1327,15 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             msgs.append(HumanMessage(prompt))
             with _tools_see(state):  # tools that read the workflow state see this one (nodegen: only when one does)
                 result = runner().invoke({"messages": msgs})
-            reply = result["structured_response"] if c["answer_fields"] else _text(result["messages"][-1].content)
+            # what goes into the state passes the guardrails too; the model's messages already have
+            guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
+            reply = _guard_value(result["structured_response"], guards) if c["answer_fields"] else _text(result["messages"][-1].content)
             out = {c["output_key"]: reply}
             if c["use_history"]:
                 said = json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply
-                out["messages"] = _trim_history(state, [HumanMessage(prompt), AIMessage(said)], c["keep_history"])
+                new = [*_guard([HumanMessage(prompt)], guards), AIMessage(said)]
+                # trimming replaces the whole list, which would lose what a node running beside this one adds
+                out["messages"] = new if beside else _trim_history(state, new, c["keep_history"])
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
             return out
@@ -1343,6 +1348,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         spec = d.model_of(c["model"])
         bound = tools_of(c["tools"], f"model “{n.name}”")
+        keep = -1 if _history_beside(d, n) else c["keep_history"]  # nodegen: the same
 
         @lru_cache(maxsize=None)
         def llm():
@@ -1355,7 +1361,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 system = _with_shared(system, *_shared_args(d))
             prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
-            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, c["keep_history"])
+            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep)
 
         node.__name__ = n.ident
         return node
@@ -1633,13 +1639,6 @@ def _answer_format(name: str, fields: list):
 ANSWER_TYPES = ("str", "int", "float", "bool", "list[str]")  # model::ANSWER_TYPES
 
 
-def _guard(messages: list, guards: list) -> list:
-    """`messages` as the guardrails leave them (they redact, or raise)."""
-    for guard in guards:
-        messages = [((guard._clean({"messages": [m]}) or {}).get("messages") or [m])[0] for m in messages]
-    return messages
-
-
 def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`."""
@@ -1648,12 +1647,12 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
     messages = list(state.get("messages", []))
     new = []
     if prompt and not (messages and getattr(messages[-1], "type", "") == "tool"):
-        new.append(HumanMessage(prompt))
+        new.append(_guard([HumanMessage(prompt)], guards)[0])
     asked = [*([SystemMessage(system)] if system else []), *messages, *new]
     reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
     if getattr(reply, "tool_calls", None):
         return {"messages": [*new, reply]}
-    out = {"messages": _trim_history(state, [*new, reply], keep)}
+    out = {"messages": [*new, reply] if keep < 0 else _trim_history(state, [*new, reply], keep)}
     if key:
         out[key] = _text(reply.content)
     return out
@@ -1689,7 +1688,8 @@ def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
     """Guardrails of an agent's model calls: personal data (email, credit_card, ip, mac_address, url) is redacted,
     masked, hashed or refused, and text matching `pattern` stops the run. Each comes from the node, else
     LLM_PII_TYPES / LLM_PII_STRATEGY / LLM_BLOCK_PATTERN; neither = off. Every message the model is given or answers
-    with is checked, history included. The workflow state and the logs keep what they were given."""
+    with is checked, history included, and the arguments of the tools it asks for. State keys a run was given keep
+    their text."""
     types = types or [t.strip() for t in os.environ.get("LLM_PII_TYPES", "").split(",") if t.strip()]
     strategy = strategy or os.environ.get("LLM_PII_STRATEGY", "").strip()
     pattern = pattern or os.environ.get("LLM_BLOCK_PATTERN", "")
@@ -1718,8 +1718,13 @@ def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
                         if found:
                             block, hit = new if isinstance(block, str) else {**block, "text": new}, True
                     out.append(block)
-                if hit:
-                    changed.append(message.model_copy(update={"content": out if isinstance(message.content, list) else out[0]}))
+                update = {"content": out if isinstance(message.content, list) else out[0]} if hit else {}
+                calls = getattr(message, "tool_calls", None) or []
+                cleaned = [{**call, "args": _guard_value(call["args"], [self])} for call in calls]
+                if cleaned != calls:
+                    update["tool_calls"] = cleaned
+                if update:
+                    changed.append(message.model_copy(update=update))
             return {"messages": changed} if changed else None
 
         def before_model(self, state, runtime):
@@ -1733,6 +1738,26 @@ def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
     if pattern:
         found.append(_EveryMessage("blocked_text", detector=pattern, strategy="block"))
     return found
+
+
+def _guard(messages: list, guards: list) -> list:
+    """`messages` as the guardrails leave them (they redact, or raise)."""
+    for guard in guards:
+        messages = [((guard._clean({"messages": [m]}) or {}).get("messages") or [m])[0] for m in messages]
+    return messages
+
+
+def _guard_value(value, guards: list):
+    """`value` (text, or lists and dicts of it) as the guardrails leave the text in it."""
+    from langchain_core.messages import AIMessage
+
+    if isinstance(value, str):
+        return _guard([AIMessage(value)], guards)[0].content if guards else value
+    if isinstance(value, list):
+        return [_guard_value(v, guards) for v in value]
+    if isinstance(value, dict):
+        return {k: _guard_value(v, guards) for k, v in value.items()}
+    return value
 
 
 def _summarization(model, after: int = 0, keep: int = 0) -> list:
@@ -1842,6 +1867,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False)
     """An LLM router's choice. The prompt gets the routes with their descriptions, then the instruction ({routes} = the
     names; empty = "Answer with exactly one of: {routes}"). `structured`: the model answers through a tool whose `route`
     must be one of the names (LangChain `with_structured_output`); otherwise its reply is read by `_route`."""
+    prompt = _guard_value(prompt, _guardrails([]))
     names = [n for n, _ in routes]
     text = (instruction or "Answer with exactly one of: {routes}").replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
@@ -2259,8 +2285,35 @@ def map_problems(d, n):
     return out
 
 
+def returned_keys(code):
+    """model::returned_keys: the state keys every `return {...}` of a tool's code (a function body) names. A return of
+    anything else could be any keys, so then none are known; returns of functions defined inside are not the node's."""
+    body = "\n".join("    " + line for line in code.split("\n"))
+    try:
+        tree = ast.parse(f"async def _():\n{body}\n    pass\n")
+    except SyntaxError:
+        return []
+    known = None
+    todo = list(tree.body[0].body)
+    while todo:
+        node = todo.pop(0)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Return):
+            value = node.value
+            if value is None:
+                keys = []
+            elif isinstance(value, ast.Dict):
+                keys = [k.value for k in value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)]
+            else:
+                return []
+            known = keys if known is None else [k for k in known if k in keys]
+        todo[:0] = list(ast.iter_child_nodes(node))
+    return known or []
+
+
 def node_writes(n):
-    """model::Graph::node_writes: the state keys a node writes, as far as the definition tells (a tool node: none)."""
+    """model::Graph::node_writes: the state keys a node writes, as far as the definition tells."""
     c = n.cfg
     if n.kind == "agent":
         out = [c["output_key"].strip()] + (["messages"] if c["use_history"] else []) + ([conversation_key(n.ident)] if c["resume"] else [])
@@ -2272,6 +2325,8 @@ def node_writes(n):
         out = [c["answer_key"].strip()]
     elif n.kind == "update_state":
         out = [k.strip() for k, _ in c["updates"]]
+    elif n.kind == "tool":
+        out = returned_keys(c["code"])
     elif n.kind == "subgraph":
         out = [k.strip() for k, _ in c["subgraph_outputs"]]
     else:
@@ -2281,11 +2336,9 @@ def node_writes(n):
     return [k for i, k in enumerate(out) if k and (i == 0 or out[i - 1] != k)]
 
 
-def parallel_write_problems(d):
-    """model::Graph::parallel_write_issues: nodes on different branches of a fan-out that write one key without a
-    reducer in the same step (LangGraph's InvalidUpdateError). The same step-by-step walk, the same messages."""
-    types = all_state_fields(d)
-    reduced = lambda k: any(f == k and has_reducer(t) for f, t in types)  # noqa: E731
+def _side_by_side(d):
+    """model::Graph::side_by_side: (key, node index, node index) of every key that two nodes of different branches of a
+    fan-out write in the same step. The same step-by-step walk."""
     seen = []
     for src in d.nodes:
         by_port = {}
@@ -2300,7 +2353,7 @@ def parallel_write_problems(d):
                 writers = [(k, d.nodes.index(n), b) for n, b in frontier for k in node_writes(n)]
                 for i, (k, a, ba) in enumerate(writers):
                     for k2, b, bb in writers[i + 1:]:
-                        if k == k2 and a != b and ba != bb and not reduced(k):
+                        if k == k2 and a != b and ba != bb:
                             item = (k, min(a, b), max(a, b))
                             if item not in seen:
                                 seen.append(item)
@@ -2316,8 +2369,32 @@ def parallel_write_problems(d):
                 if not nxt:
                     break
                 frontier = nxt
+    return sorted(seen, key=lambda x: (x[1], x[2], x[0]))
+
+
+def _history_beside(d, n):
+    """model::Graph::writes_history_beside: `n` writes `messages` while another node does, so it never trims."""
+    if "messages" not in node_writes(n):
+        return False
+    if any(n in targets(d, m, 0) for m in d.nodes if maps(m)):
+        return True
+    i = d.nodes.index(n)
+    return any(k == "messages" and i in (a, b) for k, a, b in _side_by_side(d))
+
+
+def parallel_write_problems(d):
+    """model::Graph::parallel_write_issues: two nodes side by side that write one key without a reducer (LangGraph's
+    InvalidUpdateError), and a node that trims the history while another writes it. The same messages."""
+    types = all_state_fields(d)
+    reduced = lambda k: any(f == k and has_reducer(t) for f, t in types)  # noqa: E731
     out = []
-    for k, a, b in sorted(seen, key=lambda x: (x[1], x[2], x[0])):
+    for n in d.nodes:
+        keep = n.cfg["keep_history"]
+        if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n):
+            out.append(f"{n.name}: keeps at most {keep} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone")
+    for k, a, b in _side_by_side(d):
+        if reduced(k):
+            continue
         out.append(f"“{d.nodes[a].name}” and “{d.nodes[b].name}” run in parallel and both write “{k}”: give “{k}” a reducer on State & tools "
                    f"(for example “list (each node appends)”), or let only one of them write it")
     return out
@@ -2561,13 +2638,31 @@ def env_notes(d):
 # ================================================================================================
 
 
+PII_TYPES = ("email", "credit_card", "ip", "mac_address", "url")  # model::PII_TYPES
+
+
+def _pii_redactors(types):
+    """One function per known kind in `types` that replaces what it finds, with LangChain's own detectors. Unknown
+    kinds are left to the guardrail, which refuses them; without LangChain there are no guardrails to mirror."""
+    types = [t for t in dict.fromkeys(types) if t in PII_TYPES]
+    if not types:
+        return []
+    try:
+        from langchain.agents.middleware import PIIMiddleware
+    except ImportError:
+        print("personal data is not removed from the log: pip install langchain", file=sys.stderr)
+        return []
+    return [lambda s, m=PIIMiddleware(t): m._process_content(s)[0] for t in types]
+
+
 class Scrubber:
     """Hides secrets in everything the runner writes (the log, events, summary and result). It narrows what can leak; it can't catch every format."""
 
     HIDDEN = "••••••"
     PREFIXES = (("sk-", 16), ("ghp_", 20), ("gho_", 20), ("github_pat_", 20), ("xoxb-", 10), ("xoxp-", 10), ("AKIA", 16), ("AIza", 30))
 
-    def __init__(self, secrets):
+    def __init__(self, secrets, pii=()):
+        self.pii = _pii_redactors(pii)  # personal data the guardrails name: kept out of the log and traces too
         self.secrets = sorted({s for s in secrets if len(s) >= 4}, key=len, reverse=True)
         pref = "|".join(f"{re.escape(p)}[A-Za-z0-9_\\-]{{{max(1, n - len(p))},}}" for p, n in self.PREFIXES)
         self.prefixed = re.compile(rf"(?<![A-Za-z0-9_\-])(?:{pref})")
@@ -2583,7 +2678,11 @@ class Scrubber:
             n = re.sub(r"[_\-]", "", k).lower()
             if (k in secret_names or any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) and len(v.strip()) >= 4:
                 vals.append(v)
-        return cls(vals)
+        # the guardrails' kinds of personal data: the variable, the nodes of the definition, and (runs started in Relay,
+        # which have no definition here) RELAY_PII_REDACT, which the app fills from the nodes
+        named = [os.environ.get(k, "") for k in ("LLM_PII_TYPES", "RELAY_PII_REDACT")]
+        named += [t for n in (d.nodes if d is not None else []) for t in n.cfg.get("pii_types", [])]
+        return cls(vals, [t.strip() for part in named for t in part.split(",") if t.strip()])
 
     def clean(self, s):
         for secret in self.secrets:
@@ -2592,7 +2691,10 @@ class Scrubber:
         s = self.pem.sub(self.HIDDEN, s)
         s = self.prefixed.sub(self.HIDDEN, s)
         s = self.bearer.sub(lambda m: m.group(1) + self.HIDDEN, s)
-        return self.assign.sub(lambda m: m.group(1) + self.HIDDEN, s)
+        s = self.assign.sub(lambda m: m.group(1) + self.HIDDEN, s)
+        for redact in self.pii:
+            s = redact(s)
+        return s
 
     def obj(self, v):
         if isinstance(v, str):
@@ -3085,8 +3187,9 @@ def install_responses_api():
     chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
 
 
-def langfuse_callbacks():
-    """The Langfuse LangChain handler when it is configured, else []. Never raises."""
+def langfuse_callbacks(scrub=None):
+    """The Langfuse LangChain handler when it is configured, else []. Never raises. With guardrails on, `scrub` also
+    cleans what is sent to Langfuse; if that cannot be set up, nothing is traced."""
     if os.environ.get("RELAY_LANGFUSE") == "0":
         return []
     if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
@@ -3097,6 +3200,11 @@ def langfuse_callbacks():
         print("Langfuse keys are set but the langfuse package is missing: pip install langfuse", file=sys.stderr)
         return []
     try:
+        if scrub is not None and scrub.pii:
+            from langfuse import Langfuse
+
+            # the client the handler uses; `default=_plain` turns message objects into text the scrubber can read
+            Langfuse(mask=lambda data, **_: scrub.obj(json.loads(json.dumps(data, default=_plain))))
         handler = CallbackHandler()
     except Exception as e:  # noqa: BLE001 - tracing must never break a run
         print(f"Langfuse tracing is off: {type(e).__name__}: {e}", file=sys.stderr)
@@ -3316,7 +3424,7 @@ def cmd_run(args):
         if durable:
             rep.say(f"thread id: {thread}", always=True)
         config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": thread}}
-        callbacks = langfuse_callbacks()
+        callbacks = langfuse_callbacks(rep.scrub)
         try:
             callbacks.append(make_tracer())
         except Exception as e:  # noqa: BLE001 - detail events are optional

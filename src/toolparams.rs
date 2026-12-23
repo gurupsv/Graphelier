@@ -242,7 +242,7 @@ pub fn ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, params: &mu
                     act = Some(Move::Down(i));
                 }
             });
-            if kit::small_button(ui, "✕", "Remove this parameter") {
+            if kit::small_button(ui, "×", "Remove this parameter") {
                 act = Some(Move::Remove(i));
             }
         });

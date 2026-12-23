@@ -576,7 +576,7 @@ impl App {
         }
         let count = self.selection().len();
         if count > 1 {
-            let key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+            let key = if cfg!(target_os = "macos") { "Cmd+" } else { "Ctrl+" };
             let hint = format!("{count} nodes selected · {key}C copy · {key}D duplicate · Del delete");
             let w = measure(&p, &hint, 11.0, false) + 24.0;
             let pill = Rect::from_center_size(pos2(r.center().x, r.top() + 90.0), vec2(w, 26.0));
@@ -728,10 +728,10 @@ impl App {
         card(p, ur, 8.0);
         let now = ui.input(|i| i.time);
         let (undo, redo) = (self.history.can_undo(&self.graph), self.history.can_redo(&self.graph));
-        let ukey = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        let ukey = if cfg!(target_os = "macos") { "Cmd+" } else { "Ctrl+" };
         for (i, icon, id, enabled, tip) in [
             (0.0, Icon::Undo, "undo", undo, format!("Undo ({ukey}Z)")),
-            (1.0, Icon::Redo, "redo", redo, format!("Redo ({ukey}⇧Z)")),
+            (1.0, Icon::Redo, "redo", redo, format!("Redo ({ukey}Shift+Z)")),
         ] {
             let rect = Rect::from_center_size(pos2(ur.left() + 17.0 + i * 28.0, ur.center().y), vec2(24.0, 24.0));
             let resp = button(ui, rect, id);

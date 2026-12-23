@@ -356,6 +356,9 @@ pub enum RunView {
     Compare,
 }
 
+/// Set for the runner only, from the graph (not a setting of the user's).
+const PII_REDACT_VAR: &str = "RELAY_PII_REDACT";
+
 pub struct RunState {
     /// The reply of the model call each node is waiting for, as far as it has arrived (`llm_token`); the finished
     /// answer is the `llm_end` line. Not saved: a saved run shows the answers.
@@ -1700,6 +1703,15 @@ impl App {
         // Names the workflow on its Langfuse traces (tag `relay-workflow:<name>`), which the Run viewer filters by.
         env.retain(|(k, _)| k != "RELAY_WORKFLOW");
         env.push(("RELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
+        // The kinds of personal data the nodes' guardrails name, so the runner keeps them out of the log and traces
+        // too (it has the module, not the definition; LLM_PII_TYPES it reads itself).
+        env.retain(|(k, _)| k != PII_REDACT_VAR);
+        let mut kinds: Vec<&str> = self.graph.nodes.iter().flat_map(|n| n.cfg.pii_types.iter().map(|t| t.trim())).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        if !kinds.is_empty() {
+            env.push((PII_REDACT_VAR.to_string(), kinds.join(",")));
+        }
         (env, tool_dir)
     }
 

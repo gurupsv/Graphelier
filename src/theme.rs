@@ -231,7 +231,17 @@ fn visuals(c: &Colors, dark: bool) -> Visuals {
 }
 
 /// Give egui both sets of visuals and the spacing Relay uses. Without a word from the system, Auto is light.
+/// egui's proportional fonts lack the arrows, dots and other symbols the panels use (they drew as empty boxes); Hack,
+/// the bundled monospace font, has them, so it is the last fallback of the proportional family too.
+/// `ui_tests::every_symbol_in_the_code_has_a_glyph` checks that nothing is left out.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".into());
+    ctx.set_fonts(fonts);
+}
+
 fn install(ctx: &Context) {
+    install_fonts(ctx);
     ctx.set_visuals_of(Theme::Light, visuals(&LIGHT, false));
     ctx.set_visuals_of(Theme::Dark, visuals(&DARK, true));
     ctx.all_styles_mut(|s| s.spacing.item_spacing = vec2(8.0, 6.0));

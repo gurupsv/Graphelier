@@ -741,7 +741,7 @@ fn report_ui(ui: &mut Ui, rep: &Report) {
     let mut line = format!("Python {}", rep.version);
     for (name, v) in &rep.packages {
         match v {
-            Some(v) => line.push_str(&format!(" · {name} {v} ✓")),
+            Some(v) => line.push_str(&format!(" · {name} {v}")),
             None => line.push_str(&format!(" · {name} –")),
         }
     }

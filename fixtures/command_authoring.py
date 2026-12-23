@@ -9,6 +9,7 @@ from typing import TypedDict
 from langchain.agents import create_agent
 from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
 from langchain.chat_models import init_chat_model
+from langchain_core.messages import AIMessage
 from langchain_core.messages import HumanMessage
 from langchain_core.messages import SystemMessage
 from langchain_core.tools import tool
@@ -129,7 +130,8 @@ def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
     """Guardrails of an agent's model calls: personal data (email, credit_card, ip, mac_address, url) is redacted,
     masked, hashed or refused, and text matching `pattern` stops the run. Each comes from the node, else
     LLM_PII_TYPES / LLM_PII_STRATEGY / LLM_BLOCK_PATTERN; neither = off. Every message the model is given or answers
-    with is checked, history included. The workflow state and the logs keep what they were given."""
+    with is checked, history included, and the arguments of the tools it asks for. State keys a run was given keep
+    their text."""
     types = types or [t.strip() for t in os.environ.get("LLM_PII_TYPES", "").split(",") if t.strip()]
     strategy = strategy or os.environ.get("LLM_PII_STRATEGY", "").strip()
     pattern = pattern or os.environ.get("LLM_BLOCK_PATTERN", "")
@@ -158,8 +160,13 @@ def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
                         if found:
                             block, hit = new if isinstance(block, str) else {**block, "text": new}, True
                     out.append(block)
-                if hit:
-                    changed.append(message.model_copy(update={"content": out if isinstance(message.content, list) else out[0]}))
+                update = {"content": out if isinstance(message.content, list) else out[0]} if hit else {}
+                calls = getattr(message, "tool_calls", None) or []
+                cleaned = [{**call, "args": _guard_value(call["args"], [self])} for call in calls]
+                if cleaned != calls:
+                    update["tool_calls"] = cleaned
+                if update:
+                    changed.append(message.model_copy(update=update))
             return {"messages": changed} if changed else None
 
         def before_model(self, state, runtime):
@@ -173,6 +180,25 @@ def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
     if pattern:
         found.append(_EveryMessage("blocked_text", detector=pattern, strategy="block"))
     return found
+
+def _guard(messages: list, guards: list) -> list:
+    """`messages` as the guardrails leave them (they redact, or raise)."""
+    for guard in guards:
+        messages = [((guard._clean({"messages": [m]}) or {}).get("messages") or [m])[0] for m in messages]
+    return messages
+
+
+def _guard_value(value, guards: list):
+    """`value` (text, or lists and dicts of it) as the guardrails leave the text in it."""
+    from langchain_core.messages import AIMessage
+
+    if isinstance(value, str):
+        return _guard([AIMessage(value)], guards)[0].content if guards else value
+    if isinstance(value, list):
+        return [_guard_value(v, guards) for v in value]
+    if isinstance(value, dict):
+        return {k: _guard_value(v, guards) for k, v in value.items()}
+    return value
 
 def _model_fallback(make, models=()) -> list:
     """Model fallback: when a model call fails, the same call goes to each of these models in turn.

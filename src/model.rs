@@ -850,6 +850,40 @@ pub fn base_type(t: &str) -> &str {
     inner.trim()
 }
 
+/// The state keys every `return {...}` of a tool's `code` (a function body) names: those the node certainly writes.
+/// A `return` of anything else (a variable, a call) could be any keys, so then none are known. Returns of functions
+/// defined inside the code are not the node's. `tools/relay_run.py` `returned_keys` is the same rule.
+pub fn returned_keys(code: &str) -> Vec<String> {
+    use crate::pysrc::{lex, logical_lines, parse_expr, Expr, Tok};
+    let toks = lex(code);
+    let mut known: Option<Vec<String>> = None;
+    let mut inner: Option<usize> = None; // the indent of a nested def / class whose body is being skipped
+    for line in logical_lines(code, &toks) {
+        if inner.is_some_and(|i| line.indent > i) {
+            continue;
+        }
+        let nested = matches!(line.first_name(), Some("def" | "class" | "async" | "@"));
+        inner = nested.then_some(line.indent).filter(|_| line.first_name() != Some("async") || line.toks.get(1).is_some_and(|t| t.tok == Tok::Name("def".into())));
+        if inner.is_some() {
+            continue;
+        }
+        let Some(at) = line.toks.iter().position(|t| t.tok == Tok::Name("return".into())) else { continue };
+        let rest = &line.toks[at + 1..];
+        let end = rest.iter().position(|t| t.tok == Tok::Op(";")).unwrap_or(rest.len());
+        let keys: Vec<String> = match parse_expr(code, &rest[..end]) {
+            Some(Expr::Dict(pairs)) => pairs.into_iter().filter_map(|(k, _)| if let Expr::Str(k) = k { Some(k) } else { None }).collect(),
+            // `return {}` parses as an empty dict; a bare `return` writes nothing either
+            None => vec![],
+            _ => return vec![],
+        };
+        match &mut known {
+            None => known = Some(keys),
+            Some(all) => all.retain(|k| keys.contains(k)),
+        }
+    }
+    known.unwrap_or_default()
+}
+
 /// Whether a state field's type has a reducer (`Annotated[type, reducer]`): several nodes may then write it in one step.
 pub fn has_reducer(t: &str) -> bool {
     let t = t.trim();
@@ -1392,7 +1426,7 @@ impl Graph {
         out
     }
 
-    /// The state keys a node built in Relay writes, as far as Relay can tell (a tool node's code may return any key: none).
+    /// The state keys a node built in Relay writes, as far as Relay can tell (a tool's code: `returned_keys`).
     pub fn node_writes(&self, n: &Node) -> Vec<String> {
         if self.is_imported(n.id) || self.is_helper(n) {
             return vec![];
@@ -1414,6 +1448,7 @@ impl Graph {
             Kind::Human => vec![c.answer_key.trim().to_string()],
             Kind::Subgraph => c.subgraph_outputs.iter().map(|(k, _)| k.trim().to_string()).collect(),
             Kind::UpdateState => c.updates.iter().map(|(k, _)| k.trim().to_string()).collect(),
+            Kind::Tool => returned_keys(&c.code),
             _ => vec![],
         };
         if !c.on_error.trim().is_empty() {
@@ -1464,13 +1499,11 @@ impl Graph {
     }
 
     /// LangGraph runs the targets of a fan-out (a node with edges to several nodes) in the same step, and their
-    /// successors in step after step. Two of those nodes on different branches that write one key in the same step make
-    /// LangGraph stop with `InvalidUpdateError` unless the key has a reducer. This follows every fan-out step by step
-    /// (a join target waits for all its sources; a router's destinations stay on the router's branch, as only one of them
-    /// runs) and reports each such key once. `tools/relay_run.py` `parallel_write_problems` is the same walk.
-    fn parallel_write_issues(&self, out: &mut Vec<String>) {
-        let types = self.all_state_fields();
-        let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
+    /// successors in step after step. This follows every fan-out step by step (a join target waits for all its sources; a
+    /// router's destinations stay on the router's branch, as only one of them runs) and returns each key two nodes of
+    /// different branches write in the same step, with their positions in `nodes`. `tools/relay_run.py` `_side_by_side`
+    /// is the same walk.
+    fn side_by_side(&self) -> Vec<(String, usize, usize)> {
         let index = |id: NodeId| self.nodes.iter().position(|n| n.id == id).unwrap_or(usize::MAX);
         let mut seen: Vec<(String, usize, usize)> = vec![];
         for src in &self.nodes {
@@ -1495,7 +1528,7 @@ impl Graph {
                     }
                     for (i, (k, a, ba)) in writers.iter().enumerate() {
                         for (k2, b, bb) in &writers[i + 1..] {
-                            if k == k2 && a != b && ba != bb && !reduced(k) {
+                            if k == k2 && a != b && ba != bb {
                                 let (a, b) = ((*a).min(*b), (*a).max(*b));
                                 if !seen.iter().any(|(sk, sa, sb)| sk == k && *sa == a && *sb == b) {
                                     seen.push((k.clone(), a, b));
@@ -1523,7 +1556,33 @@ impl Graph {
             }
         }
         seen.sort_by(|x, y| (x.1, x.2, &x.0).cmp(&(y.1, y.2, &y.0)));
-        for (k, a, b) in seen {
+        seen
+    }
+
+    /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Trimming
+    /// replaces the whole list, so such a node never trims: it would lose the others' messages. `tools/relay_run.py`
+    /// `_history_beside` is the same rule.
+    pub fn writes_history_beside(&self, id: NodeId) -> bool {
+        let messages = |n: &Node| self.node_writes(n).iter().any(|k| k == "messages");
+        let mapped = self.nodes.iter().filter(|n| n.maps()).any(|m| self.targets(m.id, 0).contains(&id)) && self.node(id).is_some_and(messages);
+        mapped || self.side_by_side().iter().any(|(k, a, b)| k == "messages" && (self.nodes[*a].id == id || self.nodes[*b].id == id))
+    }
+
+    /// Two nodes on different branches that write one key in the same step make LangGraph stop with `InvalidUpdateError`
+    /// unless the key has a reducer; and one that trims the message history would lose the other's messages.
+    /// `tools/relay_run.py` `parallel_write_problems` has the same rules and texts.
+    fn parallel_write_issues(&self, out: &mut Vec<String>) {
+        let types = self.all_state_fields();
+        let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
+        for n in &self.nodes {
+            if n.cfg.keep_history > 0 && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
+                out.push(format!("{}: keeps at most {} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone", n.name, n.cfg.keep_history));
+            }
+        }
+        for (k, a, b) in self.side_by_side() {
+            if reduced(&k) {
+                continue;
+            }
             out.push(format!(
                 "“{}” and “{}” run in parallel and both write “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”), or let only one of them write it",
                 self.nodes[a].name, self.nodes[b].name
@@ -2663,6 +2722,54 @@ mod tests {
         assert!(g.issues().is_empty(), "a reducer settles it: {:?}", g.issues());
         g.state_fields[0].1 = "Annotated[int]".into();
         assert!(has(&g, "both write “total”"), "Annotated without a reducer is no reducer");
+    }
+
+    #[test]
+    fn a_tool_writes_the_keys_every_return_names() {
+        let keys = |code: &str| returned_keys(code).join(",");
+        assert_eq!(keys("return {\"a\": 1, 'b': 2}"), "a,b");
+        assert_eq!(keys("if state:\n    return {\"a\": 1, \"b\": 2}\nreturn {**state, \"a\": 3}"), "a");
+        assert_eq!(keys("def helper():\n    return {\"x\": 1}\nasync def more():\n    return None\nreturn {\"a\": helper()}"), "a");
+        assert_eq!(keys("if state: return {\"a\": 1}\nreturn {\"a\": 2}"), "a");
+        // a return that could be anything, or nothing at all: no key is certain
+        for code in ["x = {\"a\": 1}\nreturn x", "return {\"a\": 1}\nreturn build()", "return {}", "pass", "if state:\n    return\nreturn {\"a\": 1}"] {
+            assert_eq!(keys(code), "", "{code}");
+        }
+    }
+
+    #[test]
+    fn parallel_tools_that_return_the_same_key_need_a_reducer() {
+        let (mut g, left, right) = fan_out("total");
+        for id in [left, right] {
+            let n = g.node_mut(id).unwrap();
+            n.kind = Kind::Tool;
+            n.cfg.code = "return {\"total\": 1}".into();
+        }
+        assert!(has(&g, "“Left” and “Right” run in parallel and both write “total”"), "{:?}", g.issues());
+        g.node_mut(right).unwrap().cfg.code = "return compute(state)".into();
+        assert!(g.issues().is_empty(), "keys Relay cannot tell are not reported: {:?}", g.issues());
+    }
+
+    #[test]
+    fn an_agent_beside_another_history_writer_never_trims() {
+        let (mut g, left, right) = fan_out("total");
+        for (id, key) in [(left, "a"), (right, "b")] {
+            let n = g.node_mut(id).unwrap();
+            n.kind = Kind::Agent;
+            n.cfg.output_key = key.into();
+            n.cfg.use_history = true;
+        }
+        assert!(g.writes_history_beside(left) && g.writes_history_beside(right));
+        let code = crate::export::langgraph_python(&g, "Side by side");
+        assert!(!code.contains("_trim_history"), "{code}");
+        assert!(code.contains("\"messages\": [*_guard([HumanMessage(prompt)], _guardrails([], \"\", \"\")), AIMessage(reply)]"), "{code}");
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        g.node_mut(left).unwrap().cfg.keep_history = 4;
+        assert!(has(&g, "Left: keeps at most 4 messages but writes the history beside another node"), "{:?}", g.issues());
+        // alone, it trims again
+        g.node_mut(right).unwrap().cfg.use_history = false;
+        assert!(g.issues().is_empty() && !g.writes_history_beside(left), "{:?}", g.issues());
+        assert!(crate::export::langgraph_python(&g, "Alone").contains("_trim_history(state, "));
     }
 
     #[test]

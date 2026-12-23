@@ -771,6 +771,92 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The guardrails also cover what goes into the state, tool arguments, and the runtime's scrubber (log and traces);
+    /// parallel agents keep each other's history; and Python reads a tool's returned keys like `model::returned_keys`.
+    #[test]
+    fn guarded_state_and_log_parallel_history_and_returned_keys() {
+        use crate::model::Kind;
+        let codes = [
+            "return {\"a\": 1, 'b': 2}",
+            "if state:\n    return {\"a\": 1, \"b\": 2}\nreturn {**state, \"a\": 3}",
+            "def helper():\n    return {\"x\": 1}\nreturn {\"a\": helper()}",
+            "x = 1\nreturn x",
+            "return {}",
+        ];
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+        for name in ["left", "right"] {
+            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+            let n = g.node_mut(id).unwrap();
+            n.name = name.into();
+            n.ident = name.into();
+            n.cfg.model = "openai:x".into();
+            n.cfg.prompt = format!("{name} {{state.input}}");
+            n.cfg.output_key = format!("{name}_out");
+            n.cfg.use_history = true;
+            n.cfg.pii_types = vec!["email".into()];
+            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+        }
+        let code = crate::export::langgraph_python(&g, "Beside");
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("beside_mod.py"), code).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Beside", "").unwrap() {
+            let p = dir.join("rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        std::fs::write(dir.join("codes.json"), json::to_string_readable(&Value::Arr(codes.iter().map(|c| Value::Str(c.to_string())).collect()))).unwrap();
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+import beside_mod
+from langchain_core.messages import AIMessage, HumanMessage
+
+os.environ["LLM_HISTORY_MESSAGES"] = "2"
+history = [HumanMessage("one"), AIMessage("two")]
+d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
+out = {}
+for name, app in (("gen", beside_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    state = app.invoke({"input": "mail me@corp.com", "messages": history}, {"configurable": {"thread_id": name}})
+    texts = [str(m.content) for m in state["messages"]]
+    out[name] = [len(texts), sum("me@corp.com" in t for t in texts), sum("[REDACTED_EMAIL]" in t for t in texts) > 0]
+
+guards = relay_run._guardrails(["email"])
+call = AIMessage("", tool_calls=[{"name": "send", "args": {"to": ["a@corp.com"], "n": 1}, "id": "1"}])
+out["args"] = relay_run._guard([call], guards)[0].tool_calls[0]["args"]["to"][0]
+scrub = relay_run.Scrubber.from_environment(d)
+out["log"] = scrub.obj({"text": "from me@corp.com"})["text"]
+out["plain"] = relay_run.Scrubber([]).clean("from me@corp.com")
+codes = json.load(open(os.path.join(sys.argv[1], "codes.json")))
+out["keys"] = [",".join(relay_run.returned_keys(c)) for c in codes]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("RELAY_PII_REDACT").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for name in ["gen", "rt"] {
+            let r = v.get(name).unwrap().arr();
+            // the two given, plus a prompt and a reply from each agent: none lost to the other's trimming
+            assert_eq!(r[0], Value::Num(6.0), "{v:?}");
+            assert!(r[1] == Value::Num(0.0) && r[2] == Value::Bool(true), "the prompts in the history are redacted: {v:?}");
+        }
+        assert_eq!(v.s("args"), "[REDACTED_EMAIL]", "{v:?}");
+        assert_eq!(v.s("log"), "from [REDACTED_EMAIL]", "{v:?}");
+        assert_eq!(v.s("plain"), "from me@corp.com", "no guardrail, nothing is removed: {v:?}");
+        let keys: Vec<&str> = v.get("keys").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
+        let rust: Vec<String> = codes.iter().map(|c| crate::model::returned_keys(c).join(",")).collect();
+        assert_eq!(keys, rust, "Python reads returned keys like Relay");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `fetch_url` reads http and https only: `file:` would put Relay's settings (API keys) into the conversation.
     #[test]
     fn fetch_url_refuses_every_scheme_but_http_and_https() {

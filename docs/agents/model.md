@@ -32,7 +32,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   (`node_key_and_rule_problems`) also compiles every expression; **keep the two in step**. LLM routers are exempt from
   the branch rules (their branches are descriptions). `parallel_write_issues` (runtime: `parallel_write_problems`,
   identical text) walks every fan-out (one output port with several targets) step by step, as LangGraph's supersteps
-  run: two nodes on different branches that write one key (`Graph::node_writes`; tool nodes count as writing nothing) in
+  run: two nodes on different branches that write one key (`Graph::node_writes`; a Tool node writes the keys every `return {..}` of its code names, `model::returned_keys` = `relay_run.returned_keys`) in
   the same step without a reducer (`model::has_reducer`: `Annotated[type, reducer]`) are reported. Router destinations
   are alternatives, a join target merges branches. A reducer field's initial value comes from `model::base_type` (same
   in `relay_run.default_input`). `Graph::connect` replaces an existing edge on the same output port only for Conditional
@@ -362,3 +362,18 @@ input and writing it is an issue.
 `_guardrails(types, strategy, pattern)` is the first middleware of every agent (before summarising, so the summary
 model sees redacted text). `nodegen::GUARDRAILS_HELPER` and `relay_run.py` hold the same text. It subclasses
 `PIIMiddleware` to check **every** message of a call: the plain one checks only the latest user message and reply.
+
+Beyond the middleware (`nodegen::GUARD_HELPER`, `_guard` / `_guard_value`, same text in `relay_run.py`): `_clean` also
+cleans tool-call arguments; a history agent stores the guarded prompt; a structured answer is cleaned before it goes
+into the state; `_model_step` stores the guarded prompt; `_ask_route` guards its prompt with the variables only. State
+keys given to a run are left alone.
+
+Outside the model, `relay_run.Scrubber` redacts the named kinds (LangChain's detectors, always `redact`) from the log,
+events, summary and result, and `langfuse_callbacks` passes it as the Langfuse `mask`. Kinds come from
+`LLM_PII_TYPES`, the definition's nodes, and `RELAY_PII_REDACT`, which the app sets for the runner from the graph
+(`runview.rs`; internal, not a user setting). The runner then turns token streaming off: a redactor cannot check
+pieces. Test: `runner::tests::guarded_state_and_log_parallel_history_and_returned_keys`.
+
+**History beside other writers** (`Graph::writes_history_beside` = `relay_run._history_beside`): trimming replaces the
+whole `messages` list (removing by id fails when two parallel nodes remove the same message), so such a node is
+generated without `_trim_history` (a Model node gets `keep = -1`), and a `keep_history` set on it is an issue.

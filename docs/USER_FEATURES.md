@@ -84,11 +84,18 @@ optionally give a regular expression that stops the run.
 | Action: `redact`, `mask`, `hash`, `block` | `LLM_PII_STRATEGY` | redact |
 | Regular expression that stops the run | `LLM_BLOCK_PATTERN` | off |
 
-**Limits.** It covers what the model is given and what it answers. The workflow state, run logs and traces keep the
-original text. LLM routers, tool-call arguments and structured answer fields are not checked.
+**What is covered.** Everything the model is given or answers with, the arguments of the tools it asks for, structured
+answer fields, and the prompts and replies the node adds to the message history. The ticked kinds are also removed
+(always as `[REDACTED_…]`) from the run log, saved runs, the CI runner's output and result file, and Langfuse traces;
+text then appears once it is complete, not as it is written. LLM routers follow the variables (they have no inspector
+section of their own).
+
+**Limits.** State keys keep the text a run was given, so tools and code nodes still see it, and what you type in the
+Run tab is saved as typed. LangSmith traces and what your own code prints are not cleaned. No other middleware can be
+added.
 
 **Verified.** Tested on real LangGraph in the exported code and the runner. The inspector controls have not been
-checked in the running app.
+checked in the running app, and Langfuse redaction has not been checked against a Langfuse server.
 
 ## Limiting the conversation history
 
@@ -99,8 +106,10 @@ block set *History keeps at most*.
 
 **Settings.** Node value, else `LLM_HISTORY_MESSAGES`; unset keeps everything.
 
-**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). It rewrites the
-whole list, so set it on one of the agents that run side by side, not on several.
+**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). Trimming
+rewrites the whole list, so a node that runs beside another one writing the history (parallel branches, or once per
+item) never trims: a number set on it is reported as a problem, and `LLM_HISTORY_MESSAGES` is applied by the next
+node that runs alone. Trimming by token count is not offered.
 
 ## Ending a loop before the step limit
 
@@ -396,8 +405,7 @@ with the workflow. *Memory:* the key that gets the earlier requests and answers 
 While a run goes, the answering node's reply appears in the chat as it is written.
 
 **Limits.** Each message is a new run. Only runs that ended with an answer are remembered, for as long as the app is
-open. Live text needs a model that streams (not Mock) and, like the Run log's, may show text before an output guardrail
-has redacted it.
+open. Live text needs a model that streams (not Mock). It is off while a guardrail names personal data to redact.
 
 ## The Run log
 

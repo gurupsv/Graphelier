@@ -83,6 +83,7 @@ which emits `{event: "custom", data}`. `get_stream_writer` is in the runtime's `
 * `relay_runner.py` adds LangGraph's `messages` stream mode, unless `RELAY_STREAM_TOKENS=0`. That makes models stream;
   the
   loop ignores those chunks.
+* The runner sets `RELAY_STREAM_TOKENS=0` when a guardrail names personal data (see "Guardrails" in model.md).
 * The tracer's `on_llm_new_token` batches pieces (12 characters or a newline) into `llm_token {node, text}` events.
 * `RunState::streaming` holds each node's text so far: re-scrubbed as a whole after every piece, the last `STREAM_KEEP`
   characters kept. `llm_start` / `llm_end` / `llm_error` and `reset` clear it.

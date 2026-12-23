@@ -519,3 +519,32 @@ fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
         assert!(sends.right() <= memory.left() && memory.right() <= state.left() && state.right() <= send.left(), "{split}: {sends:?} {memory:?} {state:?} {send:?}");
     }
 }
+
+/// egui's bundled fonts have no glyph for many symbols, which then draw as empty boxes. Every non-ASCII character the
+/// app's own code can put on screen has to be in the proportional font and in the monospace one.
+#[test]
+fn every_symbol_in_the_code_has_a_glyph() {
+    let ctx = egui::Context::default();
+    ctx.run_ui(Default::default(), |ui| crate::theme::apply(ui, Default::default())).textures_delta.clear();
+    ctx.run_ui(Default::default(), |_| {}).textures_delta.clear(); // fonts take effect the frame after
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut missing = std::collections::BTreeMap::new();
+    for dir in [src.clone(), src.join("rundash")] {
+        for file in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+            for (n, line) in code.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
+                let line = line.split(" // ").next().unwrap();
+                let escaped = line.split("\\u{").skip(1).filter_map(|p| u32::from_str_radix(p.split('}').next()?, 16).ok()).filter_map(char::from_u32);
+                for c in line.chars().chain(escaped).filter(|c| !c.is_ascii() && !c.is_control()) {
+                    let (p, m) = ctx.fonts_mut(|f| (f.has_glyph(&egui::FontId::proportional(12.0), c), f.has_glyph(&egui::FontId::monospace(12.0), c)));
+                    // U+FFFD is what a broken escape decodes to (`json.rs`), not a symbol Relay chose
+                    if !(p && m) && c != '\u{fffd}' {
+                        missing.entry(c).or_insert_with(Vec::new).push(format!("{}:{}", file.file_name().unwrap().to_string_lossy(), n + 1));
+                    }
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "symbols without a glyph: {missing:#?}");
+}

@@ -115,3 +115,7 @@ Ctrl+Y (not while a text field has focus: it keeps its own undo), buttons next t
 ### `src/ui_kit.rs`
 
 plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
+
+**Symbols.** egui's proportional fonts lack arrows, `●`, `○`, `↻` and more; `theme::install_fonts` adds the bundled Hack
+font as their last fallback. `⌘`, `✓` and `✕` are in no bundled font: write `Cmd+`, a word or `×`.
+`ui_tests::every_symbol_in_the_code_has_a_glyph` scans the sources.

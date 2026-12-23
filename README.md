@@ -87,13 +87,14 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never. The summary is written from all older messages, the latest user message (the task) is kept word for word, and a summary that comes back empty stops the run.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins. Only results are cleared unless `LLM_CLEAR_TOOL_INPUTS=1`, which also empties the arguments of those calls (the text of old file edits and commands): smaller requests, but the model can no longer see what it sent.
    * AI agent – with *Keep conversation history*, *keeping at most* N messages (node, else `LLM_HISTORY_MESSAGES`;
-     unset keeps all) removes older ones from `state.messages`. It replaces the whole list, so set it on one of the
-     agents that run side by side, not on several.
+     unset keeps all) removes older ones from `state.messages`. It replaces the whole list, so a node that writes the
+     history beside another one never trims (a number set on it is reported as a problem).
    * AI agent – **Guardrails**: personal data (`email`, `credit_card`, `ip`, `mac_address`, `url`) is redacted (or
      masked, hashed, refused) in every message the agent's model is given or answers with, and a regex can stop the run.
-     Node, else `LLM_PII_TYPES` (comma separated) / `LLM_PII_STRATEGY` / `LLM_BLOCK_PATTERN`; unset = off. The
-     workflow state, run logs and traces keep the original text; LLM routers, tool-call arguments and structured
-     answer fields are not checked.
+     Node, else `LLM_PII_TYPES` (comma separated) / `LLM_PII_STRATEGY` / `LLM_BLOCK_PATTERN`; unset = off. Tool-call
+     arguments, structured answer fields and the history the node writes are covered too, LLM routers follow the
+     variables, and the named kinds are also redacted from run logs, saved runs, CI output and Langfuse traces (no live
+     text then). State keys keep what a run was given.
    * A loop can end itself before LangGraph's recursion limit: a rule such as `state.remaining_steps < 3` declares
      LangGraph's managed `RemainingSteps` value.
    * Subgraph – runs another Relay project **folder** as one step. Its path is relative to this workflow's folder

@@ -325,7 +325,7 @@ impl App {
                         }
                     }
                 });
-                if kit::small_button(ui, "✕", "Remove this field") {
+                if kit::small_button(ui, "×", "Remove this field") {
                     remove = Some(i);
                 }
             });

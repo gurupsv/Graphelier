@@ -1,7 +1,7 @@
 # Pending work
 
 **The single list of open work.** Anything found but not done goes here after review (checked that it is real and still
-open), with why, what and where. Remove an entry when it is done. Last reviewed: 22 December 2026.
+open), with why, what and where. Remove an entry when it is done. Last reviewed: 23 December 2026.
 
 `docs/agents/gaps.md` describes limits of the current behaviour.
 
@@ -22,7 +22,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ### P4. Try the new features in the running app
 * **Why:** they are tested headlessly only; layout and wording have not been seen.
 * **What:** Model and Tool node blocks, their inspector panels and library cards; the Guardrails section; *keeping at
-  most N messages*. Run a drawn loop with a real model and tool (mock runs never ask for a tool, and no real provider
+  most N messages*; the arrows and dots that used to draw as empty boxes (tested against the fonts, not seen). Run a drawn loop with a real model and tool (mock runs never ask for a tool, and no real provider
   call has been made by any test).
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`.
 
@@ -48,24 +48,18 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 3. Gaps in built features
 
-### P41. Some symbols draw as empty boxes
-* **Why:** the bundled fonts lack them: seen on *Refresh* and *Overview* in the Run viewer, and on the *Result* view
-  button and node filter chips of the Run tab.
-* **What:** draw them with `src/icons.rs` or use characters the fonts have.
-* **Where:** `src/rundash/mod.rs`, `src/rundash/activity.rs`, `src/runlog.rs`, `src/runpanes.rs`.
+### P7. Guardrails: what is still not covered
+* **Why:** some places can still hold personal data.
+* **What:** state keys a run was given (and the request typed in the Run tab, saved as typed), LangSmith traces, text the
+  user's own code prints, and routers with no setting of their own. Decide whether to redact input on entry. No way to
+  add your own middleware.
+* **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/relay_run.py`, `src/runview.rs`, `src/scrub.rs`.
 
-### P7. Guardrails do not cover everything
-* **Why:** personal data can still reach logs, traces or a model.
-* **What:** workflow state, run logs and traces keep the original text; LLM routers, tool-call arguments and structured
-  answer fields are not checked. Check whether the live streamed reply in the Run log shows text before redaction. No
-  way to add your own middleware.
-* **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and its copy in `tools/relay_run.py`; `src/runview.rs`, `src/scrub.rs`.
-
-### P8. Two agents trimming history side by side lose messages
-* **Why:** trimming replaces the whole list, so only the later agent's messages survive. Today it is only documented.
-* **What:** remove only the old messages by id, or make validation report parallel agents that both trim. Also add trimming by
-  token count: only a message count is offered.
-* **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/relay_run.py`, `parallel_write` checks in `src/model.rs`.
+### P8. Trim history by token count
+* **Why:** only a message count is offered. Also, a node beside another history writer never trims; trimming there
+  would need a reducer that accepts removing an already removed message.
+* **What:** a token limit for `_trim_history`.
+* **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/relay_run.py`, `src/inspector.rs`.
 
 ### P9. Drawn agent loop is thinner than AI agent
 * **Why:** choosing it means losing options, and building one is manual.
@@ -73,11 +67,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   read the state; a tool call in mock runs so the loop can be tried offline.
 * **Where:** `Kind::Model` / `Kind::ToolNode` in `src/model.rs`, `src/nodegen.rs`, `src/inspector.rs`,
   `tools/relay_run.py` (`model_node`, `install_mock_llm`).
-
-### P26. Parallel writes by Tool nodes are not checked
-* **Why:** two parallel Tool nodes writing the same key pass validation and fail only at run time.
-* **What:** work out the keys a Tool node returns where its code allows, or warn when parallel branches include Tool nodes.
-* **Where:** `node_writes` / `parallel_write_issues` in `src/model.rs`; same rule in `tools/relay_run.py`.
 
 ### P27. Subgraph usability
 * **Why:** a subgraph is hard to inspect.

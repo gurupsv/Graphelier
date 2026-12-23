@@ -332,6 +332,8 @@ def main():
     ap.add_argument("--serve", action="store_true", help="stay alive after the run and wait for `retry` commands")
     args = ap.parse_args()
     ctl = Control(args.step)
+    if _scrubber.pii:  # streamed text arrives in pieces, which a redactor cannot check: the answer comes once, cleaned
+        os.environ["RELAY_STREAM_TOKENS"] = "0"
     # Checkpoints hold raw state the scrubber has not seen: Relay's own runs keep them in memory, never in a store.
     if os.environ.pop("CHECKPOINT_URL", "").strip():
         print("CHECKPOINT_URL is not used by runs started in Relay (checkpoints stay in memory); it applies to runner/relay_run.py and the exported module", file=sys.stderr)
@@ -346,7 +348,7 @@ def main():
         controls = supports_controls(app)
         emit(event="start", graph=name, controls=controls)
         config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "relay"}}
-        callbacks = langfuse_callbacks()
+        callbacks = langfuse_callbacks(_scrubber)
         try:
             callbacks.append(make_tracer())
         except Exception as e:  # noqa: BLE001 - detail events are optional

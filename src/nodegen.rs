@@ -237,7 +237,7 @@ pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
         let sees = n.kind == Kind::Agent && (n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state)) || n.cfg.subagents.iter().any(|s| !s.trim().is_empty()));
         // by id: an exporter may have renamed `n` to a free function name
         let asked = g.node(n.id).filter(|o| g.is_asked(o)).map(|o| if g.is_helper(o) { Asked::Only } else { Asked::AlsoNode });
-        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt));
+        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt), g.writes_history_beside(n.id));
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -329,7 +329,7 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
 /// The function for a non-router node.
 #[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
-    node_def_with(n, state, false, &[], None, ("", ""))
+    node_def_with(n, state, false, &[], None, ("", ""), false)
 }
 
 /// How other agents use an agent: as a tool besides its node, or only as a tool (no node function).
@@ -346,6 +346,12 @@ fn tools_list(c: &crate::model::NodeCfg, listed: &[String], mcp: &[crate::mcp::M
     let mut parts = if listed.is_empty() { vec![] } else { vec![format!("[{}]", listed.join(", "))] };
     parts.extend(c.tools.iter().filter_map(|t| crate::mcp::server_of(t)).filter_map(|s| mcp.iter().find(|m| m.name == s)).map(|m| format!("_mcp_tools({}, {})", py_str(&m.name), m.py())));
     parts.join(" + ")
+}
+
+/// The node's guardrails as an expression (empty lists when neither the node nor the environment names any).
+fn guardrails_call(c: &crate::model::NodeCfg) -> String {
+    let types = c.pii_types.iter().map(|t| py_str(t.trim())).collect::<Vec<_>>().join(", ");
+    format!("_guardrails([{types}], {}, {})", py_str(c.pii_strategy.trim()), py_str(&c.block_pattern))
 }
 
 /// The node's own system prompt as an expression.
@@ -376,7 +382,7 @@ fn system_message(c: &crate::model::NodeCfg, shared: (&str, &str)) -> Option<Str
     }
 }
 
-fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str)) -> String {
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str), history_beside: bool) -> String {
     let c = &n.cfg;
     let asy = if n.kind == Kind::Tool && c.code_async { "async " } else { "" };
     let head = format!("{asy}def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
@@ -395,11 +401,9 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let fallbacks: Vec<String> = c.fallback_models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).map(model_expr).collect();
             let approve: Vec<String> = c.approve_tools.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).map(py_str).collect();
             let approval = if approve.is_empty() { String::new() } else { format!(" + _tool_approval([{}])", approve.join(", ")) };
+            let guards = guardrails_call(c);
             let middleware = format!(
-                "        middleware=_guardrails([{}], {}, {})\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){approval},\n",
-                c.pii_types.iter().map(|t| py_str(t.trim())).collect::<Vec<_>>().join(", "),
-                py_str(c.pii_strategy.trim()),
-                py_str(&c.block_pattern),
+                "        middleware={guards}\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){approval},\n",
                 node_model_call(&model_expr(&c.model), c),
                 c.summarize_after,
                 c.summarize_keep,
@@ -482,16 +486,20 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             } else {
                 s.push_str(&format!("    {call}\n"));
             }
+            // what goes into the state passes the guardrails too; the model's messages already have
             if c.answer_fields.is_empty() {
                 s.push_str("    reply = _text(result[\"messages\"][-1].content)\n");
             } else {
-                s.push_str("    reply = result[\"structured_response\"]\n");
+                s.push_str(&format!("    reply = _guard_value(result[\"structured_response\"], {guards})\n"));
             }
             let key = py_str(&c.output_key);
             let own = if c.resume { format!(", {conversation}: [m for m in result[\"messages\"] if m.type != \"system\"]") } else { String::new() };
             if c.use_history {
                 let said = if c.answer_fields.is_empty() { "reply" } else { "json.dumps(reply, ensure_ascii=False)" };
-                s.push_str(&format!("    return {{{key}: reply, \"messages\": _trim_history(state, [HumanMessage(prompt), AIMessage({said})], {}){own}}}\n", c.keep_history));
+                let said = format!("[*_guard([HumanMessage(prompt)], {guards}), AIMessage({said})]");
+                // trimming replaces the whole list, which would lose what a node running beside this one adds
+                let update = if history_beside { said } else { format!("_trim_history(state, {said}, {})", c.keep_history) };
+                s.push_str(&format!("    return {{{key}: reply, \"messages\": {update}{own}}}\n"));
             } else {
                 s.push_str(&format!("    return {{{key}: reply{own}}}\n"));
             }
@@ -509,13 +517,12 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let system = if c.shared_prompt { format!("_with_shared({own}{})", shared_args(shared)) } else { own };
             let prompt = if c.prompt.trim().is_empty() { "\"\"".to_string() } else { format!("_fmt({}, state)", py_str(&c.prompt)) };
             format!(
-                "@lru_cache(maxsize=None)\ndef {runner}():\n    return {}{bind}\n\n\n{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, _guardrails([{}], {}, {}), {})\n",
+                "@lru_cache(maxsize=None)\ndef {runner}():\n    return {}{bind}\n\n\n{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {})\n",
                 node_model_call(&model_expr(&c.model), c),
                 py_str(c.output_key.trim()),
-                c.pii_types.iter().map(|t| py_str(t.trim())).collect::<Vec<_>>().join(", "),
-                py_str(c.pii_strategy.trim()),
-                py_str(&c.block_pattern),
-                c.keep_history
+                guardrails_call(c),
+                // -1: never trim here (see `Graph::writes_history_beside`)
+                if history_beside { -1 } else { i64::from(c.keep_history) }
             )
         }
         Kind::ToolNode => {
@@ -1084,6 +1091,7 @@ pub const ASK_ROUTE_HELPER: &str = r#"def _ask_route(llm, prompt, routes, router
     """An LLM router's choice. The prompt gets the routes with their descriptions, then the instruction ({routes} = the
     names; empty = "Answer with exactly one of: {routes}"). `structured`: the model answers through a tool whose `route`
     must be one of the names (LangChain `with_structured_output`); otherwise its reply is read by `_route`."""
+    prompt = _guard_value(prompt, _guardrails([]))
     names = [n for n, _ in routes]
     text = (instruction or "Answer with exactly one of: {routes}").replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
@@ -1166,11 +1174,12 @@ const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: i
         kept = kept[1:]
     return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]"#;
 
-const GUARDRAILS_HELPER: &str = r#"def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
+pub const GUARDRAILS_HELPER: &str = r#"def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
     """Guardrails of an agent's model calls: personal data (email, credit_card, ip, mac_address, url) is redacted,
     masked, hashed or refused, and text matching `pattern` stops the run. Each comes from the node, else
     LLM_PII_TYPES / LLM_PII_STRATEGY / LLM_BLOCK_PATTERN; neither = off. Every message the model is given or answers
-    with is checked, history included. The workflow state and the logs keep what they were given."""
+    with is checked, history included, and the arguments of the tools it asks for. State keys a run was given keep
+    their text."""
     types = types or [t.strip() for t in os.environ.get("LLM_PII_TYPES", "").split(",") if t.strip()]
     strategy = strategy or os.environ.get("LLM_PII_STRATEGY", "").strip()
     pattern = pattern or os.environ.get("LLM_BLOCK_PATTERN", "")
@@ -1199,8 +1208,13 @@ const GUARDRAILS_HELPER: &str = r#"def _guardrails(types: list, strategy: str = 
                         if found:
                             block, hit = new if isinstance(block, str) else {**block, "text": new}, True
                     out.append(block)
-                if hit:
-                    changed.append(message.model_copy(update={"content": out if isinstance(message.content, list) else out[0]}))
+                update = {"content": out if isinstance(message.content, list) else out[0]} if hit else {}
+                calls = getattr(message, "tool_calls", None) or []
+                cleaned = [{**call, "args": _guard_value(call["args"], [self])} for call in calls]
+                if cleaned != calls:
+                    update["tool_calls"] = cleaned
+                if update:
+                    changed.append(message.model_copy(update=update))
             return {"messages": changed} if changed else None
 
         def before_model(self, state, runtime):
@@ -1215,25 +1229,39 @@ const GUARDRAILS_HELPER: &str = r#"def _guardrails(types: list, strategy: str = 
         found.append(_EveryMessage("blocked_text", detector=pattern, strategy="block"))
     return found"#;
 
-const MODEL_STEP_HELPER: &str = r#"def _guard(messages: list, guards: list) -> list:
+/// `_guardrails` outside an agent's middleware: a list of messages, or any value that goes on (a router's prompt, a
+/// structured answer, tool arguments).
+pub const GUARD_HELPER: &str = r#"def _guard(messages: list, guards: list) -> list:
     """`messages` as the guardrails leave them (they redact, or raise)."""
     for guard in guards:
         messages = [((guard._clean({"messages": [m]}) or {}).get("messages") or [m])[0] for m in messages]
     return messages
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0) -> dict:
+def _guard_value(value, guards: list):
+    """`value` (text, or lists and dicts of it) as the guardrails leave the text in it."""
+    from langchain_core.messages import AIMessage
+
+    if isinstance(value, str):
+        return _guard([AIMessage(value)], guards)[0].content if guards else value
+    if isinstance(value, list):
+        return [_guard_value(v, guards) for v in value]
+    if isinstance(value, dict):
+        return {k: _guard_value(v, guards) for k, v in value.items()}
+    return value"#;
+
+const MODEL_STEP_HELPER: &str = r#"def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`."""
     messages = list(state.get("messages", []))
     new = []
     if prompt and not (messages and getattr(messages[-1], "type", "") == "tool"):
-        new.append(HumanMessage(prompt))
+        new.append(_guard([HumanMessage(prompt)], guards)[0])
     asked = [*([SystemMessage(system)] if system else []), *messages, *new]
     reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
     if getattr(reply, "tool_calls", None):
         return {"messages": [*new, reply]}
-    out = {"messages": _trim_history(state, [*new, reply], keep)}
+    out = {"messages": [*new, reply] if keep < 0 else _trim_history(state, [*new, reply], keep)}
     if key:
         out[key] = _text(reply.content)
     return out"#;
@@ -1415,8 +1443,14 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(TRIM_HISTORY_HELPER);
         out.push_str("\n\n");
     }
-    if code.contains("_guardrails(") && !existing.contains("def _guardrails(") {
+    // routers ask a model too: LLM_PII_TYPES and LLM_BLOCK_PATTERN hold for what they send
+    let guarded = code.contains("_guardrails(") || code.contains("_ask_route(");
+    if guarded && !existing.contains("def _guardrails(") {
         out.push_str(GUARDRAILS_HELPER);
+        out.push_str("\n\n");
+    }
+    if guarded && !existing.contains("def _guard_value(") {
+        out.push_str(GUARD_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_status(") && !existing.contains("def _status(") {
@@ -1551,7 +1585,7 @@ mod tests {
         let py = node_def(g.node(id).unwrap(), "State");
         assert!(py.contains("create_agent(\n        init_chat_model(\"anthropic:claude-sonnet-5-5\", temperature=0.2, **_llm_options()),\n        tools=[lookup],"), "{py}");
         assert!(py.contains("*_system_messages(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
-        assert!(py.contains("\"messages\": _trim_history(state, [HumanMessage(prompt), AIMessage(reply)], 0)"), "{py}");
+        assert!(py.contains("\"messages\": _trim_history(state, [*_guard([HumanMessage(prompt)], _guardrails([], \"\", \"\")), AIMessage(reply)], 0)"), "{py}");
         assert!(py.contains("\"\"\"Researcher (AI agent)\"\"\""));
     }
 
@@ -1597,7 +1631,7 @@ mod tests {
         assert!(support.contains("def _model_fallback(") && support.contains("def _tool_approval(") && support.contains("LLM_FALLBACK_MODELS"), "{support}");
         let ident = g.node(id).unwrap().ident.clone();
         assert!(s.contains(&format!("response_format=_answer_format(\"{ident}_answer\", [(\"score\", \"int\", \"1 to 5\"), (\"why\", \"str\", \"\")]),")), "{s}");
-        assert!(s.contains("    reply = result[\"structured_response\"]\n"), "{s}");
+        assert!(s.contains("    reply = _guard_value(result[\"structured_response\"], _guardrails([], \"\", \"\"))\n"), "{s}");
         assert!(support_for(&s, "").contains("def _answer_format("));
     }
 
