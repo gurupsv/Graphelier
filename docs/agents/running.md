@@ -170,7 +170,7 @@ old tool results cleared";
 `tool_end` carries `chars` (size of the whole result) and `truncated`, shown as "12.3k chars, start shown"; `meta.json`
 has `tokens_cached`; the Input tokens tile shows the cached share. `RunState::rail` lists the workflow's nodes with
 their state; `node_filter` limits the
-log to one of them. **Responses API option** (Run tab -> Options, `RunState::responses_api`, remembered in the tab's
+log to one of them. **Responses API option** (Run tab -> Run options, `RunState::responses_api`, remembered in the tab's
 profile, as Mock / Live is): `start_run` adds `RELAY_OPENAI_RESPONSES=1`
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list);
 `relay_runner.py`
@@ -268,6 +268,16 @@ pure functions of `RunState`: `timeline` (lanes, bars, call marks), `summary` / 
 Run tab panes of phase 3: `timeline_view`, `compare_view`, `App::history_list` (tick boxes, Select all, two-step Delete:
 `App::hist_sel` / `hist_confirm`, UI only; `delete_past` never touches `RunState::recording_id`), `outcome_band` /
 `outcome_row`, `open_past`, `compare_past`, `export_trace`
+
+### `src/runchat.rs`, `src/markdown.rs`
+
+The left pane: History and Run options (folded, `RunState::history_open` / `options_open`), the transcript and the
+composer. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
+and `relay_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
+`answer_cache`; `Settings::chat_input` / `chat_output` override both choices. A finished run becomes a `ChatTurn`
+(`archive_turn`, built from scrubbed data only) before `RunState` is replaced: `start_run`, `retry_from`, `open_past`.
+A saved run on screen is shown alone. `markdown.rs` is a dependency-free reader and painter: links are never opened,
+images never loaded.
 
 ### `src/history.rs`
 

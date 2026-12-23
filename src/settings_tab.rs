@@ -611,7 +611,7 @@ impl App {
         }
         kit::separator(ui);
         kit::section(ui, "Elsewhere");
-        kit::hint(ui, "Mock | Live is next to the Run button. The Python of one tab and the Responses API option are in the Run tab's Options. Environment variables are under State & tools.");
+        kit::hint(ui, "Mock | Live is next to the Run button. The Python of one tab and the Responses API option are in the Run tab's Run options. Environment variables are under State & tools.");
     }
 
     // ---- New workflows --------------------------------------------------------------------------

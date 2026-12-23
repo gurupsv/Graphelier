@@ -1,0 +1,424 @@
+//! The Run tab's left pane: History and Run options (folded), the chat transcript and the box a request is typed
+//! into. The rules (which key, which answer, what a run looks like) are pure functions in `runreport.rs`.
+
+use egui::{pos2, Align, Align2, Id, Key, KeyboardShortcut, Layout, Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder};
+
+use crate::app::App;
+use crate::json;
+use crate::runreport::{self, Answer, ChatTurn, TurnEnd};
+use crate::runview::{RunStatus, RunView};
+use crate::theme::*;
+use crate::ui_kit as kit;
+
+/// Entries kept in one tab's transcript.
+const KEEP_TURNS: usize = 50;
+/// Characters of a final output drawn in the chat (Copy takes all of it).
+const SHOWN: usize = 6000;
+const HEAD_H: f32 = 28.0;
+const COMPOSER_H: f32 = 112.0;
+
+/// What a click in an answer card asked for.
+enum Act {
+    Log,
+    State,
+}
+
+/// A card with one final output. `figures` is the run's time and tokens ("" to leave them out).
+pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), a: &Answer, figures: &str) {
+    egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().primary)).corner_radius(cr(8.0)).inner_margin(egui::Margin::same(9)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
+            ui.add(egui::Label::new(RichText::new(format!("Final output · {}{extra}", a.key)).size(10.5).color(pal().primary)).truncate());
+        });
+        let mut shown: String = a.text.chars().take(SHOWN).collect();
+        if shown.len() < a.text.len() {
+            shown.push_str("\n… (Copy takes the whole text)");
+        }
+        ui.push_id(id, |ui| {
+            crate::markdown::show(ui, &shown);
+            if kit::small_button(ui, "Copy", "Copy this output") {
+                ui.ctx().copy_text(a.text.clone());
+            }
+        });
+    });
+}
+
+/// A bubble: the request (indented, filled) or a question / note of the run.
+fn bubble(ui: &mut Ui, text: &str, mine: bool) {
+    let width = ui.available_width();
+    ui.horizontal(|ui| {
+        if mine {
+            ui.add_space(width * 0.12);
+        }
+        ui.vertical(|ui| {
+            let fill = if mine { pal().primary_soft } else { pal().panel };
+            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(8.0)).inner_margin(egui::Margin::symmetric(9, 6)).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal().ink)).wrap());
+            });
+        });
+    });
+}
+
+/// A folding header painted over its whole width. Returns true when clicked.
+fn head(ui: &mut Ui, rect: Rect, id: &str, title: &str, note: &str, open: bool) -> bool {
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, cr(6.0), pal().panel);
+    p.rect_stroke(rect, cr(6.0), Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
+    crate::runlog::chevron(&p, pos2(rect.left() + 12.0, rect.center().y), open, pal().muted);
+    let t = text(&p, pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, title, 11.5, W::Bold, false, pal().ink);
+    if !note.is_empty() {
+        let room = rect.right() - t.right() - 16.0;
+        let note = crate::runlog::fit(&p, note, 11.0, false, room);
+        text(&p, pos2(t.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, &note, 11.0, W::Regular, false, pal().muted);
+    }
+    resp.clicked()
+}
+
+fn scrolled(ui: &mut Ui, rect: Rect, id: &str, stick: bool, add: impl FnOnce(&mut Ui)) -> f32 {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let out = ScrollArea::vertical().id_salt(id).max_height(rect.height()).stick_to_bottom(stick).show(&mut child, |ui| {
+        ui.set_width(rect.width() - 8.0);
+        add(ui);
+    });
+    out.content_size.y.min(rect.height())
+}
+
+impl App {
+    /// While the input follows the state schema, keep it that way, with the last request of the chat laid over it.
+    pub(crate) fn refresh_input(&mut self) {
+        if !self.run.input_auto {
+            return;
+        }
+        self.run.input = self.graph.default_input_json();
+        if let Some((key, text)) = &self.run.sent {
+            if runreport::input_keys(&self.graph).contains(key) {
+                if let Ok(with) = runreport::with_request(&self.run.input, key, text) {
+                    self.run.input = with;
+                }
+            }
+        }
+    }
+
+    /// The final output of the run on screen (worked out once per output key).
+    pub(crate) fn answers(&mut self) -> Vec<Answer> {
+        if self.run.status != RunStatus::Finished {
+            return vec![];
+        }
+        let key = self.graph.settings.chat_output.clone();
+        if let Some((k, a)) = &self.run.answer_cache {
+            if *k == key {
+                return a.clone();
+            }
+        }
+        let answers = runreport::final_output(&self.run, &self.graph);
+        self.run.answer_cache = Some((key, answers.clone()));
+        answers
+    }
+
+    /// Keep the run on screen in the transcript, before another one takes its place.
+    pub(crate) fn archive_turn(&mut self) {
+        if self.run.viewing.is_some() {
+            return; // a saved run is not part of this session
+        }
+        let answers = self.answers();
+        if let Some(t) = self.run.chat_turn(&self.graph, &answers) {
+            self.run.chat.push(t);
+            let over = self.run.chat.len().saturating_sub(KEEP_TURNS);
+            self.run.chat.drain(..over);
+        }
+    }
+
+    /// Start a run with the typed request.
+    pub fn chat_send(&mut self, now: f64) {
+        let request = self.run.draft.trim().to_string();
+        if request.is_empty() || self.run.active() {
+            return;
+        }
+        let Some(key) = runreport::input_key(&self.graph) else {
+            self.show_toast("This workflow has no text key to send the request to. Add one on the State & tools tab, or edit the state with { }.", now);
+            return;
+        };
+        self.refresh_input();
+        let with = match runreport::with_request(&self.run.input, &key, &request) {
+            Ok(w) => w,
+            Err(e) => {
+                self.show_toast(format!("The input state isn't valid JSON: {e}"), now);
+                return;
+            }
+        };
+        let before = (std::mem::replace(&mut self.run.input, with), self.run.sent.replace((key, request)));
+        if self.start_run(now) {
+            self.run.draft.clear();
+        } else if self.run.status != RunStatus::Failed {
+            (self.run.input, self.run.sent) = before;
+        }
+    }
+
+    pub(crate) fn chat_pane(&mut self, ui: &mut Ui, left: Rect, now: f64) {
+        self.refresh_past();
+        let mut y = left.top();
+        let row = |y: f32| Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), y + HEAD_H));
+        let open_count = (self.run.history_open as u8 + self.run.options_open as u8).max(1);
+        let cap = (left.height() * if open_count == 2 { 0.3 } else { 0.55 }).max(80.0);
+
+        // ---- History ------------------------------------------------------------------------------
+        let title = format!("History ({})", self.run.past.len());
+        if head(ui, row(y), "history_head", &title, "", self.run.history_open) {
+            self.run.history_open = !self.run.history_open;
+        }
+        y += HEAD_H + 6.0;
+        if self.run.history_open {
+            let body = Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), y + cap));
+            let h = scrolled(ui, body, "run_history", false, |ui| self.history_list(ui, now));
+            y += h + 8.0;
+        }
+
+        // ---- Run options --------------------------------------------------------------------------
+        let n_env = self.effective_env().len();
+        let note = format!("{} · {n_env} variable{}", if self.run.mock { "Mock" } else { "Live" }, if n_env == 1 { "" } else { "s" });
+        if head(ui, row(y), "options_head", "Run options", &note, self.run.options_open) {
+            self.run.options_open = !self.run.options_open;
+        }
+        y += HEAD_H + 6.0;
+        if self.run.options_open {
+            let body = Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), y + cap));
+            let h = scrolled(ui, body, "run_options", false, |ui| self.run_options(ui));
+            y += h + 8.0;
+        } else if !self.run.mock {
+            let missing = self.graph.missing_env(&self.profile_vars());
+            if !missing.is_empty() {
+                let p = ui.painter_at(left);
+                let line = crate::runlog::fit(&p, &format!("Not set: {}", missing.join(", ")), 11.5, false, left.width());
+                text(&p, pos2(left.left() + 4.0, y + 6.0), Align2::LEFT_CENTER, &line, 11.5, W::Medium, false, pal().danger);
+                y += 18.0;
+            }
+        }
+
+        // ---- transcript and composer --------------------------------------------------------------
+        let room = (left.bottom() - y).max(0.0);
+        let composer_h = if self.run.input_open { (room * 0.7).min(300.0) } else { COMPOSER_H.min(room) };
+        let composer = Rect::from_min_max(pos2(left.left(), left.bottom() - composer_h), left.max);
+        let talk = Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), composer.top() - 6.0));
+        if talk.height() > 20.0 {
+            self.transcript(ui, talk);
+        }
+        self.composer(ui, composer, now);
+    }
+
+    fn transcript(&mut self, ui: &mut Ui, area: Rect) {
+        let answers = self.answers();
+        let live = self.run.chat_turn(&self.graph, &answers);
+        // A saved run on screen is shown alone.
+        let past: &[ChatTurn] = if self.run.viewing.is_some() { &[] } else { &self.run.chat };
+        let mut act = None;
+        let mut clear = false;
+        let mut key_pick = None;
+        let keys: Vec<String> = self.graph.all_state_fields().into_iter().map(|f| f.0).collect();
+        let saved_key = self.graph.settings.chat_output.clone();
+        scrolled(ui, area, "run_chat", true, |ui| {
+            if past.is_empty() && live.is_none() {
+                kit::hint(ui, "Type what the workflow should do. The answer appears here; the log on the right shows how it got there.");
+                return;
+            }
+            if self.run.viewing.is_none() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    clear = kit::small_button(ui, "Clear", "Empty this transcript. Saved runs stay in History.");
+                });
+            }
+            let turns: Vec<(&ChatTurn, bool)> = past.iter().map(|t| (t, false)).chain(live.iter().map(|t| (t, true))).collect();
+            for (i, (t, current)) in turns.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(4.0);
+                    kit::separator(ui);
+                    kit::hint(ui, "New run, no memory of the earlier one");
+                }
+                ui.push_id(("turn", i), |ui| {
+                    match &t.retried {
+                        Some(node) => kit::hint(ui, &format!("Retried from {node}")),
+                        None => bubble(ui, &t.request, true),
+                    }
+                    if !t.nodes.is_empty() {
+                        let skip = t.nodes.len().saturating_sub(12);
+                        let trail = format!("{}{}", if skip > 0 { "… · " } else { "" }, t.nodes[skip..].join(" · "));
+                        ui.add(egui::Label::new(RichText::new(trail).size(10.5).color(pal().muted)).wrap());
+                    }
+                    for (question, reply) in &t.asks {
+                        bubble(ui, question, false);
+                        if let Some(r) = reply {
+                            bubble(ui, r, true);
+                        }
+                    }
+                    match &t.end {
+                        TurnEnd::Running(what) => kit::hint(ui, what),
+                        TurnEnd::Waiting => kit::hint(ui, "Waiting for your answer"),
+                        TurnEnd::Paused => kit::hint(ui, "Paused"),
+                        TurnEnd::Stopped => kit::hint(ui, "Stopped"),
+                        TurnEnd::Failed(e) => {
+                            ui.add(egui::Label::new(RichText::new(format!("Failed: {e}")).size(12.0).color(pal().danger)).wrap());
+                        }
+                        TurnEnd::Finished(answers, figures) => {
+                            if answers.is_empty() {
+                                kit::hint(ui, &format!("Finished · {figures}. No text output; see the full state."));
+                            }
+                            for (n, a) in answers.iter().enumerate() {
+                                answer_card(ui, ("chat", i, n), a, if n == 0 { figures } else { "" });
+                            }
+                        }
+                    }
+                    if *current && matches!(t.end, TurnEnd::Finished(..) | TurnEnd::Failed(_) | TurnEnd::Stopped) {
+                        ui.horizontal_wrapped(|ui| {
+                            if kit::small_button(ui, "Show log", "Open the log of this run") {
+                                act = Some(Act::Log);
+                            }
+                            if matches!(t.end, TurnEnd::Finished(..)) {
+                                if kit::small_button(ui, "Full state", "Every node's result and the whole final state") {
+                                    act = Some(Act::State);
+                                }
+                                let shown = if saved_key.is_empty() { "Shows: automatic".to_string() } else { format!("Shows: {saved_key}") };
+                                egui::ComboBox::from_id_salt("chat_output").selected_text(RichText::new(shown).size(11.0)).show_ui(ui, |ui| {
+                                    if ui.selectable_label(saved_key.is_empty(), "Automatic").clicked() {
+                                        key_pick = Some(String::new());
+                                    }
+                                    for k in &keys {
+                                        if ui.selectable_label(*k == saved_key, k).clicked() {
+                                            key_pick = Some(k.clone());
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        match act {
+            Some(Act::Log) => self.run.view = RunView::Log,
+            Some(Act::State) => self.run.view = RunView::Result,
+            None => {}
+        }
+        if let Some(k) = key_pick {
+            if k != self.graph.settings.chat_output {
+                self.graph.settings.chat_output = k;
+                let now = ui.input(|i| i.time);
+                self.mark_dirty(now);
+            }
+        }
+        if clear {
+            self.run.chat.clear();
+            if !self.run.active() {
+                self.run.turn_hidden = true;
+            }
+        }
+    }
+
+    /// The request box, or the whole state as JSON. While a human-input node waits, what is typed answers it.
+    fn composer(&mut self, ui: &mut Ui, r: Rect, now: f64) {
+        let p = ui.painter_at(r);
+        p.rect_filled(r, cr(8.0), pal().panel);
+        p.rect_stroke(r, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
+        let inner = r.shrink(8.0);
+        let bar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 26.0), inner.max);
+        let body = Rect::from_min_max(inner.min, pos2(inner.right(), bar.top() - 6.0));
+
+        let paused = self.run.status == RunStatus::Waiting && (self.run.paused || self.run.prompt.starts_with("Paused before"));
+        let asked = self.run.status == RunStatus::Waiting && !paused;
+        let active = self.run.active();
+        let mut send = false;
+
+        if self.run.input_open && !asked {
+            let mut reset = false;
+            scrolled(ui, body, "run_state", false, |ui| {
+                kit::label(ui, "Input state (JSON)");
+                kit::hint(ui, "The graph starts with this state. Keys come from the State & tools tab.");
+                let mut text = self.run.input.clone();
+                if kit::area(ui, "", &mut text, 8, true) {
+                    self.run.input = text;
+                    self.run.input_auto = false;
+                }
+                ui.horizontal(|ui| {
+                    reset = !self.run.input_auto && kit::small_button(ui, "Reset to defaults", "Rebuild the input from the state schema");
+                    if json::parse(&self.run.input).is_err() {
+                        ui.label(RichText::new("not valid JSON").size(11.0).color(pal().danger));
+                    }
+                });
+            });
+            if reset {
+                self.run.input_auto = true;
+                self.run.sent = None;
+            }
+        } else {
+            let hint = if asked {
+                "Type your reply…"
+            } else if paused {
+                "Paused: use Step or Continue under the log"
+            } else {
+                "Describe what you want done"
+            };
+            let id = Id::unique("run_chat_box");
+            let enter = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
+            let text = if asked { &mut self.run.reply } else { &mut self.run.draft };
+            scrolled(ui, body, "run_box", false, |ui| {
+                let edit = egui::TextEdit::multiline(text)
+                    .id(id)
+                    .hint_text(hint)
+                    .frame(egui::Frame::NONE)
+                    .font(egui::FontId::proportional(12.5))
+                    .text_color(pal().ink)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
+                ui.add_enabled(!paused, edit);
+            });
+            send = enter && !paused;
+        }
+
+        let mut child = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)));
+        child.set_clip_rect(bar.intersect(ui.clip_rect()));
+        let keys = runreport::input_keys(&self.graph);
+        let current = runreport::input_key(&self.graph);
+        let mut pick = None;
+        let mut stop = false;
+        child.spacing_mut().item_spacing.x = 6.0;
+        if !asked && !self.run.input_open {
+            let shown = format!("Sends as: {}", current.as_deref().unwrap_or("choose…"));
+            egui::ComboBox::from_id_salt("chat_input").selected_text(RichText::new(shown).size(11.0)).show_ui(&mut child, |ui| {
+                for k in &keys {
+                    if ui.selectable_label(Some(k) == current.as_ref(), k).clicked() {
+                        pick = Some(k.clone());
+                    }
+                }
+            });
+        }
+        if !asked && kit::toggle_chip(&mut child, if self.run.input_open { "Back to chat" } else { "{ } State" }, self.run.input_open) {
+            self.run.input_open = !self.run.input_open;
+        }
+        child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if asked {
+                send |= kit::button(ui, "Send reply", true, false);
+                stop = kit::small_button(ui, "Stop", "End this run");
+            } else if active {
+                stop = kit::button(ui, "Stop", false, true);
+            } else if !self.run.input_open {
+                send |= kit::button(ui, "Send", true, false);
+            }
+        });
+        if let Some(k) = pick {
+            if k != self.graph.settings.chat_input {
+                self.graph.settings.chat_input = k;
+                self.mark_dirty(now);
+            }
+        }
+        if stop {
+            self.stop_run(now);
+        } else if send {
+            if asked {
+                self.answer_run(now);
+            } else {
+                self.chat_send(now);
+            }
+        }
+    }
+}

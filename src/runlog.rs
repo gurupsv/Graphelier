@@ -14,7 +14,6 @@ use egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, ScrollAre
 
 use crate::app::App;
 use crate::env;
-use crate::json;
 use crate::runturn::{self, Row, Turn};
 use crate::runview::*;
 use crate::theme::*;
@@ -1062,9 +1061,7 @@ impl App {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
         let x = r.left() + 24.0;
-        if self.run.input_auto {
-            self.run.input = self.graph.default_input_json();
-        }
+        self.refresh_input();
 
         // ---- panes ----------------------------------------------------------------------------
         // No headline here: the tab row and the status bar say how the run is going.
@@ -1132,97 +1129,56 @@ impl App {
             self.run.split += hr.drag_delta().x;
         }
 
-        self.run_left_pane(ui, left);
+        self.chat_pane(ui, left, now);
         self.run_right_pane(ui, &p, right, now);
     }
 
-    /// Input and options.
-    fn run_left_pane(&mut self, ui: &mut Ui, left: Rect) {
-        let mut child = ui.new_child(UiBuilder::new().max_rect(left));
-        child.set_clip_rect(left.intersect(ui.clip_rect()));
-        ScrollArea::vertical().id_salt("run_left").show(&mut child, |ui| {
-            ui.set_width(left.width() - 8.0);
-            let head = egui::CollapsingHeader::new(RichText::new("Input state (JSON)").size(11.5).strong().color(pal().ink)).id_salt("run_input").open(Some(self.run.input_open)).show(ui, |ui| {
-                kit::hint(ui, "The graph starts with this state. Keys come from the State & tools tab.");
-                let mut text = self.run.input.clone();
-                if kit::area(ui, "", &mut text, 9, true) {
-                    self.run.input = text;
-                    self.run.input_auto = false;
-                }
-                ui.horizontal(|ui| {
-                    if !self.run.input_auto && kit::small_button(ui, "Reset to defaults", "Rebuild the input from the state schema") {
-                        self.run.input_auto = true;
-                    }
-                    if json::parse(&self.run.input).is_err() {
-                        ui.label(RichText::new("not valid JSON").size(11.0).color(pal().danger));
-                    }
-                });
-            });
-            if head.header_response.clicked() {
-                self.run.input_open = !self.run.input_open;
+    /// The "Run options" section of the left pane.
+    pub(crate) fn run_options(&mut self, ui: &mut Ui) {
+        kit::hint(ui, "Switch to Live (top right) to call the real models; Relay remembers your choice. API keys and base URLs come from the Environment section of the State & tools tab (workflow and global variables), then from the shell that launched Relay.");
+        let n_env = self.effective_env().len();
+        kit::hint(ui, &format!("{n_env} environment variable{} will be set for this run.", if n_env == 1 { "" } else { "s" }));
+        let (trace_text, trace_color) = crate::settings_view::tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
+        ui.label(RichText::new(trace_text).size(11.5).color(trace_color));
+        if !self.run.mock {
+            let missing = self.graph.missing_env(&self.profile_vars());
+            if !missing.is_empty() {
+                ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(pal().danger));
             }
-            if !self.run.input_open {
-                let one_line = self.run.input.split_whitespace().collect::<Vec<_>>().join(" ");
-                let mut shown: String = one_line.chars().take(90).collect();
-                if one_line.chars().count() > 90 {
-                    shown.push('…');
-                }
-                ui.add(egui::Label::new(RichText::new(shown).monospace().size(11.5).color(pal().muted)).wrap_mode(TextWrapMode::Wrap));
-                if json::parse(&self.run.input).is_err() {
-                    ui.label(RichText::new("not valid JSON").size(11.0).color(pal().danger));
-                }
-            }
-
-            ui.add_space(10.0);
+        }
+        ui.add_space(8.0);
+        kit::label(ui, "Debugging");
+        if kit::toggle_chip(ui, "Pause after each step", self.run.step_mode) {
+            self.run.step_mode = !self.run.step_mode;
+        }
+        kit::hint(ui, "The next run holds before every step so that you can read the state and press Step or Continue. Pause (next to Stop) holds a running workflow at its next step. A node that is running finishes first. After a run, hover a node in the log and press Retry from here to run again from there.");
+        ui.add_space(8.0);
+        kit::label(ui, "OpenAI API");
+        let before_api = self.run.responses_api;
+        if kit::toggle_chip(ui, "Use Responses API", self.run.responses_api) {
+            self.run.responses_api = !self.run.responses_api;
+        }
+        kit::hint(ui, if self.run.mock { "Live runs only. The mock model ignores it." } else { "OpenAI and Azure OpenAI models made with init_chat_model get use_responses_api=True. Models the code builds another way (ChatOpenAI(...) directly) are unchanged." });
+        if self.run.responses_api != before_api {
             let now = ui.input(|i| i.time);
-            self.history_list(ui, now);
-            ui.add_space(10.0);
-            kit::label(ui, "Options");
-            kit::hint(ui, "Switch to Live (top right) to call the real models; Relay remembers your choice. API keys and base URLs come from the Environment section of the State & tools tab (workflow and global variables), then from the shell that launched Relay.");
-            let n_env = self.effective_env().len();
-            kit::hint(ui, &format!("{n_env} environment variable{} will be set for this run.", if n_env == 1 { "" } else { "s" }));
-            let (trace_text, trace_color) = crate::settings_view::tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
-            ui.label(RichText::new(trace_text).size(11.5).color(trace_color));
-            if !self.run.mock {
-                let missing = self.graph.missing_env(&self.profile_vars());
-                if !missing.is_empty() {
-                    ui.label(RichText::new(format!("Not set: {}", missing.join(", "))).size(11.5).color(pal().danger));
-                }
-            }
-            ui.add_space(8.0);
-            kit::label(ui, "Debugging");
-            if kit::toggle_chip(ui, "Pause after each step", self.run.step_mode) {
-                self.run.step_mode = !self.run.step_mode;
-            }
-            kit::hint(ui, "The next run holds before every step so that you can read the state and press Step or Continue. Pause (next to Stop) holds a running workflow at its next step. A node that is running finishes first. After a run, hover a node in the log and press Retry from here to run again from there.");
-            ui.add_space(8.0);
-            kit::label(ui, "OpenAI API");
-            let before_api = self.run.responses_api;
-            if kit::toggle_chip(ui, "Use Responses API", self.run.responses_api) {
-                self.run.responses_api = !self.run.responses_api;
-            }
-            kit::hint(ui, if self.run.mock { "Live runs only. The mock model ignores it." } else { "OpenAI and Azure OpenAI models made with init_chat_model get use_responses_api=True. Models the code builds another way (ChatOpenAI(...) directly) are unchanged." });
-            if self.run.responses_api != before_api {
-                let now = ui.input(|i| i.time);
-                self.remember_prefs(now);
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                kit::label(ui, "Auto-stop on repeats");
-                let on = if self.run.loop_stop == 0 { "off".to_string() } else { format!("at {}", self.run.loop_stop) };
-                kit::hint(ui, &on);
-                if kit::small_button(ui, "Change in Settings", "Settings > Run") {
-                    self.open_settings(Some(crate::settings_tab::Page::Run));
-                }
-            });
-            ui.add_space(6.0);
-            kit::field(ui, "Python (this tab)", &mut self.run.python, true);
-            let py = self.run_python();
-            kit::hint(ui, &format!("Empty = the choice in Settings > Python, else automatic. This run would use {} ({}). It needs langgraph, langchain and the provider package installed (pip install langgraph langchain langchain-anthropic).", py.path, py.why));
-            if kit::small_button(ui, "Python settings…", "Settings > Python: the list of interpreters, detect and verify") {
-                self.open_settings(Some(crate::settings_tab::Page::Python));
+            self.remember_prefs(now);
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            kit::label(ui, "Auto-stop on repeats");
+            let on = if self.run.loop_stop == 0 { "off".to_string() } else { format!("at {}", self.run.loop_stop) };
+            kit::hint(ui, &on);
+            if kit::small_button(ui, "Change in Settings", "Settings > Run") {
+                self.open_settings(Some(crate::settings_tab::Page::Run));
             }
         });
+        ui.add_space(6.0);
+        kit::field(ui, "Python (this tab)", &mut self.run.python, true);
+        let py = self.run_python();
+        kit::hint(ui, &format!("Empty = the choice in Settings > Python, else automatic. This run would use {} ({}). It needs langgraph, langchain and the provider package installed (pip install langgraph langchain langchain-anthropic).", py.path, py.why));
+        if kit::small_button(ui, "Python settings…", "Settings > Python: the list of interpreters, detect and verify") {
+            self.open_settings(Some(crate::settings_tab::Page::Python));
+        }
     }
 
     /// Tabs, toolbar, summary and the log (or the final state), plus the reply box.
@@ -1230,7 +1186,9 @@ impl App {
         p.rect_filled(right, cr(8.0), pal().panel);
         p.rect_stroke(right, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
         let inner = right.shrink(1.0);
-        let reply_h = if self.run.status == RunStatus::Waiting { 92.0 } else { 0.0 };
+        // A question of a human-input node is answered in the chat; the box here is for pauses and breakpoints.
+        let at_breakpoint = self.run.status == RunStatus::Waiting && (self.run.paused || self.run.prompt.starts_with("Paused before"));
+        let reply_h = if at_breakpoint { 92.0 } else { 0.0 };
 
         // Strip 1: tabs and log actions. Strip 2: filters, search, wrap. Wrapping if the pane is narrow.
         let strip = Rect::from_min_max(pos2(inner.left() + 12.0, inner.top() + 8.0), pos2(inner.right() - 12.0, inner.top() + 400.0));
@@ -1334,8 +1292,13 @@ impl App {
                 match have_result {
                     true => {
                         let width = area.width() - 36.0;
+                        let answers = self.answers();
                         ScrollArea::vertical().id_salt("run_result").auto_shrink([false, false]).show(&mut child, |ui| {
                             ui.set_width(width);
+                            for (i, a) in answers.iter().enumerate() {
+                                crate::runchat::answer_card(ui, ("result", i, 0), a, "");
+                                ui.add_space(8.0);
+                            }
                             result_content(ui, &self.run);
                         });
                     }
@@ -1350,13 +1313,12 @@ impl App {
             }
         }
 
-        // ---- reply box ------------------------------------------------------------------------
-        if self.run.status == RunStatus::Waiting {
+        // ---- pause / breakpoint box -----------------------------------------------------------
+        if at_breakpoint {
             let rb = Rect::from_min_max(pos2(right.left() + 1.0, right.bottom() - reply_h), pos2(right.right() - 1.0, right.bottom() - 1.0));
             p.rect_filled(rb, 0.0, pal().tile_amber.gamma_multiply(0.45));
             let mut child = ui.new_child(UiBuilder::new().max_rect(rb.shrink2(vec2(12.0, 8.0))));
             let held = self.run.paused;
-            let is_bp = held || self.run.prompt.starts_with("Paused before");
             let mut send = false;
             let mut step = false;
             child.label(RichText::new(&self.run.prompt).size(11.5).color(pal().ink));
@@ -1364,13 +1326,7 @@ impl App {
                 if held && kit::button(ui, "Step", false, false) {
                     step = true;
                 }
-                if !is_bp {
-                    let resp = ui.add(egui::TextEdit::singleline(&mut self.run.reply).hint_text("Type your reply…").desired_width(right.width() - 150.0));
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        send = true;
-                    }
-                }
-                if kit::button(ui, if is_bp { "Continue" } else { "Send reply" }, true, false) {
+                if kit::button(ui, "Continue", true, false) {
                     send = true;
                 }
             });
@@ -1433,6 +1389,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     fn feed(r: &mut RunState, now: f64, line: &str) {
         r.apply_event(&json::parse(line).unwrap(), now);
@@ -2004,6 +1961,7 @@ mod tests {
         for i in 0..4 {
             feed(&mut run, 8.0 + i as f64, r#"{"event":"tool_end","node":"checker","tool":"bash","ms":10,"output":"ok"}"#);
         }
+        run.options_open = true;
         let texts: Vec<String> = render_texts(run).into_iter().map(|t| t.0).collect();
         for want in ["Model calls", "Tool calls", "Input tokens", "Output tokens", "Context size"] {
             assert!(texts.iter().any(|t| t == want), "{want} missing: {texts:?}");
@@ -2076,7 +2034,9 @@ mod tests {
 
     #[test]
     fn the_responses_api_option_is_on_the_run_tab() {
-        let texts: Vec<String> = render_texts(RunState::new()).into_iter().map(|t| t.0).collect();
+        let mut run = RunState::new();
+        run.options_open = true;
+        let texts: Vec<String> = render_texts(run).into_iter().map(|t| t.0).collect();
         assert!(texts.iter().any(|t| t == "Use Responses API") && texts.iter().any(|t| t == "OpenAI API"), "{texts:?}");
     }
     fn strings(run: RunState) -> Vec<String> {
@@ -2151,8 +2111,9 @@ mod tests {
         ];
         run.past_key = Some((None, false));
         run.past_stale = false;
+        run.history_open = true;
         let t = strings(run);
-        for want in ["History", "2 h ago · Mock", "1 d ago · Live", "finished · 4.5s · 2 model / 1 tool calls · 51.6k in / 900 out", "interrupted: Relay was closed during the run", "Open", "Compare"] {
+        for want in ["History (2)", "2 h ago · Mock", "1 d ago · Live", "finished · 4.5s · 2 model / 1 tool calls · 51.6k in / 900 out", "interrupted: Relay was closed during the run", "Open", "Compare"] {
             assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
         }
     }
@@ -2175,6 +2136,7 @@ mod tests {
         assert!(!b.failed && b.text.starts_with("Paused before: checker"), "{}", b.text);
         let (short, _) = short_status(&run, 9.0).unwrap();
         assert_eq!(short, "Paused");
+        run.options_open = true;
         let t = strings(run);
         for want in ["Continue", "Step", "Stop run", "Pause after each step", "Debugging"] {
             assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");

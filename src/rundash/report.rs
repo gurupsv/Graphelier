@@ -217,10 +217,11 @@ pub fn offset(s: f64) -> String {
 }
 
 /// The text that says what a run was for: from the run input, a title (first line) and the rest.
+pub const TASK_KEYS: [&str; 11] = ["task", "title", "request", "goal", "issue", "prompt", "query", "input", "question", "message", "description"];
+
 pub fn title_of_input(input: &str, fallback: &str) -> (String, String) {
-    const KEYS: [&str; 11] = ["task", "title", "request", "goal", "issue", "prompt", "query", "input", "question", "message", "description"];
     let text = match json::parse(input) {
-        Ok(v @ Value::Obj(_)) => KEYS
+        Ok(v @ Value::Obj(_)) => TASK_KEYS
             .iter()
             .find_map(|k| v.get(k).and_then(|x| x.str()).filter(|s| !s.trim().is_empty()).map(str::to_string))
             .or_else(|| match &v {

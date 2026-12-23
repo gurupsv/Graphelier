@@ -414,3 +414,67 @@ fn no_screen_paints_text_over_text() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+fn chat_window() -> Window {
+    let mut app = App::new();
+    app.config.set_default_vars(&[]);
+    app.graph = crate::model::Graph::sample();
+    app.tab = Tab::RunHistory;
+    Window::new(app)
+}
+
+#[test]
+fn a_request_typed_into_the_chat_starts_a_run_with_it() {
+    let mut win = chat_window();
+    win.app.graph.env.push(crate::env::EnvVar::new("API_TOKEN", "hunter2-hunter2", true));
+    let at = win.at("Describe what you want done");
+    win.click(at);
+    win.send(Event::Text("add a flag with hunter2-hunter2".into()));
+    let send = win.at("Send");
+    win.click(send);
+    let (key, request) = win.app.run.sent.clone().expect("nothing was sent");
+    assert_eq!(request, "add a flag with hunter2-hunter2");
+    assert!(win.app.run.input.contains("add a flag"), "{key}: {}", win.app.run.input);
+    assert!(win.app.run.draft.is_empty(), "the box is empty again");
+    assert!(win.shows("add a flag with ••••••") && !win.shows("hunter2"), "the transcript is scrubbed");
+    win.app.stop_run(win.time);
+    win.settle();
+    assert!(win.shows("Stopped"));
+    // The next run keeps this one above it.
+    win.app.run.draft = "and test it".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    assert_eq!(win.app.run.chat.len(), 1);
+    assert!(win.shows("and test it") && win.shows("New run, no memory of the earlier one"));
+    let clear = win.at("Clear");
+    win.click(clear);
+    assert!(!win.shows("and test it") && win.app.run.chat.is_empty());
+}
+
+#[test]
+fn a_question_of_the_run_is_answered_in_the_chat() {
+    let mut win = chat_window();
+    win.app.run.status = crate::runview::RunStatus::Waiting;
+    win.app.run.started = Some(0.0);
+    win.app.run.prompt = "Approve?".into();
+    win.settle();
+    let at = win.at("Type your reply…");
+    win.click(at);
+    win.send(Event::Text("yes".into()));
+    win.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(win.app.run.status, crate::runview::RunStatus::Running);
+    assert!(win.app.run.lines.iter().any(|l| l.title == "You replied" && l.body == "yes"));
+}
+
+#[test]
+fn history_and_run_options_are_folded_until_clicked() {
+    let mut win = chat_window();
+    assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));
+    let options = win.at("Run options");
+    win.click(options);
+    assert!(win.shows("Pause after each step"));
+    let history = win.at("History (0)");
+    win.click(history);
+    assert!(win.app.run.history_open && win.shows("Every run is saved here"));
+}

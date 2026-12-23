@@ -424,6 +424,24 @@ pub struct RunState {
     /// Width of the left (input) pane.
     pub split: f32,
     pub input_open: bool,
+    // ---- chat pane (see `runchat.rs`; kept between runs) ----
+    /// Earlier runs of this session, oldest first.
+    pub chat: Vec<crate::runreport::ChatTurn>,
+    /// The request being typed.
+    pub draft: String,
+    /// The last request the chat sent (key, text): laid over the defaults while the input follows the schema.
+    pub sent: Option<(String, String)>,
+    pub history_open: bool,
+    pub options_open: bool,
+    // ---- chat: this run only ----
+    /// The input state this run started with, scrubbed.
+    pub run_input: String,
+    /// The node this run was retried from.
+    pub retried_from: Option<String>,
+    /// "Clear" took this run out of the transcript.
+    pub turn_hidden: bool,
+    /// The final output, worked out for the output key in the first field.
+    pub answer_cache: Option<(String, Vec<crate::runreport::Answer>)>,
     /// Scroll the log to its end on the next frame ("Jump to latest").
     pub jump_latest: bool,
     /// Prompt / tool input of the call in flight, per node, until its end event arrives.
@@ -518,8 +536,17 @@ impl RunState {
             turns_all: std::collections::HashSet::new(),
             follow: true,
             view: RunView::Log,
-            split: 360.0,
-            input_open: true,
+            split: 420.0,
+            input_open: false,
+            chat: vec![],
+            draft: String::new(),
+            sent: None,
+            history_open: false,
+            options_open: false,
+            run_input: String::new(),
+            retried_from: None,
+            turn_hidden: false,
+            answer_cache: None,
             jump_latest: false,
             pending: HashMap::new(),
             scrub: Scrubber::default(),
@@ -591,6 +618,10 @@ impl RunState {
         self.final_state = None;
         self.results.clear();
         self.final_json = None;
+        self.run_input.clear();
+        self.retried_from = None;
+        self.turn_hidden = false;
+        self.answer_cache = None;
         self.reply.clear();
         self.prompt.clear();
     }
@@ -1184,7 +1215,7 @@ impl RunState {
             self.loop_alert = Some(LoopAlert { node: node.to_string(), tool: tool.to_string(), count, sig });
         }
         if self.loop_stop > 0 && count >= self.loop_stop && self.stop_why.is_none() {
-            self.stop_why = Some(format!("Stopped automatically: {node} made {count} similar {tool} calls. Change or turn off \"Auto-stop\" under Options."));
+            self.stop_why = Some(format!("Stopped automatically: {node} made {count} similar {tool} calls. Change or turn off \"Auto-stop\" under Run options."));
         }
         count
     }
@@ -1410,6 +1441,7 @@ impl RunState {
                     head = true;
                     r.mock = v.b("mock");
                     r.input = v.s("input");
+                    r.run_input = r.input.clone();
                     r.input_auto = false;
                 }
                 "ev" => {
@@ -1456,6 +1488,11 @@ impl RunState {
         self.view = old.view;
         self.split = old.split;
         self.input_open = old.input_open;
+        self.chat = std::mem::take(&mut old.chat);
+        self.draft = std::mem::take(&mut old.draft);
+        self.sent = old.sent.take();
+        self.history_open = old.history_open;
+        self.options_open = old.options_open;
         self.loop_stop = old.loop_stop;
         self.responses_api = old.responses_api;
         self.step_mode = old.step_mode;
@@ -1689,9 +1726,7 @@ impl App {
             self.show_toast(format!("Can't run: {first}{more}"), now);
             return false;
         }
-        if self.run.input_auto {
-            self.run.input = self.graph.default_input_json();
-        }
+        self.refresh_input();
         match json::parse(&self.run.input) {
             Ok(Value::Obj(_)) => {}
             Ok(_) => {
@@ -1717,10 +1752,12 @@ impl App {
         let profile_name = self.config.profile(&profile_id).map(|p| p.name.clone()).unwrap_or_default();
         let gaps = self.config.gaps(&profile_id);
         let profile_line = format!("{profile_name} ({} variable{} from the profile)", profile_vars.len(), if profile_vars.len() == 1 { "" } else { "s" });
+        self.archive_turn();
         let r = &mut self.run;
         r.reset();
         r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env).into_iter().chain(crate::scrub::environment_secrets()).collect());
-        r.input_open = false; // the log gets the room; the input stays one click away
+        r.run_input = r.scrub.clean(&r.input);
+        r.input_open = false; // back to the chat
         // The Responses API flag is a runner setting, not one of the user's variables: it stays out of the log's list.
         let mut spawn_env = env.clone();
         if r.responses_api && !r.mock {
@@ -1840,6 +1877,7 @@ impl App {
         }
         let Some((_, plan, _)) = self.write_module(now) else { return false };
         let (env, _) = self.run_env(&plan.path, self.run.mock);
+        self.archive_turn();
         let mut old = std::mem::replace(&mut self.run, RunState::new());
         let handle = old.handle.take();
         let r = &mut self.run;
@@ -1851,6 +1889,8 @@ impl App {
         r.status = RunStatus::Running;
         r.started = Some(now);
         r.input_open = false;
+        r.run_input = std::mem::take(&mut old.run_input);
+        r.retried_from = Some(node.clone());
         let history_line = self.open_recorder(&plan.path);
         let r = &mut self.run;
         let turn = if iteration > 1 { format!(" (its turn {iteration})") } else { String::new() };

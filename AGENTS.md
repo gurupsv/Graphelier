@@ -144,6 +144,8 @@ Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/
 | `runner.rs` | starts the Python runner |
 | `runview.rs` | run state, events, start / stop / retry |
 | `runlog.rs` | Run tab |
+| `runchat.rs` | Run tab chat: request box, transcript, final output |
+| `markdown.rs` | Markdown reader and painter for the final output |
 | `runturn.rs` | model-call turns in the log |
 | `runreport.rs` | timeline, comparison and trace data |
 | `runpanes.rs` | timeline, compare and history panes |

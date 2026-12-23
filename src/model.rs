@@ -518,6 +518,10 @@ pub struct Settings {
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
     /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
     pub left_to_right: bool,
+    /// State key the Run tab's chat writes the request into (saved as `chat_input`; empty = `runreport::input_key`).
+    pub chat_input: String,
+    /// State key the chat shows as the final output (saved as `chat_output`; empty = `runreport::final_output`).
+    pub chat_output: String,
     /// A file in the project folder (for example `AGENTS.md`) whose text follows the system prompt of every agent and
     /// Model node. Read when the workflow runs, never by the editor. Empty uses `LLM_SHARED_PROMPT_FILE`.
     pub shared_prompt_file: String,
@@ -534,6 +538,8 @@ impl Default for Settings {
             default_model: DEFAULT_MODEL_SPEC.into(),
             package_tools: false,
             left_to_right: false,
+            chat_input: String::new(),
+            chat_output: String::new(),
             shared_prompt_file: String::new(),
             shared_prompt: String::new(),
         }

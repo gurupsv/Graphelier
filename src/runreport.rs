@@ -2,6 +2,7 @@
 //! trace file that can be shared. Pure functions of `RunState`, no egui, so they are tested without a window.
 
 use crate::json::{self, num, obj, string, Value};
+use crate::model::{base_type, error_key_of, Graph, Kind};
 use crate::runview::{GroupState, LineKind, RunState, RunStatus, Tokens};
 
 // ---- timeline --------------------------------------------------------------------------------------
@@ -374,9 +375,281 @@ impl RunState {
     }
 }
 
+// ---- chat (see `runchat.rs`) -------------------------------------------------------------------------------
+
+/// The state key a LangGraph message list lives in.
+const MESSAGES: &str = "messages";
+
+/// State keys the chat can send a request as: the text keys, and `messages`.
+pub fn input_keys(g: &Graph) -> Vec<String> {
+    g.all_state_fields().into_iter().filter(|(k, t)| k == MESSAGES || base_type(t) == "str").map(|(k, _)| k).collect()
+}
+
+/// The key the request goes into: the workflow's choice, else a text key that no node writes (by the usual names
+/// first), else `messages`.
+pub fn input_key(g: &Graph) -> Option<String> {
+    let keys = input_keys(g);
+    let saved = g.settings.chat_input.trim();
+    if keys.iter().any(|k| k == saved) {
+        return Some(saved.to_string());
+    }
+    let written: Vec<String> = g.nodes.iter().flat_map(|n| g.node_writes(n)).collect();
+    let free: Vec<&String> = keys.iter().filter(|k| *k != MESSAGES && !written.contains(k)).collect();
+    crate::rundash::report::TASK_KEYS
+        .iter()
+        .find_map(|n| free.iter().find(|k| k.as_str() == *n))
+        .or_else(|| free.first())
+        .map(|k| k.to_string())
+        .or_else(|| keys.into_iter().find(|k| k == MESSAGES))
+}
+
+/// `input` (a JSON object) with the request in `key`; every other key stays as it is.
+pub fn with_request(input: &str, key: &str, text: &str) -> Result<String, String> {
+    let Value::Obj(mut items) = json::parse(input)? else { return Err("it is not a JSON object".to_string()) };
+    let value = if key == MESSAGES { Value::Arr(vec![obj(vec![("role", string("user")), ("content", string(text))])]) } else { string(text) };
+    match items.iter_mut().find(|(k, _)| k == key) {
+        Some(slot) => slot.1 = value,
+        None => items.push((key.to_string(), value)),
+    }
+    Ok(json::to_string_pretty(&Value::Obj(items)))
+}
+
+/// The request in a run's input, else the input itself on one line.
+pub fn request_of(input: &str, key: Option<&str>) -> String {
+    let found = key.zip(json::parse(input).ok()).and_then(|(k, v)| {
+        let v = v.get(k)?;
+        match v {
+            Value::Arr(a) => a.last().map(|m| message_text(m.get("content"))),
+            v => v.str().map(str::to_string),
+        }
+    });
+    found.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| input.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The text of a message's content: a string, or the text blocks of a list.
+fn message_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::Arr(blocks)) => blocks.iter().filter_map(|b| b.str().map(str::to_string).or_else(|| b.get("text").and_then(Value::str).map(str::to_string))).collect::<Vec<_>>().join("\n"),
+        Some(v) => v.str().unwrap_or_default().to_string(),
+        None => String::new(),
+    }
+}
+
+/// One text the chat shows as the final output of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The state key it came from.
+    pub key: String,
+    pub text: String,
+}
+
+/// What a finished run answers with: the workflow's chosen key; else the last text a node wrote (and, with it, what
+/// the other nodes that lead straight to End wrote); else the last AI message. Empty when there is none of these.
+pub fn final_output(run: &RunState, g: &Graph) -> Vec<Answer> {
+    let state = run.final_json.as_deref().and_then(|j| json::parse(j).ok()).unwrap_or(Value::Null);
+    let saved = g.settings.chat_output.trim();
+    if let Some(v) = state.get(saved).filter(|_| !saved.is_empty()) {
+        let text = v.str().map_or_else(|| json::to_string_readable(v), str::to_string);
+        if !text.trim().is_empty() {
+            return vec![Answer { key: saved.to_string(), text }];
+        }
+    }
+    let errors: Vec<String> = g.nodes.iter().filter(|n| !n.cfg.on_error.trim().is_empty()).map(|n| error_key_of(&n.cfg)).collect();
+    // What one return of a node wrote as text.
+    let texts = |ident: &str, update: &str| -> Vec<Answer> {
+        let parsed = json::parse(update).unwrap_or(Value::Null);
+        let parts: Vec<&Value> = match &parsed {
+            Value::Arr(a) => a.iter().collect(),
+            v => vec![v],
+        };
+        let mut out: Vec<Answer> = vec![];
+        for p in parts {
+            let Value::Obj(items) = p else { continue };
+            for (k, v) in items {
+                if let Some(t) = v.str().filter(|t| !t.trim().is_empty() && k != MESSAGES && !errors.contains(k)) {
+                    out.push(Answer { key: k.clone(), text: t.to_string() });
+                }
+            }
+        }
+        let own = g.nodes.iter().find(|n| n.ident == ident).map(|n| n.cfg.output_key.trim().to_string()).unwrap_or_default();
+        if out.iter().any(|a| a.key == own) {
+            out.retain(|a| a.key == own);
+        }
+        out
+    };
+    let ends_here = |ident: &str| {
+        g.nodes.iter().filter(|n| n.ident == ident).any(|n| g.edges.iter().any(|e| e.from == n.id && g.node(e.to).is_some_and(|t| t.kind == Kind::End)))
+    };
+    if let Some((node, mut out)) = run.results.iter().rev().map(|r| (r.node.as_str(), texts(&r.node, &r.json))).find(|(_, t)| !t.is_empty()) {
+        if ends_here(node) {
+            let mut seen = vec![node];
+            for r in run.results.iter().rev() {
+                if !seen.contains(&r.node.as_str()) && ends_here(&r.node) {
+                    seen.push(&r.node);
+                    let more: Vec<Answer> = texts(&r.node, &r.json).into_iter().filter(|a| !out.iter().any(|b| b.key == a.key)).collect();
+                    out.extend(more);
+                }
+            }
+        }
+        return out;
+    }
+    let messages = state.get(MESSAGES).map_or(&[][..], Value::arr);
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m.s("type") == "ai")
+        .map(|m| message_text(m.get("content")))
+        .find(|t| !t.trim().is_empty())
+        .map(|text| vec![Answer { key: MESSAGES.to_string(), text }])
+        .unwrap_or_default()
+}
+
+/// How one run in the chat ended, or where it is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TurnEnd {
+    /// What is running now.
+    Running(String),
+    Waiting,
+    Paused,
+    /// The final output, and the run's time and tokens.
+    Finished(Vec<Answer>, String),
+    Failed(String),
+    Stopped,
+}
+
+/// One run as the chat shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatTurn {
+    /// Empty for a retry.
+    pub request: String,
+    /// The node the run was retried from.
+    pub retried: Option<String>,
+    /// The nodes that ran, in order.
+    pub nodes: Vec<String>,
+    /// Questions of human-input nodes and the replies to them.
+    pub asks: Vec<(String, Option<String>)>,
+    pub end: TurnEnd,
+}
+
+impl RunState {
+    /// This run as a chat entry; `None` when there is none. `answers` is `final_output`.
+    pub fn chat_turn(&self, g: &Graph, answers: &[Answer]) -> Option<ChatTurn> {
+        if self.status == RunStatus::Idle || self.turn_hidden {
+            return None;
+        }
+        let name = |id: &str| g.nodes.iter().find(|n| n.ident == id).map_or_else(|| id.to_string(), |n| n.name.clone());
+        let mut asks: Vec<(String, Option<String>)> = vec![];
+        for l in &self.lines {
+            if l.kind == LineKind::Waiting && l.title == "Waiting for you" {
+                asks.push((l.body.clone(), None));
+            } else if l.title == "You replied" {
+                if let Some(a) = asks.last_mut() {
+                    a.1 = Some(l.body.clone());
+                }
+            }
+        }
+        let end = match self.status {
+            RunStatus::Waiting if self.paused || self.prompt.starts_with("Paused before") => TurnEnd::Paused,
+            RunStatus::Waiting => TurnEnd::Waiting,
+            RunStatus::Finished => {
+                let secs = self.finished.zip(self.started).map_or(0.0, |(f, s)| f - s);
+                TurnEnd::Finished(answers.to_vec(), format!("{} · {} tokens", crate::runview::secs(secs), crate::runlog::tokens(self.tok.input + self.tok.output)))
+            }
+            RunStatus::Failed if self.stopped => TurnEnd::Stopped,
+            RunStatus::Failed => {
+                let error = self.lines.iter().rev().find(|l| l.kind == LineKind::Error).map(|l| l.body.lines().next().unwrap_or(&l.title).to_string());
+                TurnEnd::Failed(error.unwrap_or_else(|| "The run failed.".to_string()))
+            }
+            _ => {
+                let mut busy: Vec<String> = self.activity.iter().map(|(n, a)| format!("{} is running · {}", name(n), a.what)).collect();
+                busy.sort();
+                TurnEnd::Running(if busy.is_empty() { "Running".to_string() } else { busy.join(", ") })
+            }
+        };
+        let request = if self.retried_from.is_some() { String::new() } else { request_of(&self.run_input, input_key(g).as_deref()) };
+        Some(ChatTurn { request, retried: self.retried_from.as_deref().map(name), nodes: self.groups.iter().filter(|x| !x.intro).map(|x| name(&x.node)).collect(), asks, end })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Graph, Kind};
+
+    fn chat_graph(nodes: &[(Kind, &str, &str)], keys: &[(&str, &str)]) -> Graph {
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let e = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+        for (kind, ident, out) in nodes {
+            let id = g.add_node(*kind, egui::pos2(0.0, 200.0));
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.to_string();
+            n.name = ident.to_string();
+            n.cfg.output_key = out.to_string();
+            n.cfg.prompt = "{state.draft}".into(); // else the agent reads an `input` key of its own
+            g.edges.push(crate::model::Edge { from: s, port: 0, to: id, to_port: 0, kind: crate::model::EdgeKind::Static });
+            g.edges.push(crate::model::Edge { from: id, port: 0, to: e, to_port: 0, kind: crate::model::EdgeKind::Static });
+        }
+        g.state_fields = keys.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
+        g
+    }
+
+    fn answered(events: &[&str], g: &Graph) -> Vec<(String, String)> {
+        let mut r = RunState::new();
+        r.started = Some(0.0);
+        r.status = RunStatus::Running;
+        for (i, e) in events.iter().enumerate() {
+            r.apply_event(&json::parse(e).unwrap(), i as f64);
+        }
+        final_output(&r, g).into_iter().map(|a| (a.key, a.text)).collect()
+    }
+
+    fn pair(k: &str, v: &str) -> (String, String) {
+        (k.to_string(), v.to_string())
+    }
+
+    #[test]
+    fn the_request_goes_into_the_key_no_node_writes() {
+        let dev = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap();
+        assert_eq!(input_key(&dev.graph).as_deref(), Some("request"));
+        let mut g = chat_graph(&[(Kind::Agent, "a", "draft")], &[("notes", "str"), ("question", "str"), ("draft", "str"), ("n", "int")]);
+        assert_eq!(input_key(&g).as_deref(), Some("question"), "the usual name wins");
+        g.settings.chat_input = "notes".into();
+        assert_eq!(input_key(&g).as_deref(), Some("notes"));
+        g.settings.chat_input = "gone".into();
+        assert_eq!(input_key(&g).as_deref(), Some("question"));
+        let m = chat_graph(&[], &[("messages", crate::model::MESSAGES_TYPE)]);
+        assert_eq!(input_key(&m).as_deref(), Some("messages"));
+        assert_eq!(input_key(&chat_graph(&[], &[("n", "int")])), None);
+    }
+
+    #[test]
+    fn a_request_changes_only_its_key() {
+        let out = with_request(r#"{"request": "", "round": 2}"#, "request", "add a flag").unwrap();
+        assert!(out.contains("add a flag") && out.contains("\"round\": 2"), "{out}");
+        assert_eq!(request_of(&out, Some("request")), "add a flag");
+        let out = with_request(r#"{"messages": []}"#, "messages", "hi").unwrap();
+        assert_eq!(request_of(&out, Some("messages")), "hi");
+        assert!(with_request("[1]", "request", "x").is_err() && with_request("{", "request", "x").is_err());
+    }
+
+    #[test]
+    fn the_final_output_is_the_last_text_a_node_wrote() {
+        let mut g = chat_graph(&[(Kind::Agent, "a", "draft"), (Kind::Agent, "b", "verdict")], &[("draft", "str"), ("verdict", "str")]);
+        let events = [r#"{"event":"update","node":"a","update":{"draft":"first"}}"#, r#"{"event":"update","node":"b","update":{"verdict":"ok","messages":[]}}"#, r#"{"event":"done","state":{"draft":"first","verdict":"ok"}}"#];
+        // both lead straight to End: both are shown
+        assert_eq!(answered(&events, &g), vec![pair("verdict", "ok"), pair("draft", "first")]);
+        g.settings.chat_output = "draft".into();
+        assert_eq!(answered(&events, &g), vec![pair("draft", "first")]);
+    }
+
+    #[test]
+    fn without_a_text_from_a_node_the_last_ai_message_answers() {
+        let g = chat_graph(&[], &[("messages", crate::model::MESSAGES_TYPE)]);
+        let events = [r#"{"event":"done","state":{"messages":[{"type":"human","content":"hi"},{"type":"ai","content":[{"type":"text","text":"hello"},{"type":"tool_use","name":"x"}]}]}}"#];
+        assert_eq!(answered(&events, &g), vec![pair("messages", "hello")]);
+        assert!(answered(&[r#"{"event":"done","state":{"n":1}}"#], &g).is_empty());
+    }
 
     fn feed(r: &mut RunState, t: f64, line: &str) {
         r.apply_event(&json::parse(line).unwrap(), t);

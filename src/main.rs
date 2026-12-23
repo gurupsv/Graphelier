@@ -3,6 +3,7 @@
 mod app;
 mod canvas;
 mod chrome;
+mod markdown;
 mod mcp;
 mod ci;
 mod config;
@@ -38,6 +39,7 @@ mod projectdir;
 mod pysrc;
 mod runner;
 mod runtime;
+mod runchat;
 mod runlog;
 mod runpanes;
 mod runreport;

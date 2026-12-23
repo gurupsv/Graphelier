@@ -286,6 +286,7 @@ impl App {
                 return;
             }
         };
+        self.archive_turn();
         replayed.keep_settings_of(&mut self.run);
         replayed.viewing = Some((id.to_string(), label.to_string()));
         self.run = replayed;
@@ -308,7 +309,6 @@ impl App {
     pub fn history_list(&mut self, ui: &mut Ui, now: f64) {
         self.refresh_past();
         ui.horizontal(|ui| {
-            kit::label(ui, "History");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if kit::small_button(ui, "Refresh", "Read the saved runs again") {
                     self.run.past_stale = true;

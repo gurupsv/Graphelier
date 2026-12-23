@@ -196,7 +196,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    `.relay.json` single files still open and save as before.
 7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, the **Mock | Live** switch and the run status sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
    (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use; which Python is chosen in **Settings > Python**,
-   and the **Python (this tab)** option under Run > Options overrides it for one tab. Automatic, the default: a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`, and the
+   and the **Python (this tab)** option under Run > Run options overrides it for one tab. Automatic, the default: a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`, and the
    Run tab's "Python" line says which one and why). The **Run**
    tab shows each node's result live, asks you when a Human input block pauses, and badges the nodes
    on the canvas. The **Mock | Live** switch (Mock is the default) decides whether the run uses an offline fake
@@ -226,8 +226,15 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      OpenAI-compatible server on a custom base URL: LangChain does not ask such servers for token usage while
      streaming, so the token figures would read 0.
 
-   *Use Responses API* (Options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
+   *Use Responses API* (Run options, Live runs) makes OpenAI and Azure OpenAI models created with `init_chat_model` use OpenAI's Responses API; your choice is remembered, and code that builds `ChatOpenAI(...)` itself is unchanged. Everything the run prints passes a scrubber first: values of secret variables,
    common key formats, `password=…` and private keys are replaced by `••••••` before they reach the log.
+   **Chat and final answer.** The left side of the Run tab is a chat: type what you want done and press *Send* (Enter;
+   Shift+Enter for a new line). The text fills one key of the input state (*Sends as:*; by default a text key no node
+   writes, else `messages`), the other keys keep their values, and *{ } State* shows the whole JSON. When the run ends
+   its answer appears there, drawn as Markdown (*Copy* gives the source text; links show their address and are not
+   opened, images are not loaded). *Shows:* picks the state key taken as the answer; automatic is the last text a node
+   wrote, else the last AI message. Both choices are saved with the workflow. A human-input question is answered in the
+   same box. Each message is a new run with no memory of the earlier ones.
    **Run viewer and activity.** The chart button at the right of the tab row (`Ctrl/Cmd+Shift+R`) opens an overview of
    one run, the one going now or a saved one. *Open activity* (or a row of *Recent activity*) shows every step: passes,
    model calls, tool calls, waits and errors with their times. Select one for all that was recorded about it (prompts,
@@ -240,7 +247,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    earlier versions hold only the start of long texts. A run of the project folder (CI) still logs 600 characters unless
    `RELAY_EVENT_CHARS` says otherwise (0 = everything).
    **History, timeline and compare.** Every run is saved (after the scrubber) in a hidden `.relay/runs` folder next to
-   the project (the last 30; the folder ignores itself in git). *History* on the left lists them with outcome, time,
+   the project (the last 30; the folder ignores itself in git). *History* on the left (folded until clicked) lists them with outcome, time,
    calls and tokens: *Open* shows a saved run as if it had just run (log, result, node colours on the canvas), *Compare*
    measures the run on screen against it (totals, per node, final state; less time and fewer tokens count as better).
    Tick runs (or *Select all*) and press *Delete n*, then *Yes, delete*, to remove them from the disk for good; the run
@@ -250,7 +257,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    *Export trace* saves the structure of the run (no prompts or tool output) as one JSON file to share.
    **Pause, step and retry.** *Pause* (next to Stop, on every tab) holds a running workflow before its next step; a node that
    is running finishes first. While it is held, the log shows the state so far and *Step* runs one step and holds again,
-   *Continue* lets it go on. Options → *Pause after each step* holds the next run before its first step. After a run has
+   *Continue* lets it go on. Run options → *Pause after each step* holds the next run before its first step. After a run has
    ended (finished or failed, not stopped), hover a node in the log and press *Retry from here*, or *Retry from <node>* in
    the red band: the workflow is read again (so your edits count, and so is the Environment table) and runs on from the
    state saved just before that node; the steps before it are not repeated. A retry is a run of its own in the history.

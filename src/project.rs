@@ -224,6 +224,8 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
             .into_iter()
             .chain(g.settings.package_tools.then(|| ("tool_source", string("package"))))
             .chain(g.settings.left_to_right.then(|| ("layout", string("left-to-right"))))
+            .chain((!g.settings.chat_input.is_empty()).then(|| ("chat_input", string(&g.settings.chat_input))))
+            .chain((!g.settings.chat_output.is_empty()).then(|| ("chat_output", string(&g.settings.chat_output))))
             .chain((!g.settings.shared_prompt_file.is_empty()).then(|| ("shared_prompt_file", string(&g.settings.shared_prompt_file))))
             .chain((!g.settings.shared_prompt.is_empty()).then(|| ("shared_prompt", string(&g.settings.shared_prompt))))
             .collect()),
@@ -280,6 +282,8 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
             default_model: s.get("default_model").and_then(Value::str).map_or(d.default_model, str::to_string),
             package_tools: s.s("tool_source") == "package",
             left_to_right: s.s("layout") == "left-to-right",
+            chat_input: s.s("chat_input"),
+            chat_output: s.s("chat_output"),
             shared_prompt_file: s.s("shared_prompt_file"),
             shared_prompt: s.s("shared_prompt"),
         };
@@ -418,7 +422,7 @@ mod tests {
             ..Default::default()
         });
         g.state_fields.push(("topic".into(), "str".into()));
-        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true, shared_prompt_file: "AGENTS.md".into(), shared_prompt: "Be brief.\nUse tabs.".into() };
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true, chat_input: "topic".into(), chat_output: "topic".into(), shared_prompt_file: "AGENTS.md".into(), shared_prompt: "Be brief.\nUse tabs.".into() };
         g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
         g
     }

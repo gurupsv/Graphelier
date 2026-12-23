@@ -270,7 +270,7 @@ conversation history, output key.
 The workflow's **Default model** (State & tools → Workflow) is used by every agent and LLM router with an empty model
 field. It starts as `$LLM_MODEL|anthropic:claude-sonnet-5-5`. A model field takes `provider:model`, `$NAME` or
 `$NAME|fallback`. Set `LLM_MODEL` (with the provider's key and, for a compatible server, base URL) to switch every
-agent. Before a real run Relay lists keys that look missing. *Use Responses API* (Options, Live runs) switches OpenAI
+agent. Before a real run Relay lists keys that look missing. *Use Responses API* (Run options, Live runs) switches OpenAI
 and Azure OpenAI models made with `init_chat_model`.
 
 ## Conditional routing
@@ -375,6 +375,20 @@ Run > Options. **Relay's environment** (Settings > Python) creates `~/.relay/ven
 `Ctrl/Cmd+Enter` or **Run workflow** (becomes **Stop**). **Mock** (default; offline fake model, no key) or **Live**.
 Needs `langgraph`, `langchain` and the provider package. Human input and approvals are answered in the Run tab.
 
+## Chat and final answer
+
+**What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown.
+
+**How to use.** Type, then **Send** or Enter (Shift+Enter: new line). *{ } State* edits the whole input as JSON. *Copy*
+takes the answer's source text; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
+stay in History). Human-input questions are answered in the same box.
+
+**Settings.** *Sends as:* the state key the request goes into (automatic: a text key no node writes, else `messages`).
+*Shows:* the key taken as the answer (automatic: the last text a node wrote, else the last AI message). Both are saved
+with the workflow.
+
+**Limits.** Each message is a new run with no memory. The answer appears when the run ends, not while it streams.
+
 ## The Run log
 
 One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
@@ -387,7 +401,7 @@ nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off)
 
 **Viewer** (`Ctrl/Cmd+Shift+R`): an overview of one run; *Open activity* lists every step with details, filters and
 search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut).
-**History:** the last 30 runs, in `.relay/runs` next to the project (scrubbed, ignored by git): *Open*, *Compare*,
+**History** (folded on the left until clicked): the last 30 runs, in `.relay/runs` next to the project (scrubbed, ignored by git): *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `RELAY_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
 
