@@ -38,7 +38,7 @@ pub fn looks_secret(name: &str) -> bool {
 }
 
 /// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 22] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 23] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
@@ -52,6 +52,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 22] = [
     ("Trim the shared message history", &[("LLM_HISTORY_MESSAGES", false)]),
     ("Guardrails (personal data, blocked text)", &[("LLM_PII_TYPES", false), ("LLM_PII_STRATEGY", false), ("LLM_BLOCK_PATTERN", false)]),
     ("Fallback models", &[("LLM_FALLBACK_MODELS", false)]),
+    ("Shared instructions file for agents", &[("LLM_SHARED_PROMPT_FILE", false)]),
     ("Folders grep and read_file may also read (dependency sources)", &[("RELAY_READ_ROOTS", false)]),
     ("Output length, top_p and seed", &[("LLM_MAX_TOKENS", false), ("LLM_TOP_P", false), ("LLM_SEED", false)]),
     ("Limit model and tool calls per run", &[("LLM_MAX_MODEL_CALLS", false), ("LLM_MAX_TOOL_CALLS", false)]),

@@ -116,6 +116,12 @@ Start at [AGENTS.md](../../AGENTS.md).
     * Checks: "a timeout does not apply to a human input node", "only a Python step can have async code".
     * Test: `runner::tests::async_python_steps_run_and_slow_nodes_time_out`, which also checks the process exits
       promptly.
+* **Shared instructions** (`Settings::shared_prompt_file` / `shared_prompt`, `NodeCfg::shared_prompt`, default on;
+  design: `docs/SHARED_PROMPT_DESIGN.md`): agents, asked agents and Model nodes wrap their system prompt in
+  `_with_shared` / `_system_messages` (`nodegen::SHARED_PROMPT_HELPER`, the same text in `relay_run.py`): the file (else
+  `LLM_SHARED_PROMPT_FILE`), the typed text, the node's own. The helper is in generated code even with nothing set, so
+  the variable works there too. `App::run_env` sets `RELAY_PROJECT_DIR` when `Graph::reads_shared_file`. Test:
+  `runner::tests::shared_instructions_start_the_system_prompts_in_the_module_and_the_runtime`.
 * **Sub-agents** (`NodeCfg::subagents` on the caller, `ask_description` on the asked agent;
   `docs/AGENT_AS_TOOL_DESIGN.md`):
   one `ask_<ident>(task)` tool each, running that agent with its own settings and an empty conversation; it returns the

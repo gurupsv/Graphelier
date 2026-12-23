@@ -33,7 +33,7 @@ pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 41;
+pub const RUNTIME: u32 = 42;
 pub const MANIFEST: &str = "relay.workflow.json";
 pub const LAYOUT: &str = "relay.layout.json";
 pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
@@ -188,6 +188,12 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
         tools.push(tool_value(t, &mut files)?);
     }
     let description = if needs_file(&g.settings.description) { put(&mut files, "description.md".into(), &g.settings.description)? } else { string(&g.settings.description) };
+    let shared = &g.settings.shared_prompt;
+    let shared_prompt = match shared.as_str() {
+        "" => None,
+        s if needs_file(s) => Some(put(&mut files, "prompts/shared_instructions.md".into(), s)?),
+        s => Some(string(s)),
+    };
     let mut manifest = obj(vec![
         ("$schema", string(&format!("./{SCHEMA_FILE}"))),
         ("format", string(FORMAT)),
@@ -206,6 +212,8 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
             .into_iter()
             .chain(g.settings.package_tools.then(|| ("tool_source", string("package"))))
             .chain(g.settings.left_to_right.then(|| ("layout", string("left-to-right"))))
+            .chain((!g.settings.shared_prompt_file.is_empty()).then(|| ("shared_prompt_file", string(&g.settings.shared_prompt_file))))
+            .chain(shared_prompt.map(|v| ("shared_prompt", v)))
             .collect()),
         ),
         ("env", env::to_json(&g.env, false)),
@@ -320,6 +328,7 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
     if let Some(s) = v.get("settings") {
         let d = Settings::default();
         let description = r.text(s.get("description"), "settings.description", "")?;
+        let shared_prompt = r.text(s.get("shared_prompt"), "settings.shared_prompt", "")?;
         g.settings = Settings {
             checkpointer: s.b("checkpointer"),
             recursion_limit: s.f("recursion_limit", d.recursion_limit as f64).clamp(1.0, 10_000.0) as u32,
@@ -327,6 +336,8 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
             default_model: s.get("default_model").and_then(Value::str).map_or(d.default_model, str::to_string),
             package_tools: s.s("tool_source") == "package",
             left_to_right: s.s("layout") == "left-to-right",
+            shared_prompt_file: s.s("shared_prompt_file"),
+            shared_prompt,
         };
     }
     g.env = env::from_json(v.get("env"));
@@ -566,7 +577,7 @@ mod tests {
         ..Default::default()
     });
         g.state_fields.push(("topic".into(), "str".into()));
-        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo\nin two lines".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true };
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo\nin two lines".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true, shared_prompt_file: "AGENTS.md".into(), shared_prompt: "Be brief.\nUse tabs.".into() };
         g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
         g.env[0].description = "Where the models are served".into();
         g.env[0].optional = true;

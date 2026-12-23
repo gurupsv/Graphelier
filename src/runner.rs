@@ -602,6 +602,108 @@ for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Shared instructions (the file, then the typed text) start the system prompt of agents, sub-agents and Model nodes,
+    /// not of a switched-off node or an LLM router; a missing, outside or secret file stops the run. Module and runtime.
+    #[test]
+    fn shared_instructions_start_the_system_prompts_in_the_module_and_the_runtime() {
+        use crate::model::{Graph, Kind};
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 500.0));
+        let lead = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        let quiet = g.add_node(Kind::Agent, egui::pos2(0.0, 200.0));
+        let think = g.add_node(Kind::Model, egui::pos2(0.0, 300.0));
+        let helper = g.add_node(Kind::Agent, egui::pos2(300.0, 100.0));
+        for (id, name, system) in [(lead, "lead", ""), (quiet, "quiet", "I am quiet."), (think, "think", "I think."), (helper, "helper", "I help.")] {
+            let n = g.node_mut(id).unwrap();
+            n.name = name.into();
+            n.ident = name.into();
+            n.cfg.system_prompt = system.into();
+            n.cfg.prompt = if id == lead { "Use ask_helper.".into() } else { "Go.".into() };
+            n.cfg.output_key = if id == helper { String::new() } else { format!("{name}_out") };
+            n.cfg.model = "openai:gpt-4o-mini".into();
+        }
+        g.node_mut(quiet).unwrap().cfg.shared_prompt = false;
+        g.node_mut(lead).unwrap().cfg.subagents = vec!["helper".into()];
+        g.node_mut(helper).unwrap().cfg.ask_description = "Helps.".into();
+        assert!(g.connect(start, 0, lead, 0) && g.connect(lead, 0, quiet, 0) && g.connect(quiet, 0, think, 0) && g.connect(think, 0, end, 0));
+        g.settings.shared_prompt_file = "AGENTS.md".into();
+        g.settings.shared_prompt = "Typed {state.lead_out}.".into();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(g.reads_shared_file(false));
+
+        // the project format keeps all of it
+        let files = crate::projectdir::to_files(&g, "Shared", "").unwrap();
+        let back = crate::projectdir::from_files(&mut |p| Ok(files.get(p).cloned())).unwrap().loaded.graph;
+        assert_eq!(back.settings, g.settings);
+        assert_eq!(back.nodes.iter().map(|n| n.cfg.shared_prompt).collect::<Vec<_>>(), g.nodes.iter().map(|n| n.cfg.shared_prompt).collect::<Vec<_>>());
+        let mut outside = g.clone_for_run();
+        outside.settings.shared_prompt_file = "../AGENTS.md".into();
+        assert!(outside.issues().iter().any(|i| i.contains("must be a path inside the project folder")), "{:?}", outside.issues());
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("project")).unwrap();
+        std::fs::write(dir.join("project/AGENTS.md"), "Rules: keep {state.topic} as is.\n").unwrap();
+        std::fs::write(dir.join("project/.env"), "A=1\n").unwrap();
+        std::fs::write(dir.join("outside.md"), "no").unwrap();
+        std::fs::write(dir.join("shared_mod.py"), crate::export::langgraph_python(&g, "Shared")).unwrap();
+        for (name, graph) in [("rt", &g), ("rt_outside", &outside)] {
+            for (path, text) in crate::projectdir::to_files(graph, "Shared", "").unwrap() {
+                let p = dir.join(name).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+os.environ["RELAY_PROJECT_DIR"] = os.path.join(sys.argv[1], "project")
+import shared_mod
+from langchain_core.callbacks import BaseCallbackHandler
+
+class Seen(BaseCallbackHandler):
+    def __init__(self):
+        self.systems = set()
+    def on_chat_model_start(self, serialized, messages, **kwargs):
+        self.systems.add("".join(m.content for m in messages[0] if m.type == "system"))
+
+d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
+for app in (shared_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
+    seen = Seen()
+    app.invoke({}, {"callbacks": [seen]})
+    print(json.dumps(sorted(seen.systems)))
+for bad in ("missing.md", "../outside.md", ".env"):
+    for helper in (shared_mod._with_shared, relay_run._with_shared):
+        try:
+            helper("own", bad)
+        except ValueError as e:
+            print(str(e).split(" in /")[0].split(" folder /")[0])
+os.environ["LLM_SHARED_PROMPT_FILE"] = "AGENTS.md"
+print(json.dumps(relay_run._with_shared("own")))
+print(relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], "rt_outside")), check_env=False)[0])
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_SHARED_PROMPT_FILE").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let out = String::from_utf8_lossy(&run.stdout).to_string();
+        let lines: Vec<&str> = out.lines().collect();
+        let shared = "Rules: keep {state.topic} as is.\\n\\nTyped {state.lead_out}.";
+        let systems = format!("[\"I am quiet.\", \"{shared}\", \"{shared}\\n\\nI help.\", \"{shared}\\n\\nI think.\"]");
+        assert_eq!(&lines[..2], [systems.as_str(), systems.as_str()], "{out}");
+        for pair in lines[2..8].chunks(2) {
+            assert_eq!(pair[0], pair[1], "the module and the runtime say the same");
+        }
+        assert!(lines[2].contains("does not exist") && lines[4].contains("outside the project") && lines[6].contains("secrets"), "{out}");
+        assert_eq!(lines[8], "\"Rules: keep {state.topic} as is.\\n\\nown\"");
+        assert!(lines[9].contains("must be a path inside the project folder"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Personal data is redacted from every message the model gets (history included) and from its reply, and a
     /// blocked pattern stops the run: the helper of the exported module and of the runtime.
     #[test]

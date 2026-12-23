@@ -36,6 +36,7 @@ import ast
 import builtins
 import contextlib
 import contextvars
+import fnmatch
 import json
 import keyword
 import os
@@ -48,7 +49,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 41  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 42  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -79,6 +80,7 @@ class DefinitionError(Exception):
 CFG_DEFAULTS = {
     "model": "",
     "system_prompt": "",
+    "shared_prompt": True,
     "prompt": "{state.input}",
     "temperature": None,
     "reasoning": "",
@@ -139,7 +141,7 @@ CFG_DEFAULTS = {
     "pause_after": False,
     "notes": "",
 }
-SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed"}
+SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed", "shared_prompt_file": "", "shared_prompt": ""}
 REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")  # model.rs REASONING_LEVELS
 TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
 KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph", "model", "tool_node")
@@ -281,6 +283,9 @@ def load_definition(arg):
     d.settings["checkpointer"] = s.get("checkpointer") is True
     d.settings["recursion_limit"] = max(1, min(10000, int(s.get("recursion_limit", SETTINGS_DEFAULTS["recursion_limit"]) or 1)))
     d.settings["description"] = text(s.get("description"), "settings.description")
+    if isinstance(s.get("shared_prompt_file"), str):
+        d.settings["shared_prompt_file"] = s["shared_prompt_file"]
+    d.settings["shared_prompt"] = str(text(s.get("shared_prompt"), "settings.shared_prompt"))
     if isinstance(s.get("default_model"), str):
         d.settings["default_model"] = s["default_model"]
     if s.get("tool_source") in ("embed", "package"):
@@ -339,6 +344,8 @@ def load_definition(arg):
             elif k in TEXT_FIELDS:
                 t = text(x, f"node “{ident}” {k}")
                 cfg[k], origins[k] = str(t), t.origin
+            elif k == "shared_prompt":
+                cfg[k] = x is not False
             elif k in ("temperature", "top_p"):
                 cfg[k] = float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
             elif k in ("llm_max_retries", "seed"):
@@ -812,6 +819,56 @@ def _sections(state, items):
 
 
 @lru_cache(maxsize=None)
+def _shared_file(name: str) -> str:
+    """The text of the shared instructions file, which must be inside RELAY_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    path = os.path.realpath(os.path.join(root, name))
+    up = os.path.relpath(path, root)
+    if up == ".." or up.startswith(".." + os.sep):
+        raise ValueError(f"shared instructions: {name} is outside the project folder {root}")
+    secret = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.p8", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account*.json")
+    parts = up.lower().split(os.sep)
+    if any(fnmatch.fnmatchcase(parts[-1], g) for g in secret) or {"secrets", ".secrets", ".env"} & set(parts[:-1]):
+        raise ValueError(f"shared instructions: {name} looks like a file with secrets, so it is not read")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        raise ValueError(f"shared instructions: {name} does not exist in {root}") from None
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"shared instructions: could not read {name}: {e}") from None
+
+
+def _with_shared(own: str, file: str = "", text: str = "") -> str:
+    """The system prompt: the shared file (`file`, else LLM_SHARED_PROMPT_FILE), then `text`, then the node's own."""
+    name = file or os.environ.get("LLM_SHARED_PROMPT_FILE", "").strip()
+    parts = [_shared_file(name) if name else "", text.strip(), own]
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def _system_messages(own: str, file: str = "", text: str = "") -> list:
+    from langchain_core.messages import SystemMessage
+
+    system = _with_shared(own, file, text)
+    return [SystemMessage(system)] if system else []
+
+
+def _shared_args(d):
+    file, typed = d.settings["shared_prompt_file"].strip(), d.settings["shared_prompt"]
+    return file, typed if typed.strip() else ""
+
+
+def _agent_system(d, c, state):
+    """The system message of an agent's call, as a list (nodegen::system_message)."""
+    from langchain_core.messages import SystemMessage
+
+    own = _fmt(c["system_prompt"], state) if c["system_prompt"].strip() else ""
+    if c["shared_prompt"]:
+        return _system_messages(own, *_shared_args(d))
+    return [SystemMessage(own)] if c["system_prompt"].strip() else []
+
+
+@lru_cache(maxsize=None)
 def chunked_clear_edit():
     """The tool-result clearing edit of agents (same text as nodegen::CHUNKED_CLEAR_HELPER in Relay)."""
     from langchain.agents.middleware import ClearToolUsesEdit
@@ -1245,7 +1302,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             def ask(task: str) -> str:
                 state = _state()
                 prompt = user_prompt(state) + "\n\n## Task\n" + task
-                msgs = [SystemMessage(_fmt(c["system_prompt"], state))] if c["system_prompt"].strip() else []
+                msgs = _agent_system(d, c, state)
                 result = runner().invoke({"messages": msgs + [HumanMessage(prompt)]})
                 if c["answer_fields"]:
                     return json.dumps(result["structured_response"], ensure_ascii=False)
@@ -1261,9 +1318,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
 
         def node(state):
             prompt = user_prompt(state)
-            msgs = []
-            if c["system_prompt"].strip():
-                msgs.append(SystemMessage(_fmt(c["system_prompt"], state)))
+            msgs = _agent_system(d, c, state)
             if c["use_history"]:
                 msgs.extend(state.get("messages", []))
             if c["resume"]:
@@ -1296,6 +1351,8 @@ def build_app(d, ignore_breakpoints=False, nested=()):
 
         def node(state):
             system = _fmt(c["system_prompt"], state) if c["system_prompt"].strip() else ""
+            if c["shared_prompt"]:
+                system = _with_shared(system, *_shared_args(d))
             prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
             return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, c["keep_history"])
@@ -2334,6 +2391,9 @@ def node_key_and_rule_problems(n):
 def problems_of(d, check_env=True):
     """What is wrong with the workflow (src/model.rs `Graph::issues` plus a syntax check of every piece of code)."""
     out = []
+    shared = d.settings["shared_prompt_file"].strip().replace("\\", "/")
+    if shared.startswith("/") or shared[1:2] == ":" or ".." in shared.split("/"):
+        out.append(f"The shared instructions file must be a path inside the project folder, not “{d.settings['shared_prompt_file'].strip()}”")
     starts = [n for n in d.nodes if n.kind == "start"]
     if not starts:
         out.append("No Start node")

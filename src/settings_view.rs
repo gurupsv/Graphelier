@@ -39,6 +39,7 @@ impl App {
         ScrollArea::vertical().id_salt("settings_scroll").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.set_width(width);
             changed |= self.general_section(ui);
+            changed |= self.shared_prompt_section(ui);
             changed |= self.env_section(ui);
             changed |= self.production_section(ui, now);
             self.observability_section(ui);
@@ -88,6 +89,32 @@ impl App {
         if self.graph.provenance.is_some() {
             kit::hint(ui, "This graph was opened from Python: these settings apply to nodes and graphs built in Relay; the original compile() call is kept as is.");
         }
+        changed
+    }
+
+    /// Instructions every agent and Model node starts its system prompt with.
+    fn shared_prompt_section(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        kit::separator(ui);
+        kit::section(ui, "Shared instructions");
+        kit::hint(ui, "Put at the start of the system prompt of every agent and Model node: the file, then the text. A node can switch them off.");
+        kit::label(ui, "File in the project folder");
+        changed |= kit::line(ui, &mut self.graph.settings.shared_prompt_file, true);
+        let file = self.graph.settings.shared_prompt_file.trim();
+        if let Some(problem) = crate::model::shared_file_issue(file) {
+            kit::hint(ui, &problem);
+        } else if file.is_empty() {
+            kit::hint(ui, "For example AGENTS.md. Empty uses LLM_SHARED_PROMPT_FILE, if set.");
+        } else {
+            let source = self.graph.provenance.as_ref().and_then(|p| p.path.as_deref());
+            let dir = crate::runview::project_dir(self.project_path.as_deref(), source);
+            kit::hint(ui, &match std::fs::metadata(dir.join(file)) {
+                Ok(m) if m.is_file() => format!("{} bytes in {}; every model call pays for them.", m.len(), dir.display()),
+                _ => format!("Not found in {}. A run stops unless the file is there.", dir.display()),
+            });
+        }
+        ui.add_space(4.0);
+        changed |= kit::area(ui, "Text", &mut self.graph.settings.shared_prompt, 3, false);
         changed
     }
 

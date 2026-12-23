@@ -10,6 +10,8 @@ use crate::export;
 use crate::history::{self, Recorder};
 use crate::json::{self, Value};
 use crate::model::PROJECT_DIR_VAR;
+
+const SHARED_FILE_VAR: &str = "LLM_SHARED_PROMPT_FILE";
 use crate::runner::{Handle, Msg};
 use crate::scrub::Scrubber;
 use crate::theme::*;
@@ -1608,7 +1610,9 @@ impl App {
     fn run_env(&self, plan_path: &Path, mock: bool) -> (Vec<(String, String)>, Option<PathBuf>) {
         let mut env = self.effective_env();
         // Tools that work on the project's files work here. A value set in Environment wins.
-        let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && self.graph.agents_use_project_dir()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
+        let env_file = env.iter().any(|(k, v)| k == SHARED_FILE_VAR && !v.trim().is_empty()) || std::env::var(SHARED_FILE_VAR).is_ok_and(|v| !v.trim().is_empty());
+        let needs_dir = self.graph.agents_use_project_dir() || self.graph.reads_shared_file(env_file);
+        let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && needs_dir).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
         if let Some(dir) = &tool_dir {
             env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));
         }
@@ -1731,7 +1735,7 @@ impl App {
                 // Where the built-in tools work: Relay's choice, or the Environment value (unless it is a secret).
                 let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or_else(|| {
                     let var = self.graph.env.iter().chain(&profile_vars).rfind(|v| v.name.trim() == PROJECT_DIR_VAR && !v.value.is_empty());
-                    var.filter(|v| !v.secret && self.graph.agents_use_project_dir()).map(|v| format!("{} (from Environment)", v.value))
+                    var.filter(|v| !v.secret && (self.graph.agents_use_project_dir() || self.graph.reads_shared_file(false))).map(|v| format!("{} (from Environment)", v.value))
                 });
                 r.intro("Run history", history_line);
                 if r.responses_api && !r.mock {
@@ -1741,7 +1745,9 @@ impl App {
                     r.intro("Tool package", format!("{} tool{} imported from relay_tools (needs {} ≥ {need}); built from the library on this computer: {}", crate::toolpkg::package_tools(&self.graph).len(), if crate::toolpkg::package_tools(&self.graph).len() == 1 { "" } else { "s" }, crate::toolpkg::DIST, crate::toolpkg::version(&self.library.tools)));
                 }
                 if let Some(dir) = work_dir {
-                    r.intro("Project directory", format!("{} in {dir}", start_phrase(&self.graph.project_dir_tools())));
+                    let tools = self.graph.project_dir_tools();
+                    let what = if tools.is_empty() { "shared instructions are read".to_string() } else { start_phrase(&tools) };
+                    r.intro("Project directory", format!("{what} in {dir}"));
                 }
                 let enabled: Vec<String> = self.graph.nodes.iter().filter(|n| n.kind.takes_tools() && !n.cfg.tools.is_empty()).map(|n| format!("{}: {}", n.ident, n.cfg.tools.join(", "))).collect();
                 if !enabled.is_empty() {
@@ -1884,6 +1890,20 @@ mod tests {
         assert!(path.starts_with(&dir.display().to_string()) && path.ends_with("/somewhere"), "{path}");
         assert!(dir.join("relay_tools/shout.py").is_file());
         assert_eq!(env.iter().filter(|(k, _)| k == "PYTHONPATH").count(), 1);
+    }
+
+    /// Workflows built here run from a temporary folder, so a configured shared instructions file needs the project folder.
+    #[test]
+    fn a_run_with_a_shared_instructions_file_is_told_the_project_folder() {
+        let mut app = App::new();
+        app.graph = crate::docs::blank_graph();
+        app.graph.add_node(crate::model::Kind::Agent, eframe::egui::pos2(0.0, 0.0));
+        app.project_path = Some(PathBuf::from("/work/flows/a.relay.json"));
+        let told = |app: &App| app.run_env(Path::new("x.py"), true).0.iter().find(|(k, _)| k == PROJECT_DIR_VAR).map(|(_, v)| v.clone());
+        app.graph.settings.shared_prompt = "typed text needs no folder".into();
+        assert!(!app.graph.reads_shared_file(false) && told(&app).is_none());
+        app.graph.settings.shared_prompt_file = "AGENTS.md".into();
+        assert_eq!(told(&app).as_deref(), Some("/work/flows"));
     }
 
     #[test]

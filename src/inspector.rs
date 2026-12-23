@@ -473,6 +473,7 @@ impl App {
         changed |= Self::guardrails(ui, nid, c);
         ui.add_space(4.0);
         changed |= kit::area(ui, "System prompt", &mut c.system_prompt, 3, false);
+        changed |= kit::check(ui, &mut c.shared_prompt, "Use shared instructions");
         ui.add_space(4.0);
         changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
         kit::hint(ui, "Added to state.messages when the step starts a turn, not when it comes back from the tools.");
@@ -538,6 +539,7 @@ impl App {
             changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
             kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
         });
+        changed |= kit::check(ui, &mut c.shared_prompt, "Use shared instructions");
         ui.add_space(4.0);
         changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
         ui.add_space(4.0);

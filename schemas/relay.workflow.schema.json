@@ -22,6 +22,8 @@
         "description": { "$ref": "#/$defs/text" },
         "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the relay_tools package instead of being written into the code. Default (absent): embed." },
         "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
+        "shared_prompt_file": { "type": "string", "description": "A file in the project folder, such as AGENTS.md, whose text starts the system prompt of every agent and Model node. Default (absent): LLM_SHARED_PROMPT_FILE, else none." },
+        "shared_prompt": { "$ref": "#/$defs/text", "description": "Instructions put after that file and before each node's own system prompt." },
         "default_model": { "type": "string", "description": "provider:model, $VAR, or $VAR|provider:model. Used by agents and routers with no model of their own." }
       }
     },
@@ -158,6 +160,7 @@
       "additionalProperties": false,
       "properties": {
         "model": { "type": "string" },
+        "shared_prompt": { "type": "boolean", "description": "Agent and Model nodes: false keeps the shared instructions out of this node's system prompt. Default: true." },
         "system_prompt": { "$ref": "#/$defs/text" },
         "prompt": { "$ref": "#/$defs/text", "description": "User message; {state.key} is filled from the state." },
         "temperature": { "type": ["number", "null"], "description": "Sampling temperature of an agent or LLM router; null: the provider default (an LLM router then uses LLM_ROUTER_TEMPERATURE when it is set)." },

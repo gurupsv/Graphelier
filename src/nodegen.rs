@@ -237,7 +237,7 @@ pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
         let sees = n.kind == Kind::Agent && (n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state)) || n.cfg.subagents.iter().any(|s| !s.trim().is_empty()));
         // by id: an exporter may have renamed `n` to a free function name
         let asked = g.node(n.id).filter(|o| g.is_asked(o)).map(|o| if g.is_helper(o) { Asked::Only } else { Asked::AlsoNode });
-        return node_def_with(n, state, sees, &g.mcp_servers, asked);
+        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt));
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -329,7 +329,7 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
 /// The function for a non-router node.
 #[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
-    node_def_with(n, state, false, &[], None)
+    node_def_with(n, state, false, &[], None, ("", ""))
 }
 
 /// How other agents use an agent: as a tool besides its node, or only as a tool (no node function).
@@ -348,7 +348,35 @@ fn tools_list(c: &crate::model::NodeCfg, listed: &[String], mcp: &[crate::mcp::M
     parts.join(" + ")
 }
 
-fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>) -> String {
+/// The node's own system prompt as an expression.
+fn own_system(c: &crate::model::NodeCfg) -> String {
+    if c.system_prompt.trim().is_empty() {
+        "\"\"".to_string()
+    } else {
+        format!("_fmt({}, state)", py_str(&c.system_prompt))
+    }
+}
+
+/// The workflow's file and typed instructions, as the arguments after the node's own prompt.
+fn shared_args((file, text): (&str, &str)) -> String {
+    match (file.trim(), text.trim()) {
+        ("", "") => String::new(),
+        (file, "") => format!(", {}", py_str(file)),
+        (file, _) => format!(", {}, {}", py_str(file), py_str(text)),
+    }
+}
+
+/// The system message entry of an agent's message list. With shared instructions it is always there, because
+/// `LLM_SHARED_PROMPT_FILE` may name a file at run time.
+fn system_message(c: &crate::model::NodeCfg, shared: (&str, &str)) -> Option<String> {
+    if c.shared_prompt {
+        Some(format!("*_system_messages({}{})", own_system(c), shared_args(shared)))
+    } else {
+        (!c.system_prompt.trim().is_empty()).then(|| format!("SystemMessage({})", own_system(c)))
+    }
+}
+
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str)) -> String {
     let c = &n.cfg;
     let asy = if n.kind == Kind::Tool && c.code_async { "async " } else { "" };
     let head = format!("{asy}def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
@@ -422,7 +450,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                     t.push_str(&format!("    prompt += _sections(state, [{}])\n", sections.join(", ")));
                 }
                 t.push_str("    prompt += \"\\n\\n## Task\\n\" + task\n");
-                let system = if c.system_prompt.trim().is_empty() { String::new() } else { format!("SystemMessage(_fmt({}, state)), ", py_str(&c.system_prompt)) };
+                let system = system_message(c, shared).map(|m| format!("{m}, ")).unwrap_or_default();
                 t.push_str(&format!("    result = {runner}().invoke({{\"messages\": [{system}HumanMessage(prompt)]}})\n"));
                 if c.answer_fields.is_empty() {
                     t.push_str("    return _text(result[\"messages\"][-1].content)\n");
@@ -439,9 +467,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 return s;
             }
             let mut msgs: Vec<String> = vec![];
-            if !c.system_prompt.trim().is_empty() {
-                msgs.push(format!("SystemMessage(_fmt({}, state))", py_str(&c.system_prompt)));
-            }
+            msgs.extend(system_message(c, shared));
             if c.use_history {
                 msgs.push("*state.get(\"messages\", [])".into());
             }
@@ -479,7 +505,8 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let tools = tools_list(c, &c.tools.iter().filter(|t| crate::mcp::server_of(t).is_none()).cloned().collect::<Vec<_>>(), mcp);
             let bind = if tools.is_empty() { String::new() } else { format!(".bind_tools({tools})") };
             let runner = format!("_{}_llm", n.ident);
-            let system = if c.system_prompt.trim().is_empty() { "\"\"".to_string() } else { format!("_fmt({}, state)", py_str(&c.system_prompt)) };
+            let own = own_system(c);
+            let system = if c.shared_prompt { format!("_with_shared({own}{})", shared_args(shared)) } else { own };
             let prompt = if c.prompt.trim().is_empty() { "\"\"".to_string() } else { format!("_fmt({}, state)", py_str(&c.prompt)) };
             format!(
                 "@lru_cache(maxsize=None)\ndef {runner}():\n    return {}{bind}\n\n\n{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, _guardrails([{}], {}, {}), {})\n",
@@ -806,6 +833,41 @@ pub fn tool_def(t: &ToolDef) -> String {
 }
 
 const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"\"Fill {state.key} placeholders from the graph state.\"\"\"\n    return re.sub(r\"\\{state\\.(\\w+)\\}\", lambda m: str(state.get(m.group(1), \"\")), template)\n";
+
+pub const SHARED_PROMPT_HELPER: &str = r#"@lru_cache(maxsize=None)
+def _shared_file(name: str) -> str:
+    """The text of the shared instructions file, which must be inside RELAY_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    path = os.path.realpath(os.path.join(root, name))
+    up = os.path.relpath(path, root)
+    if up == ".." or up.startswith(".." + os.sep):
+        raise ValueError(f"shared instructions: {name} is outside the project folder {root}")
+    secret = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.p8", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account*.json")
+    parts = up.lower().split(os.sep)
+    if any(fnmatch.fnmatchcase(parts[-1], g) for g in secret) or {"secrets", ".secrets", ".env"} & set(parts[:-1]):
+        raise ValueError(f"shared instructions: {name} looks like a file with secrets, so it is not read")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        raise ValueError(f"shared instructions: {name} does not exist in {root}") from None
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"shared instructions: could not read {name}: {e}") from None
+
+
+def _with_shared(own: str, file: str = "", text: str = "") -> str:
+    """The system prompt: the shared file (`file`, else LLM_SHARED_PROMPT_FILE), then `text`, then the node's own."""
+    name = file or os.environ.get("LLM_SHARED_PROMPT_FILE", "").strip()
+    parts = [_shared_file(name) if name else "", text.strip(), own]
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def _system_messages(own: str, file: str = "", text: str = "") -> list:
+    from langchain_core.messages import SystemMessage
+
+    system = _with_shared(own, file, text)
+    return [SystemMessage(system)] if system else []
+"#;
 
 const SECTIONS_HELPER: &str = "def _sections(state: dict, items) -> str:\n    \"\"\"Labelled blocks for the outputs of earlier steps; empty values are left out.\"\"\"\n    out = \"\"\n    for label, key in items:\n        value = state.get(key)\n        if value not in (None, \"\", [], {}):\n            out += f\"\\n\\n## {label}\\n{value}\"\n    return out\n";
 
@@ -1268,7 +1330,7 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 35] = [
+const IMPORTS: [(&str, &str); 36] = [
     ("os.environ", "import os"),
     ("contextvars.", "import contextvars"),
     ("contextlib.", "import contextlib"),
@@ -1277,6 +1339,7 @@ const IMPORTS: [(&str, &str); 35] = [
     ("json.dumps(result[", "import json"),
     ("], json.loads(", "import json"),
     ("re.sub(", "import re"),
+    ("fnmatch.", "import fnmatch"),
     ("re.match(", "import re"),
     ("re.search(", "import re"),
     ("operator.", "import operator"),
@@ -1322,6 +1385,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     let mut out = String::new();
     if code.contains("_fmt(") && !existing.contains("def _fmt(") {
         out.push_str(FMT_HELPER);
+        out.push_str("\n\n");
+    }
+    if (code.contains("_with_shared(") || code.contains("_system_messages(")) && !existing.contains("def _with_shared(") {
+        out.push_str(SHARED_PROMPT_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_sections(") && !existing.contains("def _sections(") {
@@ -1483,7 +1550,7 @@ mod tests {
         }
         let py = node_def(g.node(id).unwrap(), "State");
         assert!(py.contains("create_agent(\n        init_chat_model(\"anthropic:claude-sonnet-5-5\", temperature=0.2, **_llm_options()),\n        tools=[lookup],"), "{py}");
-        assert!(py.contains("SystemMessage(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
+        assert!(py.contains("*_system_messages(_fmt(\"You are terse.\", state)), *state.get(\"messages\", []), HumanMessage(prompt)"), "{py}");
         assert!(py.contains("\"messages\": _trim_history(state, [HumanMessage(prompt), AIMessage(reply)], 0)"), "{py}");
         assert!(py.contains("\"\"\"Researcher (AI agent)\"\"\""));
     }

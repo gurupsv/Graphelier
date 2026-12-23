@@ -26,6 +26,10 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
 4. Select a block to configure it in the inspector:
    * **AI agent** – model (`provider:model`), system prompt, user message with `{state.key}`
      placeholders, temperature, tools, conversation history, the state key that receives the answer.
+   * **Shared instructions** (State & tools) – a file in the project folder, such as `AGENTS.md`, and/or typed text that
+     starts the system prompt of every AI agent and Model node; each node can switch it off. The file can also come from
+     `LLM_SHARED_PROMPT_FILE`. It is read when the workflow runs, relative to `RELAY_PROJECT_DIR` (else the current
+     folder), and a missing file stops the run.
    * **Model** and **Tool node** – the loop inside an AI agent, drawn as blocks so each part can be seen and edited.
      *Model* makes one call over `state.messages` with the ticked tools attached; *Tool node* runs the calls the reply
      asked for (LangGraph `ToolNode`) and adds the results to `state.messages`. Wire Start → Model → *Conditional* with

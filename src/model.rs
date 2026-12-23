@@ -167,6 +167,9 @@ pub struct NodeCfg {
     /// use the workflow's default model.
     pub model: String,
     pub system_prompt: String,
+    /// Agent and Model nodes: start the system prompt with the workflow's shared instructions
+    /// (`Settings::shared_prompt_file` / `shared_prompt`). Saved only when off.
+    pub shared_prompt: bool,
     /// User message template. `{state.key}` is replaced by the value from the graph state.
     pub prompt: String,
     /// `None` leaves the provider default (some newer models reject an explicit temperature).
@@ -314,6 +317,7 @@ impl Default for NodeCfg {
         Self {
             model: String::new(),
             system_prompt: String::new(),
+            shared_prompt: true,
             prompt: "{state.input}".into(),
             temperature: None,
             reasoning: String::new(),
@@ -514,6 +518,11 @@ pub struct Settings {
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
     /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
     pub left_to_right: bool,
+    /// A file in the project folder (for example `AGENTS.md`) whose text starts the system prompt of every agent and
+    /// Model node. Read when the workflow runs, never by the editor. Empty uses `LLM_SHARED_PROMPT_FILE`.
+    pub shared_prompt_file: String,
+    /// Typed instructions put after the file's text and before the node's own system prompt.
+    pub shared_prompt: String,
 }
 
 impl Default for Settings {
@@ -525,6 +534,8 @@ impl Default for Settings {
             default_model: DEFAULT_MODEL_SPEC.into(),
             package_tools: false,
             left_to_right: false,
+            shared_prompt_file: String::new(),
+            shared_prompt: String::new(),
         }
     }
 }
@@ -833,6 +844,13 @@ pub fn base_type(t: &str) -> &str {
 pub fn has_reducer(t: &str) -> bool {
     let t = t.trim();
     t.starts_with("Annotated[") && base_type(t) != t.trim_start_matches("Annotated[").trim_end_matches(']').trim()
+}
+
+/// A shared instructions file is named relative to the project folder (`relay_run.py` `problems_of` has the same text).
+pub fn shared_file_issue(path: &str) -> Option<String> {
+    let p = path.trim().replace('\\', "/");
+    let outside = p.starts_with('/') || p.get(1..2) == Some(":") || p.split('/').any(|s| s == "..");
+    outside.then(|| format!("The shared instructions file must be a path inside the project folder, not “{}”", path.trim()))
 }
 
 /// Distinct `state.<key>` references in `text` (rule expressions and `{state.key}` placeholders).
@@ -1218,8 +1236,15 @@ impl Graph {
     }
 
     /// Human-readable problems that make the graph invalid.
+    /// Whether a configured shared instructions file (`env_file`: `LLM_SHARED_PROMPT_FILE` is set) would be read.
+    pub fn reads_shared_file(&self, env_file: bool) -> bool {
+        (env_file || !self.settings.shared_prompt_file.trim().is_empty())
+            && self.nodes.iter().any(|n| matches!(n.kind, Kind::Agent | Kind::Model) && n.cfg.shared_prompt && !self.is_imported(n.id))
+    }
+
     pub fn issues(&self) -> Vec<String> {
         let mut out = vec![];
+        out.extend(shared_file_issue(&self.settings.shared_prompt_file));
         for n in &self.nodes {
             if !n.cfg.reasoning.is_empty() && !REASONING_LEVELS.contains(&n.cfg.reasoning.as_str()) {
                 out.push(format!("{}: reasoning effort “{}” is not one of {}", n.name, n.cfg.reasoning, REASONING_LEVELS.join(", ")));
