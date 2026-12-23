@@ -365,7 +365,7 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 
 One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
 search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip; a warning when a node repeats itself
-or a call is unusually slow (*Auto-stop on repeats*: 5, 8, 12 or 20). The canvas marks the running, finished and failed
+(the same tool call, or one that differs only in numbers or temporary file names and returns the same result) or a call is unusually slow (*Auto-stop on repeats*: 5, 8, 12 or 20). The canvas marks the running, finished and failed
 nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off). A Python step can report progress with
 `get_stream_writer()`. Secrets are masked in all output.
 

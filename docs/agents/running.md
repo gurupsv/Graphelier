@@ -156,9 +156,10 @@ Run tab figures: `RunState::tok` (`Tokens`: input, of which cached, output, of w
 `cached_tokens` /
 `reasoning_tokens` when the provider reports them), `history` (`CallPoint`), `model_ms` / `tool_ms`; `runlog::kpis`
 turns them into the tile strip
-(no prices: they change too often to keep right). `RunState::note_call` counts similar tool calls per node (same tool
-and input apart from
-digits and spacing, within the latest 8 calls): a hint at `LOOP_ALERT_AT` (4), and at `loop_stop` (Settings > Run, saved
+(no prices: they change too often to keep right). `RunState::note_call` counts repeated tool calls per node, within
+the latest 8 calls (`CallSig::repeats`: the same tool and input up to spacing, whatever came back; or an input that also
+differs in numbers and temporary file names **and** the same result up to those, so that reading other lines of a file
+is no repeat): a hint at `LOOP_ALERT_AT` (4), and at `loop_stop` (Settings > Run, saved
 as `Config::loop_stop`) `stop_why` makes `poll` end the run. `runlog::alert` also reports a model call waiting far
 longer than the average (`stalled_model_call`) and a node whose **prompt cache stopped matching**
 (`RunState::cache_collapse`: its latest 3 calls each read 20k+ tokens with under 20% cached after an earlier call of it

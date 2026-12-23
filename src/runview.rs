@@ -93,7 +93,7 @@ pub struct LoopAlert {
     pub node: String,
     pub tool: String,
     pub count: u32,
-    sig: u64,
+    sig: CallSig,
 }
 
 /// Similar calls within this many of a node's latest tool calls count as repeats.
@@ -101,37 +101,72 @@ const LOOP_WINDOW: usize = 8;
 /// The hint appears at this many repeats.
 pub const LOOP_ALERT_AT: u32 = 4;
 
-/// What makes two tool calls "similar": the same tool and the same input up to spacing and numbers.
 /// Where a tool call's input waits for its end: under the runner's run id when it sends one, otherwise
 /// under node and tool name (then calls to one tool pair up first-in-first-out).
 fn tool_key(node: &str, tool: &str, id: &str) -> String {
     if id.is_empty() { format!("{node}\u{0}tool\u{0}{tool}") } else { format!("tool\u{0}{id}") }
 }
 
-fn call_sig(tool: &str, input: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut norm = String::new();
-    let mut in_digits = false;
-    for w in input.split_whitespace() {
-        if !norm.is_empty() {
-            norm.push(' ');
-        }
-        for c in w.chars() {
-            if c.is_ascii_digit() {
-                if !in_digits {
-                    norm.push('#');
-                }
-                in_digits = true;
-            } else {
-                in_digits = false;
-                norm.push(c);
-            }
-        }
-        in_digits = false;
+/// What one finished tool call looked like, for spotting repeats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CallSig {
+    /// Tool and input, up to spacing.
+    exact: u64,
+    /// Tool and input, also up to numbers and the names of temporary files.
+    loose: u64,
+    /// The result, up to the same.
+    output: u64,
+}
+
+impl CallSig {
+    fn new(tool: &str, input: &str, output: &str) -> CallSig {
+        let spaced = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let loose = |s: &str| fold_numbers(&fold_temp_names(&spaced(s)));
+        CallSig { exact: hash(&(tool, spaced(input))), loose: hash(&(tool, loose(input))), output: hash(&loose(output)) }
     }
+
+    /// The same call again, or nearly the same call that brought back the same result. A nearly equal input alone is
+    /// not enough: reading other lines of a file differs only in numbers.
+    fn repeats(&self, other: &CallSig) -> bool {
+        self.exact == other.exact || (self.loose == other.loose && self.output == other.output)
+    }
+}
+
+fn hash(value: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (tool, norm).hash(&mut h);
+    value.hash(&mut h);
     h.finish()
+}
+
+/// Every run of digits becomes `#`.
+fn fold_numbers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_digits = false;
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            out.push(c);
+        } else if !in_digits {
+            out.push('#');
+        }
+        in_digits = c.is_ascii_digit();
+    }
+    out
+}
+
+/// The path below a temporary folder becomes `*`: a model that repeats itself often writes to a new file each time.
+fn fold_temp_names(text: &str) -> String {
+    const ROOTS: [&str; 3] = ["/tmp/", "$TMPDIR/", "${TMPDIR}/"];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, len)) = ROOTS.iter().filter_map(|r| rest.find(r).map(|at| (at, r.len()))).min() {
+        out.push_str(&rest[..at + len]);
+        out.push('*');
+        let name = &rest[at + len..];
+        rest = &name[name.find(|c: char| c.is_whitespace() || "\"'\\;|&<>()".contains(c)).unwrap_or(name.len())..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -405,8 +440,8 @@ pub struct RunState {
     pub responses_api: bool,
     pub loop_alert: Option<LoopAlert>,
     /// The repeat the user dismissed.
-    loop_dismissed: Option<u64>,
-    recent_calls: HashMap<String, std::collections::VecDeque<u64>>,
+    loop_dismissed: Option<CallSig>,
+    recent_calls: HashMap<String, std::collections::VecDeque<CallSig>>,
     /// Set by `apply_event` when a run must end (auto-stop); `poll` stops the process.
     stop_why: Option<String>,
     /// The log shows this node only (`None`: all of them).
@@ -1021,7 +1056,7 @@ impl RunState {
                 let input = r.take_pending(&tool_key(&node, &tool, &e.s("id")));
                 r.tool_ms += ms.unwrap_or(0);
                 r.record(CallPoint { llm: false, ms: ms.unwrap_or(0), tokens_in: 0, cached: 0 });
-                let repeat = r.note_call(&node, &e.s("via"), &tool, &input);
+                let repeat = r.note_call(&node, &e.s("via"), &tool, &input, &e.s("output"));
                 let call = CallInfo { ms, name: tool.clone(), repeat, id: e.s("id"), agent: e.s("agent"), via: e.s("via"), ..CallInfo::default() };
                 // `chars` is the size of the whole result (what the model read); the event text is only its start.
                 let chars = e.f("chars", 0.0) as u64;
@@ -1134,16 +1169,16 @@ impl RunState {
 
     /// Remember a tool call of `node` and count how many similar ones it made lately. At `LOOP_ALERT_AT` the
     /// hint is raised, and at the user's limit (`loop_stop`) the run is ended.
-    fn note_call(&mut self, node: &str, via: &str, tool: &str, input: &str) -> u32 {
-        let sig = call_sig(tool, input);
+    fn note_call(&mut self, node: &str, via: &str, tool: &str, input: &str, output: &str) -> u32 {
+        let sig = CallSig::new(tool, input, output);
         let recent = self.recent_calls.entry(format!("{node}{via}")).or_default();
         recent.push_back(sig);
         if recent.len() > 64 {
             recent.pop_front();
         }
         let window = LOOP_WINDOW.max(self.loop_stop as usize + 2);
-        let count = recent.iter().rev().take(window).filter(|&&s| s == sig).count() as u32;
-        if count >= LOOP_ALERT_AT && self.loop_dismissed != Some(sig) {
+        let count = recent.iter().rev().take(window).filter(|s| sig.repeats(s)).count() as u32;
+        if count >= LOOP_ALERT_AT && !self.loop_dismissed.is_some_and(|d| sig.repeats(&d)) {
             self.loop_alert = Some(LoopAlert { node: node.to_string(), tool: tool.to_string(), count, sig });
         }
         if self.loop_stop > 0 && count >= self.loop_stop && self.stop_why.is_none() {
@@ -2193,6 +2228,29 @@ mod tests {
             feed(&mut diff, i as f64, r#"{"event":"tool_end","node":"n","tool":"bash","ms":1,"output":"ok"}"#);
         }
         assert!(diff.loop_alert.is_none());
+    }
+
+    #[test]
+    fn a_repeat_is_the_same_call_or_a_nearly_equal_one_with_the_same_result() {
+        let run = |calls: &[(&str, &str)]| {
+            let mut r = RunState::new();
+            for (i, (input, output)) in calls.iter().enumerate() {
+                feed(&mut r, i as f64, &format!(r#"{{"event":"tool_start","node":"n","tool":"bash","input":"{input}"}}"#));
+                feed(&mut r, i as f64, &format!(r#"{{"event":"tool_end","node":"n","tool":"bash","ms":1,"output":"{output}"}}"#));
+            }
+            r.loop_alert.map(|a| a.count)
+        };
+        // only the temporary file names differ, by letters, and so does the time the tests took
+        let temp = ["t > /tmp/u1.txt; cat /tmp/u1.txt", "t > /tmp/v1.txt; cat /tmp/v1.txt", "t > /tmp/aa.txt; cat /tmp/aa.txt", "t > /tmp/zz.txt; cat /tmp/zz.txt"];
+        assert_eq!(run(&[(temp[0], "3 failures in 0.5 s"), (temp[1], "3 failures in 0.7 s"), (temp[2], "3 failures in 1.5 s"), (temp[3], "3 failures in 0.6 s")]), Some(4));
+        // the same commands with a different result each time are progress
+        assert_eq!(run(&[(temp[0], "failed: a"), (temp[1], "failed: b"), (temp[2], "failed: c"), (temp[3], "ok")]), None);
+        // other lines of a file are other calls
+        assert_eq!(run(&[("read a.rs 1 90", "fn a"), ("read a.rs 90 180", "fn b"), ("read a.rs 180 270", "fn c"), ("read a.rs 270 360", "fn d")]), None);
+        // the very same call counts whatever it returns
+        assert_eq!(run(&[("status", "a"), ("status", "b"), ("status", "c"), ("status", "d")]), Some(4));
+        // unrelated calls that find nothing are not repeats
+        assert_eq!(run(&[("grep a", ""), ("grep b", ""), ("grep c", ""), ("grep d", "")]), None);
     }
 
     #[test]
