@@ -389,9 +389,15 @@ stay in History). Human-input questions are answered in the same box.
 
 **Settings.** *Sends as:* the state key the request goes into (automatic: a text key no node writes, else `messages`).
 *Shows:* the key taken as the answer (automatic: the last text a node wrote, else the last AI message). Both are saved
-with the workflow.
+with the workflow. *Memory:* the key that gets the earlier requests and answers with each new message: `messages`
+(read by agents that keep conversation history and by Model blocks) or a text key a prompt names, such as
+`{state.history}`. Automatic: on only when the request goes into `messages`. *Clear* forgets them.
 
-**Limits.** Each message is a new run with no memory. The answer appears when the run ends, not while it streams.
+While a run goes, the answering node's reply appears in the chat as it is written.
+
+**Limits.** Each message is a new run. Only runs that ended with an answer are remembered, for as long as the app is
+open. Live text needs a model that streams (not Mock) and, like the Run log's, may show text before an output guardrail
+has redacted it.
 
 ## The Run log
 

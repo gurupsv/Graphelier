@@ -276,7 +276,9 @@ composer. The chat only writes one key into `RunState::input` (`runreport::input
 and `relay_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
 `answer_cache`; `Settings::chat_input` / `chat_output` override both choices. A finished run becomes a `ChatTurn`
 (`archive_turn`, built from scrubbed data only) before `RunState` is replaced: `start_run`, `retry_from`, `open_past`.
-A saved run on screen is shown alone. `markdown.rs` is a dependency-free reader and painter: links are never opened,
+Memory between messages is the chat's too: `runreport::memory_key` /
+`exchanges` / `with_history`, kept as `RunState::sent_memory` and laid over the input by `refresh_input`. The live reply
+is `ChatTurn::live`, from `RunState::streaming` (scrubbed). A saved run on screen is shown alone. `markdown.rs` is a dependency-free reader and painter: links are never opened,
 images never loaded.
 
 ### `src/history.rs`

@@ -24,6 +24,7 @@
         "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
         "chat_input": { "type": "string", "description": "State key the Run tab's chat writes the request into. Default (absent): a key no node writes." },
         "chat_output": { "type": "string", "description": "State key the Run tab's chat shows as the final output. Default (absent): the last text a node wrote." },
+        "chat_memory": { "type": "string", "description": "What the Run tab's chat remembers between messages: off, or the state key that receives the earlier requests and answers. Default (absent): messages when the request goes there, else off." },
         "shared_prompt_file": { "type": "string", "description": "A file in the project folder, such as AGENTS.md, whose text follows the system prompt of every agent and Model node. Default (absent): LLM_SHARED_PROMPT_FILE, else none." },
         "shared_prompt": { "$ref": "#/$defs/text", "description": "Instructions put after that file, at the end of each node's system prompt." },
         "default_model": { "type": "string", "description": "provider:model, $VAR, or $VAR|provider:model. Used by agents and routers with no model of their own." }

@@ -478,3 +478,44 @@ fn history_and_run_options_are_folded_until_clicked() {
     win.click(history);
     assert!(win.app.run.history_open && win.shows("Every run is saved here"));
 }
+
+#[test]
+fn a_second_message_is_sent_with_the_first_answer_until_cleared() {
+    let mut win = chat_window();
+    win.app.graph.settings.chat_memory = "messages".into();
+    win.app.graph.state_fields.push(("messages".into(), "list".into()));
+    assert_eq!(crate::runreport::memory_key(&win.app.graph).as_deref(), Some("messages"), "request goes to {:?}", crate::runreport::input_key(&win.app.graph));
+    win.app.run.draft = "first".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    // as if it had answered
+    win.app.run.stopped = false;
+    win.app.run.status = crate::runview::RunStatus::Finished;
+    win.app.run.answer_cache = Some((String::new(), vec![crate::runreport::Answer { key: "out".into(), text: "the first answer".into() }]));
+    win.app.run.draft = "second".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    assert!(win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
+    assert!(win.shows("New run, sent with 1 earlier answer"), "separator");
+    assert!(win.shows("Memory: messages"), "menu");
+    let clear = win.at("Clear");
+    win.click(clear);
+    assert!(!win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
+}
+
+#[test]
+fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
+    let mut win = chat_window();
+    win.app.graph.settings.chat_memory = "messages".into();
+    win.app.graph.state_fields.push(("messages".into(), "list".into()));
+    for split in [0.0, 420.0, 5000.0] {
+        win.app.run.split = split;
+        win.settle();
+        win.settle();
+        let rect = |start: &str| win.painted.iter().find(|p| p.text.starts_with(start)).unwrap_or_else(|| panic!("{start} at {split}")).shown;
+        let (sends, memory, state, send) = (rect("Sends as"), rect("Memory:"), rect("{ } State"), rect("Send"));
+        let send = if send == sends { win.painted.iter().find(|p| p.text == "Send").expect("Send button").shown } else { send };
+        assert!(sends.right() <= memory.left() && memory.right() <= state.left() && state.right() <= send.left(), "{split}: {sends:?} {memory:?} {state:?} {send:?}");
+    }
+}

@@ -150,12 +150,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** run `check.py`'s tools on Windows; consider a session that stays open.
 * **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`, `_mcp_tools`.
 
-### P44. Run chat: memory and a streaming answer
-* **Why:** each message is a new run with no memory, and the answer appears only when the run ends.
-* **What:** phases 2 and 3 of `docs/RUN_CHAT_DESIGN.md`. A workflow without `messages` needs a key that receives the
-  history; design that first.
-* **Where:** `src/runchat.rs`, `src/runreport.rs`, `src/runview.rs`.
-
 ## 4. Documentation
 
 ### P13. Check documents against behaviour

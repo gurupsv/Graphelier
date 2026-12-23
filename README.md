@@ -234,7 +234,11 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    its answer appears there, drawn as Markdown (*Copy* gives the source text; links show their address and are not
    opened, images are not loaded). *Shows:* picks the state key taken as the answer; automatic is the last text a node
    wrote, else the last AI message. Both choices are saved with the workflow. A human-input question is answered in the
-   same box. Each message is a new run with no memory of the earlier ones.
+   same box. While it runs, the reply of the answering node (one that leads to End, or writes the *Shows:* key) appears as
+   it is written. Each message is a new run; *Memory:* picks the state key that gets the earlier requests and answers
+   (saved with the workflow). `messages` is read by agents that keep conversation history and by Model blocks, a text key
+   only by a prompt that names it, such as `{state.history}`. It is on by itself only when the request goes into
+   `messages`, and *Clear* forgets what was said.
    **Run viewer and activity.** The chart button at the right of the tab row (`Ctrl/Cmd+Shift+R`) opens an overview of
    one run, the one going now or a saved one. *Open activity* (or a row of *Recent activity*) shows every step: passes,
    model calls, tool calls, waits and errors with their times. Select one for all that was recorded about it (prompts,

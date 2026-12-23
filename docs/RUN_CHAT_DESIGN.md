@@ -1,7 +1,15 @@
 # Run tab: chat pane and final output
 
 Status: phase 1 built. Added while building: the answer is drawn as Markdown (`src/markdown.rs`; links are not opened,
-images not loaded, very long answers are cut on screen and *Copy* takes the source). Phases 2 and 3 are open.
+images not loaded, very long answers are cut on screen and *Copy* takes the source). Phases 2 and 3 are built.
+
+As built, phase 2: `settings.chat_memory` names the key that receives the earlier requests and answers (`messages`: a
+list of messages; a text key: `User: …` / `Assistant: …` blocks), `off`, or is absent (automatic: `messages` when the
+request goes there, else off). Only runs that answered are sent; a retry's answer replaces the one it retried. *Clear*
+forgets them. No cap beyond the transcript's 50 runs; agents trim with their own history limit.
+
+Phase 3: while a run is going, the chat shows the reply being written by each node that leads to End (through routers
+and merges only), or that writes the chosen output key.
 
 ## 1. Problem
 

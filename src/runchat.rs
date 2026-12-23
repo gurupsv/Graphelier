@@ -44,6 +44,23 @@ pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), a: &Answer, figures: &
     });
 }
 
+/// A drop-down no wider than `width`: longer text is cut.
+fn menu(ui: &mut Ui, width: f32, id: &str, shown: String, add: impl FnOnce(&mut Ui)) -> egui::Response {
+    ui.allocate_ui_with_layout(egui::vec2(width, 22.0), Layout::left_to_right(Align::Center), |ui| {
+        egui::ComboBox::from_id_salt(id).width(width - 8.0).truncate().selected_text(RichText::new(shown).size(11.0)).show_ui(ui, add).response
+    })
+    .inner
+}
+
+/// The reply of a node while it is still being written.
+fn live_card(ui: &mut Ui, id: (&str, usize, usize), node: &str, text: &str) {
+    egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(8.0)).inner_margin(egui::Margin::same(9)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(RichText::new(format!("Answering · {node}")).size(10.5).color(pal().muted)).truncate());
+        ui.push_id(id, |ui| crate::markdown::show(ui, text));
+    });
+}
+
 /// A bubble: the request (indented, filled) or a question / note of the run.
 fn bubble(ui: &mut Ui, text: &str, mine: bool) {
     let width = ui.available_width();
@@ -100,6 +117,14 @@ impl App {
                 }
             }
         }
+        if let Some((key, past)) = &self.run.sent_memory {
+            if runreport::memory_key(&self.graph).as_ref() == Some(key) {
+                let there = runreport::input_key(&self.graph).as_ref() == Some(key);
+                if let Ok(with) = runreport::with_history(&self.run.input, key, past, there) {
+                    self.run.input = with;
+                }
+            }
+        }
     }
 
     /// The final output of the run on screen (worked out once per output key).
@@ -131,6 +156,13 @@ impl App {
         }
     }
 
+    /// The exchanges a new message is sent with: the transcript and the run on screen, unless that is a saved one.
+    fn remembered(&mut self) -> Vec<(String, String)> {
+        let answers = self.answers();
+        let live = self.run.chat_turn(&self.graph, &answers).filter(|_| self.run.viewing.is_none());
+        runreport::exchanges(self.run.chat.iter().chain(live.iter()))
+    }
+
     /// Start a run with the typed request.
     pub fn chat_send(&mut self, now: f64) {
         let request = self.run.draft.trim().to_string();
@@ -141,19 +173,24 @@ impl App {
             self.show_toast("This workflow has no text key to send the request to. Add one on the State & tools tab, or edit the state with { }.", now);
             return;
         };
+        let memory = runreport::memory_key(&self.graph).map(|k| (k, self.remembered()));
         self.refresh_input();
-        let with = match runreport::with_request(&self.run.input, &key, &request) {
+        let with = runreport::with_request(&self.run.input, &key, &request).and_then(|w| match &memory {
+            Some((k, past)) => runreport::with_history(&w, k, past, *k == key),
+            None => Ok(w),
+        });
+        let with = match with {
             Ok(w) => w,
             Err(e) => {
                 self.show_toast(format!("The input state isn't valid JSON: {e}"), now);
                 return;
             }
         };
-        let before = (std::mem::replace(&mut self.run.input, with), self.run.sent.replace((key, request)));
+        let before = (std::mem::replace(&mut self.run.input, with), self.run.sent.replace((key, request)), std::mem::replace(&mut self.run.sent_memory, memory));
         if self.start_run(now) {
             self.run.draft.clear();
         } else if self.run.status != RunStatus::Failed {
-            (self.run.input, self.run.sent) = before;
+            (self.run.input, self.run.sent, self.run.sent_memory) = before;
         }
     }
 
@@ -218,22 +255,29 @@ impl App {
         let mut key_pick = None;
         let keys: Vec<String> = self.graph.all_state_fields().into_iter().map(|f| f.0).collect();
         let saved_key = self.graph.settings.chat_output.clone();
-        scrolled(ui, area, "run_chat", true, |ui| {
+        // Clear stays put above the transcript: it also ends what the chat remembers.
+        let mut body = area;
+        if self.run.viewing.is_none() && (!past.is_empty() || live.is_some()) {
+            let row = Rect::from_min_max(area.min, pos2(area.right(), area.top() + 24.0));
+            let mut top = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
+            clear = kit::small_button(&mut top, "Clear", "Empty this transcript; the next message starts afresh. Saved runs stay in History.");
+            body.min.y = row.bottom() + 2.0;
+        }
+        scrolled(ui, body, "run_chat", true, |ui| {
             if past.is_empty() && live.is_none() {
                 kit::hint(ui, "Type what the workflow should do. The answer appears here; the log on the right shows how it got there.");
                 return;
-            }
-            if self.run.viewing.is_none() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    clear = kit::small_button(ui, "Clear", "Empty this transcript. Saved runs stay in History.");
-                });
             }
             let turns: Vec<(&ChatTurn, bool)> = past.iter().map(|t| (t, false)).chain(live.iter().map(|t| (t, true))).collect();
             for (i, (t, current)) in turns.iter().enumerate() {
                 if i > 0 {
                     ui.add_space(4.0);
                     kit::separator(ui);
-                    kit::hint(ui, "New run, no memory of the earlier one");
+                    match t.remembered {
+                        0 => kit::hint(ui, "New run, no memory of the earlier one"),
+                        1 => kit::hint(ui, "New run, sent with 1 earlier answer"),
+                        n => kit::hint(ui, &format!("New run, sent with {n} earlier answers")),
+                    }
                 }
                 ui.push_id(("turn", i), |ui| {
                     match &t.retried {
@@ -252,7 +296,12 @@ impl App {
                         }
                     }
                     match &t.end {
-                        TurnEnd::Running(what) => kit::hint(ui, what),
+                        TurnEnd::Running(what) => {
+                            kit::hint(ui, what);
+                            for (n, (node, text)) in t.live.iter().enumerate() {
+                                live_card(ui, ("live", i, n), node, text);
+                            }
+                        }
                         TurnEnd::Waiting => kit::hint(ui, "Waiting for your answer"),
                         TurnEnd::Paused => kit::hint(ui, "Paused"),
                         TurnEnd::Stopped => kit::hint(ui, "Stopped"),
@@ -308,8 +357,11 @@ impl App {
         }
         if clear {
             self.run.chat.clear();
+            self.run.sent_memory = None;
+            self.run.memory_used = 0;
             if !self.run.active() {
                 self.run.turn_hidden = true;
+                self.refresh_input();
             }
         }
     }
@@ -348,6 +400,7 @@ impl App {
             if reset {
                 self.run.input_auto = true;
                 self.run.sent = None;
+                self.run.sent_memory = None;
             }
         } else {
             let hint = if asked {
@@ -379,18 +432,36 @@ impl App {
         child.set_clip_rect(bar.intersect(ui.clip_rect()));
         let keys = runreport::input_keys(&self.graph);
         let current = runreport::input_key(&self.graph);
+        let memory = runreport::memory_key(&self.graph);
         let mut pick = None;
+        let mut pick_memory = None;
         let mut stop = false;
+        // the two menus share what the buttons leave, so a narrow pane cuts their text instead of overlapping
+        let menu_w = ((bar.width() - 140.0) / 2.0).clamp(40.0, 150.0);
         child.spacing_mut().item_spacing.x = 6.0;
         if !asked && !self.run.input_open {
             let shown = format!("Sends as: {}", current.as_deref().unwrap_or("choose…"));
-            egui::ComboBox::from_id_salt("chat_input").selected_text(RichText::new(shown).size(11.0)).show_ui(&mut child, |ui| {
+            menu(&mut child, menu_w, "chat_input", shown, |ui| {
                 for k in &keys {
                     if ui.selectable_label(Some(k) == current.as_ref(), k).clicked() {
                         pick = Some(k.clone());
                     }
                 }
             });
+        }
+        if !asked && !self.run.input_open {
+            let shown = format!("Memory: {}", memory.as_deref().unwrap_or("off"));
+            let combo = menu(&mut child, menu_w, "chat_memory", shown, |ui| {
+                if ui.selectable_label(memory.is_none(), "Off").clicked() {
+                    pick_memory = Some(runreport::MEMORY_OFF.to_string());
+                }
+                for k in keys.iter().filter(|k| *k == "messages" || Some(*k) != current.as_ref()) {
+                    if ui.selectable_label(Some(k) == memory.as_ref(), k).clicked() {
+                        pick_memory = Some(k.clone());
+                    }
+                }
+            });
+            combo.on_hover_text("Where the earlier requests and answers go with a new message. `messages` is read by agents that keep conversation history and by Model blocks; a text key only by a prompt that names it, such as {state.history}.");
         }
         if !asked && kit::toggle_chip(&mut child, if self.run.input_open { "Back to chat" } else { "{ } State" }, self.run.input_open) {
             self.run.input_open = !self.run.input_open;
@@ -408,6 +479,12 @@ impl App {
         if let Some(k) = pick {
             if k != self.graph.settings.chat_input {
                 self.graph.settings.chat_input = k;
+                self.mark_dirty(now);
+            }
+        }
+        if let Some(k) = pick_memory {
+            if k != self.graph.settings.chat_memory {
+                self.graph.settings.chat_memory = k;
                 self.mark_dirty(now);
             }
         }

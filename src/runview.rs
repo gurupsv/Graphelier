@@ -431,6 +431,10 @@ pub struct RunState {
     pub draft: String,
     /// The last request the chat sent (key, text): laid over the defaults while the input follows the schema.
     pub sent: Option<(String, String)>,
+    /// The earlier exchanges that went with it: the state key and (request, answer) pairs.
+    pub sent_memory: Option<(String, Vec<(String, String)>)>,
+    /// How many of them the run on screen was given.
+    pub memory_used: usize,
     pub history_open: bool,
     pub options_open: bool,
     // ---- chat: this run only ----
@@ -541,6 +545,8 @@ impl RunState {
             chat: vec![],
             draft: String::new(),
             sent: None,
+            sent_memory: None,
+            memory_used: 0,
             history_open: false,
             options_open: false,
             run_input: String::new(),
@@ -621,6 +627,7 @@ impl RunState {
         self.run_input.clear();
         self.retried_from = None;
         self.turn_hidden = false;
+        self.memory_used = 0;
         self.answer_cache = None;
         self.reply.clear();
         self.prompt.clear();
@@ -1491,6 +1498,7 @@ impl RunState {
         self.chat = std::mem::take(&mut old.chat);
         self.draft = std::mem::take(&mut old.draft);
         self.sent = old.sent.take();
+        self.sent_memory = old.sent_memory.take();
         self.history_open = old.history_open;
         self.options_open = old.options_open;
         self.loop_stop = old.loop_stop;
@@ -1757,6 +1765,7 @@ impl App {
         r.reset();
         r.scrub = Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env).into_iter().chain(crate::scrub::environment_secrets()).collect());
         r.run_input = r.scrub.clean(&r.input);
+        r.memory_used = r.sent_memory.as_ref().map_or(0, |(_, past)| past.len());
         r.input_open = false; // back to the chat
         // The Responses API flag is a runner setting, not one of the user's variables: it stays out of the log's list.
         let mut spawn_env = env.clone();
@@ -1890,6 +1899,7 @@ impl App {
         r.started = Some(now);
         r.input_open = false;
         r.run_input = std::mem::take(&mut old.run_input);
+        r.memory_used = old.memory_used;
         r.retried_from = Some(node.clone());
         let history_line = self.open_recorder(&plan.path);
         let r = &mut self.run;

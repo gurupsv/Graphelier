@@ -522,6 +522,9 @@ pub struct Settings {
     pub chat_input: String,
     /// State key the chat shows as the final output (saved as `chat_output`; empty = `runreport::final_output`).
     pub chat_output: String,
+    /// What the chat remembers between messages (saved as `chat_memory`; empty = `runreport::memory_key`,
+    /// `off`, or the state key that receives the earlier requests and answers).
+    pub chat_memory: String,
     /// A file in the project folder (for example `AGENTS.md`) whose text follows the system prompt of every agent and
     /// Model node. Read when the workflow runs, never by the editor. Empty uses `LLM_SHARED_PROMPT_FILE`.
     pub shared_prompt_file: String,
@@ -540,6 +543,7 @@ impl Default for Settings {
             left_to_right: false,
             chat_input: String::new(),
             chat_output: String::new(),
+            chat_memory: String::new(),
             shared_prompt_file: String::new(),
             shared_prompt: String::new(),
         }

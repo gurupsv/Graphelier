@@ -394,7 +394,8 @@ pub fn input_key(g: &Graph) -> Option<String> {
         return Some(saved.to_string());
     }
     let written: Vec<String> = g.nodes.iter().flat_map(|n| g.node_writes(n)).collect();
-    let free: Vec<&String> = keys.iter().filter(|k| *k != MESSAGES && !written.contains(k)).collect();
+    let memory = g.settings.chat_memory.trim();
+    let free: Vec<&String> = keys.iter().filter(|k| *k != MESSAGES && *k != memory && !written.contains(k)).collect();
     crate::rundash::report::TASK_KEYS
         .iter()
         .find_map(|n| free.iter().find(|k| k.as_str() == *n))
@@ -412,6 +413,70 @@ pub fn with_request(input: &str, key: &str, text: &str) -> Result<String, String
         None => items.push((key.to_string(), value)),
     }
     Ok(json::to_string_pretty(&Value::Obj(items)))
+}
+
+/// `Settings::chat_memory` for a chat that keeps nothing.
+pub const MEMORY_OFF: &str = "off";
+
+/// The state key that receives the earlier requests and answers: the workflow's choice, else `messages` when the
+/// request goes there. `None`: each message starts from nothing.
+pub fn memory_key(g: &Graph) -> Option<String> {
+    let saved = g.settings.chat_memory.trim();
+    let request = input_key(g);
+    match saved {
+        MEMORY_OFF => None,
+        "" => request.filter(|k| k == MESSAGES),
+        // a text key cannot hold the request and the history at once
+        k => input_keys(g).into_iter().find(|x| x == k && (x == MESSAGES || request.as_ref() != Some(x))),
+    }
+}
+
+/// `input` with the earlier requests and answers in `key`: a list of messages for `messages` (put before the request
+/// when that is there already, `request_there`), else one text.
+pub fn with_history(input: &str, key: &str, past: &[(String, String)], request_there: bool) -> Result<String, String> {
+    let Value::Obj(mut items) = json::parse(input)? else { return Err("it is not a JSON object".to_string()) };
+    let at = items.iter().position(|(k, _)| k == key).unwrap_or_else(|| {
+        items.push((key.to_string(), Value::Null));
+        items.len() - 1
+    });
+    items[at].1 = if key == MESSAGES {
+        let message = |role: &str, content: &str| obj(vec![("role", string(role)), ("content", string(content))]);
+        let mut list: Vec<Value> = past.iter().flat_map(|(q, a)| [message("user", q), message("assistant", a)]).collect();
+        if request_there {
+            list.extend(items[at].1.arr().last().cloned());
+        }
+        Value::Arr(list)
+    } else {
+        string(&past.iter().map(|(q, a)| format!("User: {q}\nAssistant: {a}")).collect::<Vec<_>>().join("\n\n"))
+    };
+    Ok(json::to_string_pretty(&Value::Obj(items)))
+}
+
+/// The requests of a transcript and what answered them. A run without an answer is left out; a retry answers the
+/// request it was retried from.
+pub fn exchanges<'a>(turns: impl Iterator<Item = &'a ChatTurn>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    let (mut asked, mut answered) = (None, false);
+    for t in turns {
+        if t.retried.is_none() {
+            (asked, answered) = (Some(&t.request), false);
+        }
+        let TurnEnd::Finished(answers, _) = &t.end else { continue };
+        let text = match &answers[..] {
+            [] => continue,
+            [one] => one.text.clone(),
+            many => many.iter().map(|a| format!("{}:\n{}", a.key, a.text)).collect::<Vec<_>>().join("\n\n"),
+        };
+        match (out.last_mut(), asked) {
+            (Some(last), _) if answered => last.1 = text,
+            (_, Some(q)) => {
+                out.push((q.clone(), text));
+                answered = true;
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The request in a run's input, else the input itself on one line.
@@ -493,7 +558,16 @@ pub fn final_output(run: &RunState, g: &Graph) -> Vec<Answer> {
         }
         return out;
     }
-    let messages = state.get(MESSAGES).map_or(&[][..], Value::arr);
+    let mut messages = state.get(MESSAGES).map_or(&[][..], Value::arr);
+    // earlier answers the chat sent along are not this run's: look only after its request
+    let input = json::parse(&run.run_input).unwrap_or(Value::Null);
+    let sent = input.get(MESSAGES).map_or(&[][..], Value::arr);
+    if let Some(request) = sent.last().filter(|_| sent.len() > 1) {
+        let request = message_text(request.get("content"));
+        if let Some(i) = messages.iter().rposition(|m| m.s("type") == "human" && message_text(m.get("content")) == request) {
+            messages = &messages[i + 1..];
+        }
+    }
     messages
         .iter()
         .rev()
@@ -502,6 +576,32 @@ pub fn final_output(run: &RunState, g: &Graph) -> Vec<Answer> {
         .find(|t| !t.trim().is_empty())
         .map(|text| vec![Answer { key: MESSAGES.to_string(), text }])
         .unwrap_or_default()
+}
+
+/// Whether what this node writes is what the chat will show: it leads to End (through routers and merges only), or
+/// it writes the chosen output key.
+fn answering(g: &Graph, ident: &str) -> bool {
+    let Some(node) = g.nodes.iter().find(|n| n.ident == ident && !matches!(n.kind, Kind::Conditional | Kind::Merge)) else { return false };
+    if !g.settings.chat_output.is_empty() {
+        return node.cfg.output_key.trim() == g.settings.chat_output.trim();
+    }
+    let (mut todo, mut seen) = (vec![node.id], vec![]);
+    while let Some(id) = todo.pop() {
+        for e in g.edges.iter().filter(|e| e.from == id) {
+            if seen.contains(&e.to) {
+                continue;
+            }
+            match g.node(e.to).map(|n| n.kind) {
+                Some(Kind::End) => return true,
+                Some(Kind::Conditional | Kind::Merge) => {
+                    seen.push(e.to);
+                    todo.push(e.to);
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// How one run in the chat ended, or where it is.
@@ -529,6 +629,10 @@ pub struct ChatTurn {
     /// Questions of human-input nodes and the replies to them.
     pub asks: Vec<(String, Option<String>)>,
     pub end: TurnEnd,
+    /// Earlier exchanges that were sent with the request.
+    pub remembered: usize,
+    /// While it runs: replies being written by nodes whose text is the final output (node, text so far).
+    pub live: Vec<(String, String)>,
 }
 
 impl RunState {
@@ -566,8 +670,13 @@ impl RunState {
                 TurnEnd::Running(if busy.is_empty() { "Running".to_string() } else { busy.join(", ") })
             }
         };
+        let mut live: Vec<(String, String)> = vec![];
+        if matches!(end, TurnEnd::Running(_)) {
+            live = self.streaming.iter().filter(|(n, t)| answering(g, n) && !t.trim().is_empty()).map(|(n, t)| (name(n), t.clone())).collect();
+            live.sort();
+        }
         let request = if self.retried_from.is_some() { String::new() } else { request_of(&self.run_input, input_key(g).as_deref()) };
-        Some(ChatTurn { request, retried: self.retried_from.as_deref().map(name), nodes: self.groups.iter().filter(|x| !x.intro).map(|x| name(&x.node)).collect(), asks, end })
+        Some(ChatTurn { request, retried: self.retried_from.as_deref().map(name), nodes: self.groups.iter().filter(|x| !x.intro).map(|x| name(&x.node)).collect(), asks, end, remembered: self.memory_used, live })
     }
 }
 
@@ -765,5 +874,67 @@ mod tests {
         assert_eq!(v.get("totals").unwrap().f("cached_tokens", 0.0), 1200.0);
         assert_eq!(v.get("final_state").unwrap().s("poem"), "roses");
         assert!(!t.contains("\"text\""), "no model replies in a trace");
+    }
+
+    fn turn(request: &str, retried: bool, answer: &str) -> ChatTurn {
+        let answers = if answer.is_empty() { vec![] } else { vec![Answer { key: "out".into(), text: answer.into() }] };
+        let end = if answer.is_empty() { TurnEnd::Failed("boom".into()) } else { TurnEnd::Finished(answers, String::new()) };
+        ChatTurn { request: request.into(), retried: retried.then(|| "a".to_string()), nodes: vec![], asks: vec![], end, remembered: 0, live: vec![] }
+    }
+
+    #[test]
+    fn what_the_chat_remembers_and_where_it_goes() {
+        let mut g = chat_graph(&[(Kind::Agent, "a", "out")], &[("request", "str"), ("history", "str"), ("out", "str"), ("messages", "list")]);
+        assert_eq!(memory_key(&g), None, "a text request keeps nothing until a key is chosen");
+        g.settings.chat_memory = "history".into();
+        assert_eq!((memory_key(&g).as_deref(), input_key(&g).as_deref()), (Some("history"), Some("request")));
+        g.settings.chat_memory = "request".into();
+        g.settings.chat_input = "request".into();
+        assert_eq!(memory_key(&g), None, "not the key the request goes into");
+        g.settings.chat_input = "messages".into();
+        g.settings.chat_memory = String::new();
+        assert_eq!(memory_key(&g).as_deref(), Some("messages"));
+        g.settings.chat_memory = MEMORY_OFF.into();
+        assert_eq!(memory_key(&g), None);
+
+        // a failed run is left out, and a retry answers the request it was retried from
+        let turns = [turn("one", false, "1"), turn("two", false, ""), turn("", true, "2"), turn("", true, "2b"), turn("three", false, "")];
+        let past = exchanges(turns.iter());
+        assert_eq!(past, vec![pair("one", "1"), pair("two", "2b")]);
+
+        let text = with_history(r#"{"request":"q","history":"old"}"#, "history", &past, false).unwrap();
+        assert_eq!(json::parse(&text).unwrap().s("history"), "User: one\nAssistant: 1\n\nUser: two\nAssistant: 2b");
+        let now = with_request("{}", "messages", "q").unwrap();
+        let v = json::parse(&with_history(&now, "messages", &past, true).unwrap()).unwrap();
+        let said: Vec<(String, String)> = v.get("messages").unwrap().arr().iter().map(|m| (m.s("role"), m.s("content"))).collect();
+        assert_eq!(said, [("user", "one"), ("assistant", "1"), ("user", "two"), ("assistant", "2b"), ("user", "q")].map(|(a, b)| pair(a, b)));
+        let beside = json::parse(&with_history(r#"{"messages":[{"role":"user","content":"stale"}]}"#, "messages", &[], false).unwrap()).unwrap();
+        assert!(beside.get("messages").unwrap().arr().is_empty(), "the key is the chat's: nothing stale stays");
+    }
+
+    #[test]
+    fn an_earlier_answer_sent_along_is_not_taken_for_this_runs() {
+        let g = chat_graph(&[(Kind::Agent, "a", "")], &[("messages", "list")]);
+        let mut r = RunState::new();
+        r.status = RunStatus::Finished;
+        r.run_input = r#"{"messages":[{"role":"user","content":"one"},{"role":"assistant","content":"1"},{"role":"user","content":"two"}]}"#.into();
+        r.final_json = Some(r#"{"messages":[{"type":"human","content":"one"},{"type":"ai","content":"1"},{"type":"human","content":"two"}]}"#.into());
+        assert!(final_output(&r, &g).is_empty());
+        r.final_json = Some(r#"{"messages":[{"type":"human","content":"one"},{"type":"ai","content":"1"},{"type":"human","content":"two"},{"type":"ai","content":"2"}]}"#.into());
+        assert_eq!(final_output(&r, &g)[0].text, "2");
+    }
+
+    #[test]
+    fn only_a_node_whose_text_is_the_answer_streams_into_the_chat() {
+        let mut g = chat_graph(&[(Kind::Agent, "writer", "out")], &[("request", "str"), ("out", "str")]);
+        let first = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+        g.node_mut(first).unwrap().ident = "planner".into();
+        let writer = g.nodes.iter().find(|n| n.ident == "writer").unwrap().id;
+        g.edges.push(crate::model::Edge { from: first, port: 0, to: writer, to_port: 0, kind: crate::model::EdgeKind::Static });
+        let mut r = RunState::new();
+        r.status = RunStatus::Running;
+        r.streaming.insert("planner".into(), "a plan".into());
+        r.streaming.insert("writer".into(), "Roses".into());
+        assert_eq!(r.chat_turn(&g, &[]).unwrap().live, vec![pair("writer", "Roses")]);
     }
 }
