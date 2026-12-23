@@ -6,7 +6,7 @@
   "settings": {
     "checkpointer": false,
     "recursion_limit": 25,
-    "description": "An agent with the built-in bash tool; commands start in the project directory.",
+    "description": "An agent with a shell tool; commands start in the project directory.",
     "default_model": "$LLM_MODEL|anthropic:claude-sonnet-5-5"
   },
   "state": [
@@ -19,7 +19,15 @@
       "type": "str"
     }
   ],
-  "tools": [],
+  "tools": [
+    {
+      "name": "bash",
+      "description": "Run a shell command in the project directory and return its output and exit code.",
+      "params": "command: str, timeout: int = 60",
+      "returns": "str",
+      "code": "import subprocess\n\nroot = os.environ.get(\"RELAY_PROJECT_DIR\") or os.getcwd()\ndone = subprocess.run(command, shell=True, cwd=root, capture_output=True, text=True, timeout=max(1, timeout), stdin=subprocess.DEVNULL)\nreturn f\"{done.stdout}{done.stderr}\\n[exit code {done.returncode}]\""
+    }
+  ],
   "nodes": [
     {
       "id": 1,

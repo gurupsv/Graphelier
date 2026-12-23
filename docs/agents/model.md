@@ -182,9 +182,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a
      fallback in the template, read through
      `env_limit("RELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
-     comment / README. Nothing else gets a fallback,
-     except the built-in `bash` tool, whose output cap (10 000 characters) and longest timeout (600 s) are fixed in its
-     code with no variable.
+     comment / README. Nothing else gets a fallback.
   4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/relay_run.py` read the same variables
      with the same precedence and the same
      `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern:

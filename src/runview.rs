@@ -1607,7 +1607,7 @@ impl App {
     /// The environment of a run and the folder Relay chose for the built-in tools (if it did).
     fn run_env(&self, plan_path: &Path, mock: bool) -> (Vec<(String, String)>, Option<PathBuf>) {
         let mut env = self.effective_env();
-        // The built-in `bash` and `codegraph` tools work here. A value set in Environment wins.
+        // Tools that work on the project's files work here. A value set in Environment wins.
         let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && self.graph.agents_use_project_dir()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
         if let Some(dir) = &tool_dir {
             env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));

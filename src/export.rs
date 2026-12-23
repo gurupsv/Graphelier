@@ -735,7 +735,7 @@ mod authoring_tests {
     }
 
     #[test]
-    fn bash_tool_is_written_only_when_an_agent_uses_it() {
+    fn a_tool_is_written_only_when_an_agent_uses_it() {
         let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         let py = langgraph_python(&g, "Bash tool");
@@ -747,22 +747,7 @@ mod authoring_tests {
             n.cfg.tools.clear();
         }
         let py = langgraph_python(&g, "Bash tool");
-        assert!(!py.contains("def bash("), "unused built-ins stay out of the module: {py}");
-    }
-
-    #[test]
-    fn codegraph_tool_is_written_with_its_imports_and_beside_bash() {
-        let mut g = crate::project::from_json(include_str!("../fixtures/codegraph_tool.relay.json")).unwrap().graph;
-        assert!(g.issues().is_empty(), "{:?}", g.issues());
-        let py = langgraph_python(&g, "CodeGraph tool");
-        assert!(py.contains("@tool\ndef codegraph(query: str, max_files: int = 0) -> str:"), "{py}");
-        assert!(py.contains("tools=[codegraph]") && !py.contains("def bash("), "{py}");
-        assert!(py.contains("\"explore\"") && py.contains(".codegraph"), "{py}");
-        let agent = g.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
-        g.node_mut(agent).unwrap().cfg.tools = vec!["bash".into(), "codegraph".into()];
-        let py = langgraph_python(&g, "Both");
-        assert!(py.find("def bash(").unwrap() < py.find("def codegraph(").unwrap(), "built-ins keep their order: {py}");
-        assert!(py.contains("tools=[bash, codegraph]"), "{py}");
+        assert!(!py.contains("def bash("), "unused tools stay out of the module: {py}");
     }
 
     #[test]
@@ -845,7 +830,7 @@ mod authoring_tests {
         let mut g = imp.graph;
         let id = g.add_node(Kind::Agent, pos2(0.0, 0.0));
         g.node_mut(id).unwrap().cfg.tools = vec!["calc".into()];
-        g.tools.push(crate::model::ToolDef::preset("Calculator"));
+        g.tools.push(crate::model::ToolDef::preset("Current time"));
         g.tools[0].name = "calc".into();
         let p = g.provenance.as_deref().unwrap();
         let code = patch(&g, p).expect("command_routing.py can be patched in place");

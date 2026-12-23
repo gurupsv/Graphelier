@@ -519,7 +519,7 @@ print(" ".join(out))
         let think = g.add_node(Kind::Model, eframe::egui::pos2(0.0, 0.0));
         let gate = g.add_node(Kind::Conditional, eframe::egui::pos2(200.0, 0.0));
         let act = g.add_node(Kind::ToolNode, eframe::egui::pos2(400.0, 0.0));
-        let mut tool = crate::model::ToolDef::preset("Calculator");
+        let mut tool = crate::model::ToolDef::preset("Blank tool");
         tool.name = "lookup".into();
         tool.params = "word: str".into();
         tool.returns = "str".into();
@@ -669,71 +669,6 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Runs the generated `bash` tool with real LangChain: commands start in RELAY_PROJECT_DIR.
-    #[test]
-    fn the_bash_tool_runs_commands_in_the_project_directory() {
-        let Some(py) = python() else { return };
-        let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join(format!("relay-test-bash-{}", std::process::id()));
-        let project = dir.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
-        std::fs::write(dir.join("bash_tool.py"), crate::export::langgraph_python(&g, "Bash tool")).unwrap();
-        let script = r##"
-import json, subprocess, sys, time
-sys.path.insert(0, sys.argv[1])
-import bash_tool as m
-
-def run(command, **kw):
-    return m.bash.invoke({"command": command, **kw})
-
-def bg():
-    # a background process must not keep the call open, and must not outlive it
-    start = time.monotonic()
-    return [run("sleep 3 & echo started"), round(time.monotonic() - start, 1)]
-
-print(json.dumps({
-    "cat": run("cat notes.txt"),
-    "pipe": run("grep a notes.txt | sed 's/a/A/g' | awk '{print NR\":\"$0}'"),
-    "echo": run("echo hi"),
-    "cwd": run("pwd"),
-    "fail": run("ls nothing-here"),
-    "stdin": run("cat"),
-    "slow": run("sleep 5", timeout=1),
-    "big": run("yes | head -c 30000"),
-    "py": run("python3 -c 'print(6*7)'"),
-    "env": run('echo "$OPENAI_API_KEY|$PLAIN_SETTING|$KEPT_SETTING|${PATH:+path}"'),
-    "bg": bg(),
-    "escaped": run("echo hello; " + sys.executable + " -c 'import subprocess; subprocess.Popen([\"sleep\", \"6\"], start_new_session=True)'"),
-    "bg_left": subprocess.run("pgrep -f '^sleep 3$' | wc -l", shell=True, capture_output=True, text=True).stdout.strip(),
-}))
-"##;
-        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).env("RELAY_PROJECT_DIR", &project)
-            .envs([("OPENAI_API_KEY", "sk-test"), ("PLAIN_SETTING", "plain"), ("KEPT_SETTING", "kept"), ("RELAY_BASH_KEEP_ENV", "KEPT_SETTING")])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
-        assert_eq!(v.s("env"), "||kept|path\n\n[exit code 0]", "only allowed and named variables reach the command");
-        assert_eq!(v.s("cat"), "alpha\nbeta\ngamma\n\n[exit code 0]");
-        assert_eq!(v.s("pipe"), "1:AlphA\n2:betA\n3:gAmmA\n\n[exit code 0]");
-        assert_eq!(v.s("echo"), "hi\n\n[exit code 0]");
-        assert!(v.s("cwd").ends_with(&format!("relay-test-bash-{}/project\n\n[exit code 0]", std::process::id())), "{}", v.s("cwd"));
-        let fail = v.s("fail");
-        assert!(fail.contains("[stderr]") && !fail.contains("[exit code 0]"), "{fail}");
-        assert_eq!(v.s("stdin"), "(no output)\n[exit code 0]", "stdin is closed, so `cat` cannot steal the runner's input");
-        assert!(v.s("slow").contains("did not finish within 1 seconds"), "{}", v.s("slow"));
-        let big = v.s("big");
-        assert!(big.contains("[truncated: 30000 characters in total]") && big.len() < 10100, "{}", big.len());
-        assert_eq!(v.s("py"), "42\n\n[exit code 0]");
-        // a background process neither holds the call open nor outlives it
-        let bg = v.get("bg").unwrap().arr();
-        assert!(bg[0].str().unwrap().starts_with("started\n") && bg[1].num().is_some_and(|s| s < 2.0), "a background process kept the call open: {v:?}");
-        assert!(v.s("escaped").starts_with("hello\n"), "output is lost when a child leaves the process group: {v:?}");
-        assert_eq!(v.s("bg_left"), "0", "a background process outlived the call: {v:?}");
-    }
-
     /// `fetch_url` reads http and https only: `file:` would put Relay's settings (API keys) into the conversation.
     #[test]
     fn fetch_url_refuses_every_scheme_but_http_and_https() {
@@ -801,21 +736,6 @@ server.shutdown()
         assert!(r[..3].iter().all(|x| x.starts_with("error:") && x.contains("link-local")), "{r:?}");
         assert!(r[3].starts_with("error: redirect refused: only http and https"), "{r:?}");
         assert!(r[4].starts_with("error: redirect refused:") && r[4].contains("link-local"), "{r:?}");
-    }
-
-    /// `calculator` answers or says why not; it never computes a number that would take hours.
-    #[test]
-    fn calculator_bounds_the_size_of_its_numbers() {
-        let Some(py) = python() else { return };
-        let code = crate::model::ToolDef::preset("Calculator").code;
-        let body = code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect::<String>();
-        let script = format!("def calculator(expression: str):\n{body}\nimport json\nprint(json.dumps([calculator(e) for e in ['2 * (3 + 4)', '2 ** 100', '1 ** 10**9', '9 ** 9 ** 9', '(10**3000) * (10**3000)', '1 / 0', '2.0 ** 100000', 'x']]))");
-        let out = Command::new(&py).arg("-c").arg(script).stdin(Stdio::null()).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
-        let r: Vec<&str> = v.arr().iter().map(|x| x.str().unwrap()).collect();
-        assert_eq!(r[..3], ["14", "1267650600228229401496703205376", "1"]);
-        assert!(r[3..].iter().all(|x| x.starts_with("error: ")), "{r:?}");
     }
 
     /// The reasoning effort comes from LLM_REASONING_EFFORT, a node's own setting wins, and the runtime follows the same rule.
@@ -2827,55 +2747,6 @@ print(json.dumps({"human": seen[0][-1]}))
         let human = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap().s("human");
         assert!(human.contains("## Preflight report\nFILES: a.rs"), "{human}");
         assert!(!human.contains("Review report"), "empty values are not sent: {human}");
-    }
-
-    /// The generated `codegraph` tool asks a real CodeGraph index (skipped without the `codegraph` command).
-    #[test]
-    fn the_codegraph_tool_queries_the_index_in_the_project_directory() {
-        let Some(py) = python() else { return };
-        let have_cli = Command::new("codegraph").arg("--version").output().is_ok_and(|o| o.status.success());
-        if !have_cli {
-            return;
-        }
-        let g = crate::project::from_json(include_str!("../fixtures/codegraph_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join(format!("relay-test-codegraph-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (indexed, bare) = (dir.join("indexed"), dir.join("bare"));
-        std::fs::create_dir_all(&indexed).unwrap();
-        std::fs::create_dir_all(&bare).unwrap();
-        std::fs::write(indexed.join("auth.py"), "class AuthService:\n    def login_user(self, name):\n        return self.create_session(name)\n\n    def create_session(self, name):\n        return {\"user\": name}\n").unwrap();
-        let init = Command::new("codegraph").arg("init").arg(&indexed).output().unwrap();
-        assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
-        std::fs::write(dir.join("codegraph_tool.py"), crate::export::langgraph_python(&g, "CodeGraph tool")).unwrap();
-        let script = r##"
-import json, os, sys
-sys.path.insert(0, sys.argv[1])
-import codegraph_tool as m
-
-def run(root, query, **kw):
-    os.environ["RELAY_PROJECT_DIR"] = root
-    return m.codegraph.invoke({"query": query, **kw})
-
-print(json.dumps({
-    "found": run(sys.argv[2], "how does login_user create a session"),
-    "limited": run(sys.argv[2], "AuthService", max_files=1),
-    "dashed": run(sys.argv[2], "--help"),
-    "bare": run(sys.argv[3], "anything"),
-}))
-"##;
-        let out = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&indexed).arg(&bare).stdin(Stdio::null()).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
-        assert!(v.s("found").contains("create_session") && v.s("found").contains("auth.py"), "{}", v.s("found"));
-        assert!(v.s("limited").contains("AuthService"), "{}", v.s("limited"));
-        assert!(!v.s("dashed").starts_with("Usage:"), "a query that looks like an option is still a query: {}", v.s("dashed"));
-        let bare = v.s("bare");
-        assert!(bare.contains("built with `codegraph init`"), "{bare}");
-        assert!(bare_dir_has_index(&dir.join("bare")), "a missing index is built");
-    }
-
-    fn bare_dir_has_index(p: &Path) -> bool {
-        p.join(".codegraph").exists()
     }
 
     #[test]

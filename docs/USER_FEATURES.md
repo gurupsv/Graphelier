@@ -289,12 +289,10 @@ parallel that write one key need a reducer. **Checkpointer** and **recursion lim
 generated Python.
 **Tools:** `@tool` functions with one row per parameter (name, type, default). Options: parameter descriptions; *reads
 the workflow state*; *return errors to the model*; *async body*.
-**Built-in:** `bash` (runs in the project folder; sees only basic variables, add others with `RELAY_BASH_KEEP_ENV`;
-output is streamed into a 10 000-character cap, background children are killed with the call's process group;
-**not a sandbox**) and `codegraph`. **Fetch URL** preset reads http and https only: `file:`, `ftp:`, `data:` URLs and
+**Fetch URL** preset reads http and https only: `file:`, `ftp:`, `data:` URLs and
 link-local (cloud metadata) addresses are refused, redirects included. A workflow that still has an older copy of the
-preset is flagged in the notes card when opened: remove the tool and add it again. So is an older copy of the **Calculator**
-preset, which had no limit on number size.
+preset is flagged in the notes card when opened: remove the tool and add it again. So is an older copy of the removed
+**Calculator** preset, which had no limit on number size.
 **Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
 project folder, secrets and `.git` refused; Git diff leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
 lines and names it); **Run shell** (a policy that refuses network, privileged and destructive commands, `.git` paths,
@@ -312,8 +310,7 @@ Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS`
 `RELAY_FETCH_URL_CHARS` 4000, `RELAY_CODEGRAPH_MAX_FILES` 5.
 
 **Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
-source code. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted.
-The calculator refuses numbers over about 3000 digits.
+source code. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print.
 
 ## MCP servers
 

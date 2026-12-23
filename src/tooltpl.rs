@@ -53,12 +53,6 @@ fn compose(parts: &[&str]) -> String {
     out
 }
 
-/// The code of the built-in `codegraph` tool (`ToolDef::codegraph`): the same helper as the Code graph templates, so it also
-/// brings an existing index up to date before the query.
-pub fn codegraph_code() -> String {
-    compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/codegraph.py")])
-}
-
 /// Start of `ToolOrigin::library` for a tool that is a copy of one of these templates (`relay:run_shell`). The origin then
 /// is Relay itself instead of a folder of the user's tool library, and the same states and buttons apply (`toollib::source`).
 pub const SOURCE_PREFIX: &str = "relay:";
@@ -129,6 +123,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_node", 5, "850dee50477d7233"),
     ("code_calls", 6, "5057c8a65b26150c"),
     ("code_tests", 6, "94aad315c98da774"),
+    ("edit_file", 4, "0b7dd490fe2ee523"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -280,7 +275,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Edit file" => t(
             "edit_file",
-            "Edit an existing project file, in one of three modes. TEXT mode: replace one exact, unique occurrence of `old` with `new`; `old` must match character for character, indentation included (CRLF files keep their CRLF); when it matches zero or several places the error says where; replace_all=True replaces every occurrence (with expected_count=N it is refused unless there are exactly N). LINE mode, for a block you have read: lines start_line..end_line (1-indexed, inclusive) are replaced by `new`; first_line (and last_line, when end_line > start_line) must repeat the current text of those lines, so a stale line number is refused; an empty `new` deletes the lines. INSERT mode, to add lines: insert_after_line=N puts `new` after line N (0 = before line 1) and after_text must repeat the current text of line N; append=True adds `new` at the end of the file. Never put row numbers or arrows from a file listing into old, new, first_line or after_text. Returns the changed lines as they read now, with a warning when a Python or JSON file stopped parsing.",
+            "Edit an existing project file, in one of three modes. TEXT mode: replace one exact, unique occurrence of `old` with `new`; `old` must match character for character, indentation included (CRLF files keep their CRLF); when it matches zero or several places the error says where; replace_all=True replaces every occurrence (with expected_count=N it is refused unless there are exactly N). LINE mode, for a block you have read: lines start_line..end_line (1-indexed, inclusive) are replaced by `new`; first_line (and last_line, when end_line > start_line) must repeat the current text of those lines, so a stale line number is refused; an empty `new` deletes the lines. INSERT mode, to add lines: insert_after_line=N puts `new` after line N (0 = before line 1) and after_text must repeat the current text of line N; append=True adds `new` at the end of the file. Never put row numbers or arrows from a file listing into old, new, first_line or after_text. Returns the changed lines as they read now, with a warning when a Python or JSON file stopped parsing. An edit that once more changes only the numbers of the same lines (a renumbered debug print, one value after another) is refused.",
             "path: str, new: str, old: str = \"\", replace_all: bool = False, expected_count: int = 0, start_line: int = 0, end_line: int = 0, first_line: str = \"\", last_line: str = \"\", insert_after_line: int = -1, after_text: str = \"\", append: bool = False",
             compose(&[PRELUDE, FINDER, LOCK, WRITER, include_str!("tooltpl/edit_file.py")]),
         ),
@@ -362,7 +357,7 @@ mod tests {
         assert_eq!((o.library.as_str(), o.version, o.hash.as_str()), ("relay:run_shell", starter("relay:run_shell").unwrap().rev, starter("relay:run_shell").unwrap().hash.as_str()));
         assert!(tools[1].origin.is_none() && tools[2].origin.is_none(), "renamed or edited copies are not guessed at");
         assert_eq!(origin_of("run_shell"), Some(o));
-        assert!(origin_of("calculator").is_none() && starter("relay:nope").is_none() && starter("run_shell").is_none());
+        assert!(origin_of("current_time").is_none() && starter("relay:nope").is_none() && starter("run_shell").is_none());
     }
 
     #[test]
@@ -409,7 +404,7 @@ mod tests {
             assert!(t.code.contains("def run():") && t.code.trim_end().ends_with("return f\"error: {type(e).__name__}: {e}\""), "{}: failures are returned, never raised", t.name);
             assert!(t.code.lines().all(|l| !l.starts_with('\t')), "{}: spaces only", t.name);
         }
-        assert!(template("Calculator").is_none(), "only project templates live here");
+        assert!(template("Current time").is_none(), "only project templates live here");
         // models reach for the shell by habit: each file tool says which shell command it replaces, and run_shell says what it is not for
         let by_name = |n: &str| tools.iter().find(|t| t.name == n).map(|t| t.description.clone()).unwrap_or_default();
         for (tool, shell) in [("list_dir", "ls or find"), ("read_file", "cat, head, tail or sed -n"), ("grep", "grep or rg"), ("git_diff", "`git diff`")] {
@@ -431,15 +426,15 @@ mod tests {
         assert_eq!(g.tools.len(), 13);
         assert_eq!(g.tools[12].name, "read_file_2");
         g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into()];
-        assert!(g.agents_use_project_dir(), "a project tool needs RELAY_PROJECT_DIR just like bash");
+        assert!(g.agents_use_project_dir(), "a project tool needs RELAY_PROJECT_DIR");
         assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string()]);
-        g.node_mut(agent).unwrap().cfg.tools = vec!["bash".into(), "list_dir".into(), "edit_file".into()];
-        assert_eq!(g.project_dir_tools(), vec!["bash".to_string(), "list_dir".into(), "edit_file".into()]);
+        g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into(), "edit_file".into()];
+        assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string(), "edit_file".into()]);
         // a tool that does not look at the project directory does not ask for one
         let mut h = crate::model::Graph::default();
         let a = h.add_node(Kind::Agent, egui::pos2(0.0, 0.0));
-        h.add_tool_preset("Calculator");
-        h.node_mut(a).unwrap().cfg.tools = vec!["calculator".into()];
+        h.add_tool_preset("Current time");
+        h.node_mut(a).unwrap().cfg.tools = vec!["current_time".into()];
         assert!(!h.agents_use_project_dir());
     }
 

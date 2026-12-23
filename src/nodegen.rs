@@ -1247,17 +1247,9 @@ pub const LLM_OPTIONS_HELPER: &str = r#"def _llm_options(reasoning: str = "", **
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
 
 /// Tools the given agents use, in registry order.
-/// Built-in tools (`bash`) come first.
 pub fn tools_for(g: &Graph, nodes: &[&Node]) -> Vec<ToolDef> {
     let used = |name: &str| nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.iter().any(|t| t == name));
-    let mut out: Vec<ToolDef> = vec![];
-    for name in crate::model::BUILTIN_TOOLS {
-        if g.uses_builtin(name) && used(name) {
-            out.extend(ToolDef::builtin(name));
-        }
-    }
-    out.extend(g.tools.iter().filter(|t| used(&t.name)).cloned());
-    out
+    g.tools.iter().filter(|t| used(&t.name)).cloned().collect()
 }
 
 /// Heading of a context section: the key in words ("preflight_report" -> "Preflight report"); the agent's

@@ -193,6 +193,28 @@ def snippet(result, first, count):
     return shown + (f"\n  [the file now has {total} lines]" if hi >= total - 12 else "")
 
 
+def number_loop(target, before, after):
+    """A refusal when this edit is one more in a row that changes only the numbers of the same lines, else None. That is
+    the shape of a loop (a debug marker or a value bumped before every rerun): each one changes the file, so nothing else
+    sees that nothing is tried. RELAY_EDIT_REPEAT (3) such edits are applied; 0 = off. Any other edit of the file starts
+    the count again. The counts live as long as the process."""
+    raw = os.environ.get("RELAY_EDIT_REPEAT", "").strip()
+    limit = int(raw) if raw.isdecimal() else 3
+    seen = sys.__dict__.setdefault("_relay_edit_numbers", {})
+    shape = lambda s: re.sub(r"\d+", "#", s)
+    if shape(before) != shape(after):
+        seen.pop(target, None)
+        return None
+    changed = tuple((i, shape(b)) for i, (a, b) in enumerate(zip(before.split("\n"), after.split("\n"))) if a != b)
+    places = seen.setdefault(target, {})
+    if limit and places.get(changed, 0) >= limit:
+        return (f"error: not edited: the last {places[changed]} edits of these lines changed only numbers, and so does this one. "
+                "Renumbering a debug print or trying one value after another will not tell you anything new. Look at what the last "
+                "run printed and change the logic it points to, or remove the debug lines and finish by reporting what still fails.")
+    places[changed] = places.get(changed, 0) + 1
+    return None
+
+
 def run():
     target = resolve(path)
     if os.path.isdir(target):
@@ -226,6 +248,8 @@ def run():
             return "error: nothing to do. Send `old` (replace that text), start_line/end_line (replace lines you have read) or insert_after_line / append=true (add lines), together with `new`."
         if result == text:
             return f"No change made to {path}: the result is the text the file already has."
+        if refused := number_loop(target, text, result):
+            return refused
         write_atomic(target, (result.replace("\n", "\r\n") if crlf else result).encode("utf-8"))
     warning = ""
     if (broken := parse_error(target, result)) and parse_error(target, text) is None:  # only when the file was fine before

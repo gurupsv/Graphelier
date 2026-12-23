@@ -751,18 +751,6 @@ mod tests {
     }
 
     #[test]
-    fn a_built_in_tool_an_agent_uses_is_written_into_the_folder() {
-        let mut g = Graph::default();
-        let a = g.add_node(Kind::Agent, pos2(0.0, 0.0));
-        g.node_mut(a).unwrap().cfg.tools = vec!["bash".into()];
-        let files = projectdir::to_files(&g, "x", "").unwrap();
-        assert!(files.contains_key("tools/bash.py"), "{:?}", files.keys().collect::<Vec<_>>());
-        let back = projectdir::from_files(&mut |p| Ok(files.get(p).cloned())).unwrap().loaded.graph;
-        assert!(back.tools.iter().any(|t| t.name == "bash") && back.find_tool("bash").is_some());
-        assert!(back.issues().iter().all(|i| !i.contains("unknown tool")));
-    }
-
-    #[test]
     fn the_workflow_file_is_required_and_its_variables_come_from_the_environment() {
         if python().is_none() {
             return;

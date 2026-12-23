@@ -123,15 +123,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
 5. **State & tools** tab: the state schema (with reducers such as chat messages, lists that each node appends to, dicts that
    merge, numbers that add up: any `Annotated[type, reducer]` type works; nodes that run in parallel and write one key need one, and
    validation names them), the tools agents may
-   call (`@tool` functions, with one editable row per parameter: name, type, default; a parameter without a default is required; presets included, plus a built-in `bash` tool that runs shell commands in the project directory); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
-   of the generated Python. The `bash` tool starts commands in the project directory (the folder of the saved
-   `.relay.json`, or of the imported `.py`; override with a `RELAY_PROJECT_DIR` variable). Its commands see only basic variables (`PATH`, `HOME`, locale, toolchain paths),
-   never API keys; name any other they need in `RELAY_BASH_KEEP_ENV` (comma separated). Output is kept up to 10 000 characters while it streams (the rest is counted, not
-   held in memory), and a command runs in its own session: a background child does not hold the call open, and the whole group is killed when the call ends or times
-   out. It is not a sandbox: it can
-   reach any file your user can, so enable it only for agents you trust. The `codegraph` tool answers questions about
-   the code from the project's CodeGraph index (built in the project
-   directory on first use when there is none).
+   call (`@tool` functions, with one editable row per parameter: name, type, default; a parameter without a default is required; presets included); each tool folds to one line with its chevron, and *Collapse all* / *Expand all* fold the whole list, the checkpointer and recursion limit, and a live preview
+   of the generated Python.
    A tool card's **Options** (also in the tool library editor):
    * *What the model is told about each parameter*: a description per parameter, written as
      `name: Annotated[type, "description"]`, so it is part of the tool schema the model sees.
@@ -156,14 +149,14 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    ask again with `paths=[...]` for one of them) and **Edit file** (`edit_file`: replace text, replace lines you
    have read, or insert lines; stale line numbers are refused, CRLF files and permissions are kept, writes are atomic) and **Write file**
    (`write_file`: create a file or replace it completely; replacing a long file with a fragment is refused unless `allow_shrink` is set).
-   They work inside the project directory (same rule as `bash`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
+   They work inside the project directory (`RELAY_PROJECT_DIR`: by default the folder of the saved `.relay.json`, or of the imported `.py`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
    and failures come back to the model as `error: …` text. They are adapted from a coding-agent framework and are ordinary tools of
    the workflow, so you can edit their code here. `edit_file` and `write_file` change files: give them only to agents that should.
    `read_file` and `grep` stay in the project folder unless `RELAY_READ_ROOTS` names more folders they may read, such as
    your dependencies' sources (`~/.cargo/registry/src`; absolute or `~` paths, separated like `PATH`). Writing tools never
    use them and secrets files stay refused. What an agent reads there is sent to the model provider, so name only source
    folders, never your home folder.
-   **Run shell** (`run_shell`) runs a command in the project directory with a policy on top of what the built-in `bash` does: git is read-only,
+   **Run shell** (`run_shell`) runs a command in the project directory with a policy: git is read-only,
    network / GitHub / privileged tools (curl, gh, ssh, sudo) are refused, destructive commands outside the project, `cd` out of it, secrets files,
    `.git` paths (its config can hold tokens; `git status`, `diff`, `log`, `show` are fine), a recursive `grep` / `rg` that would read `.git` or a secrets file
    (add `--exclude-dir=.git` and `--exclude=...`, or use the grep tool), `ps` environment flags (`ps eww`, `ps auxe`, `ps -E`)
@@ -171,14 +164,13 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    output keeps its start and end (progress lines dropped). Git history is not filtered: a secret file that was committed can still be shown by `git grep` or
    `git log -p`, so keep secrets out of the repository. Tune it in the Environment table: `RELAY_SHELL_TIMEOUT` (default 180 s),
    `RELAY_SHELL_MAX_TIMEOUT` (900 s), `RELAY_SHELL_KEEP_ENV` (variables the command may see), `RELAY_SHELL_DENY_EXTRA` (regexes to refuse),
-   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3, 0 = off: a command (one of the last few) that gave the same output that many times gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes; another temporary file name does not count as a change).
+   `RELAY_SHELL_POLICY=off`, `RELAY_EDIT_REPEAT` (default 3, 0 = off: how many edits in a row may change only the numbers of the same lines of a file, such as a renumbered debug print, before `edit_file` refuses the next one), `RELAY_SHELL_REPEAT` (default 3, 0 = off: a command (one of the last few) that gave the same output that many times gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes; another temporary file name does not count as a change).
    A command with `\"` outside quotes (escaped twice by the model) is not run: the answer says to write plain quotes. A pipeline that hides an error behind `exit code 0` gets a note. The policy is a guard rail for a model that makes mistakes, not a sandbox.
    A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
    `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
    impact, which tests to run). They need the `codegraph` command. When the project directory has no index, the first query builds one
    (`codegraph init`, kept out of git); an existing one is brought up to date (`codegraph sync`, well under a second) before
-   each query, so the answers include edits made by the file tools. The built-in `codegraph` tool works the same way as
-   **Code explore**.
+   each query, so the answers include edits made by the file tools.
 6. **Save** (`Ctrl/Cmd+S`) writes the workflow into its **project folder**; **Export** writes a runner project (below) or a runnable LangGraph module.
    A project folder holds `relay.workflow.json` (the workflow; nodes are addressed by name), `relay.layout.json` (positions only), the prompts, notes
    and tool code as text files (`prompts/`, `nodes/`, `tools/`) and `runner/relay_run.py`, a single-file runner that parses the workflow and runs it
@@ -283,8 +275,7 @@ The **State & tools** tab has an **Environment** section with two lists:
   you, and applied to **every run from every tab**. Use it for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...
   The file holds the keys as plain text: do not print or paste it. `relay --show-settings` prints it without
   secret values. The **Fetch a URL** preset reads http and https only and refuses link-local (cloud metadata) addresses, redirects
-  included; a workflow that still has an older copy of it, or of the **Calculator** preset (which had no limit on number size), is flagged when opened. `run_shell` refuses commands that name Relay's settings folder and `.git` paths (a guard rail, not a sandbox;
-  the built-in `bash` has no such check). Committed secrets stay visible to `git grep` / `git log -p`.
+  included; a workflow that still has an older copy of it, or of the **Calculator** preset (since removed; it had no limit on number size), is flagged when opened. `run_shell` refuses commands that name Relay's settings folder and `.git` paths (a guard rail, not a sandbox). Committed secrets stay visible to `git grep` / `git log -p`.
 
 The **Settings** tab (the gear at the right end of the tab row, or `Ctrl/Cmd+,`) holds what belongs to this computer: where the
 settings file is (with *Reveal* and *Export without secrets*), the **Profiles** (variables, secrets, Mock / Live, Python per setup), the list of **Python** interpreters (add by path, *Detect*, *Verify*

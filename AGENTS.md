@@ -65,8 +65,7 @@ Code:
 Configuration comes from the environment, never from hardcoded defaults. For every new knob:
 1. It has an environment variable (`LLM_*` for models and agents, `RELAY_<TOOL>_*` for tools).
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
-3. Only tool output budgets may have a fallback (`env_limit`). The built-in `bash` tool's fixed limits are the one
-   other exception.
+3. Only tool output budgets may have a fallback (`env_limit`).
 4. The generator and `tools/relay_run.py` follow the same rule with the same error text, with a test for both.
 5. Make it findable: `env::PRESETS`, an inspector hint, the schema description, a README line.
 

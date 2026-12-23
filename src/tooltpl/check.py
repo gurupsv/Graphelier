@@ -458,6 +458,7 @@ ok(r.startswith("No change made"), "edit line mode: writing the same text change
 
 # ---- two parallel edits of one file must both land (the model sends parallel tool calls)
 put("edit/race.txt", "A0\nB0\n")
+os.environ["RELAY_EDIT_REPEAT"] = "0"  # this counts up 40 times on purpose
 lost = []
 for n in range(40):
     gate = threading.Barrier(2)
@@ -473,6 +474,30 @@ for n in range(40):
         lost.append(n)
         put("edit/race.txt", f"A{n + 1}\nB{n + 1}\n")
 ok(not lost, "parallel edits of one file are not lost", lost)
+os.environ.pop("RELAY_EDIT_REPEAT")
+
+
+# ---- number-only edits of the same lines: a loop that renumbers a debug print before every rerun
+def bump(n, **kw):
+    return call("edit_file", path="edit/probe.py", old=f'print("PROBE{n} a")\nprint("PROBE{n} b")', new=f'print("PROBE{n + 1} a")\nprint("PROBE{n + 1} b")', **kw)
+
+
+put("edit/probe.py", 'print("PROBE1 a")\nprint("PROBE1 b")\nlimit = 1\n')
+done = [bump(n) for n in (1, 2, 3)]
+ok(all(r.startswith("Edited") for r in done), "three number-only edits are applied", done)
+r = bump(4)
+ok(r.startswith("error: not edited") and "PROBE4 a" in get("edit/probe.py"), "the fourth is refused and nothing is written", r)
+r = call("edit_file", path="edit/probe.py", start_line=1, end_line=2, first_line='print("PROBE4 a")', last_line='print("PROBE4 b")', new='print("PROBE9 a")\nprint("PROBE9 b")')
+ok(r.startswith("error: not edited"), "line mode is the same edit", r)
+r = call("edit_file", path="edit/probe.py", old="limit = 1", new="limit = 2")
+ok(r.startswith("Edited"), "other lines of the file have their own count", r)
+ok(call("edit_file", path="edit/probe.py", old="limit = 2", new="limit = None").startswith("Edited"), "a real edit")
+r = bump(4)
+ok(r.startswith("Edited"), "a real edit starts the count again", r)
+os.environ["RELAY_EDIT_REPEAT"] = "0"
+done = [bump(n) for n in range(5, 12)]
+ok(all(r.startswith("Edited") for r in done), "RELAY_EDIT_REPEAT=0 turns the refusal off", done)
+os.environ.pop("RELAY_EDIT_REPEAT")
 
 # ------------------------------------------------------------------------------------------------ write_file
 r = call("write_file", path="out/new/hello.txt", content="hi\nthere\n")

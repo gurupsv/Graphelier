@@ -1185,7 +1185,7 @@ mod smoke_tests {
         }
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         let closed = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
-        assert!(has(&closed, "TOOLS FOR AGENTS (4)") && !has(&closed, "Remove tool") && !has(&closed, "Collapse all"), "the tools section starts closed: {closed:?}");
+        assert!(has(&closed, "TOOLS FOR AGENTS (2)") && !has(&closed, "Remove tool") && !has(&closed, "Collapse all"), "the tools section starts closed: {closed:?}");
         app.tools_open = true;
         let open = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
         assert!(has(&open, "Collapse all") && has(&open, "Expand all"), "{open:?}");
@@ -1194,9 +1194,9 @@ mod smoke_tests {
         let one = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
         assert_eq!(one.iter().filter(|x| *x == "Remove tool").count(), 1, "{one:?}");
         assert!(has(&one, "tool_0") && one.iter().any(|x| x.starts_with("Looks things up.") && !x.contains("Second")), "a folded tool keeps its name and first description line: {one:?}");
-        app.tools_folded = ["tool_0", "tool_1", "built-in:bash", "built-in:codegraph"].iter().map(|s| s.to_string()).collect();
+        app.tools_folded = ["tool_0", "tool_1"].iter().map(|s| s.to_string()).collect();
         let all = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
-        assert!(!has(&all, "Remove tool") && !has(&all, "Customize…"), "{all:?}");
+        assert!(!has(&all, "Remove tool"), "{all:?}");
     }
 
     /// A running workflow can be paused from any tab; a paused one is released with Step or Continue.
@@ -2123,20 +2123,20 @@ mod smoke_tests {
     }
 
     #[test]
-    fn a_run_with_the_bash_tool_starts_commands_in_the_saved_projects_folder() {
-        let Some(log) = run_with_builtin_tool(None) else { return };
-        assert!(log.iter().any(|l| l == "bash and codegraph start in /work/flows"), "{log:?}");
+    fn a_run_with_a_project_tool_starts_commands_in_the_saved_projects_folder() {
+        let Some(log) = run_with_project_tool(None) else { return };
+        assert!(log.iter().any(|l| l == "where_am_i starts in /work/flows"), "{log:?}");
         assert!(log.iter().all(|l| !l.contains("RELAY_PROJECT_DIR")), "the variable is explained by the Project directory line, not listed twice: {log:?}");
-        assert!(log.iter().any(|l| l.ends_with(": bash, codegraph")), "the run says which tools each agent has: {log:?}");
+        assert!(log.iter().any(|l| l.ends_with(": where_am_i")), "the run says which tools each agent has: {log:?}");
     }
 
     #[test]
     fn the_run_log_shows_a_project_directory_set_in_environment() {
-        let Some(log) = run_with_builtin_tool(Some("/elsewhere/repo")) else { return };
-        assert!(log.iter().any(|l| l == "bash and codegraph start in /elsewhere/repo (from Environment)"), "{log:?}");
+        let Some(log) = run_with_project_tool(Some("/elsewhere/repo")) else { return };
+        assert!(log.iter().any(|l| l == "where_am_i starts in /elsewhere/repo (from Environment)"), "{log:?}");
     }
 
-    fn run_with_builtin_tool(project_dir: Option<&str>) -> Option<Vec<String>> {
+    fn run_with_project_tool(project_dir: Option<&str>) -> Option<Vec<String>> {
         use std::time::{Duration, Instant};
         let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
         if !python_ok {
@@ -2147,7 +2147,8 @@ mod smoke_tests {
         app.open_graph(crate::docs::blank_graph(), "Bash".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
-        app.graph.node_mut(a).unwrap().cfg.tools = vec!["bash".into(), "codegraph".into()];
+        app.graph.tools.push(crate::model::ToolDef { name: "where_am_i".into(), description: "The project folder".into(), returns: "str".into(), code: "return os.environ.get(\"RELAY_PROJECT_DIR\", \"\")".into(), ..Default::default() });
+        app.graph.node_mut(a).unwrap().cfg.tools = vec!["where_am_i".into()];
         app.graph.node_mut(a).unwrap().cfg.model = "mock:offline".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);

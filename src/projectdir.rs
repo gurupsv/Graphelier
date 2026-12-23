@@ -26,7 +26,7 @@ use egui::pos2;
 
 use crate::env;
 use crate::json::{self, num, obj, string, Value};
-use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, ToolDef, BUILTIN_TOOLS};
+use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, ToolDef};
 use crate::project::{self, Loaded};
 
 pub const FORMAT: &str = "relay-project";
@@ -183,11 +183,8 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
         }
         edges.push(obj(v));
     }
-    // The folder is self-contained: a built-in tool an agent uses (bash, codegraph) is written out as an ordinary
-    // tool, exactly what "Customize…" makes, so the runtime needs no built-in tools of its own.
-    let builtins: Vec<ToolDef> = BUILTIN_TOOLS.iter().filter(|b| g.uses_builtin(b)).filter_map(|b| ToolDef::builtin(b)).collect();
     let mut tools = vec![];
-    for t in g.tools.iter().chain(&builtins) {
+    for t in &g.tools {
         tools.push(tool_value(t, &mut files)?);
     }
     let description = if needs_file(&g.settings.description) { put(&mut files, "description.md".into(), &g.settings.description)? } else { string(&g.settings.description) };
@@ -581,9 +578,7 @@ mod tests {
         // ids are an in-app detail (a saved file may have gaps): compare edges by node name
         let named = |g: &Graph| g.edges.iter().map(|e| (g.node(e.from).unwrap().ident.clone(), e.port, g.node(e.to).unwrap().ident.clone(), e.to_port, e.kind)).collect::<Vec<_>>();
         assert_eq!(named(a), named(b));
-        // a built-in tool an agent uses is written out as an ordinary tool (see `to_files`)
-        let builtins: Vec<ToolDef> = BUILTIN_TOOLS.iter().filter(|n| a.uses_builtin(n)).filter_map(|n| ToolDef::builtin(n)).collect();
-        assert_eq!(a.tools.iter().chain(&builtins).cloned().collect::<Vec<_>>(), b.tools);
+        assert_eq!(a.tools, b.tools);
         assert_eq!(a.state_fields, b.state_fields);
         assert_eq!(a.settings, b.settings);
         for (x, y) in a.nodes.iter().zip(&b.nodes) {
@@ -591,9 +586,7 @@ mod tests {
             assert_eq!(x.rules, y.rules);
             assert_eq!(x.cfg, y.cfg);
         }
-        if builtins.is_empty() {
-            assert_eq!(crate::export::langgraph_python(a, "x"), crate::export::langgraph_python(b, "x"));
-        }
+        assert_eq!(crate::export::langgraph_python(a, "x"), crate::export::langgraph_python(b, "x"));
     }
 
     #[test]
@@ -822,11 +815,10 @@ mod tests {
 
     #[test]
     fn every_saved_workflow_of_the_repository_converts_without_loss() {
-        let projects: [(&str, &str); 5] = [
+        let projects: [(&str, &str); 4] = [
             ("dev_pipeline", include_str!("../workflows/dev_pipeline.relay.json")),
             ("authoring_demo", include_str!("../fixtures/authoring_demo.relay.json")),
             ("bash_tool", include_str!("../fixtures/bash_tool.relay.json")),
-            ("codegraph_tool", include_str!("../fixtures/codegraph_tool.relay.json")),
             ("env_default_model", include_str!("../fixtures/env_default_model.relay.json")),
         ];
         for (name, text) in projects {

@@ -5,37 +5,22 @@ root. Start at [AGENTS.md](../../AGENTS.md).
 
 ## Tools agents can call
 
-* **Built-in tools** (`BUILTIN_TOOLS` = `bash`, `codegraph`; `ToolDef::builtin(name)`): not stored in `Graph.tools`.
-  `Graph::available_tools()` / `find_tool()` add them to every workflow, `nodegen::tools_for` writes a built-in's
-  `@tool` only when an agent enables it, and a
-  tool of the workflow with the same name (State & tools -> "Customize…") shadows it. Commands run through
-  `Popen(shell=True, cwd=root, stdin=DEVNULL, start_new_session=True)` with `root = $RELAY_PROJECT_DIR or os.getcwd()`;
-  two threads keep the first 10 000 characters of stdout and stderr and count the rest (an unbounded command cannot grow
-  memory). The process group is killed after the timeout and also when the process exits (a background child neither holds
-  the pipe open nor outlives the call; Windows kills only the process), output ends with `[exit code N]`. `bash` passes an
-  allowlist of variables only (like
-  `run_shell`'s `child_env`, plus `RELAY_BASH_KEEP_ENV`). `runview::project_dir` (saved `.relay.json` folder, else the
-  imported source's folder, else the working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses
-  `bash`, unless the Environment table already sets it. It is a default directory, **not a sandbox**; the generated
-  module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL`: the runner's stdin carries human
-  replies.
-  `codegraph(query, max_files=0)` runs `codegraph --no-color explore --path <root> -- <query>` and answers with an error
-  when the command is missing. A missing index is built first, as for the CodeGraph tools below.
-  `start_run`
-  sets `RELAY_PROJECT_DIR` when an agent uses any tool whose code mentions it (`Graph::project_dir_tools`: the
-  built-ins, customized copies
-  and the project file tools below). The run log then starts with a "Project directory" line naming those tools (also
-  when the
-  Environment table supplies the value) and an "Agent tools" line listing each agent's enabled tools: check these first
-  when
-  "the model never called tool X". Tests: `export.rs` (generated code), `runner.rs` (real Python;
-  the codegraph one is skipped without the `codegraph` command).
+* **No built-in tools**: an agent can enable only the workflow's own tools (`Graph::available_tools`). The former
+  `bash` and `codegraph` built-ins were replaced by the `run_shell` and `code_*` templates; a single-file workflow that
+  still names them reports an unknown tool (project folders hold their own copy and keep working).
+* **Project directory**: `runview::project_dir` (saved `.relay.json` folder, else the imported source's folder, else the
+  working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses any tool whose code mentions it
+  (`Graph::project_dir_tools`), unless the Environment table already sets it. It is a default directory, **not a
+  sandbox**; the generated module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL` in tools
+  that start processes: the runner's stdin carries human replies. The run log then starts with a "Project directory"
+  line naming those tools (also when the Environment table supplies the value) and an "Agent tools" line listing each
+  agent's enabled tools: check these first when "the model never called tool X".
 * **Presets** (`ToolDef::preset` in `model.rs`): the ready-made `fetch_url` allows `http` and `https` URLs only; any
   other scheme (`file:`, `ftp:`, `data:`, a URL without a scheme) is refused before `urlopen`, so the model cannot read
   local files through it. Link-local addresses (cloud metadata) are refused too, and every redirect is checked the same
   way (`urlopen` alone would follow one to `ftp:`). Loopback is deliberately not blocked (local dev servers); a name
   that resolves differently between the check and the request (DNS rebinding) is not covered. A preset is copied into
-  the workflow and never refreshed, so `ToolDef::outdated_warning` flags the earlier bodies (`OLD_FETCH_URL_CODE`, `OLD_CALCULATOR_CODE`) in
+  the workflow and never refreshed, so `ToolDef::outdated_warning` flags the earlier bodies (`OLD_FETCH_URL_CODE`, and `OLD_CALCULATOR_CODE` of the removed Calculator preset) in
   the notes card when a project is opened: add the body there when you change the preset for a safety reason.
 * **Bounds added by the tool scan**: `grep` matches a pattern with a repeat (`*`, `+`, `{`)
   in a child Python that is killed after `RELAY_GREP_TIMEOUT` (a running match cannot be interrupted from a thread).
@@ -43,8 +28,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   unless the other anchor tells. A file in a `secrets/`, `.secrets/` or `.env/` folder is a secrets file unless it is
   source code. `run_shell` judges `cp` / `mv` / `install` / `touch` ... in command position only, and redirects by their
   target; it remembers its last six commands, so two that take turns are a loop too. CodeGraph tools sync only when the
-  names, sizes or times of the project's files changed since the last sync of the process. `calculator` limits whole
-  numbers to 10 000 bits. MCP calls have no timeout unless `RELAY_MCP_TIMEOUT` is set (helper text in `nodegen.rs` and
+  names, sizes or times of the project's files changed since the last sync of the process.  MCP calls have no timeout unless `RELAY_MCP_TIMEOUT` is set (helper text in `nodegen.rs` and
   `relay_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
   and process trees are ended with `taskkill` (not tried on Windows).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
@@ -63,13 +47,16 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   insert modes make the model quote the current text of the line (`first_line` / `after_text`) so a stale number is
   refused; a wrong indentation of `old` is corrected when exactly one place matches; CRLF files and permission bits are
   kept; writes go through a temp file and rename under a lock on the folder (parallel tool calls); a Python / JSON file
-  that stops parsing gets a warning (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
+  that stops parsing gets a warning; an edit that changes only numbers, on the same lines, is applied
+  `RELAY_EDIT_REPEAT` (3, 0 = off) times and then refused until another edit of the file lands (counts in
+  `sys.__dict__`, per process: a renumbered debug print before every rerun is a loop the shell guard cannot see,
+  revision 4) (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
   creates folders and refuses to replace a file of 30+ lines with under half as many unless `allow_shrink=true`: the
   framework asked for the same call twice, which needs run state, so this is a flag). Left out on purpose: the
   framework's run-wide state (undo history, "stuck on this file" refusals, write guards, repeat detection),
   `read_files`, symbol reads, `restore_file`, the cut-off-content check of `write_file`. These tools are a guard rail,
   **not a sandbox** (a symlink swapped after the check, a hostile repository config beyond the filters named above).
-  **`run_shell`** (`run_shell.py`, from the framework's `run_shell`): the built-in `bash` plus a policy, run through
+  **`run_shell`** (`run_shell.py`, from the framework's `run_shell`): a shell with a policy, run through
   `Popen(shell=True)` in a new session (the whole process group is killed at the end), stdout and stderr merged, output
   cut to its first 16 kB and last 48 kB with progress / passing-test lines dropped once the head is full, ending with
   `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only,

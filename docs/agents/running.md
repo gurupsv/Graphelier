@@ -131,7 +131,7 @@ fields are cleaned), a new *source* of text (a file, a new stream) must be passe
 narrows leaks to what Relay
 shows and stores; Langfuse traces come straight from the Python process.
 **Run history** (`history.rs`, `runview.rs`): `start_run` opens a `Recorder` in `<project dir>/.relay/runs` (project dir
-as for `bash`: saved project, else
+the folder the project tools work in: saved project, else
 imported source, else, for an unsaved workflow, `<settings folder>/runs`; under `cfg!(test)` the last case saves nothing
 so tests never touch the
 developer's settings folder). What is saved is what the UI was given **after the scrubber**: events (`ingest`), lines

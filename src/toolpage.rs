@@ -8,7 +8,7 @@ use egui::{RichText, Ui};
 
 use crate::app::App;
 use crate::history::unix_now;
-use crate::model::{ToolDef, BUILTIN_TOOLS};
+use crate::model::ToolDef;
 use crate::theme::*;
 use crate::toollib::{self, Library, State};
 use crate::toolpkg;
@@ -471,11 +471,6 @@ impl App {
             let d = ToolDef::preset(label);
             starters.push((label.to_string(), d));
         }
-        for b in BUILTIN_TOOLS {
-            if let Some(d) = ToolDef::builtin(b) {
-                starters.push((format!("{b} (built in)"), d));
-            }
-        }
         let mut take: Option<usize> = None;
         for (i, (label, d)) in starters.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -770,7 +765,7 @@ mod tests {
         let mut app = App::new();
         app.library = Library::load(vec![]);
         let name = app.graph.add_tool_preset("Run shell");
-        assert_eq!(app.graph.add_tool_preset("Calculator"), "calculator");
+        assert_eq!(app.graph.add_tool_preset("Current time"), "current_time");
         let now = crate::tooltpl::starter("relay:run_shell").unwrap();
         let o = app.graph.tools[0].origin.clone().expect("a template of Relay is linked");
         assert_eq!((name.as_str(), o.library.as_str(), o.version, o.hash.as_str()), ("run_shell", "relay:run_shell", now.rev, now.hash.as_str()));

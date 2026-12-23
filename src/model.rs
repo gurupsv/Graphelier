@@ -443,14 +443,14 @@ impl ToolDef {
     /// and does not stop a run; a copy that was edited is the user's own code and gets none.
     pub fn outdated_warning(&self) -> Option<String> {
         let code = self.code.trim();
-        let (preset, risk) = if OLD_FETCH_URL_CODE.contains(&code) {
-            ("Fetch a URL", "it can read local files or cloud metadata")
+        let (preset, risk, fix) = if OLD_FETCH_URL_CODE.contains(&code) {
+            ("Fetch a URL", "it can read local files or cloud metadata", "remove it and add the preset again")
         } else if code == OLD_CALCULATOR_CODE {
-            ("Calculator", "an expression such as 9 ** 9 ** 9 keeps computing for hours")
+            ("Calculator", "an expression such as 9 ** 9 ** 9 keeps computing for hours", "remove it, the preset is gone")
         } else {
             return None;
         };
-        Some(format!("Tool “{}” has an older, unsafe version of “{preset}” ({risk}): remove it and add the preset again", self.name))
+        Some(format!("Tool “{}” has an older, unsafe version of “{preset}” ({risk}): {fix}", self.name))
     }
 
     /// Problems of the tool options (same texts as `relay_run.py` `tool_problems`).
@@ -2128,33 +2128,22 @@ impl Graph {
     }
 }
 
-/// Name of the built-in shell tool (see `ToolDef::bash`).
-pub const BASH_TOOL: &str = "bash";
-
-/// Name of the built-in code search tool (see `ToolDef::codegraph`).
-pub const CODEGRAPH_TOOL: &str = "codegraph";
-
-/// Tools every workflow offers without being added, in display order.
-pub const BUILTIN_TOOLS: [&str; 2] = [BASH_TOOL, CODEGRAPH_TOOL];
-
-/// Environment variable that tells the `bash` tool which folder is the project directory.
+/// Environment variable that tells the project tools which folder is the project directory.
 pub const PROJECT_DIR_VAR: &str = "RELAY_PROJECT_DIR";
 
 impl Graph {
-    /// Tool names an agent can enable: the built-in ones first, then the workflow's own.
+    /// Tool names an agent can enable.
     pub fn available_tools(&self) -> Vec<String> {
-        let mut names: Vec<String> = BUILTIN_TOOLS.iter().filter(|b| !self.tools.iter().any(|t| t.name == **b)).map(|b| b.to_string()).collect();
-        names.extend(self.tools.iter().map(|t| t.name.clone()));
-        names
+        self.tools.iter().map(|t| t.name.clone()).collect()
     }
 
-    /// The definition behind a tool name. A tool of the workflow wins over a built-in of the same name.
+    /// The definition behind a tool name.
     pub fn find_tool(&self, name: &str) -> Option<ToolDef> {
-        self.tools.iter().find(|t| t.name == name).cloned().or_else(|| ToolDef::builtin(name))
+        self.tools.iter().find(|t| t.name == name).cloned()
     }
 
     /// The tools an AI agent has switched on that work in the project directory (`RELAY_PROJECT_DIR`),
-    /// in `available_tools` order: the built-in ones (or customized copies) and any tool of the workflow
+    /// in `available_tools` order: any tool of the workflow
     /// whose code reads that variable, such as the project file tools of the "+ Add tool…" menu.
     pub fn project_dir_tools(&self) -> Vec<String> {
         self.available_tools()
@@ -2184,54 +2173,11 @@ impl Graph {
         self.tools.push(t);
         name
     }
-
-    /// True when the built-in `name` is in use by an agent and the workflow has no tool of that name.
-    pub fn uses_builtin(&self, name: &str) -> bool {
-        !self.tools.iter().any(|t| t.name == name) && self.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.iter().any(|t| t == name))
-    }
 }
 
 impl ToolDef {
-    /// A built-in tool by name.
-    pub fn builtin(name: &str) -> Option<ToolDef> {
-        match name {
-            BASH_TOOL => Some(ToolDef::bash()),
-            CODEGRAPH_TOOL => Some(ToolDef::codegraph()),
-            _ => None,
-        }
-    }
-
-    /// The built-in code search tool: asks the project's CodeGraph index (the `codegraph` command
-    /// line tool) for the symbols and call paths that answer a question about the code. A missing
-    /// index is built on first use.
-    pub fn codegraph() -> ToolDef {
-        ToolDef {
-            name: CODEGRAPH_TOOL.into(),
-            description: "Search the project's code with CodeGraph. Give a question or a few symbol or file names (for example 'how does login create a session' or 'AuthService loginUser') and get back the relevant functions' source with line numbers plus the call paths between them. Prefer this over grep or cat to understand or locate code. Uses the project's CodeGraph index (.codegraph/): built on first use when missing, brought up to date before each query.".into(),
-            params: "query: str, max_files: int = 0".into(),
-            returns: "str".into(),
-            code: crate::tooltpl::codegraph_code(),
-            origin: None,
-            ..Default::default()
-        }
-    }
-
-    /// The built-in shell tool every workflow offers. Commands run in the project directory
-    /// (`RELAY_PROJECT_DIR`, set by Relay for each run; the current folder when it is unset).
-    pub fn bash() -> ToolDef {
-        ToolDef {
-            name: BASH_TOOL.into(),
-            description: "Run a shell command (cat, ls, grep, sed, awk, echo, python3, git, ...) in the project directory and return its output, error output and exit code. When you have tools that read, search or edit files, use those for that and the shell for the rest (tests, builds, git). Each call starts a new shell, so `cd` does not carry over. The shell sees only basic environment variables (PATH, HOME, ...), no API keys.".into(),
-            params: "command: str, timeout: int = 60".into(),
-            returns: "str".into(),
-            code: BASH_CODE.into(),
-            origin: None,
-            ..Default::default()
-        }
-    }
-
     /// Names of the ready-made tools offered by "Add tool".
-    pub const PRESETS: [&'static str; 4] = ["Blank tool", "Calculator", "Current time", "Fetch a URL"];
+    pub const PRESETS: [&'static str; 3] = ["Blank tool", "Current time", "Fetch a URL"];
 
     /// The ready-made tools that work on the project's files (listed after `PRESETS` in the menu).
     pub const PROJECT_PRESETS: [&'static str; 7] = crate::tooltpl::LABELS;
@@ -2253,12 +2199,6 @@ impl ToolDef {
             ..Default::default()
         };
         match which {
-            "Calculator" => t(
-                "calculator",
-                "Evaluate an arithmetic expression such as '2 * (3 + 4)'. Whole numbers are limited to about 3000 digits.",
-                "expression: str",
-                CALCULATOR_CODE,
-            ),
             "Current time" => t(
                 "current_time",
                 "Get the current date and time in UTC (ISO 8601).",
@@ -2275,33 +2215,6 @@ impl ToolDef {
         }
     }
 }
-
-const CALCULATOR_CODE: &str = r#"import ast
-import operator as op
-
-ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow, ast.USub: op.neg}
-most_bits = 10_000  # about 3000 digits: `9 ** 9 ** 9` would compute for hours
-
-
-def ev(node):
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return node.value
-    if isinstance(node, ast.BinOp) and type(node.op) in ops:
-        a, b = ev(node.left), ev(node.right)
-        if isinstance(a, int) and isinstance(b, int):
-            bits = a.bit_length() * b if type(node.op) is ast.Pow and abs(a) > 1 else a.bit_length() + b.bit_length() if type(node.op) is ast.Mult else 0
-            if bits > most_bits:
-                raise ValueError("the result is too large")
-        return ops[type(node.op)](a, b)
-    if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
-        return ops[type(node.op)](ev(node.operand))
-    raise ValueError("unsupported expression")
-
-
-try:
-    return str(ev(ast.parse(expression, mode="eval").body))
-except (ArithmeticError, ValueError, TypeError, SyntaxError, RecursionError, MemoryError) as e:
-    return f"error: {e}""#;
 
 const FETCH_URL_CODE: &str = r#"import ipaddress
 import os
@@ -2355,82 +2268,7 @@ const OLD_FETCH_URL_CODE: [&str; 2] = [
     "import urllib.parse\nimport urllib.request\n\nscheme = urllib.parse.urlsplit(url.strip()).scheme.lower()\nif scheme not in (\"http\", \"https\"):\n    return f\"error: only http and https URLs are allowed, not {scheme or 'a URL without a scheme'!r}: this tool does not read files\"\nwith urllib.request.urlopen(url.strip(), timeout=10) as response:\n    return response.read(4000).decode(\"utf-8\", \"replace\")",
 ];
 
-const BASH_CODE: &str = r#"import codecs
-import io
-import locale
-import re
-import signal
-import subprocess
-import sys
-import threading
-import time
 
-root = os.environ.get("RELAY_PROJECT_DIR") or os.getcwd()
-# An allowlist, so API keys and tokens never reach the command. RELAY_BASH_KEEP_ENV=NAME1,NAME2 adds variables.
-allow = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "TERM", "TZ", "CI", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "VIRTUAL_ENV", "PYENV_ROOT", "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY", "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE"}
-secret = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|DSN|DATABASE_URL)", re.I)
-keep = {k.strip() for k in os.environ.get("RELAY_BASH_KEEP_ENV", "").split(",")}
-env = {k: v for k, v in os.environ.items() if k in keep or ((k in allow or k.startswith(("LC_", "XDG_"))) and not secret.search(k))}
-if sys.prefix != sys.base_prefix:  # inside a virtualenv: `python` means this interpreter
-    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
-limit = max(1, min(timeout, 600))
-posix = os.name == "posix"
-proc = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=posix)
-kept = [["", 0], ["", 0]]  # stdout, stderr: each the first 10000 characters and the length of all of it
-
-
-def drain(pipe, box):
-    """Keep the start of a stream and count the rest: a runaway command never fills the memory."""
-    # read1 hands over what has arrived: waiting for a full block would lose it while something still holds the pipe
-    text = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder(locale.getpreferredencoding(False))("replace"), True)
-    try:
-        while True:
-            data = pipe.read1(65536)
-            chunk = text.decode(data, not data)
-            box[1] += len(chunk)
-            box[0] += chunk[:10000 - len(box[0])]
-            if not data:
-                return
-    except (OSError, ValueError):
-        pass  # the pipe closed under the reader (the process group was killed)
-
-
-def stop():
-    try:
-        if posix:
-            os.killpg(proc.pid, signal.SIGKILL)
-        else:  # Windows has no process group to signal: end the tree
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-            proc.kill()
-    except (ProcessLookupError, PermissionError):
-        pass  # nothing is left of the group
-
-
-readers = [threading.Thread(target=drain, args=(pipe, box), daemon=True) for pipe, box in zip((proc.stdout, proc.stderr), kept)]
-for reader in readers:
-    reader.start()
-timed_out = False
-try:
-    proc.wait(timeout=limit)
-except subprocess.TimeoutExpired:
-    timed_out = True
-finally:
-    stop()  # the timed-out command, and what it left in the background (those would hold the pipes open)
-    end = time.monotonic() + 2  # a child that started its own session survives and keeps the pipes open
-    for reader in readers:
-        reader.join(max(0, end - time.monotonic()))
-if timed_out:
-    return f"error: the command did not finish within {limit} seconds"
-(out, out_len), (err, err_len) = kept
-if err:
-    out = out + ("\n" if out else "") + "[stderr]\n" + err
-whole = out_len + err_len + (9 + (1 if out_len else 0) if err_len else 0)  # what the output would measure without the cap
-if whole > 10000:
-    out = out[:10000] + f"\n[truncated: {whole} characters in total]"
-return f"{out or '(no output)'}\n[exit code {proc.returncode}]""#;
-
-/// For tests: Start -> “Split” (for each item of `docs`, as `doc`) -> “Shout” (appends `doc` in capitals to `results`,
-/// a list with a reducer) -> End; an empty list goes to “Nothing” (sets `empty`) -> End. Returns (graph, split, shout).
 #[cfg(test)]
 pub fn map_sample() -> (Graph, NodeId, NodeId) {
     let mut g = Graph::default();
@@ -2913,23 +2751,6 @@ mod tests {
             Some("state.priority == \"high\" and state.priority != state.tier".into());
         let reads = g.state_reads(g.node(route).unwrap());
         assert_eq!(reads, vec!["priority".to_string(), "tier".to_string()]);
-    }
-
-    #[test]
-    fn bash_is_a_built_in_tool_every_agent_can_use() {
-        let mut g = Graph::default();
-        let a = g.add_node(Kind::Agent, pos2(0.0, 0.0));
-        assert_eq!(g.available_tools(), vec!["bash".to_string(), "codegraph".to_string()]);
-        assert!(g.tools.is_empty(), "built-ins are not stored in the workflow");
-        assert!(!g.agents_use_project_dir());
-        g.node_mut(a).unwrap().cfg.tools = vec!["bash".into(), "codegraph".into()];
-        assert!(g.agents_use_project_dir() && g.uses_builtin("bash") && g.uses_builtin("codegraph"));
-        assert!(!g.issues().iter().any(|i| i.contains("unknown tool")), "{:?}", g.issues());
-        // a customised copy replaces the built-in one instead of duplicating it
-        g.tools.push(ToolDef::bash());
-        assert_eq!(g.available_tools(), vec!["codegraph".to_string(), "bash".to_string()]);
-        assert!(g.agents_use_project_dir() && !g.uses_builtin("bash") && g.uses_builtin("codegraph"));
-        assert!(!g.issues().iter().any(|i| i.contains("Two tools")), "{:?}", g.issues());
     }
 
     #[test]

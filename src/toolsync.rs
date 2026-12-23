@@ -402,15 +402,15 @@ mod tests {
         let lib = Library::load(vec![]);
         let mut g = crate::model::Graph::default();
         let blank = g.add_tool_preset("Blank tool");
-        let calc = g.add_tool_preset("Calculator");
+        let clock = g.add_tool_preset("Current time");
         let custom = g.tools.iter_mut().find(|t| t.name == blank).unwrap();
         custom.code = "return 'only for this workflow'".into();
         // a custom tool that carries the name of a starter tool, but its own code
-        let mut clash = g.tools.iter().find(|t| t.name == calc).unwrap().clone();
+        let mut clash = g.tools.iter().find(|t| t.name == clock).unwrap().clone();
         clash.name = "grep".into();
         clash.code = "return 'my own grep'".into();
         g.tools.push(clash);
-        assert!(g.tools.iter().all(|t| t.origin.is_none()), "blank, Calculator and a custom grep have no origin");
+        assert!(g.tools.iter().all(|t| t.origin.is_none()), "blank, Current time and a custom grep have no origin");
         let file = root.join("w.relay.json");
         std::fs::write(&file, project::to_json(&g, "W", "")).unwrap();
         let dir = root.join("proj");

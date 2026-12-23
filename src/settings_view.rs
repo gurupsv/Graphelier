@@ -6,7 +6,7 @@ use egui::{pos2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
 use crate::app::App;
 use crate::env::{self, EnvVar};
 use crate::export;
-use crate::model::{is_py_ident, ToolDef, BASH_TOOL, BUILTIN_TOOLS, MESSAGES_TYPE};
+use crate::model::{is_py_ident, ToolDef, MESSAGES_TYPE};
 use crate::theme::*;
 use crate::ui_kit as kit;
 
@@ -322,7 +322,7 @@ impl App {
     fn tools_section(&mut self, ui: &mut Ui, now: f64) -> bool {
         let mut changed = false;
         kit::separator(ui);
-        let count = BUILTIN_TOOLS.iter().filter(|n| !self.graph.tools.iter().any(|t| t.name == **n)).count() + self.graph.tools.len();
+        let count = self.graph.tools.len();
         let title = RichText::new(format!("TOOLS FOR AGENTS ({count})")).size(10.0).strong().color(pal().muted);
         let shown = self.tools_open;
         let r = egui::CollapsingHeader::new(title).id_salt("tools_section").open(Some(shown)).show(ui, |ui| {
@@ -413,52 +413,14 @@ impl App {
         }
         let mut remove: Option<usize> = None;
         let used: Vec<String> = self.graph.nodes.iter().flat_map(|n| n.cfg.tools.clone()).collect();
-        let shown_builtins: Vec<&str> = BUILTIN_TOOLS.iter().copied().filter(|n| !self.graph.tools.iter().any(|t| t.name == *n)).collect();
-        if shown_builtins.len() + self.graph.tools.len() > 1 {
+        if self.graph.tools.len() > 1 {
             ui.horizontal(|ui| {
                 if kit::small_button(ui, "Collapse all", "Fold every tool to one line") {
-                    self.tools_folded = shown_builtins.iter().map(|n| builtin_key(n)).chain(self.graph.tools.iter().map(|t| t.name.clone())).collect();
+                    self.tools_folded = self.graph.tools.iter().map(|t| t.name.clone()).collect();
                 }
                 if kit::small_button(ui, "Expand all", "Open every tool") {
                     self.tools_folded.clear();
                 }
-            });
-        }
-        for name in shown_builtins {
-            let key = builtin_key(name);
-            let folded = self.tools_folded.contains(&key);
-            kit::card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if fold_toggle(ui, !folded) {
-                        toggle(&mut self.tools_folded, &key);
-                    }
-                    ui.label(RichText::new("@tool").monospace().size(11.0).color(pal().primary));
-                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(pal().ink));
-                    ui.label(RichText::new("built in").size(11.0).color(pal().muted));
-                    if folded && used.iter().any(|t| t == name) {
-                        ui.label(RichText::new("· used by an agent").size(11.0).color(pal().muted));
-                    }
-                });
-                if folded {
-                    return;
-                }
-                if name == BASH_TOOL {
-                    kit::hint(ui, "Runs a shell command (cat, grep, sed, awk, echo, python3, …) and returns its output and exit code. Commands start in the project directory: the folder of the saved .relay.json file (or of the imported .py file), else the folder Relay was started in. Set RELAY_PROJECT_DIR in Environment to use another folder.");
-                    kit::hint(ui, "It is not a sandbox: a command can still reach files outside that folder. Give it only to agents you trust to run commands on this computer.");
-                } else {
-                    kit::hint(ui, "Asks the project's CodeGraph index (the `codegraph` command) for the symbols, source and call paths that answer a question about the code. A missing .codegraph/ index is built in the project directory on first use (`codegraph init`, kept out of git); an existing one is brought up to date (`codegraph sync`) before each query.");
-                }
-                ui.horizontal(|ui| {
-                    if kit::small_button(ui, "Customize…", "Add an editable copy of this tool to the workflow (it replaces the built-in one)") {
-                        if let Some(copy) = ToolDef::builtin(name) {
-                            self.graph.tools.insert(0, copy);
-                            changed = true;
-                        }
-                    }
-                    if used.iter().any(|t| t == name) {
-                        kit::hint(ui, "used by an agent");
-                    }
-                });
             });
         }
         let mut renames: Vec<(String, String)> = vec![];
@@ -590,10 +552,6 @@ impl App {
 }
 
 /// One line for the Observability section and the Run tab, with its colour.
-fn builtin_key(name: &str) -> String {
-    format!("built-in:{name}")
-}
-
 fn toggle(set: &mut std::collections::HashSet<String>, key: &str) {
     if !set.remove(key) {
         set.insert(key.to_string());
