@@ -442,7 +442,7 @@ them. To find out why a CI run went wrong:
 cargo run --release -- path/to/graph.py     # open a file at start-up
 ```
 
-or click **Open** (a drop-down: **File…** or **Folder…**, both starting in the folder you opened from last, followed by up to 10 recently opened workflows), press `Ctrl/Cmd+O`, or drop a `.py` (or `.relay.json`) file on the window. There is also a
+or click **Open** (a drop-down: **File…** or **Folder…**, both starting in the folder you opened from last, followed by up to 10 recently opened workflows; when there is none, the two built-in examples, **Dev pipeline** and **WeatherHelper**, are listed there, as editable copies in the `examples` folder beside the settings file), press `Ctrl/Cmd+O`, or drop a `.py` (or `.relay.json`) file on the window. There is also a
 headless mode: `relay --dump file.py` prints what was understood, and `relay --export file.py` prints
 the code Export would write (also for a `.relay.json` project).
 

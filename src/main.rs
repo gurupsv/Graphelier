@@ -11,6 +11,7 @@ mod config;
 mod doc_check;
 mod docs;
 mod env;
+mod examples;
 mod export;
 mod folder;
 mod history;
@@ -258,6 +259,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|_cc| {
             let mut app = app::App::new();
+            app.offer_examples(0.0);
             // `relay path/to/graph.py` opens that file straight away.
             if let Some(path) = std::env::args_os().nth(1) {
                 app.import_file(std::path::Path::new(&path), 0.0);

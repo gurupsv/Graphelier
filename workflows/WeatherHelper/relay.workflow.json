@@ -2,8 +2,8 @@
   "$schema": "./relay.workflow.schema.json",
   "format": "relay-project",
   "version": 2,
-  "runtime": 4,
-  "name": "Untitled workflow",
+  "runtime": 43,
+  "name": "Weather based Travel Planner",
   "workspace": "Engineering",
   "settings": {
     "checkpointer": false,
@@ -17,12 +17,12 @@
   },
   "tools": [
     {
-      "name": "my_tool",
-      "description": "Describe what this tool does and when the model should use it.",
-      "params": "query: str",
+      "name": "get_weather",
+      "description": "Daily weather for a place between two dates (YYYY-MM-DD, inclusive). Use it before advising on a trip.",
+      "params": "place: str, start_date: str, end_date: str",
       "returns": "str",
       "code": {
-        "file": "tools/my_tool.py"
+        "file": "tools/get_weather.py"
       }
     }
   ],
@@ -45,6 +45,9 @@
         "system_prompt": {
           "file": "prompts/ai_agent_1.system.md"
         },
+        "tools": [
+          "get_weather"
+        ],
         "output_key": "ai_agent_1_output"
       }
     }

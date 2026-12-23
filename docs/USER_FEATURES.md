@@ -178,6 +178,10 @@ ask. Exporting does not count as saving.
 
 **Open** is a drop-down: **File…**, **Folder…**, then up to 10 recently opened workflows.
 
+When that list has nothing to open (the first start, or every entry forgotten, moved or deleted), it holds two example
+workflows to learn the editor with: **Dev pipeline** and **WeatherHelper**. They are editable copies in the `examples`
+folder beside the settings file; your changes to them are never written over.
+
 # Part 2: the rest of Relay
 
 ## Workflows and tabs

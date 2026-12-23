@@ -21,6 +21,11 @@
         "recursion_limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most steps a run may take; guards loops." },
         "description": { "$ref": "#/$defs/text" },
         "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the relay_tools package instead of being written into the code. Default (absent): embed." },
+        "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
+        "chat_input": { "type": "string", "description": "State key the Run tab's chat writes the request into. Default (absent): a key no node writes." },
+        "chat_output": { "type": "string", "description": "State key the Run tab's chat shows as the final output. Default (absent): the last text a node wrote." },
+        "shared_prompt_file": { "type": "string", "description": "A file in the project folder, such as AGENTS.md, whose text follows the system prompt of every agent and Model node. Default (absent): LLM_SHARED_PROMPT_FILE, else none." },
+        "shared_prompt": { "$ref": "#/$defs/text", "description": "Instructions put after that file, at the end of each node's system prompt." },
         "default_model": { "type": "string", "description": "provider:model, $VAR, or $VAR|provider:model. Used by agents and routers with no model of their own." }
       }
     },
@@ -57,6 +62,19 @@
           "params": { "type": "string", "description": "Python parameter list, for example: path: str, limit: int = 100" },
           "returns": { "type": "string" },
           "code": { "$ref": "#/$defs/text", "description": "The function body (not the def line)." },
+          "arg_docs": {
+            "type": "array",
+            "description": "What the model is told about each parameter (written as Annotated[type, \"description\"]).",
+            "items": {
+              "type": "object",
+              "required": ["name", "description"],
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" }, "description": { "type": "string" } }
+            }
+          },
+          "reads_state": { "type": "boolean", "description": "The body gets `state`, a copy of the workflow state when the agent was called." },
+          "errors_to_model": { "type": "boolean", "description": "An exception in the body is returned to the model as \"error: Type: message\" instead of failing the run." },
+          "async": { "type": "boolean", "description": "The body is a coroutine (async def, may await); agents still call it like any tool." },
           "origin": {
             "type": "object",
             "description": "The tool library entry this tool was copied from (Relay only; the runtime ignores it).",
@@ -68,6 +86,33 @@
               "hash": { "type": "string" }
             }
           }
+        }
+      }
+    },
+    "mcp_servers": {
+      "type": "array",
+      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. RELAY_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
+      "items": {
+        "type": "object",
+        "required": ["name", "transport"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "transport": { "enum": ["stdio", "http"] },
+          "command": { "type": "string", "description": "stdio: the program to start." },
+          "args": { "type": "array", "items": { "type": "string" } },
+          "env": { "type": "array", "items": { "type": "string" }, "description": "stdio: names of environment variables passed on to the server." },
+          "url": { "type": "string", "description": "http: the streamable HTTP endpoint." },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "value"],
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" }, "value": { "type": "string", "description": "$VAR / ${VAR} is read from the environment at run time." } }
+            }
+          },
+          "tools": { "type": "array", "items": { "type": "string" }, "description": "Only these tools of the server (empty or missing = all)." }
         }
       }
     },
@@ -93,11 +138,11 @@
       "additionalProperties": false,
       "properties": {
         "ident": { "type": "string", "minLength": 1, "description": "Unique name; edges refer to it. For nodes with code it is the Python function name." },
-        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human"] },
+        "kind": { "enum": ["start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph", "model", "tool_node"] },
         "name": { "type": "string", "description": "Display name on the canvas." },
         "rules": {
           "type": "array",
-          "description": "Conditional nodes: one branch per rule, the last one without an expression is the default.",
+          "description": "Conditional nodes: one branch per rule, the last one without an expression is the default. Update-state nodes with rules pick their next node themselves (Command(update=.., goto=..)), one output per rule.",
           "items": {
             "type": "object",
             "required": ["name"],
@@ -117,16 +162,59 @@
       "additionalProperties": false,
       "properties": {
         "model": { "type": "string" },
+        "shared_prompt": { "type": "boolean", "description": "Agent and Model nodes: false keeps the shared instructions out of this node's system prompt. Default: true." },
         "system_prompt": { "$ref": "#/$defs/text" },
         "prompt": { "$ref": "#/$defs/text", "description": "User message; {state.key} is filled from the state." },
-        "temperature": { "type": ["number", "null"] },
+        "temperature": { "type": ["number", "null"], "description": "Sampling temperature of an agent or LLM router; null: the provider default (an LLM router then uses LLM_ROUTER_TEMPERATURE when it is set)." },
+        "reasoning": { "enum": ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort of the node's model calls; empty: LLM_REASONING_EFFORT, else the provider default." },
         "tools": { "type": "array", "items": { "type": "string" } },
         "output_key": { "type": "string" },
         "use_history": { "type": "boolean" },
+        "keep_history": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "messages kept in the shared history; 0 = LLM_HISTORY_MESSAGES, else all" },
+        "resume": { "type": "boolean", "description": "continue the agent's own earlier conversation (state key <ident>_conversation) on a later visit" },
         "context_keys": { "type": "array", "items": { "type": "string" } },
-        "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200 },
-        "clear_after": { "type": "integer", "minimum": 1000, "maximum": 1000000 },
+        "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200, "description": "0 = LLM_KEEP_TOOL_RESULTS, else off; LLM_CLEAR_TOOL_INPUTS=1 also clears the arguments of those calls" },
+        "clear_after": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "0 = LLM_CLEAR_AFTER, else LangChain's default" },
+        "answer_fields": {
+          "type": "array",
+          "description": "Agents: a structured answer (response_format) instead of text, one field each; the output key then holds a dict.",
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "enum": ["str", "int", "float", "bool", "list[str]"] },
+              "description": { "type": "string" }
+            }
+          }
+        },
+        "summarize_after": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "0 = LLM_SUMMARIZE_AFTER, unset there too = no summarising" },
+        "pii_types": { "type": "array", "items": { "enum": ["email", "credit_card", "ip", "mac_address", "url"] }, "description": "Agents: personal data kept from the model; empty = LLM_PII_TYPES" },
+        "pii_strategy": { "enum": ["", "redact", "mask", "hash", "block"], "description": "Empty = LLM_PII_STRATEGY, else redact" },
+        "block_pattern": { "type": "string", "description": "A regex that stops the run when a message of an agent matches; empty = LLM_BLOCK_PATTERN" },
+        "fallback_models": { "type": "array", "items": { "type": "string" }, "description": "Agents: models tried in turn when a model call fails (provider:model, $VAR, $VAR|fallback); empty = LLM_FALLBACK_MODELS" },
+        "approve_tools": { "type": "array", "items": { "type": "string" }, "description": "Agents: tools whose calls wait for a person's approval (approve, edit or reject) before they run" },
+        "max_model_calls": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Agents: model calls one run may make; 0 = LLM_MAX_MODEL_CALLS, unset = no limit" },
+        "max_tool_calls": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Agents: tool calls one run may make; 0 = LLM_MAX_TOOL_CALLS, unset = no limit" },
+        "llm_timeout": { "type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds per model request; 0 = LLM_TIMEOUT" },
+        "llm_max_retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 100, "description": "Retries of a failed model call; null = LLM_MAX_RETRIES" },
+        "max_tokens": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "Longest answer in tokens; 0 = LLM_MAX_TOKENS" },
+        "top_p": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Nucleus sampling; null = LLM_TOP_P" },
+        "seed": { "type": ["integer", "null"], "minimum": 0, "description": "Sampling seed; null = LLM_SEED" },
+        "summarize_keep": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "0 = LLM_SUMMARIZE_KEEP, else LangChain's default" },
         "code": { "$ref": "#/$defs/text", "description": "Tool nodes: the function body." },
+        "subgraph": { "type": "string", "description": "Subgraph nodes: the project folder it runs, relative to this workflow's folder or absolute." },
+        "subgraph_inputs": {
+          "type": "array",
+          "description": "Subgraph nodes: the subgraph's key filled from this workflow's key. None = every key both workflows have.",
+          "items": { "type": "object", "required": ["subgraph", "from"], "additionalProperties": false, "properties": { "subgraph": { "type": "string" }, "from": { "type": "string" } } }
+        },
+        "subgraph_outputs": {
+          "type": "array",
+          "description": "Subgraph nodes: this workflow's key taken from the subgraph's key. None = every key both workflows have.",
+          "items": { "type": "object", "required": ["into", "subgraph"], "additionalProperties": false, "properties": { "into": { "type": "string" }, "subgraph": { "type": "string" } } }
+        },
         "updates": {
           "type": "array",
           "items": {
@@ -139,9 +227,28 @@
         "llm_router": { "type": "boolean" },
         "router_model": { "type": "string" },
         "router_prompt": { "$ref": "#/$defs/text" },
+        "router_instruction": { "type": "string", "description": "LLM routers: what the model is told after the routes; {routes} = the route names. Empty = \"Answer with exactly one of: {routes}\"." },
+        "router_structured": { "type": "boolean", "description": "LLM routers: answer through a tool whose route must be one of the names (with_structured_output) instead of text." },
+        "map_over": { "type": "string", "description": "Rule routers: a state key holding a list. Set = the first branch's nodes run once per item, in parallel (LangGraph Send); the default branch is taken for an empty list." },
+        "subagents": { "type": "array", "items": { "type": "string" }, "description": "Agents: other agents (by ident) this agent may ask, one ask_<ident>(task) tool each. The asked agent starts with an empty conversation and returns only its answer." },
+        "ask_description": { "type": "string", "description": "Asked agents: when to ask it (the tool's description)." },
+        "handoffs": { "type": "array", "items": { "type": "string" }, "description": "Agents: nodes (by ident) this agent may hand the run over to, one transfer_to_<ident>(task) tool each (Command with graph=Command.PARENT); the task goes into the agent's output key." },
+        "map_as": { "type": "string", "description": "The key each run of a map branch finds its item under (default item)." },
         "question": { "$ref": "#/$defs/text" },
         "answer_key": { "type": "string" },
-        "retry": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "retry": { "type": "integer", "minimum": 0, "maximum": 50, "description": "Total attempts before the node's error propagates (RetryPolicy max_attempts); 0 = no retry." },
+        "retry_initial": { "type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds before the first retry; 0 = LangGraph's default (0.5)." },
+        "retry_backoff": { "type": "number", "minimum": 0, "maximum": 100, "description": "Each wait is the previous one times this (at least 1); 0 = LangGraph's default (2)." },
+        "retry_max_interval": { "type": "number", "minimum": 0, "maximum": 86400, "description": "The longest wait between attempts, seconds; 0 = LangGraph's default (128)." },
+        "retry_no_jitter": { "type": "boolean", "description": "Wait exactly the computed time (no random jitter)." },
+        "retry_on": { "type": "array", "items": { "type": "string" }, "description": "Exception classes that are retried: built-in names (ValueError) or module.Class; none = LangGraph's default." },
+        "cache": { "type": "boolean", "description": "Reuse the node's result for the same input (CachePolicy, in-memory cache for the process)." },
+        "cache_ttl": { "type": "integer", "minimum": 0, "maximum": 31536000, "description": "Seconds a cached result stays valid; 0 = for the whole process." },
+        "code_async": { "type": "boolean", "description": "Python steps: the code is a coroutine (async def, may await); it still runs in a synchronous graph." },
+        "timeout": { "type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds a call of the node may take before it fails with TimeoutError (then retries and on_error apply); 0 = no limit. Async code is cancelled; synchronous code finishes in the background, unused." },
+        "defer": { "type": "boolean", "description": "Run the node only when the run is about to end, after every other branch (defer=True)." },
+        "on_error": { "type": "string", "description": "When the node fails after its retries: go on at this node (ident, or the End node) instead of failing the run." },
+        "error_key": { "type": "string", "description": "State key that gets \"<node>: <ErrorType>: <message>\" when on_error is used; empty = error." },
         "pause_before": { "type": "boolean" },
         "pause_after": { "type": "boolean" },
         "notes": { "$ref": "#/$defs/text" }

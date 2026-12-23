@@ -56,7 +56,7 @@ project folders in the app (`App::folder`: `Folder { dir, baseline, owned }`, bo
 so `runview::project_dir` is the folder): New dialog (`NewDialog`, `create_project`: folder + blank workflow + runner),
 `open_folder`, `save_to_folder` / `write_folder`, `export_runner`, `update_runner` (writes `relay_run.py`,
 `requirements.txt` only when missing), the Open / Export drop-downs (`Menu`; Open also lists up to `RECENT_OPEN` = 10
-workflows of `Config::projects` that still exist), and `watch_folder` (once a second, `App::ui`): compares the baseline
+workflows of `Config::projects` that still exist; when none does, `examples.rs` writes the examples embedded from `workflows/` to `<settings folder>/examples`, never over an existing copy, and lists them, at startup and when Open is clicked), and `watch_folder` (once a second, `App::ui`): compares the baseline
 (text of every file as last read or written) with the disk; a clean tab reloads (`adopt`), a tab with unsaved changes
 sets `App::external` and the modal offers Reload from disk / Keep my changes; **Review changes…** in that modal opens
 the comparison (`App::open_merge`, `Folder::merge`, `merge_dialog` / `hunk_ui`): every change between this tab's files

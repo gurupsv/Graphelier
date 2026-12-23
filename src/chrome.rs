@@ -66,6 +66,7 @@ impl App {
             p.add(egui::Shape::line(vec![c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], Stroke::new(1.2, pal().muted)));
         }
         if ghost(ui, imp, "import", Icon::Import, "Open", "Open a project folder, a Relay workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, Shift for a folder, or drop it)") {
+            self.offer_examples(now);
             self.toggle_menu(crate::folder::Menu::Open, imp);
         }
         let save_tip = match (&self.folder, &self.project_path) {
