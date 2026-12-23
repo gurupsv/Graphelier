@@ -10,7 +10,8 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   still names them reports an unknown tool (project folders hold their own copy and keep working).
 * **Project directory**: `runview::project_dir` (saved `.relay.json` folder, else the imported source's folder, else the
   working folder) is put into `RELAY_PROJECT_DIR` by `start_run` when an agent uses any tool whose code mentions it
-  (`Graph::project_dir_tools`), unless the Environment table already sets it. It is a default directory, **not a
+  (`Graph::project_dir_tools`), unless Environment or the shell already sets it (`App::project_dir_setting`, which the
+  State & tools tab uses too). It is a default directory, **not a
   sandbox**; the generated module stays standalone (falls back to the current folder). Keep `stdin=DEVNULL` in tools
   that start processes: the runner's stdin carries human replies. The run log then starts with a "Project directory"
   line naming those tools (also when the Environment table supplies the value) and an "Agent tools" line listing each
@@ -106,11 +107,12 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   into the agent's system prompt if models keep grepping. **Models reach for the shell by habit**: an agent that has
   `run_shell` next to `read_file` / `grep` / `git_diff` used it for 72% of its shell calls to read and search (measured
   on a saved run), mostly because its prompt still described a two-tool `bash` + `codegraph` setup ("there is no edit
-  tool"). So every agent prompt must (1) name each tool the agent has, (2) say which tool replaces which shell command,
-  (3) scope `run_shell` to builds, tests, linters and `git status` / `log`, and (4) say commands start in the project
-  root (`cd` out of it is refused). The descriptions of `list_dir`, `read_file`, `grep`, `git_diff` and `run_shell` say
-  the same (`tooltpl::tests`), and `project::tests::the_dev_pipeline_prompts_name_the_tools_their_agents_have` fails
-  when a prompt of `workflows/dev_pipeline.relay.json` drifts. `check.py` tests them when the `codegraph` command is
+  tool"). So **how a tool works, and which tool
+  replaces which shell command, is written in the tool's description** (`tooltpl::tests` checks those of `list_dir`,
+  `read_file`, `grep`, `git_diff` and `run_shell`), which the model gets with every call. A prompt names a tool only for
+  a rule about that agent's work ("start with `code_explore`"), so tools can be added or removed without editing it;
+  `project::tests::the_dev_pipeline_prompts_leave_tool_usage_to_the_tool_descriptions` fails when a prompt of
+  `workflows/dev_pipeline.relay.json` names a tool its agent does not have or spells out a call. `check.py` tests them when the `codegraph` command is
   installed. **Adding a template:** add a label to `tooltpl::LABELS` (or `CODE_LABELS`), a `template` arm and a file;
   keep it standalone (no imports of its own besides the standard library, `os` comes from `nodegen::IMPORTS`) and extend
   `tooltpl/check.py`. In nested helper functions never assign to a tool parameter (`old`, `new`, `path`, ...): that

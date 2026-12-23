@@ -1606,14 +1606,26 @@ impl App {
         crate::interp::resolve(&self.run.python, &self.config.interpreter_of(&self.profile_id()), &project_dir(self.project_path.as_deref(), source), &self.config.interpreters)
     }
 
+    /// `RELAY_PROJECT_DIR` as a run of this tab sees it, with where it is set: Environment (the profile, then the
+    /// workflow), else the shell Relay was started from. `None` when it is unset or empty: the run then gets
+    /// `project_dir`. The run and the State & tools tab both decide by this.
+    pub fn project_dir_setting(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, &'static str)> {
+        let (value, from) = match self.effective_env().into_iter().find(|(k, _)| k == PROJECT_DIR_VAR) {
+            Some((_, v)) => (v, "Environment"),
+            None => (shell(PROJECT_DIR_VAR)?, "the shell"),
+        };
+        (!value.is_empty()).then_some((value, from))
+    }
+
     /// The environment of a run and the folder Relay chose for the built-in tools (if it did).
     fn run_env(&self, plan_path: &Path, mock: bool) -> (Vec<(String, String)>, Option<PathBuf>) {
         let mut env = self.effective_env();
-        // Tools that work on the project's files work here. A value set in Environment wins.
+        // Tools that work on the project's files work here. A value set in Environment or the shell wins.
         let env_file = env.iter().any(|(k, v)| k == SHARED_FILE_VAR && !v.trim().is_empty()) || std::env::var(SHARED_FILE_VAR).is_ok_and(|v| !v.trim().is_empty());
         let needs_dir = self.graph.agents_use_project_dir() || self.graph.reads_shared_file(env_file);
-        let tool_dir = (!env.iter().any(|(k, _)| k == PROJECT_DIR_VAR) && needs_dir).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
+        let tool_dir = (needs_dir && self.project_dir_setting(&|k| std::env::var(k).ok()).is_none()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
         if let Some(dir) = &tool_dir {
+            env.retain(|(k, _)| k != PROJECT_DIR_VAR); // an empty value means unset
             env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));
         }
         // Package mode: build the tool package from the library for this run and put it on PYTHONPATH.
@@ -1696,6 +1708,9 @@ impl App {
         let Some((path, plan, how)) = self.write_module(now) else { return false };
         let mock_now = self.run.mock;
         let (env, tool_dir) = self.run_env(&plan.path, mock_now);
+        let secret_dir = self.graph.env.iter().chain(&self.profile_vars()).any(|v| v.name.trim() == PROJECT_DIR_VAR && v.secret);
+        let uses_dir = self.graph.agents_use_project_dir() || self.graph.reads_shared_file(false);
+        let set_dir = self.project_dir_setting(&|k| std::env::var(k).ok()).filter(|_| uses_dir && !secret_dir).map(|(v, from)| format!("{v} (from {from})"));
         let profile_vars = self.profile_vars();
         let python = self.run_python();
         let profile_id = self.profile_id();
@@ -1733,10 +1748,7 @@ impl App {
                     r.intro("Runtime", how.clone());
                 }
                 // Where the built-in tools work: Relay's choice, or the Environment value (unless it is a secret).
-                let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or_else(|| {
-                    let var = self.graph.env.iter().chain(&profile_vars).rfind(|v| v.name.trim() == PROJECT_DIR_VAR && !v.value.is_empty());
-                    var.filter(|v| !v.secret && (self.graph.agents_use_project_dir() || self.graph.reads_shared_file(false))).map(|v| format!("{} (from Environment)", v.value))
-                });
+                let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or(set_dir);
                 r.intro("Run history", history_line);
                 if r.responses_api && !r.mock {
                     r.intro("OpenAI Responses API", "on: OpenAI models made with init_chat_model use use_responses_api=True (models the code builds another way are unchanged)");
@@ -1904,6 +1916,19 @@ mod tests {
         assert!(!app.graph.reads_shared_file(false) && told(&app).is_none());
         app.graph.settings.shared_prompt_file = "AGENTS.md".into();
         assert_eq!(told(&app).as_deref(), Some("/work/flows"));
+    }
+
+    /// `RELAY_PROJECT_DIR` in Environment wins over the shell's; unset or empty means the default folder.
+    #[test]
+    fn the_project_folder_comes_from_environment_then_the_shell() {
+        let mut app = App::new();
+        app.graph = crate::docs::blank_graph();
+        let shell = |_: &str| Some("/from/shell".to_string());
+        let none = |_: &str| None;
+        assert_eq!(app.project_dir_setting(&none), None);
+        assert_eq!(app.project_dir_setting(&shell), Some(("/from/shell".to_string(), "the shell")));
+        app.graph.env.push(crate::env::EnvVar::new(PROJECT_DIR_VAR, "/from/workflow", false));
+        assert_eq!(app.project_dir_setting(&shell), Some(("/from/workflow".to_string(), "Environment")));
     }
 
     #[test]

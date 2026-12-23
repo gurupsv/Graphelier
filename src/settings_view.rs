@@ -92,12 +92,12 @@ impl App {
         changed
     }
 
-    /// Instructions every agent and Model node starts its system prompt with.
+    /// Instructions every agent and Model node ends its system prompt with.
     fn shared_prompt_section(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         kit::separator(ui);
         kit::section(ui, "Shared instructions");
-        kit::hint(ui, "Put at the start of the system prompt of every agent and Model node: the file, then the text. A node can switch them off.");
+        kit::hint(ui, "Added after the system prompt of every agent and Model node: the file, then the text. A node can switch them off.");
         kit::label(ui, "File in the project folder");
         changed |= kit::line(ui, &mut self.graph.settings.shared_prompt_file, true);
         let file = self.graph.settings.shared_prompt_file.trim();
@@ -106,16 +106,38 @@ impl App {
         } else if file.is_empty() {
             kit::hint(ui, "For example AGENTS.md. Empty uses LLM_SHARED_PROMPT_FILE, if set.");
         } else {
-            let source = self.graph.provenance.as_ref().and_then(|p| p.path.as_deref());
-            let dir = crate::runview::project_dir(self.project_path.as_deref(), source);
-            kit::hint(ui, &match std::fs::metadata(dir.join(file)) {
-                Ok(m) if m.is_file() => format!("{} bytes in {}; every model call pays for them.", m.len(), dir.display()),
-                _ => format!("Not found in {}. A run stops unless the file is there.", dir.display()),
-            });
+            kit::hint(ui, &self.shared_file_status(file, &|k| std::env::var(k).ok()));
         }
         ui.add_space(4.0);
         changed |= kit::area(ui, "Text", &mut self.graph.settings.shared_prompt, 3, false);
         changed
+    }
+
+    /// Whether the shared instructions file is there, looked for where a run looks: `RELAY_PROJECT_DIR`, else the
+    /// workflow's folder.
+    fn shared_file_status(&self, file: &str, shell: &dyn Fn(&str) -> Option<String>) -> String {
+        let var = crate::model::PROJECT_DIR_VAR;
+        let (dir, place) = match self.project_dir_setting(shell) {
+            Some((value, from)) => {
+                let dir = std::path::PathBuf::from(&value);
+                if dir.is_relative() {
+                    return format!("{var} (from {from}) is not an absolute path, so the file can't be checked here.");
+                }
+                let secret = self.graph.env.iter().chain(&self.profile_vars()).any(|v| v.name.trim() == var && v.secret);
+                let shown = if secret { "the folder".to_string() } else { value };
+                (dir, format!("{shown} ({var} from {from})"))
+            }
+            None => {
+                let source = self.graph.provenance.as_ref().and_then(|p| p.path.as_deref());
+                let dir = crate::runview::project_dir(self.project_path.as_deref(), source);
+                let place = format!("{} ({var} is not set)", dir.display());
+                (dir, place)
+            }
+        };
+        match std::fs::metadata(dir.join(file)) {
+            Ok(m) if m.is_file() => format!("{} bytes in {place}; every model call pays for them.", m.len()),
+            _ => format!("Not found in {place}. A run stops unless the file is there."),
+        }
     }
 
     /// The workflow's contract with production: every variable it needs, whether it is declared, and what a profile
@@ -672,4 +694,26 @@ fn text_list(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, caption: &
         return (list != value).then_some(list);
     }
     None
+}
+
+#[cfg(test)]
+mod shared_file_tests {
+    use crate::app::App;
+
+    #[test]
+    fn the_shared_file_is_looked_for_where_a_run_looks() {
+        let dir = std::env::temp_dir().join(format!("relay-test-shared-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "hello").unwrap();
+        let mut app = App::new();
+        app.graph = crate::docs::blank_graph();
+        app.project_path = Some(dir.join("nowhere").join("a.relay.json"));
+        let none = |_: &str| None;
+        let missing = app.shared_file_status("AGENTS.md", &none);
+        assert!(missing.starts_with("Not found in") && missing.contains("RELAY_PROJECT_DIR is not set"), "{missing}");
+        app.graph.env.push(crate::env::EnvVar::new("RELAY_PROJECT_DIR", &dir.display().to_string(), false));
+        let found = app.shared_file_status("AGENTS.md", &none);
+        assert!(found.starts_with("5 bytes in") && found.contains("RELAY_PROJECT_DIR from Environment"), "{found}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -506,39 +506,29 @@ mod tests {
         );
     }
 
-    /// The prompts once described a `bash` and a `codegraph` tool the agents no longer had ("there is no edit tool"),
-    /// so the models ran nearly everything through `run_shell`. A prompt must name every tool its agent has and no
-    /// tool the workflow does not give it.
+    /// How a tool works is told by the tool's own description, which the model gets with every call, so that adding or
+    /// removing a tool needs no prompt edit. A prompt names a tool only for a rule about this agent's work, and never one
+    /// the agent does not have (the prompts once described tools the agents had lost, and the models used the shell
+    /// for nearly everything).
     #[test]
-    fn the_dev_pipeline_prompts_name_the_tools_their_agents_have() {
+    fn the_dev_pipeline_prompts_leave_tool_usage_to_the_tool_descriptions() {
         let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        let names: Vec<&str> = l.graph.tools.iter().map(|t| t.name.as_str()).chain(["bash", "codegraph"]).collect();
         let mut checked = 0;
         for n in l.graph.nodes.iter().filter(|n| n.kind == Kind::Agent && !n.cfg.tools.is_empty()) {
             let p = &n.cfg.system_prompt;
             checked += 1;
+            let words: Vec<&str> = p.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).collect();
+            for name in &names {
+                // `grep` is also an ordinary verb, so it counts only when written as a call
+                let named = if *name == "grep" { p.contains("grep(") } else { words.contains(name) };
+                assert!(!named || n.cfg.tools.iter().any(|t| t == name), "{}: the prompt names {name}, which the agent does not have", n.name);
+            }
             for t in &n.cfg.tools {
-                assert!(p.contains(&format!("{t}(")) || p.contains(t.as_str()), "{}: the prompt never mentions its tool {t}", n.name);
-            }
-            for gone in ["bash", "codegraph", "There is no edit tool"] {
-                assert!(!p.contains(gone), "{}: the prompt still talks about `{gone}`", n.name);
-            }
-            // reading and searching go through the file tools, not through shell recipes
-            assert!(!p.contains("sed -n '"), "{}: teaches sed -n instead of read_file", n.name);
-            assert!(p.contains("read_file") && p.contains("grep"), "{}", n.name);
-            // and none it does not have: a reviewer without a shell must not be told to run git status
-            for t in ["run_shell", "edit_file", "write_file"] {
-                assert!(n.cfg.tools.iter().any(|x| x == t) || !p.contains(t), "{}: the prompt names {t}, which the agent does not have", n.name);
+                assert!(!p.contains(&format!("{t}(")), "{}: the prompt repeats how {t} is called; its description says that", n.name);
             }
             // independent calls go in one turn: every turn re-sends the conversation
             assert!(p.contains("Batch: put independent calls in ONE turn"), "{}: the prompt does not ask for batched calls", n.name);
-            if n.cfg.tools.iter().any(|t| t == "run_shell") {
-                assert!(p.contains("run_shell") && p.contains("never `cd`"), "{}: run_shell is scoped, and the root is stated", n.name);
-                // a measured run sent 21 of 57 shell calls to `git diff` / `git show` despite git_diff
-                assert!(p.contains("Never run `git diff`") && !p.contains("`git log` / `git show`"), "{}: git diff / show belong to git_diff", n.name);
-            }
-            if n.cfg.tools.iter().any(|t| t == "edit_file") {
-                assert!(p.contains("edit_file") && p.contains("never through run_shell"), "{}", n.name);
-            }
         }
         assert_eq!(checked, 4, "preflight, developer, tester, reviewer");
     }

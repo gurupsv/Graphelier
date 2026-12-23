@@ -124,6 +124,14 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_calls", 6, "5057c8a65b26150c"),
     ("code_tests", 6, "94aad315c98da774"),
     ("edit_file", 4, "0b7dd490fe2ee523"),
+    ("read_file", 5, "823159389f0d4f56"),
+    ("git_diff", 6, "35945551cb66c3e8"),
+    ("run_shell", 11, "2337eaf7dee54def"),
+    ("code_explore", 7, "7448caaedc666d50"),
+    ("code_search", 7, "d7381f9c9abfedb5"),
+    ("code_node", 6, "c8b0cb4144b0e5e6"),
+    ("code_calls", 7, "a6a0af9328e65e07"),
+    ("code_tests", 7, "b5140adf2dfd6733"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -257,7 +265,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Read file" => t(
             "read_file",
-            "Read ONE project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which edit_file needs. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
+            "Read ONE project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
             "path: str, start_line: int = 1, end_line: int = 0",
             compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/read_file.py")]),
         ),
@@ -269,7 +277,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Git diff" => t(
             "git_diff",
-            "Show the uncommitted changes of the project's git repository (what has been changed so far): everything against HEAD, new files included, or only the staged changes with staged=True. The output is capped: when it was truncated, call again with paths=[...] for specific files, or stat=True for a per-file summary. Secrets files are left out of the diff and git never runs hooks. Use it instead of `git diff` in a shell.",
+            "Show the uncommitted changes of the project's git repository (what has been changed so far): everything against HEAD, new files included, or only the staged changes with staged=True. The output is capped: for more than a small change call with stat=True first for the list of files, then with paths=[...] for the ones you need. Secrets files are left out of the diff and git never runs hooks. Use it instead of `git diff` in a shell.",
             "staged: bool = False, paths: list[str] | None = None, stat: bool = False",
             compose(&[PRELUDE, include_str!("tooltpl/git_diff.py")]),
         ),
@@ -287,37 +295,37 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Run shell" => t(
             "run_shell",
-            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). In a git repository, a command that has run three times in a row with no file changed is not run again: change a file or the command.",
+            "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped, so end a build or test command with `2>&1 | tail -n 80` and give a slow one a larger `timeout`. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...; `git show` only for an old version of a file, filtered: `git show HEAD:<path> | grep -n <pattern>`); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). In a git repository, a command that has run three times in a row with no file changed is not run again: change a file or the command.",
             "command: str, timeout: int = 0",
             compose(&[PRELUDE, READ_ROOTS, include_str!("tooltpl/run_shell.py")]),
         ),
         "Code explore" => t(
             "code_explore",
-            "FIRST CALL for 'where is X' and 'how does X work': describe the feature, bug or symbols in a few words (for example 'refresh app icon when application updates' or 'IconCache loadIcon'). Returns the verbatim, line-numbered source of the most relevant symbols plus the call paths between them, from a prebuilt CodeGraph index of the whole project, tests included. Usually replaces several grep and read rounds, so do not read a region it already shows. The index is brought up to date before each query. It is static: dynamic calls, macros and generated code are missing.",
+            "FIRST CALL for 'where is X' and 'how does X work': describe the feature, bug or symbols in a few words (for example 'refresh app icon when application updates' or 'IconCache loadIcon'). Returns the verbatim, line-numbered source of the most relevant symbols plus the call paths between them, from a prebuilt CodeGraph index of the whole project, tests included. Usually replaces several grep and read rounds, so do not read a region it already shows. The index is brought up to date before each query. It is static: dynamic calls, macros and generated code are missing. If it answers with an error (no index, not installed), do not retry: say so once and search and read the files instead.",
             "query: str",
             compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_explore.py")]),
         ),
         "Code search" => t(
             "code_search",
-            "Find symbols (functions, classes, methods, ...) by name: fuzzy match over the whole project, tests included. Returns kind, name and file:line for each. `kind` narrows it (function, class, method, struct, ...). Use it to locate a definition instead of grepping for `def name` or `func name`.",
+            "Find symbols (functions, classes, methods, ...) by name: fuzzy match over the whole project, tests included. Returns kind, name and file:line for each. `kind` narrows it (function, class, method, struct, ...). Use it to locate a definition instead of grepping for `def name` or `func name`. If it answers with an error (no index, not installed), do not retry: say so once and search and read the files instead.",
             "query: str, kind: str = \"\", limit: int = 10",
             compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_search.py")]),
         ),
         "Code node" => t(
             "code_node",
-            "One symbol's source with its callers and callees (`symbol`, optionally `file` to pick between same-named ones), or a file's outline (`file` only): its symbols with line numbers and the files that depend on it. Use the line numbers to read exactly the part you need.",
+            "One symbol's source with its callers and callees (`symbol`, optionally `file` to pick between same-named ones), or a file's outline (`file` only): its symbols with line numbers and the files that depend on it. Use the line numbers to read exactly the part you need. If it answers with an error (no index, not installed), do not retry: say so once and search and read the files instead.",
             "symbol: str = \"\", file: str = \"\"",
             compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_node.py")]),
         ),
         "Code calls" => t(
             "code_calls",
-            "Who uses a symbol, or what it uses, from the call graph. direction: `callers` (who calls it), `callees` (what it calls), `impact` (everything affected if you change it, to `depth` levels) or `implementations` (types implementing or extending it). `file` picks between same-named symbols. Check `impact` before changing a function's signature or behaviour; grep matches text and misses renamed receivers, this does not.",
+            "Who uses a symbol, or what it uses, from the call graph. direction: `callers` (who calls it), `callees` (what it calls), `impact` (everything affected if you change it, to `depth` levels) or `implementations` (types implementing or extending it). `file` picks between same-named symbols. Check `impact` before changing a function's signature or behaviour; grep matches text and misses renamed receivers, this does not. If it answers with an error (no index, not installed), do not retry: say so once and search and read the files instead.",
             "symbol: str, direction: str = \"callers\", file: str = \"\", depth: int = 2, limit: int = 20",
             compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_calls.py")]),
         ),
         "Code tests" => t(
             "code_tests",
-            "Test files that depend on the given source files (directly or through what they import), that is: which tests to run after changing them. `paths`: project-relative source files (the ones you changed). Returns test file paths, one per line.",
+            "Test files that depend on the given source files (directly or through what they import), that is: which tests to run after changing them. `paths`: project-relative source files (the ones you changed). Give all the paths in one call. Returns test file paths, one per line. If it answers with an error (no index, not installed), do not retry: say so once and search and read the files instead.",
             "paths: list[str]",
             compose(&[PRELUDE, LOCK, CODE_GRAPH, include_str!("tooltpl/code_tests.py")]),
         ),

@@ -602,10 +602,10 @@ for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Shared instructions (the file, then the typed text) start the system prompt of agents, sub-agents and Model nodes,
+    /// Shared instructions (the file, then the typed text) end the system prompt of agents, sub-agents and Model nodes,
     /// not of a switched-off node or an LLM router; a missing, outside or secret file stops the run. Module and runtime.
     #[test]
-    fn shared_instructions_start_the_system_prompts_in_the_module_and_the_runtime() {
+    fn shared_instructions_end_the_system_prompts_in_the_module_and_the_runtime() {
         use crate::model::{Graph, Kind};
         let mut g = Graph::default();
         let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
@@ -693,13 +693,13 @@ print(relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], 
         let out = String::from_utf8_lossy(&run.stdout).to_string();
         let lines: Vec<&str> = out.lines().collect();
         let shared = "Rules: keep {state.topic} as is.\\n\\nTyped {state.lead_out}.";
-        let systems = format!("[\"I am quiet.\", \"{shared}\", \"{shared}\\n\\nI help.\", \"{shared}\\n\\nI think.\"]");
+        let systems = format!("[\"I am quiet.\", \"I help.\\n\\n{shared}\", \"I think.\\n\\n{shared}\", \"{shared}\"]");
         assert_eq!(&lines[..2], [systems.as_str(), systems.as_str()], "{out}");
         for pair in lines[2..8].chunks(2) {
             assert_eq!(pair[0], pair[1], "the module and the runtime say the same");
         }
         assert!(lines[2].contains("does not exist") && lines[4].contains("outside the project") && lines[6].contains("secrets"), "{out}");
-        assert_eq!(lines[8], "\"Rules: keep {state.topic} as is.\\n\\nown\"");
+        assert_eq!(lines[8], "\"own\\n\\nRules: keep {state.topic} as is.\"");
         assert!(lines[9].contains("must be a path inside the project folder"), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }

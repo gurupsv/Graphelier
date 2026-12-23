@@ -225,18 +225,19 @@ problems (unconnected outputs, unreachable nodes, bad or duplicate names, missin
 ## Shared instructions
 
 **State & tools > Shared instructions** gives every AI agent (sub-agents included) and Model node the same standing
-rules: the text of a **File** in the project folder (for example `AGENTS.md`), then the **Text** typed there, then the
-node's own system prompt, in one system message.
+rules: the node's own system prompt comes first, then the text of a **File** in the project folder (for example
+`AGENTS.md`), then the **Text** typed there, in one system message.
 
 * Untick *Use shared instructions* on a node to leave it out. LLM routers never get them. A subgraph uses its own
   workflow's setting.
 * `{state.key}` is not replaced in the file or the text.
 * The file is read at the first model call of a run, not by the editor. It must be inside the project folder and must
   not be a secrets file. Missing or refused, the run stops with an error naming it.
-* Outside Relay the path starts at `RELAY_PROJECT_DIR`, else the current folder. `LLM_SHARED_PROMPT_FILE` names a file
+* The path starts at `RELAY_PROJECT_DIR` (Environment, else the shell). Unset, runs from Relay use the saved
+  workflow's folder and runs outside it the current folder. **State & tools** says where it looked. `LLM_SHARED_PROMPT_FILE` names a file
   for workflows that set none.
 * Do not use a file you do not trust: models follow what it says, and the text appears in the run log.
-* A project saved by this version needs runner version 42 or later (**Export > Update runner**).
+* A project saved by this version needs runner version 43 or later (**Export > Update runner**).
 
 ## AI agent
 

@@ -167,7 +167,7 @@ pub struct NodeCfg {
     /// use the workflow's default model.
     pub model: String,
     pub system_prompt: String,
-    /// Agent and Model nodes: start the system prompt with the workflow's shared instructions
+    /// Agent and Model nodes: end the system prompt with the workflow's shared instructions
     /// (`Settings::shared_prompt_file` / `shared_prompt`). Saved only when off.
     pub shared_prompt: bool,
     /// User message template. `{state.key}` is replaced by the value from the graph state.
@@ -518,10 +518,10 @@ pub struct Settings {
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
     /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
     pub left_to_right: bool,
-    /// A file in the project folder (for example `AGENTS.md`) whose text starts the system prompt of every agent and
+    /// A file in the project folder (for example `AGENTS.md`) whose text follows the system prompt of every agent and
     /// Model node. Read when the workflow runs, never by the editor. Empty uses `LLM_SHARED_PROMPT_FILE`.
     pub shared_prompt_file: String,
-    /// Typed instructions put after the file's text and before the node's own system prompt.
+    /// Typed instructions put after the file's text, at the end of the system prompt.
     pub shared_prompt: String,
 }
 

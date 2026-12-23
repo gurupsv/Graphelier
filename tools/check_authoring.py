@@ -79,8 +79,17 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     state.setdefault("input", "What is LangGraph?")
     state["input"] = "What is LangGraph?"
     state["messages"] = []
+    # A shared instructions file belongs to the repository a workflow works on, not to the workflow: give both runs a
+    # stand-in, so their system prompts (and results) can be compared.
+    run_env = dict(os.environ)
+    shared = proj.get("settings", {}).get("shared_prompt_file")
+    if shared:
+        root = os.path.join(tmp, "project")
+        os.makedirs(os.path.dirname(os.path.join(root, shared)), exist_ok=True)
+        open(os.path.join(root, shared), "w").write("Follow the project's conventions.\n")
+        run_env["RELAY_PROJECT_DIR"] = root
     p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "relay_runner.py"), mod_path, "--mock", "--input", json.dumps(state)],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=run_env)
     events = []
     for line in p.stdout:
         ev = json.loads(line)
@@ -118,7 +127,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     answers_path = os.path.join(tmp, "answers.json")
     json.dump(answers, open(answers_path, "w"))
     events_path = os.path.join(tmp, "events.jsonl")
-    env = dict(os.environ)
+    env = dict(run_env)
     for k in ("GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"):
         env.pop(k, None)
     rt = subprocess.run([sys.executable, os.path.join(folder, "runner", "relay_run.py"), "run", os.path.join(folder, "relay.workflow.json"), "--mock", "--quiet", "--human", f"file:{answers_path}",

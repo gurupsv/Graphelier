@@ -27,9 +27,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * **AI agent** – model (`provider:model`), system prompt, user message with `{state.key}`
      placeholders, temperature, tools, conversation history, the state key that receives the answer.
    * **Shared instructions** (State & tools) – a file in the project folder, such as `AGENTS.md`, and/or typed text that
-     starts the system prompt of every AI agent and Model node; each node can switch it off. The file can also come from
-     `LLM_SHARED_PROMPT_FILE`. It is read when the workflow runs, relative to `RELAY_PROJECT_DIR` (else the current
-     folder), and a missing file stops the run.
+     is added after the system prompt of every AI agent and Model node; each node can switch it off. The file can also come from
+     `LLM_SHARED_PROMPT_FILE`. It is read when the workflow runs, relative to `RELAY_PROJECT_DIR` (from Environment or
+     the shell; else, in Relay, the workflow's folder, and outside it the current folder), and a missing file stops the run.
    * **Model** and **Tool node** – the loop inside an AI agent, drawn as blocks so each part can be seen and edited.
      *Model* makes one call over `state.messages` with the ticked tools attached; *Tool node* runs the calls the reply
      asked for (LangGraph `ToolNode`) and adds the results to `state.messages`. Wire Start → Model → *Conditional* with
@@ -153,7 +153,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    ask again with `paths=[...]` for one of them) and **Edit file** (`edit_file`: replace text, replace lines you
    have read, or insert lines; stale line numbers are refused, CRLF files and permissions are kept, writes are atomic) and **Write file**
    (`write_file`: create a file or replace it completely; replacing a long file with a fragment is refused unless `allow_shrink` is set).
-   They work inside the project directory (`RELAY_PROJECT_DIR`: by default the folder of the saved `.relay.json`, or of the imported `.py`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
+   They work inside the project directory (`RELAY_PROJECT_DIR` from Environment or the shell; by default the folder of the saved `.relay.json`, or of the imported `.py`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
    and failures come back to the model as `error: …` text. They are adapted from a coding-agent framework and are ordinary tools of
    the workflow, so you can edit their code here. `edit_file` and `write_file` change files: give them only to agents that should.
    `read_file` and `grep` stay in the project folder unless `RELAY_READ_ROOTS` names more folders they may read, such as

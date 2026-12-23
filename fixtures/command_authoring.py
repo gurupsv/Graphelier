@@ -44,9 +44,9 @@ def _shared_file(name: str) -> str:
 
 
 def _with_shared(own: str, file: str = "", text: str = "") -> str:
-    """The system prompt: the shared file (`file`, else LLM_SHARED_PROMPT_FILE), then `text`, then the node's own."""
+    """The system prompt: the node's own, then the shared file (`file`, else LLM_SHARED_PROMPT_FILE), then `text`."""
     name = file or os.environ.get("LLM_SHARED_PROMPT_FILE", "").strip()
-    parts = [_shared_file(name) if name else "", text.strip(), own]
+    parts = [own, _shared_file(name) if name else "", text.strip()]
     return "\n\n".join(p for p in parts if p.strip())
 
 

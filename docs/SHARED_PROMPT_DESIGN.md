@@ -34,10 +34,10 @@ Each AI agent and Model node gets a checkbox **Use shared instructions**, on by 
 
 ## The text a model gets
 
-One system message: the file, then the typed text, then the node's system prompt, joined by a blank line. Empty
+One system message: the node's system prompt, then the file, then the typed text, joined by a blank line. Empty
 parts are left out, and a node with no system prompt of its own still gets the shared parts.
 
-* Shared parts come first, so agents start with the same text.
+* The node's own prompt comes first: the agent's role leads, and the shared rules follow it.
 * Neither the file nor the typed text has `{state.key}` replaced. A rules file may contain that text as an example.
 * It is added when the model is called. It is not written to state, checkpoints or chat history.
 
