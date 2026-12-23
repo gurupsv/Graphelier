@@ -11,6 +11,7 @@ import time
 #   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
 #   RELAY_SHELL_HEAD_BYTES (16000) / RELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
 #   RELAY_SHELL_REPEAT (3): the same command run this many times with no file changed, and the next one is not run; 0 = off.
+#   The same command: also when only the names of the temporary files it writes differ, if the output stayed the same.
 head_bytes, tail_bytes = env_limit("RELAY_SHELL_HEAD_BYTES", 16000), env_limit("RELAY_SHELL_TAIL_BYTES", 48000)
 git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
 git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
@@ -784,6 +785,15 @@ def workspace():
         return None
 
 
+def scratch_names(cmd):
+    """`cmd` with the temporary files it writes itself named by position: a model that repeats itself often picks a new
+    name each time. A temporary file it only reads keeps its name."""
+    made = re.findall(r"""(?:>>?\|?|\btee(?:\s+-\S+)*)\s*["']?((?:(?:/private)?/tmp/|\$TMPDIR/|\$\{TMPDIR\}/)[^\s"';&|()<>]+)""", cmd)
+    for i, name in enumerate(dict.fromkeys(made)):
+        cmd = re.sub(re.escape(name) + r"(?![\w./-])", f"<scratch {i}>", cmd)
+    return cmd
+
+
 def run():
     cmd = command.strip()
     if not cmd:
@@ -799,13 +809,14 @@ def run():
     limit = max(1, min(timeout or seconds("RELAY_SHELL_TIMEOUT", 180), seconds("RELAY_SHELL_MAX_TIMEOUT", 900)))
     seen = sys.__dict__.setdefault("_relay_shell_history", {})  # per process: the same command again and again is a loop
     again = seconds("RELAY_SHELL_REPEAT", 3)
-    key = (root, cmd, limit)
+    key = (root, scratch_names(cmd), limit)
     last = seen.get(key)  # the last few commands are remembered, so that two that take turns are seen too
     before = workspace() if again and last else None  # only a repeat needs it
     unchanged = before is not None and last["state"] == before
-    if unchanged and last["runs"] >= again:
+    # written the same way: every run counts, whatever it returned; under other file names: only runs with the same result
+    if unchanged and last["runs" if last["cmd"] == cmd else "same"] >= again:
         return (
-            f"error: not run: this exact command has already run {last['runs']} times and no file has changed since (git-ignored files do not count). "
+            f"error: not run: this command has already run {last['runs']} times and no file has changed since (git-ignored files do not count; another temporary file name does not make it a new command). "
             "Another run will tell you nothing new. Change a file first, or run a different command. If you filter a build or test with grep, "
             "add `error:` to the pattern or use `2>&1 | tail -n 80`: no result line usually means the build failed."
             f"\nThe end of the last result:\n{last['out'][-1500:]}\n[exit code {last['code']}]"
@@ -815,12 +826,22 @@ def run():
     if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
     n = last["n"] + 1 if last and last["out"] == text else 1
+    state = workspace() if again else None
+    shape = (code, re.sub(r"\d+", "#", text))  # the result up to times and counts
     seen.pop(key, None)
-    seen[key] = {"out": text, "code": code, "n": n, "runs": last["runs"] + 1 if unchanged else 1, "state": workspace() if again else None}
+    seen[key] = {"cmd": cmd, "out": text, "code": code, "n": n, "runs": last["runs"] + 1 if unchanged else 1,
+                 "same": last["same"] + 1 if unchanged and last["shape"] == shape else 1, "shape": shape, "state": state}
     while len(seen) > 6:
         del seen[next(iter(seen))]
+    # commands written differently that keep returning one result: they cannot be refused beforehand, so say it
+    streaks = sys.__dict__.setdefault("_relay_shell_streak", {})
+    result, before_that = (code, text), streaks.get(root)
+    streak = before_that[2] + 1 if state is not None and before_that and before_that[:2] == (result, state) else 1
+    streaks[root] = (result, state, streak)
+    if again and n < again <= streak and out.strip():
+        text += f"\n[note: the last {streak} commands returned exactly this output and no file has changed. Another way of asking will not change it: change a file, look at something else, or finish with what you have.]"
     if again and n >= again:
-        text += f"\n[note: this exact command has now run {n} times with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
+        text += f"\n[note: this command has now run {n} times with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
     tool = better_tool(cmd)
     if tool:
         text += f"\n[note: this command only reads. If you have {tool.split(' ')[0]}, use it instead of run_shell: {tool}. Every character of shell output stays in the conversation.]"

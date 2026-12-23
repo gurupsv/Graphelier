@@ -713,6 +713,25 @@ runs = [call("run_shell", command=clock) for _ in range(4)]
 ok(all("[exit code 0]" in r for r in runs[:3]) and runs[3].startswith("error: not run:"), "output that differs every time is refused too", runs[3])
 ok(call("run_shell", command="echo other-output-loop").startswith("other-output-loop"), "another command runs")
 ok(call("run_shell", command=clock).endswith("[exit code 0]"), "and resets the count")
+# A new temporary file name each time is still the same command; a filter written another way only gets a note.
+for name in ("u1", "v1", "w1"):
+    r = call("run_shell", command=f"echo scratch-loop > /tmp/relay-check-{name}; cat /tmp/relay-check-{name}")
+ok("run 3 times" in r, "new temporary file names still count as repeats", r)
+r = call("run_shell", command="echo scratch-loop > /tmp/relay-check-x1; cat /tmp/relay-check-x1")
+ok(r.startswith("error: not run:") and "scratch-loop" in r, "and the fourth is not run", r)
+for name in ("y1", "y2", "y3", "y4", "y5"):
+    r = call("run_shell", command=f"python3 -c 'import uuid; print(uuid.uuid4().hex)' | tee /tmp/relay-check-{name}")
+    ok(not r.startswith("error: not run:"), "a command whose result changes under each new name is not refused", r)
+for name in ("p", "q", "r", "s"):
+    with open(f"/tmp/relay-check-in-{name}", "w") as f:
+        f.write("read-only-input\n")
+    r = call("run_shell", command=f"cat /tmp/relay-check-in-{name}")
+    ok(not r.startswith("error: not run:"), "a temporary file that is only read keeps its name", r)
+for word in ("one", "two", "three"):
+    r = call("run_shell", command=f"echo same-answer # {word}")
+ok("last 3 commands returned exactly this output" in r, "differently written commands with one result get a note", r)
+r = [call("run_shell", command=f"true # {word}") for word in ("one", "two", "three")][-1]
+ok("returned exactly this output" not in r, "commands without output get no such note", r)
 os.environ["RELAY_SHELL_REPEAT"] = "0"
 r = "".join(call("run_shell", command="echo other-output-loop") for _ in range(5))
 ok("times with the same output" not in r and "not run" not in r, "RELAY_SHELL_REPEAT=0 turns the note and the refusal off", r)

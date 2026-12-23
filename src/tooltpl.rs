@@ -123,6 +123,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("edit_file", 3, "447e1c48d1319ed1"),
     ("write_file", 3, "ab3fdbd965cff358"),
     ("run_shell", 9, "f0658674307fe725"),
+    ("run_shell", 10, "20fd7bc41f5607d5"),
     ("code_explore", 6, "9881133371dbe215"),
     ("code_search", 6, "b7a341955dedd6cc"),
     ("code_node", 5, "850dee50477d7233"),

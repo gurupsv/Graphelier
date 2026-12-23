@@ -89,7 +89,11 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in
   `sys.__dict__`, per process); in a git repository the same command (and timeout) that already ran `RELAY_SHELL_REPEAT`
   times in a row with no file changed (`workspace()`: HEAD plus size and time of every `git status` entry, ignored files
-  left out) is **not run** and the answer repeats the end of the last result (revision 5); a command that only reads
+  left out) is **not run** and the answer repeats the end of the last result (revision 5). Since revision 10 a command
+  that differs only in the names of the temporary files it writes (`scratch_names`: `>` and `tee` targets under `/tmp` or
+  `$TMPDIR`) is the same command, refused once the result also stayed the same up to numbers; and `RELAY_SHELL_REPEAT`
+  differently written commands in a row with a byte-identical, non-empty result and no file changed get a note (never a
+  refusal: the result is not known before a command runs); a command that only reads
   (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n` of a file, a shell
   `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a note naming the
   dedicated tool (revision 3), unless a path it names is one that tool refuses (`out_of_reach`: an existing path outside

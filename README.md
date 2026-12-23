@@ -171,7 +171,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    output keeps its start and end (progress lines dropped). Git history is not filtered: a secret file that was committed can still be shown by `git grep` or
    `git log -p`, so keep secrets out of the repository. Tune it in the Environment table: `RELAY_SHELL_TIMEOUT` (default 180 s),
    `RELAY_SHELL_MAX_TIMEOUT` (900 s), `RELAY_SHELL_KEEP_ENV` (variables the command may see), `RELAY_SHELL_DENY_EXTRA` (regexes to refuse),
-   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3, 0 = off: a command (one of the last few) that gave the same output that many times gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes).
+   `RELAY_SHELL_POLICY=off`, `RELAY_SHELL_REPEAT` (default 3, 0 = off: a command (one of the last few) that gave the same output that many times gets a "stop repeating" note; in a git repository, after that many runs with no file changed, whatever the output, it is not run again until a file or the command changes; another temporary file name does not count as a change).
    A command with `\"` outside quotes (escaped twice by the model) is not run: the answer says to write plain quotes. A pipeline that hides an error behind `exit code 0` gets a note. The policy is a guard rail for a model that makes mistakes, not a sandbox.
    A third group, **Code graph**, adds **Code explore**, **Code search**, **Code node**, **Code calls** and **Code tests** (`code_explore`,
    `code_search`, `code_node`, `code_calls`, `code_tests`): questions answered from the project's CodeGraph index (symbols, source, callers,
