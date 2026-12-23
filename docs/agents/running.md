@@ -73,7 +73,9 @@ first route. Never run workflow code inside the editor process.
 
 **Custom events (4.3d)**: the runner and `relay_run.py run` stream `custom` mode and call
 `relay_run.custom_event(chunk)`,
-which emits `{event: "custom", data}`. `get_stream_writer` is in the runtime's `exec_namespace` and an `IMPORTS` entry.
+which emits `{event: "custom", data}` with `node` when the publisher is known (`relay_run.track_publishers`, called
+before the workflow is loaded or built, so that parallel nodes' lines are assigned). An approval's `interrupt` event
+carries `calls: [{name, args}]`, which the Run tab answers with buttons (`App::answer_calls`). `get_stream_writer` is in the runtime's `exec_namespace` and an `IMPORTS` entry.
 `apply_event` writes an `event · …` Info line, attributed to the single running node (`activity`), else to none; unlike
 `llm_token` it is **saved** (it goes through `ingest`). Tests:
 `runtime::tests::a_node_can_publish_custom_events_in_the_runtime_and_the_generated_module`,

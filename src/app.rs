@@ -17,6 +17,8 @@ pub const STATUS_H: f32 = 34.0;
 pub const LIBRARY_W: f32 = 248.0;
 pub const INSPECTOR_W: f32 = 306.0;
 pub const GRID: f32 = 16.0;
+/// What the canvas keeps when the panels beside it are wide.
+const CANVAS_MIN_W: f32 = 360.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sel {
@@ -95,6 +97,7 @@ pub struct App {
     pub snap: bool,
     pub search: String,
     pub inspector_open: bool,
+    pub library_open: bool,
     /// Tools folded to one line on the State & tools tab (by name; built-ins as `built-in:<name>`).
     pub tools_folded: std::collections::HashSet<String>,
     /// State & tools: the "Tools for agents" section is open (closed by default; UI only, not saved).
@@ -155,6 +158,7 @@ impl App {
     pub fn new() -> Self {
         let mut run = RunState::new();
         let config = crate::config::load();
+        let panels = config.panels;
         // The profile chosen last decides Mock / Live and the Responses API; the auto-stop limit is global.
         run.mock = config.mode_of(&config.active);
         run.loop_stop = config.loop_stop.unwrap_or(0);
@@ -185,7 +189,8 @@ impl App {
             zoom: 1.0,
             snap: true,
             search: String::new(),
-            inspector_open: true,
+            inspector_open: panels.inspector,
+            library_open: panels.library,
             tools_folded: Default::default(),
             tools_open: false,
             library,
@@ -236,10 +241,15 @@ impl App {
     /// The variables a local run gets, by name: the profile's, overridden by the workflow's own (an empty value
     /// there means "not set here"). The process environment Relay runs in is the layer below, and is not copied.
     pub fn effective_env(&self) -> Vec<(String, String)> {
+        self.effective_env_for(&self.profile_id())
+    }
+
+    /// `effective_env` as it would be with profile `id`, without changing the profile the tab runs with.
+    pub fn effective_env_for(&self, id: &str) -> Vec<(String, String)> {
         // The profile's values are all passed, an empty one included (it overrides the shell on purpose); a workflow
         // value that is empty means "not set here" and lets the profile's through.
         let mut out: Vec<(String, String)> = vec![];
-        for v in self.profile_vars() {
+        for v in self.config.profile_vars(id, &|k| std::env::var(k).ok()) {
             let name = v.name.trim().to_string();
             if name.is_empty() {
                 continue;
@@ -620,6 +630,53 @@ impl eframe::App for App {
 
 impl App {
     /// The whole window: top bar, tabs, the active tab's panels and the status bar.
+    /// Show or hide the node library (`library`) or the inspector, and remember it.
+    pub(crate) fn set_panel(&mut self, library: bool, show: bool, now: f64) {
+        let open = if library { &mut self.library_open } else { &mut self.inspector_open };
+        if *open == show {
+            return;
+        }
+        *open = show;
+        self.remember_panels(now);
+    }
+
+    fn remember_panels(&mut self, now: f64) {
+        (self.config.panels.library, self.config.panels.inspector) = (self.library_open, self.inspector_open);
+        if let Err(e) = crate::config::save(&self.config) {
+            self.show_toast(format!("Couldn't remember the panels: {e}"), now);
+        }
+    }
+
+    /// The draggable edge of a side panel; a double click restores its usual width.
+    fn panel_divider(&mut self, ui: &mut Ui, x: f32, y0: f32, y1: f32, library: bool) {
+        let handle = Rect::from_min_max(pos2(x - 4.0, y0), pos2(x + 4.0, y1));
+        let id = ui.scope_id().with(if library { "library_divider" } else { "inspector_divider" });
+        let resp = ui.interact(handle, id, egui::Sense::click_and_drag());
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ui.painter().rect_filled(Rect::from_min_max(pos2(x - 1.5, y0), pos2(x + 1.5, y1)), 0.0, if resp.dragged() { pal().primary } else { pal().label_border });
+        }
+        let screen = ui.max_rect();
+        let panels = &mut self.config.panels;
+        let (width, range, usual) = if library {
+            (&mut panels.library_w, crate::config::Panels::LIBRARY, LIBRARY_W)
+        } else {
+            (&mut panels.inspector_w, crate::config::Panels::INSPECTOR, INSPECTOR_W)
+        };
+        if let Some(at) = resp.dragged().then(|| resp.interact_pointer_pos()).flatten() {
+            let wanted = if library { at.x - screen.left() } else { screen.right() - at.x };
+            *width = wanted.clamp(*range.start(), *range.end());
+        }
+        let restore = resp.double_clicked();
+        if restore {
+            *width = usual;
+        }
+        if restore || resp.drag_stopped() {
+            let now = ui.input(|i| i.time);
+            self.remember_panels(now);
+        }
+    }
+
     pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
         crate::theme::apply(ui, self.config.appearance);
         let screen = ui.max_rect();
@@ -719,6 +776,7 @@ impl App {
                 self.delete_selection(now);
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Slash)) {
+                self.set_panel(true, true, now);
                 ui.ctx().memory_mut(|m| m.request_focus(Self::search_id()));
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::V)) {
@@ -742,10 +800,17 @@ impl App {
         let (y0, y1) = (tabs.bottom(), status.top());
         // The node library and the inspector are for building the graph: they show on the Graph tab only.
         let on_graph = self.tab == Tab::Graph && !self.overlay_active();
-        let lib_w = if on_graph { LIBRARY_W } else { 0.0 };
-        let lib = Rect::from_min_max(pos2(screen.left(), y0), pos2(screen.left() + lib_w, y1));
+        let show_library = on_graph && self.library_open;
         let show_inspector = on_graph && self.inspector_open;
-        let insp_w = if show_inspector { INSPECTOR_W } else { 0.0 };
+        // The dragged widths, narrowed for this frame when the window is too small to leave the canvas its room.
+        let (lib_w, insp_w) = {
+            let lib = if show_library { self.config.panels.library_w } else { 0.0 };
+            let insp = if show_inspector { self.config.panels.inspector_w } else { 0.0 };
+            let spare = screen.width() - CANVAS_MIN_W;
+            let scale = if lib + insp > spare.max(0.0) && lib + insp > 0.0 { spare.max(0.0) / (lib + insp) } else { 1.0 };
+            ((lib * scale).floor(), (insp * scale).floor())
+        };
+        let lib = Rect::from_min_max(pos2(screen.left(), y0), pos2(screen.left() + lib_w, y1));
         let insp = Rect::from_min_max(pos2(screen.right() - insp_w, y0), pos2(screen.right(), y1));
         let canvas = Rect::from_min_max(pos2(lib.right(), y0), pos2(insp.left(), y1));
 
@@ -756,11 +821,20 @@ impl App {
         } else {
             self.canvas_ui(ui, canvas);
         }
-        if on_graph {
+        if show_library {
             self.library_ui(ui, lib, canvas);
+        } else if on_graph {
+            self.show_library_button(ui, canvas);
         }
         if show_inspector {
             self.inspector_ui(ui, insp);
+        }
+        // after the panels and the canvas, so the dividers are on top of both
+        if show_library {
+            self.panel_divider(ui, lib.right(), y0, y1, true);
+        }
+        if show_inspector {
+            self.panel_divider(ui, insp.left(), y0, y1, false);
         }
         self.tabs_ui(ui, tabs);
         self.doctabs_ui(ui, doctabs);
@@ -1900,6 +1974,50 @@ mod smoke_tests {
         assert!(texts.contains("Couldn't read the list of runs"), "{texts}");
         assert!(!texts.contains("sk-unreachable"));
         assert!(texts.contains("Last 24 hours") && texts.contains("All traces"), "range and workflow filter are offered: {texts}");
+    }
+
+    #[test]
+    fn the_run_viewer_reads_langfuse_from_the_profile_picked_there() {
+        use crate::config::Cell;
+        let mut app = demo();
+        app.config.set_default_vars(&[EnvVar::new("LANGFUSE_PUBLIC_KEY", "", true), EnvVar::new("LANGFUSE_SECRET_KEY", "", true), EnvVar::new("LANGFUSE_BASE_URL", "", false)]);
+        let other = app.config.add_profile("Tracing", crate::config::Start::Blank);
+        for (name, value) in [("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk-unreachable"), ("LANGFUSE_BASE_URL", "http://127.0.0.1:1")] {
+            app.config.set_cell(&other, name, Some(Cell::Value(value.into())));
+        }
+        app.open_rundash();
+        app.rundash.source = 1;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let shown = |app: &mut App, until: &str| {
+            let mut texts = String::new();
+            for _ in 0..300 {
+                let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+                texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|");
+                out.textures_delta.clear();
+                if texts.contains(until) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(texts.contains(until), "{texts}");
+            texts
+        };
+        let before = shown(&mut app, "Langfuse needs");
+        assert!(before.contains("Profile: Default"), "{before}");
+        app.rundash.langfuse_profile = Some(other);
+        let after = shown(&mut app, "Couldn't read the list of runs");
+        assert!(after.contains("Profile: Tracing") && !after.contains("sk-unreachable"), "{after}");
+        assert_eq!(app.profile_id(), crate::config::DEFAULT_ID, "the tab still runs with its own profile");
+        // in the narrowest window the pickers still leave room for the workflow's name
+        let narrow = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1100.0, 640.0))), ..Default::default() };
+        let mut left = f32::MAX;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(narrow.clone(), |ui| app.app_ui(ui));
+            left = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { t.galley.text().starts_with("Profile:").then_some(t.pos.x) } else { None }).fold(f32::MAX, f32::min);
+            out.textures_delta.clear();
+        }
+        assert!(left > 180.0 && left < 1100.0, "profile picker at {left}");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use egui::{pos2, vec2, Align2, CursorIcon, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
-use crate::app::{border_line, App, Sel, GRID};
+use crate::app::{border_line, button, App, Sel, GRID};
 use crate::icons::{self, Icon};
 use crate::model::Kind;
 use crate::theme::*;
@@ -14,6 +14,20 @@ const SECTIONS: [(&str, &[Kind]); 3] = [
 ];
 
 impl App {
+    /// The button at the top left of the canvas that brings a hidden library back.
+    pub(crate) fn show_library_button(&mut self, ui: &mut Ui, canvas: Rect) {
+        let p = ui.painter_at(canvas);
+        let b = Rect::from_min_size(pos2(canvas.left() + 20.0, canvas.top() + 27.0), vec2(30.0, 28.0));
+        let resp = button(ui, b, "open_library");
+        p.rect_filled(b, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
+        p.rect_stroke(b, cr(6.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
+        icons::paint(&p, Icon::SidebarLeft, b.center(), 16.0, pal().muted);
+        if resp.on_hover_text("Show node library").clicked() {
+            let now = ui.input(|i| i.time);
+            self.set_panel(true, true, now);
+        }
+    }
+
     pub fn library_ui(&mut self, ui: &mut Ui, r: Rect, canvas: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
@@ -26,6 +40,16 @@ impl App {
         // Heading
         text(&p, pos2(x0, r.top() + 18.0 + 11.0), Align2::LEFT_CENTER, "Node library", 17.0, W::Bold, false, pal().ink);
         text(&p, pos2(x0, r.top() + 44.0 + 8.5), Align2::LEFT_CENTER, "Drag blocks onto the canvas", 12.0, W::Regular, false, pal().muted);
+
+        let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, r.top() + 29.0), vec2(24.0, 24.0));
+        let cresp = button(ui, collapse, "collapse_library");
+        if cresp.hovered() {
+            p.rect_filled(collapse, cr(5.0), pal().surface);
+        }
+        icons::paint(&p, Icon::SidebarLeft, collapse.center(), 16.0, pal().muted);
+        if cresp.on_hover_text("Hide node library").clicked() {
+            self.set_panel(true, false, now);
+        }
 
         // Search field
         let field = Rect::from_min_size(pos2(x0, r.top() + 78.0), vec2(w, 35.0));

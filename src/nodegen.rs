@@ -341,6 +341,16 @@ enum Asked {
 
 /// `tools_see_state`: one of the agent's tools reads the workflow state, so the agent runs inside `_tools_see(state)`.
 /// `mcp`: the workflow's MCP servers, for the agent's `mcp:<server>` entries.
+/// The names of the tools that ask first, as a Python list, or "". An MCP server there stands for all its tools,
+/// whose names are only known when it is asked.
+fn approval_names(c: &crate::model::NodeCfg, mcp: &[crate::mcp::McpServer]) -> String {
+    let asked = || c.approve_tools.iter().map(|t| t.trim()).filter(|t| !t.is_empty());
+    let named: Vec<String> = asked().filter(|t| crate::mcp::server_of(t).is_none()).map(py_str).collect();
+    let mut parts: Vec<String> = if named.is_empty() { vec![] } else { vec![format!("[{}]", named.join(", "))] };
+    parts.extend(asked().filter_map(crate::mcp::server_of).filter_map(|s| mcp.iter().find(|m| m.name == s)).map(|m| format!("[t.name for t in _mcp_tools({}, {})]", py_str(&m.name), m.py())));
+    parts.join(" + ")
+}
+
 /// `[a, b] + _mcp_tools("server", {..})`: the named tools, then those of the node's MCP servers; empty when none.
 fn tools_list(c: &crate::model::NodeCfg, listed: &[String], mcp: &[crate::mcp::McpServer]) -> String {
     let mut parts = if listed.is_empty() { vec![] } else { vec![format!("[{}]", listed.join(", "))] };
@@ -399,8 +409,8 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             // middleware, in order: summarising (rewrites the conversation), model fallback, clearing of old tool
             // results (per call), approval of tool calls (after the model asked for them)
             let fallbacks: Vec<String> = c.fallback_models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).map(model_expr).collect();
-            let approve: Vec<String> = c.approve_tools.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).map(py_str).collect();
-            let approval = if approve.is_empty() { String::new() } else { format!(" + _tool_approval([{}])", approve.join(", ")) };
+            let ask = approval_names(c, mcp);
+            let approval = if ask.is_empty() { String::new() } else { format!(" + _tool_approval({ask})") };
             let guards = guardrails_call(c);
             let middleware = format!(
                 "        middleware={guards}\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){approval},\n",
@@ -516,18 +526,32 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let own = own_system(c);
             let system = if c.shared_prompt { format!("_with_shared({own}{})", shared_args(shared)) } else { own };
             let prompt = if c.prompt.trim().is_empty() { "\"\"".to_string() } else { format!("_fmt({}, state)", py_str(&c.prompt)) };
+            let model = node_model_call(&model_expr(&c.model), c);
+            let fallbacks: Vec<String> = c.fallback_models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).map(model_expr).collect();
+            // summarising and trimming rewrite the history: neither beside another writer
+            // (see `Graph::writes_history_beside`)
+            let (summary_fn, summary) = if history_beside {
+                (String::new(), "[]".to_string())
+            } else {
+                let name = format!("_{}_summary", n.ident);
+                (format!("@lru_cache(maxsize=None)\ndef {name}():\n    return _summarization(lambda: {model}, {}, {})\n\n\n", c.summarize_after, c.summarize_keep), format!("{name}()"))
+            };
             format!(
-                "@lru_cache(maxsize=None)\ndef {runner}():\n    return {}{bind}\n\n\n{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {})\n",
-                node_model_call(&model_expr(&c.model), c),
+                "@lru_cache(maxsize=None)\ndef {runner}():\n    return _with_model_fallbacks({model}{bind}, lambda name: {}{bind}, [{}])\n\n\n{summary_fn}{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {}, {}, {summary})\n",
+                node_model_call("name", c),
+                fallbacks.join(", "),
                 py_str(c.output_key.trim()),
                 guardrails_call(c),
-                // -1: never trim here (see `Graph::writes_history_beside`)
-                if history_beside { -1 } else { i64::from(c.keep_history) }
+                if history_beside { -1 } else { i64::from(c.keep_history) },
+                c.max_model_calls
             )
         }
         Kind::ToolNode => {
             let tools = tools_list(c, &c.tools.iter().filter(|t| crate::mcp::server_of(t).is_none()).cloned().collect::<Vec<_>>(), mcp);
-            format!("{} = ToolNode({})\n", n.ident, if tools.is_empty() { "[]".to_string() } else { tools })
+            let tools = if tools.is_empty() { "[]".to_string() } else { tools };
+            let ask = approval_names(c, mcp);
+            let ask = if ask.is_empty() { "[]".to_string() } else { ask };
+            format!("{} = _loop_tools(ToolNode({tools}), {ask}, {})\n", n.ident, c.max_tool_calls)
         }
         Kind::Tool => format!("{head}{}\n", body(&c.code, "return {}")),
         Kind::UpdateState => format!("{head}    return {}\n", update_dict(c)),
@@ -1250,21 +1274,125 @@ def _guard_value(value, guards: list):
         return {k: _guard_value(v, guards) for k, v in value.items()}
     return value"#;
 
-const MODEL_STEP_HELPER: &str = r#"def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0) -> dict:
+pub const MODEL_STEP_HELPER: &str = r#"def _turn_start(messages: list) -> int:
+    """Where the current turn of a drawn loop begins: after the latest user message."""
+    return next((i + 1 for i in range(len(messages) - 1, -1, -1) if getattr(messages[i], "type", "") == "human"), 0)
+
+
+def _limit(name: str, own: int = 0) -> int:
+    """A call limit: the node's own number, else the variable `name`, else 0 (no limit)."""
+    if own:
+        return own
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return 0
+    try:
+        number = int(value)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+    if number < 0:
+        raise ValueError(f"{name} must not be negative, got {value!r}")
+    return number
+
+
+def _with_model_fallbacks(llm, make, models=()):
+    """`llm`, and when a call to it fails the same call goes to each of these models in turn: the node's own, else
+    LLM_FALLBACK_MODELS (comma separated). `make(name)` builds one like `llm`."""
+    names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
+    return llm.with_fallbacks([make(name) for name in names]) if names else llm
+
+
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
-    nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`."""
+    nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
+    `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
+    older messages with a summary first."""
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
     messages = list(state.get("messages", []))
     new = []
     if prompt and not (messages and getattr(messages[-1], "type", "") == "tool"):
         new.append(_guard([HumanMessage(prompt)], guards)[0])
-    asked = [*([SystemMessage(system)] if system else []), *messages, *new]
-    reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+    history, cleared = [*messages, *new], []
+    update = summarize[0].before_model({"messages": _guard(history, guards)}, None) if summarize else None
+    if update:
+        cleared, history = update["messages"][:1], update["messages"][1:]
+    limit = _limit("LLM_MAX_MODEL_CALLS", max_calls)
+    used = sum(1 for m in history[_turn_start(history):] if getattr(m, "tool_calls", None)) if limit else 0
+    if limit and used >= limit:
+        reply = AIMessage(f"Model call limit reached: {used} of {limit} calls in this turn.")
+    else:
+        asked = [*([SystemMessage(system)] if system else []), *history]
+        reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+    added = [*cleared, *history, reply] if cleared else [*new, reply]
     if getattr(reply, "tool_calls", None):
-        return {"messages": [*new, reply]}
-    out = {"messages": [*new, reply] if keep < 0 else _trim_history(state, [*new, reply], keep)}
+        return {"messages": added}
+    if keep >= 0:
+        if cleared:
+            trimmed = _trim_history({}, [*history, reply], keep)
+            added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
+        else:
+            added = _trim_history(state, added, keep)
+    out = {"messages": added}
     if key:
         out[key] = _text(reply.content)
     return out"#;
+
+/// The Tool node of a drawn loop. Same text in `tools/relay_run.py`.
+pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=0):
+    """The Tool node of a drawn agent loop: `tools` (a ToolNode) runs the calls of the latest reply, and its tools see
+    the workflow state. A call to a tool named in `ask` waits for a person first (the same interrupt as an agent's
+    "ask first": approve, edit or reject). `max_calls` (else LLM_MAX_TOOL_CALLS) limits the calls of one turn."""
+
+    def run(state, config):
+        messages = list(state.get("messages", []))
+        last = messages[-1] if messages else None
+        calls = list(getattr(last, "tool_calls", None) or [])
+        refused, edited = {}, {}
+        limit = _limit("LLM_MAX_TOOL_CALLS", max_calls)
+        if limit:
+            done = sum(1 for m in messages[_turn_start(messages):] if getattr(m, "type", "") == "tool")
+            for c in calls[max(0, limit - done):]:
+                refused[c["id"]] = "Tool call limit exceeded. Do not make additional tool calls."
+        gated = [c for c in calls if c["name"] in ask and c["id"] not in refused]
+        if gated:
+            from langgraph.types import interrupt
+
+            answer = interrupt({
+                "action_requests": [{"name": c["name"], "args": c["args"], "description": f"Approve this tool call: {c['name']}"} for c in gated],
+                "review_configs": [{"action_name": c["name"], "allowed_decisions": ["approve", "edit", "reject"]} for c in gated],
+            })
+            decisions = answer["decisions"]
+            if len(decisions) != len(gated):
+                raise ValueError(f"{len(gated)} tool call(s) wait for approval, but {len(decisions)} decision(s) came back")
+            for c, decision in zip(gated, decisions):
+                if decision["type"] == "edit":
+                    edited[c["id"]] = {**c, "args": decision["edited_action"]["args"], "name": decision["edited_action"]["name"]}
+                elif decision["type"] == "reject":
+                    refused[c["id"]] = decision.get("message") or "not approved"
+                elif decision["type"] != "approve":
+                    raise ValueError(f"unknown decision {decision['type']!r}: approve, edit or reject")
+        changed = [edited.get(c["id"], c) for c in calls]
+        allowed = [c for c in changed if c["id"] not in refused]
+        results = []
+        if allowed or not calls:
+            asked = [*messages[:-1], last.model_copy(update={"tool_calls": allowed})] if calls else messages
+            with _tools_see(state):
+                out = tools.invoke({**state, "messages": asked}, config)
+            if not isinstance(out, dict):
+                return out
+            results = list(out["messages"])
+        if refused:
+            from langchain_core.messages import ToolMessage
+
+            results += [ToolMessage(content=refused[c["id"]], tool_call_id=c["id"], name=c["name"], status="error") for c in calls if c["id"] in refused]
+            order = [c["id"] for c in calls]
+            results.sort(key=lambda m: order.index(m.tool_call_id))
+        if edited:  # the history shows what really ran (same message id: replaced in place)
+            results = [last.model_copy(update={"tool_calls": changed}), *results]
+        return {"messages": results}
+
+    return run"#;
 
 pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
     """The graph's checkpointer, from CHECKPOINT_URL: memory, sqlite:PATH (or a path ending in .db) or postgresql://...
@@ -1439,7 +1567,17 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(MODEL_STEP_HELPER);
         out.push_str("\n\n");
     }
-    if (steps || code.contains("_trim_history(")) && !existing.contains("def _trim_history(") {
+    let loop_tools = code.contains("_loop_tools(");
+    if loop_tools && !existing.contains("def _loop_tools(") {
+        // `_turn_start` and `_limit` are written with `_model_step`
+        if !steps && !existing.contains("def _model_step(") {
+            out.push_str(MODEL_STEP_HELPER);
+            out.push_str("\n\n");
+        }
+        out.push_str(LOOP_TOOLS_HELPER);
+        out.push_str("\n\n");
+    }
+    if (steps || loop_tools || code.contains("_trim_history(")) && !existing.contains("def _trim_history(") {
         out.push_str(TRIM_HISTORY_HELPER);
         out.push_str("\n\n");
     }
@@ -1469,7 +1607,7 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(ANSWER_FORMAT_HELPER);
         out.push_str("\n\n");
     }
-    if (code.contains("_state()") || code.contains("_tools_see(")) && !existing.contains("def _state(") {
+    if (code.contains("_state()") || code.contains("_tools_see(") || code.contains("_loop_tools(")) && !existing.contains("def _state(") {
         out.push_str(STATE_HELPER);
         out.push_str("\n\n");
     }
@@ -1533,7 +1671,7 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(LLM_OPTIONS_HELPER);
         out.push_str("\n\n");
     }
-    if (code.contains("_text(") || code.contains("_ask_route(") || code.contains("_model_step(")) && !existing.contains("def _text(") {
+    if (code.contains("_text(") || code.contains("_ask_route(") || code.contains("_model_step(") || code.contains("_loop_tools(")) && !existing.contains("def _text(") {
         out.push_str(TEXT_HELPER);
         out.push_str("\n\n");
     }

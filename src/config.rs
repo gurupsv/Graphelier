@@ -28,7 +28,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 16] = ["appearance", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 17] = ["panels", "appearance", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +103,47 @@ pub struct NewWorkflow {
     pub checkpointer: Option<bool>,
 }
 
+/// The panels beside the canvas. The widths are what the user dragged them to, within `LIBRARY` / `INSPECTOR`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Panels {
+    pub library: bool,
+    pub inspector: bool,
+    pub library_w: f32,
+    pub inspector_w: f32,
+}
+
+impl Panels {
+    /// Narrowest and widest each panel can be.
+    pub const LIBRARY: std::ops::RangeInclusive<f32> = 200.0..=420.0;
+    pub const INSPECTOR: std::ops::RangeInclusive<f32> = 270.0..=640.0;
+
+    fn from_json(v: &Value) -> Panels {
+        let d = Panels::default();
+        let width = |key: &str, range: std::ops::RangeInclusive<f32>, default: f32| v.get(key).and_then(Value::num).map_or(default, |n| (n as f32).clamp(*range.start(), *range.end()));
+        Panels {
+            library: !v.b("library_hidden"),
+            inspector: !v.b("inspector_hidden"),
+            library_w: width("library_w", Self::LIBRARY, d.library_w),
+            inspector_w: width("inspector_w", Self::INSPECTOR, d.inspector_w),
+        }
+    }
+
+    fn to_json(self) -> Value {
+        obj(vec![
+            ("library_hidden", Value::Bool(!self.library)),
+            ("inspector_hidden", Value::Bool(!self.inspector)),
+            ("library_w", json::num(self.library_w.round() as u32)),
+            ("inspector_w", json::num(self.inspector_w.round() as u32)),
+        ])
+    }
+}
+
+impl Default for Panels {
+    fn default() -> Panels {
+        Panels { library: true, inspector: true, library_w: crate::app::LIBRARY_W, inspector_w: crate::app::INSPECTOR_W }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub defs: Vec<VarDef>,
@@ -129,6 +170,8 @@ pub struct Config {
     pub loop_stop: Option<u32>,
     /// Light, dark or whatever the system says (Settings -> General).
     pub appearance: Appearance,
+    /// The node library and the inspector of the Graph tab: shown or hidden, and how wide.
+    pub panels: Panels,
     /// The settings came from the old flat format with variables in it: the Profiles page tells so until it is
     /// dismissed (kept in the file as `migrated`).
     pub from_v1: bool,
@@ -136,7 +179,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, from_v1: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, panels: Panels::default(), from_v1: false }
     }
 }
 
@@ -569,6 +612,7 @@ impl Config {
         let version = v.f("version", 1.0) as u32;
         c.from_v1 = v.b("migrated");
         c.appearance = Appearance::from_key(&v.s("appearance"));
+        c.panels = v.get("panels").map_or_else(Panels::default, Panels::from_json);
         c.loop_stop = v.get("loop_stop").and_then(Value::num).map(|n| n.clamp(0.0, 1000.0) as u32);
         if version < 2 {
             // The flat format of earlier versions: its variables and choices are Default's.
@@ -752,6 +796,9 @@ impl Config {
         if self.appearance != Appearance::Auto {
             items.push(("appearance", string(self.appearance.key())));
         }
+        if self.panels != Panels::default() {
+            items.push(("panels", self.panels.to_json()));
+        }
         if self.from_v1 {
             items.push(("migrated", Value::Bool(true)));
         }
@@ -893,6 +940,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("relay-config-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn the_panels_are_saved_and_read_back_and_odd_widths_are_clamped() {
+        let c = Config { panels: Panels { library: false, inspector: true, library_w: 300.0, inspector_w: 500.0 }, ..Config::default() };
+        assert_eq!(Config::from_json(&c.to_json()).panels, c.panels);
+        let odd = json::parse(r#"{"version": 2, "panels": {"library_w": 5, "inspector_w": 100000}}"#).expect("json");
+        let p = Config::from_json(&odd).panels;
+        assert_eq!((p.library, p.inspector, p.library_w, p.inspector_w), (true, true, 200.0, 640.0));
     }
 
     #[test]

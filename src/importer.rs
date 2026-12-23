@@ -881,7 +881,10 @@ impl<'a, 'b> B<'a, 'b> {
         match callable {
             Expr::Call { func, .. } => func.last_name() == Some("ToolNode"),
             Expr::Name(n) => self.cx.src.lines().any(|l| {
-                l.trim_start().strip_prefix(n.as_str()).and_then(|r| r.trim_start().strip_prefix('=')).is_some_and(|r| r.trim_start().starts_with("ToolNode("))
+                l.trim_start().strip_prefix(n.as_str()).and_then(|r| r.trim_start().strip_prefix('=')).is_some_and(|r| {
+                    let r = r.trim_start();
+                    r.starts_with("ToolNode(") || r.starts_with("_loop_tools(ToolNode(")
+                })
             }),
             _ => false,
         }

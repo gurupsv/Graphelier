@@ -35,6 +35,7 @@ import argparse
 import ast
 import builtins
 import contextlib
+import collections
 import contextvars
 import fnmatch
 import json
@@ -49,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 44  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 45  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
@@ -1037,7 +1038,7 @@ def new_chat_model(spec, temperature=None, reasoning="", own=None):
 def needs_checkpointer(d):
     """export::needs_checkpointer: a Human node, a pause, or an agent whose tool calls wait for approval."""
     return d.settings["checkpointer"] or any(
-        n.kind == "human" or n.cfg["pause_before"] or n.cfg["pause_after"] or (n.kind == "agent" and any(t.strip() for t in n.cfg["approve_tools"])) for n in d.nodes
+        n.kind == "human" or n.cfg["pause_before"] or n.cfg["pause_after"] or (n.kind in ("agent", "tool_node") and any(t.strip() for t in n.cfg["approve_tools"])) for n in d.nodes
     )
 
 
@@ -1241,6 +1242,16 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         fn.__doc__ = f"{next((n.name for n in d.nodes if n.ident == ident), ident)} ({KIND_LABELS.get(next((n.kind for n in d.nodes if n.ident == ident), ''), '')})"
         return fn
 
+    def approved_names(n):
+        """The tools of agent `n` that ask first; "mcp:server" stands for every tool of that server (nodegen: the same)."""
+        names = []
+        for t in (t.strip() for t in n.cfg["approve_tools"]):
+            if t.startswith("mcp:"):
+                names += [x.name for x in tools_of([t], f"node “{n.name}”")]
+            elif t:
+                names.append(t)
+        return names
+
     def agent_parts(n):
         """The agent of node `n`: its cached runner and the function that builds its user prompt from the state."""
         c = n.cfg
@@ -1248,7 +1259,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         agent_tools = tools_of(c["tools"], f"agent “{n.name}”")
         agent_tools += [_handoff(h.strip(), c["output_key"].strip()) for h in c["handoffs"] if h.strip()]
         agent_tools += [ask_tool(s.strip(), (n.ident,)) for s in c["subagents"] if s.strip()]
-        approve = {t.strip() for t in c["approve_tools"] if t.strip()}
+        approve = approved_names(n)
         # tools that wait for approval are marked (on a copy) so the offline mock model calls one, to show the approval step
         agent_tools = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) if t.name in approve else t for t in agent_tools]
 
@@ -1267,7 +1278,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"], own_options(c)), [m.strip() for m in c["fallback_models"] if m.strip()])
                 + _context_edits(c["keep_tool_results"], c["clear_after"])
                 + _call_limits(c["max_model_calls"], c["max_tool_calls"])
-                + _tool_approval([t.strip() for t in c["approve_tools"] if t.strip()])
+                + _tool_approval(approved_names(n))
             )
             if middleware:
                 kwargs["middleware"] = middleware
@@ -1350,10 +1361,23 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         bound = tools_of(c["tools"], f"model “{n.name}”")
         keep = -1 if _history_beside(d, n) else c["keep_history"]  # nodegen: the same
 
+        def make(name):
+            model = new_chat_model(name, c["temperature"], c["reasoning"], own_options(c))
+            if not bound:
+                return model
+            # marked (on copies) so the offline mock model calls one, to try the loop without a provider
+            marked = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) for t in bound]
+            return model.bind_tools(marked)
+
         @lru_cache(maxsize=None)
         def llm():
-            model = new_chat_model(spec, c["temperature"], c["reasoning"], own_options(c))
-            return model.bind_tools(bound) if bound else model
+            return _with_model_fallbacks(make(spec), make, [m.strip() for m in c["fallback_models"] if m.strip()])
+
+        @lru_cache(maxsize=None)
+        def summary():
+            if _history_beside(d, n):
+                return []
+            return _summarization(lambda: new_chat_model(spec, c["temperature"], c["reasoning"], own_options(c)), c["summarize_after"], c["summarize_keep"])
 
         def node(state):
             system = _fmt(c["system_prompt"], state) if c["system_prompt"].strip() else ""
@@ -1361,7 +1385,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 system = _with_shared(system, *_shared_args(d))
             prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
-            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep)
+            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary())
 
         node.__name__ = n.ident
         return node
@@ -1443,7 +1467,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         elif n.kind == "tool_node":
             from langgraph.prebuilt import ToolNode
 
-            funcs[n.ident] = ToolNode(tools_of(n.cfg["tools"], f"tool node “{n.name}”"))
+            funcs[n.ident] = _loop_tools(ToolNode(tools_of(n.cfg["tools"], f"tool node “{n.name}”")), approved_names(n), n.cfg["max_tool_calls"])
         elif n.kind == "tool":
             funcs[n.ident] = user_function(tool_node_unit(n, d.base), n.ident)
         elif n.kind == "update_state":
@@ -1639,23 +1663,125 @@ def _answer_format(name: str, fields: list):
 ANSWER_TYPES = ("str", "int", "float", "bool", "list[str]")  # model::ANSWER_TYPES
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0) -> dict:
+def _turn_start(messages: list) -> int:
+    """Where the current turn of a drawn loop begins: after the latest user message."""
+    return next((i + 1 for i in range(len(messages) - 1, -1, -1) if getattr(messages[i], "type", "") == "human"), 0)
+
+
+def _limit(name: str, own: int = 0) -> int:
+    """A call limit: the node's own number, else the variable `name`, else 0 (no limit)."""
+    if own:
+        return own
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return 0
+    try:
+        number = int(value)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+    if number < 0:
+        raise ValueError(f"{name} must not be negative, got {value!r}")
+    return number
+
+
+def _with_model_fallbacks(llm, make, models=()):
+    """`llm`, and when a call to it fails the same call goes to each of these models in turn: the node's own, else
+    LLM_FALLBACK_MODELS (comma separated). `make(name)` builds one like `llm`."""
+    names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
+    return llm.with_fallbacks([make(name) for name in names]) if names else llm
+
+
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
-    nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`."""
-    from langchain_core.messages import HumanMessage, SystemMessage
+    nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
+    `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
+    older messages with a summary first."""
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
     messages = list(state.get("messages", []))
     new = []
     if prompt and not (messages and getattr(messages[-1], "type", "") == "tool"):
         new.append(_guard([HumanMessage(prompt)], guards)[0])
-    asked = [*([SystemMessage(system)] if system else []), *messages, *new]
-    reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+    history, cleared = [*messages, *new], []
+    update = summarize[0].before_model({"messages": _guard(history, guards)}, None) if summarize else None
+    if update:
+        cleared, history = update["messages"][:1], update["messages"][1:]
+    limit = _limit("LLM_MAX_MODEL_CALLS", max_calls)
+    used = sum(1 for m in history[_turn_start(history):] if getattr(m, "tool_calls", None)) if limit else 0
+    if limit and used >= limit:
+        reply = AIMessage(f"Model call limit reached: {used} of {limit} calls in this turn.")
+    else:
+        asked = [*([SystemMessage(system)] if system else []), *history]
+        reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+    added = [*cleared, *history, reply] if cleared else [*new, reply]
     if getattr(reply, "tool_calls", None):
-        return {"messages": [*new, reply]}
-    out = {"messages": [*new, reply] if keep < 0 else _trim_history(state, [*new, reply], keep)}
+        return {"messages": added}
+    if keep >= 0:
+        if cleared:
+            trimmed = _trim_history({}, [*history, reply], keep)
+            added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
+        else:
+            added = _trim_history(state, added, keep)
+    out = {"messages": added}
     if key:
         out[key] = _text(reply.content)
     return out
+
+
+def _loop_tools(tools, ask=(), max_calls=0):
+    """The Tool node of a drawn agent loop: `tools` (a ToolNode) runs the calls of the latest reply, and its tools see
+    the workflow state. A call to a tool named in `ask` waits for a person first (the same interrupt as an agent's
+    "ask first": approve, edit or reject). `max_calls` (else LLM_MAX_TOOL_CALLS) limits the calls of one turn."""
+
+    def run(state, config):
+        messages = list(state.get("messages", []))
+        last = messages[-1] if messages else None
+        calls = list(getattr(last, "tool_calls", None) or [])
+        refused, edited = {}, {}
+        limit = _limit("LLM_MAX_TOOL_CALLS", max_calls)
+        if limit:
+            done = sum(1 for m in messages[_turn_start(messages):] if getattr(m, "type", "") == "tool")
+            for c in calls[max(0, limit - done):]:
+                refused[c["id"]] = "Tool call limit exceeded. Do not make additional tool calls."
+        gated = [c for c in calls if c["name"] in ask and c["id"] not in refused]
+        if gated:
+            from langgraph.types import interrupt
+
+            answer = interrupt({
+                "action_requests": [{"name": c["name"], "args": c["args"], "description": f"Approve this tool call: {c['name']}"} for c in gated],
+                "review_configs": [{"action_name": c["name"], "allowed_decisions": ["approve", "edit", "reject"]} for c in gated],
+            })
+            decisions = answer["decisions"]
+            if len(decisions) != len(gated):
+                raise ValueError(f"{len(gated)} tool call(s) wait for approval, but {len(decisions)} decision(s) came back")
+            for c, decision in zip(gated, decisions):
+                if decision["type"] == "edit":
+                    edited[c["id"]] = {**c, "args": decision["edited_action"]["args"], "name": decision["edited_action"]["name"]}
+                elif decision["type"] == "reject":
+                    refused[c["id"]] = decision.get("message") or "not approved"
+                elif decision["type"] != "approve":
+                    raise ValueError(f"unknown decision {decision['type']!r}: approve, edit or reject")
+        changed = [edited.get(c["id"], c) for c in calls]
+        allowed = [c for c in changed if c["id"] not in refused]
+        results = []
+        if allowed or not calls:
+            asked = [*messages[:-1], last.model_copy(update={"tool_calls": allowed})] if calls else messages
+            with _tools_see(state):
+                out = tools.invoke({**state, "messages": asked}, config)
+            if not isinstance(out, dict):
+                return out
+            results = list(out["messages"])
+        if refused:
+            from langchain_core.messages import ToolMessage
+
+            results += [ToolMessage(content=refused[c["id"]], tool_call_id=c["id"], name=c["name"], status="error") for c in calls if c["id"] in refused]
+            order = [c["id"] for c in calls]
+            results.sort(key=lambda m: order.index(m.tool_call_id))
+        if edited:  # the history shows what really ran (same message id: replaced in place)
+            results = [last.model_copy(update={"tool_calls": changed}), *results]
+        return {"messages": results}
+
+    return run
 
 
 def _trim_history(state, new: list, keep: int = 0) -> list:
@@ -2392,6 +2518,8 @@ def parallel_write_problems(d):
         keep = n.cfg["keep_history"]
         if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n):
             out.append(f"{n.name}: keeps at most {keep} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone")
+        if n.kind == "model" and n.cfg["summarize_after"] > 0 and _history_beside(d, n):
+            out.append(f"{n.name}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone")
     for k, a, b in _side_by_side(d):
         if reduced(k):
             continue
@@ -2411,6 +2539,15 @@ def guardrail_problems(n):
     if strategy and strategy not in ("redact", "mask", "hash", "block"):
         out.append(f"{n.name}: “{strategy}” is not one of redact, mask, hash, block")
     return out
+
+
+def approval_problems(n):
+    c = n.cfg
+    return [f"{n.name}: asks for approval of “{t}”, a tool it does not use" for t in (t.strip() for t in c["approve_tools"]) if not any(x.strip() == t for x in c["tools"])]
+
+
+def fallback_problems(n):
+    return [f"{n.name}: fallback model “{m}” is not provider:model or $VARIABLE" for m in (m.strip() for m in n.cfg["fallback_models"]) if not m or (not m.startswith("$") and ":" not in m)]
 
 
 def node_key_and_rule_problems(n):
@@ -2504,13 +2641,9 @@ def problems_of(d, check_env=True):
                     out.append(f"{n.name} uses the unknown tool “{t}”")
             if c["top_p"] is not None and not 0 <= c["top_p"] <= 1:  # model.rs, same texts
                 out.append(f"{n.name}: top_p must be between 0 and 1")
-            for t in (t.strip() for t in c["approve_tools"]):
-                if not any(x.strip() == t for x in c["tools"]):
-                    out.append(f"{n.name}: asks for approval of “{t}”, a tool it does not use")
+            out.extend(approval_problems(n))
             out.extend(guardrail_problems(n))
-            for m in (m.strip() for m in c["fallback_models"]):
-                if not m or (not m.startswith("$") and ":" not in m):
-                    out.append(f"{n.name}: fallback model “{m}” is not provider:model or $VARIABLE")
+            out.extend(fallback_problems(n))
         elif n.kind == "human" and not c["answer_key"].strip():
             out.append(f"{n.name} has no answer key")
         elif n.kind == "subgraph" and not c["subgraph"].strip():
@@ -2526,12 +2659,12 @@ def problems_of(d, check_env=True):
             if c["llm_router"] and not d.model_of(c["router_model"]):
                 out.append(f"{n.name} has no router model")
         out.extend(node_key_and_rule_problems(n))
+        if n.kind == "model":
+            out.extend(fallback_problems(n))
         if n.kind == "tool_node":
+            out.extend(approval_problems(n))
             if not n.cfg["tools"]:
                 out.append(f"{n.name}: has no tools to run")
-            for t in n.cfg["tools"]:
-                if any(x.name == t and x.reads_state for x in d.tools):
-                    out.append(f"{n.name}: “{t}” reads the workflow state, which only an AI agent's tools can")
         if maps(n) and n.rules:
             out.extend(map_problems(d, n))
         if n.kind == "agent":
@@ -2857,10 +2990,46 @@ def emit(**event):
         _reporter.emit(**event)
 
 
+# (value, node) of what nodes published and the stream has not delivered yet. Bounded: a value published inside a graph
+# the node runs by itself never comes out of this stream.
+_PUBLISHED = collections.deque(maxlen=1000)
+
+
+def track_publishers():
+    """Make `get_stream_writer()` remember which node published each value, because LangGraph's `custom` stream does not
+    say. Call before the workflow's code is loaded: it keeps the function it imports."""
+    import langgraph.config as config
+
+    if getattr(config.get_stream_writer, "relay_tracked", False):
+        return
+    original = config.get_stream_writer
+
+    def get_stream_writer():
+        write = original()
+        # "node:task" per level, the graph's own node first; read now, since the writer may be called from another thread
+        ns = str(config.get_config().get("configurable", {}).get("checkpoint_ns", ""))
+        node = ns.split("|")[0].split(":")[0]
+
+        def tracked(data):
+            _PUBLISHED.append((data, node))
+            write(data)
+
+        return tracked
+
+    get_stream_writer.relay_tracked = True
+    config.get_stream_writer = get_stream_writer
+
+
 def custom_event(data):
-    """What a node published with `get_stream_writer()(..)` (LangGraph's `custom` stream mode), as an event. The Run tab
-    attributes it to the node that is running; in a CI log it is one line, and `--events` has the whole value."""
-    emit(event="custom", data=data)
+    """What a node published with `get_stream_writer()(..)` (LangGraph's `custom` stream mode), as an event, with the
+    node that published it; in a CI log it is one line, and `--events` has the whole value."""
+    node = ""
+    for i, (value, publisher) in enumerate(_PUBLISHED):
+        if value is data:
+            node = publisher
+            del _PUBLISHED[i]
+            break
+    emit(event="custom", data=data, **({"node": node} if node else {}))
 
 
 def make_tracer():
@@ -3411,6 +3580,7 @@ def cmd_run(args):
         has_breakpoints = any(n.cfg["pause_before"] or n.cfg["pause_after"] for n in d.nodes)
         if has_breakpoints:
             print("warning: pause before / after are ignored in this runner (there is nobody to continue)", file=sys.stderr)
+        track_publishers()
         app = build_app(d, ignore_breakpoints=True)
         rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {len(applied)} variable(s) from the definition" if applied else ""), always=True)
         emit(event="start", graph=d.name, controls=False)

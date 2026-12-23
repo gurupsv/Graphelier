@@ -87,6 +87,8 @@ pub struct RunDashState {
     pub range: Range,
     /// Show every trace of the source, not only those of this workflow.
     pub all_traces: bool,
+    /// The profile whose Langfuse variables are read; `None` follows the profile of the tab in front.
+    pub langfuse_profile: Option<String>,
     list_error: Option<String>,
     entries: Vec<RunEntry>,
     listing: bool,
@@ -122,6 +124,7 @@ impl Default for RunDashState {
             local_key: None,
             range: Range::Day,
             all_traces: false,
+            langfuse_profile: None,
             list_error: None,
             entries: vec![],
             listing: false,
@@ -200,19 +203,19 @@ impl App {
         }
     }
 
+    /// The profile the Langfuse source reads: the one picked in the viewer while it still exists, else the tab's.
+    fn langfuse_profile_id(&self) -> String {
+        match &self.rundash.langfuse_profile {
+            Some(id) if self.config.profile(id).is_some() => id.clone(),
+            _ => self.profile_id(),
+        }
+    }
+
     /// The Langfuse source for the workflow in front: the tab's Python and the variables the script reads.
     fn langfuse_source(&self) -> LangfuseSource {
-        let mut env: Vec<(String, String)> = self.effective_env().into_iter().filter(|(k, _)| k.starts_with("LANGFUSE_") || NET_VARS.contains(&k.as_str())).collect();
+        let configured: Vec<(String, String)> = self.effective_env_for(&self.langfuse_profile_id()).into_iter().filter(|(k, _)| k.starts_with("LANGFUSE_") || NET_VARS.contains(&k.as_str())).collect();
         // What the shell Relay started from provides counts too (the lowest layer of a run's environment).
-        for name in langfuse::VARS {
-            if !env.iter().any(|(k, v)| k == name && !v.trim().is_empty()) {
-                if let Ok(v) = std::env::var(name) {
-                    env.retain(|(k, _)| k != name);
-                    env.push((name.to_string(), v));
-                }
-            }
-        }
-        env.sort();
+        let env = langfuse::script_env(configured, &|k| std::env::var(k).ok());
         LangfuseSource { python: self.run_python().path, env, scrub: crate::scrub::Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env)), workflow: self.workflow_name.clone() }
     }
 
@@ -320,10 +323,6 @@ impl App {
         let mark = Rect::from_center_size(pos2(hdr.left() + 40.0, hdr.center().y), vec2(34.0, 34.0));
         p.rect_filled(mark, cr(9.0), pal.accent_soft);
         icons::paint(&p, Icon::Chart, mark.center(), 18.0, pal.accent);
-        let name = text(&p, pos2(mark.right() + 14.0, hdr.center().y), Align2::LEFT_CENTER, &self.workflow_name.clone(), 16.0, W::Semi, false, pal.text);
-        let slash = text(&p, pos2(name.right() + 12.0, hdr.center().y), Align2::LEFT_CENTER, "/", 16.0, W::Regular, false, pal.faint);
-        text(&p, pos2(slash.right() + 12.0, hdr.center().y), Align2::LEFT_CENTER, "Run viewer", 14.0, W::Regular, false, pal.muted);
-
         let mut choose: Option<Pick> = None;
         let mut refresh = false;
         let live_available = self.run.started.is_some();
@@ -338,10 +337,15 @@ impl App {
         if head.button("↻  Refresh").on_hover_text("Read the list of runs again").clicked() {
             refresh = true;
         }
+        if self.rundash.listing || self.rundash.loading {
+            head.add(egui::Spinner::new().size(16.0)).on_hover_text("Reading from the source");
+        }
         let source_name = self.rundash.sources.get(self.rundash.source).map(|s| s.name()).unwrap_or_default();
         let caps = self.rundash.sources.get(self.rundash.source).map(|s| s.caps()).unwrap_or_default();
         let mut relist = false;
-        egui::ComboBox::from_id_salt("rd_pick").selected_text(format!("Run: {current}")).width(250.0).show_ui(&mut head, |ui| {
+        // The window can be 1100 wide: the pickers give way there.
+        let narrow = hdr.width() < 1350.0;
+        egui::ComboBox::from_id_salt("rd_pick").selected_text(format!("Run: {current}")).width(if narrow { 170.0 } else { 250.0 }).truncate().show_ui(&mut head, |ui| {
             ui.label(egui::RichText::new(source_name).small().weak());
             if live_available && ui.selectable_label(self.rundash.pick == Pick::Live, "Live run (this tab)").clicked() {
                 choose = Some(Pick::Live);
@@ -379,8 +383,27 @@ impl App {
                 }
             }
         });
+        if self.rundash.sources.get(self.rundash.source).is_some_and(|s| s.id() == "langfuse") {
+            let shown = self.langfuse_profile_id();
+            let name = self.config.profile(&shown).map_or("", |p| p.name.as_str()).to_string();
+            let combo = egui::ComboBox::from_id_salt("rd_profile").selected_text(format!("Profile: {name}")).width(if narrow { 140.0 } else { 170.0 }).truncate();
+            let shown_response = combo.show_ui(&mut head, |ui| {
+                for p in &self.config.profiles {
+                    if ui.selectable_label(p.id == shown, &p.name).clicked() && p.id != shown {
+                        self.rundash.langfuse_profile = Some(p.id.clone());
+                        relist = true;
+                    }
+                }
+            });
+            shown_response.response.on_hover_text("Where the Langfuse address and keys come from. The workflow's own values still win. Runs are not affected.");
+        }
+        let tp = p.with_clip_rect(Rect::from_min_max(hdr.min, pos2(head.min_rect().left() - 12.0, hdr.bottom())));
+        let name = text(&tp, pos2(mark.right() + 14.0, hdr.center().y), Align2::LEFT_CENTER, &self.workflow_name.clone(), 16.0, W::Semi, false, pal.text);
+        let slash = text(&tp, pos2(name.right() + 12.0, hdr.center().y), Align2::LEFT_CENTER, "/", 16.0, W::Regular, false, pal.faint);
+        text(&tp, pos2(slash.right() + 12.0, hdr.center().y), Align2::LEFT_CENTER, "Run viewer", 14.0, W::Regular, false, pal.muted);
         if relist {
             self.rundash_relist();
+            head.ctx().request_repaint();
             if self.rundash.source == 0 && self.run.started.is_some() {
                 self.rundash.pick = Pick::Live;
             }
@@ -424,7 +447,9 @@ impl App {
             }
             self.rundash.act.search_focused = false;
         }
-        match (&self.rundash.report, &self.rundash.error) {
+        // Another run was picked and has not arrived: showing the previous one would look like nothing happened.
+        let fetching = self.rundash.loading && matches!(&self.rundash.pick, Pick::Saved(id) if self.rundash.report.as_ref().is_some_and(|r| &r.id != id));
+        match (self.rundash.report.as_ref().filter(|_| !fetching), &self.rundash.error) {
             (Some(rep), _) => {
                 let rep = rep.clone();
                 if self.rundash.act.open {
@@ -437,6 +462,7 @@ impl App {
             }
             (None, err) => {
                 let needs = self.rundash.sources.get(self.rundash.source).map(|s| s.status());
+                let mut busy = false;
                 let msg = if let Some(source::SourceStatus::Needs(what)) = needs {
                     what
                 } else if let Some(e) = &self.rundash.list_error {
@@ -444,10 +470,14 @@ impl App {
                 } else if let Some(e) = err {
                     format!("Couldn't read this run. {e}")
                 } else if self.rundash.loading || self.rundash.listing {
-                    "Loading…".to_string()
+                    busy = true;
+                    if self.rundash.loading { "Loading the run…" } else { "Loading the list of runs…" }.to_string()
                 } else {
                     "No runs to show yet. Run the workflow, or pick a saved run above.".to_string()
                 };
+                if busy {
+                    egui::Spinner::new().size(28.0).paint_at(&child, Rect::from_center_size(body.center() - vec2(0.0, 36.0), vec2(28.0, 28.0)));
+                }
                 // One sentence per line: the messages are long and the page has no room to wrap them.
                 let lines: Vec<&str> = msg.split(". ").collect();
                 for (i, line) in lines.iter().enumerate() {
@@ -508,5 +538,51 @@ mod tests {
         assert_eq!(unix_of("run-1766320000"), Some(1_766_320_000));
         assert_eq!(unix_of("run-1766320000-2"), Some(1_766_320_000));
         assert_eq!(unix_of("live"), None);
+    }
+
+    /// A source whose runs never arrive.
+    struct Stuck;
+
+    impl RunSource for Stuck {
+        fn id(&self) -> &'static str {
+            "stuck"
+        }
+        fn name(&self) -> String {
+            "Stuck".into()
+        }
+        fn list(&self, _q: &Query) -> Result<Vec<RunEntry>, String> {
+            Ok(vec![])
+        }
+        fn load(&self, _id: &str) -> Result<RunReport, String> {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            Err("late".into())
+        }
+    }
+
+    fn texts(app: &mut App, ctx: &egui::Context) -> String {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let mut texts = String::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+            texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|");
+            out.textures_delta.clear();
+        }
+        texts
+    }
+
+    #[test]
+    fn a_run_being_fetched_says_so_in_place_of_the_one_shown_before() {
+        let mut app = App::new();
+        app.open_rundash();
+        let ctx = egui::Context::default();
+        texts(&mut app, &ctx);
+        app.rundash.sources = vec![Arc::new(Stuck)];
+        app.rundash.source = 0;
+        app.rundash.listing = false;
+        app.rundash.report = Some(Arc::new(report::from_run(&app.run, "old", "stuck", "Previous run", None, 0.0)));
+        app.rundash.pick = Pick::Saved("new".into());
+        app.rundash_load("new");
+        let shown = texts(&mut app, &ctx);
+        assert!(shown.contains("Loading the run…"), "{shown}");
     }
 }

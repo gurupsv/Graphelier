@@ -43,7 +43,7 @@ impl App {
         }
         icons::paint(&p, Icon::SidebarRight, collapse.center(), 16.0, pal().muted);
         if cresp.on_hover_text("Hide inspector").clicked() {
-            self.inspector_open = false;
+            self.set_panel(false, false, now);
         }
 
         let mut act: Option<Act> = None;
@@ -471,6 +471,7 @@ impl App {
         changed |= Self::temperature_picker(ui, &mut c.temperature, None);
         changed |= Self::reasoning_picker(ui, ("reasoning", nid), &mut c.reasoning);
         changed |= Self::guardrails(ui, nid, c);
+        changed |= Self::fallback_models(ui, nid, &mut c.fallback_models);
         ui.add_space(4.0);
         changed |= kit::area(ui, "System prompt", &mut c.system_prompt, 3, false);
         changed |= kit::check(ui, &mut c.shared_prompt, "Use shared instructions");
@@ -484,6 +485,21 @@ impl App {
             changed |= ui.add(egui::DragValue::new(&mut c.keep_history).range(0..=10_000).speed(0.2).suffix(" messages")).changed();
             kit::hint(ui, "0 = LLM_HISTORY_MESSAGES (unset: all)");
         });
+        ui.horizontal(|ui| {
+            kit::label(ui, "Summarise after");
+            changed |= ui.add(egui::DragValue::new(&mut c.summarize_after).range(0..=10_000_000).speed(100.0).suffix(" tokens")).changed();
+            kit::hint(ui, "0 = LLM_SUMMARIZE_AFTER (unset: never)");
+        });
+        ui.horizontal(|ui| {
+            kit::label(ui, "keeping the last");
+            changed |= ui.add(egui::DragValue::new(&mut c.summarize_keep).range(0..=10_000).speed(0.2).suffix(" messages")).changed();
+            kit::hint(ui, "0 = LLM_SUMMARIZE_KEEP");
+        });
+        ui.horizontal(|ui| {
+            kit::label(ui, "Model calls per turn");
+            changed |= ui.add(egui::DragValue::new(&mut c.max_model_calls).range(0..=100_000).speed(0.2)).changed();
+            kit::hint(ui, "0 = LLM_MAX_MODEL_CALLS (unset: no limit)");
+        });
         changed
     }
 
@@ -491,8 +507,33 @@ impl App {
         let mut tools = self.graph.nodes[idx].cfg.tools.clone();
         kit::hint(ui, "Runs the tool calls of the latest model message and adds the results to state.messages. Tick the same tools as the Model step.");
         kit::label(ui, "Tools it can run");
-        let changed = self.tool_ticks(ui, idx, &mut tools);
-        self.graph.nodes[idx].cfg.tools = tools;
+        let mut changed = self.tool_ticks(ui, idx, &mut tools);
+        let c = &mut self.graph.nodes[idx].cfg;
+        c.approve_tools.retain(|t| tools.iter().any(|x| x == t.trim()));
+        c.tools = tools;
+        if !c.tools.is_empty() {
+            ui.add_space(4.0);
+            kit::label(ui, "Ask first");
+            kit::hint(ui, "Each call of a ticked tool waits for Approve or Reject.");
+            for t in c.tools.clone() {
+                let mut ask = c.approve_tools.iter().any(|x| x.trim() == t);
+                let label = crate::mcp::server_of(&t).map_or_else(|| t.clone(), |s| format!("{s}  (MCP server: all its tools)"));
+                if ui.push_id(("ask_first", &t), |ui| kit::check(ui, &mut ask, &label)).inner {
+                    if ask {
+                        c.approve_tools.push(t.clone());
+                    } else {
+                        c.approve_tools.retain(|x| x.trim() != t);
+                    }
+                    changed = true;
+                }
+            }
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            kit::label(ui, "Tool calls per turn");
+            changed |= ui.add(egui::DragValue::new(&mut c.max_tool_calls).range(0..=100_000).speed(0.2)).changed();
+            kit::hint(ui, "0 = LLM_MAX_TOOL_CALLS (unset: no limit)");
+        });
         changed
     }
 
@@ -502,6 +543,15 @@ impl App {
         // MCP servers: one entry each, every tool the server offers (or the ones its `tools` list keeps)
         tool_names.extend(self.graph.mcp_servers.iter().map(|m| format!("{}{}", crate::mcp::PREFIX, m.name)));
         let nid = self.graph.nodes[idx].id;
+        if !self.graph.nodes[idx].cfg.tools.is_empty() && kit::small_button(ui, "Expand into a loop", "Draw this agent as a Model step and a Tool node, joined by a Conditional. Undo brings the agent back.") {
+            match self.graph.expand_agent(nid) {
+                Ok(()) => return true,
+                Err(why) => {
+                    let now = ui.input(|i| i.time);
+                    self.show_toast(why, now);
+                }
+            }
+        }
         let default_model = self.graph.settings.default_model.clone();
         let candidates = self.graph.context_candidates(nid);
         // nodes this agent may hand the run over to: ones that do work, not itself
@@ -651,7 +701,7 @@ impl App {
                         }
                         changed = true;
                     }
-                    if on && server.is_none() {
+                    if on {
                         let mut ask = c.approve_tools.iter().any(|x| x.trim() == t);
                         if kit::check(ui, &mut ask, "ask first") {
                             if ask {
@@ -664,7 +714,7 @@ impl App {
                     }
                 });
             }
-            kit::hint(ui, "“ask first”: each call of the tool waits for your approval. Reply approve (or yes) to run it, {\"args\": {...}} to run it with other arguments, or anything else to reject it; the model reads your reason. Runs from the command line stop with exit code 3 unless --human answers.");
+            kit::hint(ui, "“ask first”: each call of the tool (for an MCP server: of any of its tools) waits for Approve or Reject; the model reads the reason you type. You can also reply {\"args\": {...}} to run it with other arguments. Runs from the command line stop with exit code 3 unless --human answers.");
         });
         ui.add_space(4.0);
         let asking = c.subagents.len();

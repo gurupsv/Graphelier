@@ -168,7 +168,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   exported Python, logs or toasts**: `env::to_json(.., false)` drops them, the run log prints names only.
 * **Design rule: configuration comes from the environment, never from hardcoded defaults.** A variable that needs
   a value (provider keys and base URLs, `LLM_MODEL`, tracing and tuning knobs such as `LANGFUSE_FLUSH_INTERVAL`
-  / `LANGFUSE_FLUSH_AT`, `LANGFUSE_HOST`, ...) is set by the user in the workflow's Environment table (State &
+  / `LANGFUSE_FLUSH_AT`, `LANGFUSE_BASE_URL`, ...) is set by the user in the workflow's Environment table (State &
   tools), or in the global one, and is the only place it is "hardcoded". `tools/relay_runner.py`, `runview.rs`
   and generated code only read it (`os.environ`) and must not `setdefault` / inject a value for it. If a
   tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
@@ -290,7 +290,8 @@ Start at [AGENTS.md](../../AGENTS.md).
   `_tool_approval([..])`
   (`nodegen::TOOL_APPROVAL_HELPER`, same text in `relay_run.py`) adds `HumanInTheLoopMiddleware` (approve / edit /
   reject);
-  `needs_checkpointer` (both sides) counts such agents. The interrupt value is LangChain's HITL request, not text:
+  An MCP server in the list stands for all its tools (`nodegen::approval_names`, `relay_run.approved_names`).
+  `needs_checkpointer` (both sides) counts such agents and Tool nodes. The interrupt value is LangChain's HITL request, not text:
   `relay_run.is_approval` / `approval_text` (one readable question, shown by the Run tab and the exit-3 error) /
   `approval_answer` (a reply -> `{"decisions": [..]}`: approve / yes / ok, `{"args": {..}}` = edit, a decision list as
   is,
@@ -347,8 +348,13 @@ A Model node is `_{ident}_llm()` (cached `init_chat_model(..)`, `.bind_tools([..
 `_model_step` (`nodegen::MODEL_STEP_HELPER`, same text in `relay_run.py`): system prompt + `state.messages` (+ the user
 message unless the last message is a tool result), guardrails on the way in and out. A reply with tool calls goes to
 `messages` only; a final reply also goes to `output_key`, and history is trimmed then. A Tool node is
-`{ident} = ToolNode([..])`, not a function. The branch is an ordinary Conditional. `Kind::takes_tools()` marks the
-kinds whose `cfg.tools` count. Neither node supports tools that read the state.
+`{ident} = _loop_tools(ToolNode([..]), [ask first], limit)` (`nodegen::LOOP_TOOLS_HELPER`, same text in
+`relay_run.py`; the importer also reads a bare `ToolNode`), not a function of its own. It runs the calls inside
+`_tools_see(state)`, interrupts with the same request shape as `HumanInTheLoopMiddleware` (so `is_approval` and the
+buttons work), and answers refused or rejected calls with an error `ToolMessage`. The branch is an ordinary
+Conditional. `Kind::takes_tools()` marks the kinds whose `cfg.tools` count. A Model node also takes fallbacks
+(`_with_model_fallbacks`, on the runnable, not middleware), summarising and a model-call limit, both "per turn" =
+since the last user message. `Graph::expand_agent` turns an AI agent into the loop and refuses what would be lost.
 
 ## History trimming and remaining steps
 

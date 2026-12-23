@@ -404,7 +404,7 @@ impl App {
             }
         } else {
             let hint = if asked {
-                "Type your reply…"
+                if self.run.calls.is_empty() { "Type your reply…" } else { "Reason if you reject (or type a reply)…" }
             } else if paused {
                 "Paused: use Step or Continue under the log"
             } else {
@@ -412,8 +412,23 @@ impl App {
             };
             let id = Id::unique("run_chat_box");
             let enter = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
+            let calls = &mut self.run.calls;
             let text = if asked { &mut self.run.reply } else { &mut self.run.draft };
             scrolled(ui, body, "run_box", false, |ui| {
+                // several calls are answered one by one; a single one has its two buttons in the bar below
+                if asked && calls.len() > 1 {
+                    for (i, c) in calls.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            if kit::toggle_chip(ui, "Approve", c.approve == Some(true)) {
+                                c.approve = Some(true);
+                            }
+                            if kit::toggle_chip(ui, "Reject", c.approve == Some(false)) {
+                                c.approve = Some(false);
+                            }
+                            ui.add(egui::Label::new(RichText::new(format!("{}. {} {}", i + 1, c.name, c.args)).size(11.0).color(pal().muted)).truncate()).on_hover_text(&c.args);
+                        });
+                    }
+                }
                 let edit = egui::TextEdit::multiline(text)
                     .id(id)
                     .hint_text(hint)
@@ -466,10 +481,22 @@ impl App {
         if !asked && kit::toggle_chip(&mut child, if self.run.input_open { "Back to chat" } else { "{ } State" }, self.run.input_open) {
             self.run.input_open = !self.run.input_open;
         }
+        let mut decided = false;
         child.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if asked {
-                send |= kit::button(ui, "Send reply", true, false);
+                send |= kit::button(ui, "Send reply", self.run.calls.is_empty(), false);
                 stop = kit::small_button(ui, "Stop", "End this run");
+                if self.run.calls.len() == 1 {
+                    let reject = kit::button(ui, "Reject", false, true);
+                    let approve = kit::button(ui, "Approve", true, false);
+                    if approve || reject {
+                        self.run.calls[0].approve = Some(approve);
+                        decided = true;
+                    }
+                } else if self.run.calls.len() > 1 {
+                    let ready = self.run.calls.iter().all(|c| c.approve.is_some());
+                    ui.add_enabled_ui(ready, |ui| decided = kit::button(ui, "Send choices", ready, false));
+                }
             } else if active {
                 stop = kit::button(ui, "Stop", false, true);
             } else if !self.run.input_open {
@@ -490,6 +517,8 @@ impl App {
         }
         if stop {
             self.stop_run(now);
+        } else if decided {
+            self.answer_calls(now);
         } else if send {
             if asked {
                 self.answer_run(now);

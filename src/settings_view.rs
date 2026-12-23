@@ -244,7 +244,7 @@ impl App {
     fn observability_section(&mut self, ui: &mut Ui) {
         kit::separator(ui);
         kit::section(ui, "Observability");
-        kit::hint(ui, "Runs started from Relay are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Relay. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_HOST for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
+        kit::hint(ui, "Runs started from Relay are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Relay. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_BASE_URL (or the older LANGFUSE_HOST) for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
         kit::hint(ui, "Only runs from Relay are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. RELAY_LANGFUSE=0 switches tracing off without removing the keys.");
         ui.add_space(4.0);
         let (text, color) = tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));

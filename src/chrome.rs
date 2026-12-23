@@ -156,7 +156,7 @@ impl App {
             }
             icons::paint(&p, Icon::SidebarRight, b.center(), 16.0, pal().muted);
             if resp.on_hover_text("Show inspector").clicked() {
-                self.inspector_open = true;
+                self.set_panel(false, true, now);
             }
         }
     }

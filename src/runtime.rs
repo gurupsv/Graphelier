@@ -354,6 +354,8 @@ mod tests {
     fn the_runtime_reads_report_status_lines_like_generated_code() {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::GUARDRAILS_HELPER), "tools/relay_run.py _guardrails drifted from nodegen::GUARDRAILS_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_STEP_HELPER), "tools/relay_run.py _model_step drifted from nodegen::MODEL_STEP_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::LOOP_TOOLS_HELPER), "tools/relay_run.py _loop_tools drifted from nodegen::LOOP_TOOLS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::GUARD_HELPER), "tools/relay_run.py _guard drifted from nodegen::GUARD_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/relay_run.py _route drifted from nodegen::ROUTE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ANSWER_FORMAT_HELPER), "tools/relay_run.py _answer_format drifted from nodegen::ANSWER_FORMAT_HELPER");

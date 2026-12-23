@@ -634,7 +634,9 @@ impl App {
 
     fn canvas_overlays(&mut self, ui: &mut Ui, p: &Painter, r: Rect, now: f64) {
         // Title block
-        let tb = Rect::from_min_size(r.min + vec2(24.0, 20.0), vec2(260.0, 50.0));
+        // a hidden library leaves its "show" button in this corner: the title moves aside for it
+        let left = if self.library_open { 24.0 } else { 62.0 };
+        let tb = Rect::from_min_size(r.min + vec2(left, 20.0), vec2(260.0, 50.0));
         p.rect_filled(tb, 0.0, pal().canvas);
         text_tracked(p, pos2(tb.left(), tb.top() + 7.5), "WORKFLOW / 01", 10.0, W::Medium, true, 1.15, pal().primary);
         text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &self.workflow_name, 25.0, W::Bold, false, pal().ink);

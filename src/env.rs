@@ -62,12 +62,12 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 23] = [
     ("MCP server timeout (seconds)", &[("RELAY_MCP_TIMEOUT", false)]),
     ("Groq (key)", &[("GROQ_API_KEY", true)]),
     ("Google Gemini (key)", &[("GOOGLE_API_KEY", true)]),
-    ("Langfuse tracing (keys + host)", &LANGFUSE_VARS),
+    ("Langfuse tracing (keys + URL)", &LANGFUSE_VARS),
 ];
 
 /// What Langfuse needs. The public key is an identifier, not a secret; the host is only for
 /// self-hosted instances (the SDK defaults to Langfuse Cloud).
-pub const LANGFUSE_VARS: [(&str, bool); 3] = [("LANGFUSE_PUBLIC_KEY", false), ("LANGFUSE_SECRET_KEY", true), ("LANGFUSE_HOST", false)];
+pub const LANGFUSE_VARS: [(&str, bool); 3] = [("LANGFUSE_PUBLIC_KEY", false), ("LANGFUSE_SECRET_KEY", true), ("LANGFUSE_BASE_URL", false)];
 
 /// Whether a run will be traced to Langfuse (decided by `tools/relay_runner.py` from the same variables).
 #[derive(Debug, PartialEq, Eq)]
@@ -82,6 +82,11 @@ pub enum Tracing {
     On { host: Option<String> },
 }
 
+/// The server a Langfuse variable set names: `LANGFUSE_BASE_URL`, else `LANGFUSE_HOST` (the SDK's order).
+pub fn langfuse_host(lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    ["LANGFUSE_BASE_URL", "LANGFUSE_HOST"].into_iter().find_map(|k| lookup(k).filter(|v| !v.trim().is_empty()))
+}
+
 /// Tracing status for the variables `lookup` sees (workflow, global, then the process environment).
 pub fn tracing(lookup: &dyn Fn(&str) -> Option<String>) -> Tracing {
     let get = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
@@ -89,7 +94,7 @@ pub fn tracing(lookup: &dyn Fn(&str) -> Option<String>) -> Tracing {
         return Tracing::Disabled;
     }
     match (get("LANGFUSE_PUBLIC_KEY"), get("LANGFUSE_SECRET_KEY")) {
-        (Some(_), Some(_)) => Tracing::On { host: get("LANGFUSE_HOST").or_else(|| get("LANGFUSE_BASE_URL")) },
+        (Some(_), Some(_)) => Tracing::On { host: langfuse_host(lookup) },
         (Some(_), None) => Tracing::Incomplete("LANGFUSE_SECRET_KEY"),
         (None, Some(_)) => Tracing::Incomplete("LANGFUSE_PUBLIC_KEY"),
         (None, None) => Tracing::Off,

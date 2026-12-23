@@ -6,7 +6,8 @@ Events (one JSON object per line):
     {"event": "start", "graph": "app", "controls": true}   `controls`: Pause, Step and Retry work (needs a LangGraph with
                                                            checkpoint streaming; a checkpointer is added when the graph has none)
     {"event": "update", "node": "ident", "update": {...}}
-    {"event": "interrupt", "value": ...}        waits for ONE line on stdin: the reply (JSON or text)
+    {"event": "interrupt", "value": ...}        waits for ONE line on stdin: the reply (JSON or text); an approval of
+                               tool calls also has `calls`: [{"name", "args"}], answered with {"decisions": [..]}
     {"event": "breakpoint", "next": [...]}      waits for a line on stdin, then continues
     {"event": "done", "state": {...}}
     {"event": "error", "message": "...", "trace": "..."}
@@ -35,7 +36,7 @@ Detail events (from a LangChain callback handler, only for work done directly in
      "chars": 12345, "truncated": true}   (`chars`: size of the whole result the model read; `output` is its start)
     (`id` pairs a tool_end / tool_error with its tool_start when a model calls the same tool several times in
      parallel; the UI falls back to first-in-first-out when it is missing)
-    {"event": "custom", "data": ...}   what a node published with `get_stream_writer()(..)`
+    {"event": "custom", "data": ...}   what a node published with `get_stream_writer()(..)`; `node` when known
 `node` is the top-level graph node the work happened in (also for agents that run an inner graph). The `llm_*` and
 `tool_*` events of a sub-agent (an `ask_*` tool) also carry `agent` (its ident) and `via` (the `id` of the ask call).
 Text is clipped to 600 characters (the system / user prompts of `llm_start`: 20 000) unless RELAY_EVENT_CHARS says
@@ -59,8 +60,8 @@ With RELAY_OPENAI_RESPONSES=1 `init_chat_model` adds `use_responses_api=True` fo
 builds some other way (for example `ChatOpenAI(...)` directly) are not touched.
 
 Observability: when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are both set (and `langfuse` is
-installed) every run is traced to Langfuse through its LangChain callback handler. LANGFUSE_HOST
-(or LANGFUSE_BASE_URL) selects a self-hosted instance. Set RELAY_LANGFUSE=0 to switch it off.
+installed) every run is traced to Langfuse through its LangChain callback handler. LANGFUSE_BASE_URL
+(or the older LANGFUSE_HOST) selects a self-hosted instance. Set RELAY_LANGFUSE=0 to switch it off.
 Traces are flushed before the process exits. Status lines go to stderr, never to stdout.
 """
 
@@ -264,7 +265,9 @@ def run_once(app, cmd, config, ctl, controls, info):
                     if node == "__interrupt__":
                         asked = [getattr(i, "value", i) for i in update]
                         # an approval of tool calls is shown as one question; the reply is turned into LangChain's decisions
-                        emit(event="interrupt", value=[approval_text(v) if is_approval(v) else v for v in asked], next=pending_nodes(app, latest))
+                        # one approval request also lists its calls, so the app can offer Approve / Reject for each
+                        calls = {"calls": [{"name": a.get("name"), "args": a.get("args")} for a in asked[0]["action_requests"]]} if len(asked) == 1 and is_approval(asked[0]) else {}
+                        emit(event="interrupt", value=[approval_text(v) if is_approval(v) else v for v in asked], next=pending_nodes(app, latest), **calls)
                         pending = "interrupt"
                     else:
                         emit(event="update", node=node, update=update)
@@ -343,6 +346,7 @@ def main():
             install_mock_llm()
         elif os.environ.get("RELAY_OPENAI_RESPONSES") == "1":
             install_responses_api()
+        relay_run.track_publishers()
         mod = load_module(args.module)
         name, app = find_graph(mod)
         controls = supports_controls(app)

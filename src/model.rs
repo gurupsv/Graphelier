@@ -1578,6 +1578,9 @@ impl Graph {
             if n.cfg.keep_history > 0 && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
                 out.push(format!("{}: keeps at most {} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone", n.name, n.cfg.keep_history));
             }
+            if n.cfg.summarize_after > 0 && n.kind == Kind::Model && self.writes_history_beside(n.id) {
+                out.push(format!("{}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone", n.name));
+            }
         }
         for (k, a, b) in self.side_by_side() {
             if reduced(&k) {
@@ -1618,14 +1621,24 @@ impl Graph {
             if c.tools.is_empty() {
                 out.push(format!("{}: has no tools to run", n.name));
             }
-            for t in &c.tools {
-                if self.find_tool(t).is_some_and(|t| t.reads_state) {
-                    out.push(format!("{}: “{t}” reads the workflow state, which only an AI agent's tools can", n.name));
-                }
-            }
         }
         if n.kind.takes_tools() && n.kind != Kind::ToolNode {
             self.guardrail_issues(n, out);
+        }
+        // approval and fallback models: `relay_run.py` `approval_problems` / `fallback_problems` have the same texts
+        if matches!(n.kind, Kind::Agent | Kind::ToolNode) {
+            for t in c.approve_tools.iter().map(|t| t.trim()) {
+                if !c.tools.iter().any(|x| x.trim() == t) {
+                    out.push(format!("{}: asks for approval of “{t}”, a tool it does not use", n.name));
+                }
+            }
+        }
+        if matches!(n.kind, Kind::Agent | Kind::Model) {
+            for m in c.fallback_models.iter().map(|m| m.trim()) {
+                if m.is_empty() || (!m.starts_with('$') && !m.contains(':')) {
+                    out.push(format!("{}: fallback model “{m}” is not provider:model or $VARIABLE", n.name));
+                }
+            }
         }
         let mut key = |what: &str, k: &str| {
             let k = k.trim();
@@ -1643,17 +1656,6 @@ impl Graph {
                 }
                 if c.top_p.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
                     out.push(format!("{}: top_p must be between 0 and 1", n.name));
-                }
-                // approval and fallback models: `relay_run.py` `problems_of` has the same texts
-                for t in c.approve_tools.iter().map(|t| t.trim()) {
-                    if !c.tools.iter().any(|x| x.trim() == t) {
-                        out.push(format!("{}: asks for approval of “{t}”, a tool it does not use", n.name));
-                    }
-                }
-                for m in c.fallback_models.iter().map(|m| m.trim()) {
-                    if m.is_empty() || (!m.starts_with('$') && !m.contains(':')) {
-                        out.push(format!("{}: fallback model “{m}” is not provider:model or $VARIABLE", n.name));
-                    }
                 }
                 // structured answer: `relay_run.py` `answer_problems` has the same texts
                 for (i, (f, t, _)) in c.answer_fields.iter().enumerate() {
@@ -1880,6 +1882,57 @@ impl Graph {
         }
     }
 
+    /// Turn an AI agent into a drawn agent loop: the node becomes the Model step (same id and name), a Conditional sends
+    /// a reply that asks for tools to a new Tool node, which comes back, and the agent's own destinations follow the
+    /// other branch. Refused, with the reason, when the loop would silently lose a setting.
+    pub fn expand_agent(&mut self, id: NodeId) -> Result<(), String> {
+        let n = self.node(id).filter(|n| n.kind == Kind::Agent).ok_or("only an AI agent can be expanded")?;
+        let c = &n.cfg;
+        let lost = [
+            (self.is_imported(id), "it is imported code"),
+            (c.tools.is_empty(), "it has no tools, so there is no loop to draw"),
+            (self.is_helper(n), "other agents ask it"),
+            (c.handoffs.iter().any(|h| !h.trim().is_empty()), "it can hand off"),
+            (c.subagents.iter().any(|h| !h.trim().is_empty()), "it asks other agents"),
+            (!c.answer_fields.is_empty(), "it has a structured answer"),
+            (!c.context_keys.is_empty(), "it is given extra state keys (put them in the user message as {state.key})"),
+            (c.resume, "it continues its own conversation"),
+            (c.keep_tool_results > 0 || c.clear_after > 0, "it clears old tool results"),
+            (self.edges.iter().any(|e| e.from == id && e.kind == EdgeKind::Join), "it is one of the sources of a join"),
+        ];
+        if let Some((_, why)) = lost.iter().find(|(yes, _)| *yes) {
+            return Err(format!("Can't expand {}: {why}", n.name));
+        }
+        let (pos, name) = (n.pos, n.name.clone());
+        let after: Vec<(NodeId, usize)> = self.edges.iter().filter(|e| e.from == id).map(|e| (e.to, e.to_port)).collect();
+        self.edges.retain(|e| e.from != id);
+        // make room for the two new cards
+        for other in self.nodes.iter_mut().filter(|o| o.pos.y > pos.y) {
+            other.pos.y += 160.0;
+        }
+        let gate = self.add_node(Kind::Conditional, pos + egui::vec2(0.0, 130.0));
+        let tools = self.add_node(Kind::ToolNode, pos + egui::vec2(280.0, 130.0));
+        let mut moved = (vec![], vec![], 0);
+        if let Some(n) = self.node_mut(id) {
+            n.kind = Kind::Model;
+            moved = (n.cfg.tools.clone(), std::mem::take(&mut n.cfg.approve_tools), std::mem::take(&mut n.cfg.max_tool_calls));
+        }
+        if let Some(n) = self.node_mut(tools) {
+            n.name = format!("{name} tools");
+            (n.cfg.tools, n.cfg.approve_tools, n.cfg.max_tool_calls) = moved;
+        }
+        if let Some(r) = self.node_mut(gate).and_then(|n| n.rules.first_mut()) {
+            r.expr = Some("state.messages[-1].tool_calls".into());
+        }
+        self.connect(id, 0, gate, 0);
+        self.connect(gate, 0, tools, 0);
+        self.connect(tools, 0, id, 0);
+        for (to, to_port) in after {
+            self.connect_also(gate, 1, to, to_port);
+        }
+        Ok(())
+    }
+
     /// Give a node another Python name; the agents that ask it follow.
     pub fn set_ident(&mut self, id: NodeId, ident: String) {
         let Some(old) = self.node(id).map(|n| n.ident.clone()) else { return };
@@ -1975,7 +2028,7 @@ impl Graph {
         };
         for n in self.nodes.iter().filter(|n| !self.is_imported(n.id)) {
             match n.kind {
-                Kind::Agent => {
+                Kind::Agent | Kind::Model => {
                     need(self.model_of(&n.cfg.model));
                     for m in &n.cfg.fallback_models {
                         need(m);
@@ -2932,5 +2985,35 @@ mod tests {
         // many branches tighten so they stay inside the card
         let o = port_offsets(8, 220.0);
         assert!(o.iter().all(|x| x.abs() <= 110.0 - 14.0 + 0.01));
+    }
+
+    #[test]
+    fn expanding_an_agent_draws_the_same_loop_and_refuses_what_it_would_lose() {
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let agent = g.add_node(Kind::Agent, pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, pos2(0.0, 200.0));
+        assert!(g.connect(start, 0, agent, 0) && g.connect(agent, 0, end, 0));
+        assert_eq!(g.expand_agent(agent).unwrap_err(), "Can't expand AI agent 1: it has no tools, so there is no loop to draw");
+        g.tools.push(ToolDef { name: "lookup".into(), description: "Look up".into(), params: "word: str".into(), returns: "str".into(), code: "return word".into(), ..Default::default() });
+        {
+            let c = &mut g.node_mut(agent).unwrap().cfg;
+            c.tools = vec!["lookup".into()];
+            c.approve_tools = vec!["lookup".into()];
+            c.max_tool_calls = 3;
+            c.resume = true;
+        }
+        let name = g.node(agent).unwrap().name.clone();
+        assert!(g.expand_agent(agent).unwrap_err().ends_with("it continues its own conversation"));
+        g.node_mut(agent).unwrap().cfg.resume = false;
+        g.expand_agent(agent).unwrap();
+        assert_eq!(g.node(agent).unwrap().kind, Kind::Model, "the node keeps its id");
+        let tools = g.nodes.iter().find(|n| n.kind == Kind::ToolNode).unwrap();
+        assert_eq!((tools.name.clone(), tools.cfg.tools.clone(), tools.cfg.approve_tools.clone(), tools.cfg.max_tool_calls), (format!("{name} tools"), vec!["lookup".to_string()], vec!["lookup".to_string()], 3));
+        let tools = tools.id;
+        let gate = g.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap().id;
+        assert_eq!((g.targets(agent, 0), g.targets(gate, 0), g.targets(gate, 1), g.targets(tools, 0)), (vec![gate], vec![tools], vec![end], vec![agent]));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        assert!(crate::export::needs_checkpointer(&g), "the Tool node asks first");
     }
 }

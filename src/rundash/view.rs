@@ -15,9 +15,10 @@ const PAD: f32 = 28.0;
 const GAP: f32 = 16.0;
 const TOP: f32 = 22.0;
 const HEAD_H: f32 = 130.0;
-const ROW1_H: f32 = 200.0;
+const ROW1_H: f32 = 260.0;
 const KPI_H: f32 = 96.0;
-const ROW2_H: f32 = 300.0;
+const FLOW_HEAD: f32 = 84.0;
+const FLOW_LANE: f32 = 50.0;
 const TL_HEAD: f32 = 84.0;
 const TL_COLS: f32 = 38.0;
 const TL_ROW: f32 = 46.0;
@@ -73,7 +74,12 @@ fn visible_passes<'a>(rep: &'a RunReport, f: &Filters) -> Vec<&'a super::report:
 pub fn page_height(rep: &RunReport, f: &Filters) -> f32 {
     let rows = visible_passes(rep, f).len().max(1) as f32;
     let act = rep.activity.len().clamp(1, ACT_MAX) as f32;
-    TOP + HEAD_H + ROW1_H + GAP + KPI_H + GAP + ROW2_H + GAP + (TL_HEAD + TL_COLS + TL_ROW * rows + TL_TOTAL) + GAP + (ACT_HEAD + ACT_ROW * act + 8.0) + GAP + FOOT_H + 24.0
+    TOP + HEAD_H + ROW1_H + GAP + KPI_H + GAP + flow_height(rep) + GAP + (TL_HEAD + TL_COLS + TL_ROW * rows + TL_TOTAL) + GAP + (ACT_HEAD + ACT_ROW * act + 8.0) + GAP + FOOT_H + 24.0
+}
+
+/// The flow card grows with its lanes (one per agent); a run with fewer than two keeps room for two.
+fn flow_height(rep: &RunReport) -> f32 {
+    FLOW_HEAD + FLOW_LANE * rep.agents().len().max(2) as f32 + 24.0
 }
 
 // ---- small drawing helpers --------------------------------------------------------------------
@@ -100,6 +106,30 @@ fn fit(p: &Painter, s: &str, size: f32, max: f32) -> String {
         }
     }
     chars[..lo].iter().collect::<String>() + "…"
+}
+
+/// `s` over at most `rows` lines of `max` pixels, broken at spaces; what does not fit ends the last line with "…".
+fn wrap(p: &Painter, s: &str, size: f32, max: f32, rows: usize) -> Vec<String> {
+    let mut lines: Vec<String> = vec![];
+    let mut words = s.split_whitespace().peekable();
+    while lines.len() + 1 < rows {
+        let Some(first) = words.next() else { break };
+        let mut line = first.to_string();
+        while let Some(next) = words.peek() {
+            let longer = format!("{line} {next}");
+            if measure(p, &longer, size, false) > max {
+                break;
+            }
+            line = longer;
+            words.next();
+        }
+        lines.push(fit(p, &line, size, max));
+    }
+    let rest = words.collect::<Vec<_>>().join(" ");
+    if !rest.is_empty() {
+        lines.push(fit(p, &rest, size, max));
+    }
+    lines
 }
 
 /// A rounded label with text; returns its rect. `right` is its right edge.
@@ -173,17 +203,17 @@ pub fn page(ui: &mut Ui, pal: &Palette, rep: &RunReport, f: &mut Filters) -> Opt
     action = action.or(head(ui, &p, pal, col(y, HEAD_H), rep));
     y += HEAD_H;
     let r1 = col(y, ROW1_H);
-    let outcome_w = (w - GAP) * 0.66;
-    outcome(&p, pal, Rect::from_min_size(r1.min, vec2(outcome_w, ROW1_H)), rep);
-    token_card(&p, pal, Rect::from_min_size(pos2(r1.left() + outcome_w + GAP, r1.top()), vec2(w - outcome_w - GAP, ROW1_H)), rep);
+    let third = (w - 2.0 * GAP) / 3.0;
+    let cell = |i: f32| Rect::from_min_size(pos2(r1.left() + i * (third + GAP), r1.top()), vec2(third, ROW1_H));
+    outcome(&p, pal, cell(0.0), rep);
+    token_card(&p, pal, cell(1.0), rep);
+    cache_card(&p, pal, cell(2.0), rep);
     y += ROW1_H + GAP;
     kpis(&p, pal, col(y, KPI_H), rep);
     y += KPI_H + GAP;
-    let r2 = col(y, ROW2_H);
-    let flow_w = (w - GAP) * 0.59;
-    flow(&p, pal, Rect::from_min_size(r2.min, vec2(flow_w, ROW2_H)), rep);
-    cache_card(&p, pal, Rect::from_min_size(pos2(r2.left() + flow_w + GAP, r2.top()), vec2(w - flow_w - GAP, ROW2_H)), rep);
-    y += ROW2_H + GAP;
+    let flow_h = flow_height(rep);
+    flow(&p, pal, col(y, flow_h), rep);
+    y += flow_h + GAP;
     let rows = visible_passes(rep, f).len().max(1) as f32;
     let tl_h = TL_HEAD + TL_COLS + TL_ROW * rows + TL_TOTAL;
     timeline(ui, &p, pal, col(y, tl_h), rep, f);
@@ -226,12 +256,18 @@ fn outcome(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     p.rect_filled(r, cr(14.0), bg);
     p.rect_stroke(r, cr(14.0), Stroke::new(1.0, line), StrokeKind::Inside);
     text_tracked(p, pos2(r.left() + 24.0, r.top() + 30.0), "RUN OUTCOME", 10.5, W::Semi, false, 1.0, fg);
-    let badge = chip(p, r.right() - 24.0, r.top() + 30.0, rep.status.name(), 12.0, fg, bg, line);
+    // the leading spaces leave room for the tick
+    let state = if rep.status == Status::Completed { format!("     {}", rep.status.name()) } else { rep.status.name().to_string() };
+    let badge = chip(p, r.right() - 24.0, r.top() + 30.0, &state, 12.0, fg, bg, line);
     if rep.status == Status::Completed {
-        icons::paint(p, Icon::Check, pos2(badge.left() + 14.0, badge.center().y), 12.0, fg);
+        icons::paint(p, Icon::Check, pos2(badge.left() + 16.0, badge.center().y), 12.0, fg);
     }
-    text(p, pos2(r.left() + 24.0, r.top() + 78.0), Align2::LEFT_CENTER, &fit(p, &rep.headline, 24.0, r.width() - 48.0), 24.0, W::Semi, false, pal.text);
-    text(p, pos2(r.left() + 24.0, r.top() + 112.0), Align2::LEFT_CENTER, &fit(p, &rep.detail, 14.0, r.width() - 48.0), 14.0, W::Regular, false, pal.muted);
+    let inner = r.width() - 48.0;
+    let size = if measure(p, &rep.headline, 24.0, false) <= inner { 24.0 } else { 20.0 };
+    text(p, pos2(r.left() + 24.0, r.top() + 82.0), Align2::LEFT_CENTER, &fit(p, &rep.headline, size, inner), size, W::Semi, false, pal.text);
+    for (i, line) in wrap(p, &rep.detail, 14.0, inner, 3).iter().enumerate() {
+        text(p, pos2(r.left() + 24.0, r.top() + 122.0 + i as f32 * 22.0), Align2::LEFT_CENTER, line, 14.0, W::Regular, false, pal.muted);
+    }
     let note = Rect::from_min_max(pos2(r.left() + 24.0, r.bottom() - 62.0), pos2(r.right() - 24.0, r.bottom() - 22.0));
     p.rect_filled(note, cr(8.0), if pal.dark { Color32::from_black_alpha(60) } else { pal.card });
     let msg = rep.final_note.clone().unwrap_or_else(|| "No final report was available in this run.".to_string());
@@ -250,7 +286,7 @@ fn token_card(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     let share = rep.cache_pct();
     let big = share.map_or("–".to_string(), |s| format!("{s:.1}%"));
     let b = text(p, pos2(r.left() + 24.0, r.top() + 78.0), Align2::LEFT_CENTER, &big, 32.0, W::Bold, false, pal.text);
-    text(p, pos2(b.right() + 12.0, r.top() + 82.0), Align2::LEFT_CENTER, "of input served from cache", 13.0, W::Regular, false, pal.muted);
+    text(p, pos2(b.right() + 12.0, r.top() + 82.0), Align2::LEFT_CENTER, &fit(p, "of input served from cache", 13.0, r.right() - 24.0 - b.right() - 12.0), 13.0, W::Regular, false, pal.muted);
     let bar = Rect::from_min_size(pos2(r.left() + 24.0, r.top() + 112.0), vec2(r.width() - 48.0, 8.0));
     p.rect_filled(bar, cr(4.0), pal.border);
     if let Some(s) = share {
@@ -289,21 +325,21 @@ fn kpis(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
 
 fn card_title(p: &Painter, pal: &Palette, r: Rect, title: &str, sub: &str) {
     text(p, pos2(r.left() + 24.0, r.top() + 34.0), Align2::LEFT_CENTER, title, 20.0, W::Semi, false, pal.text);
-    text(p, pos2(r.left() + 24.0, r.top() + 60.0), Align2::LEFT_CENTER, sub, 12.5, W::Regular, false, pal.muted);
+    text(p, pos2(r.left() + 24.0, r.top() + 60.0), Align2::LEFT_CENTER, &fit(p, sub, 12.5, r.width() - 48.0), 12.5, W::Regular, false, pal.muted);
 }
 
 fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     card(p, pal, r);
     card_title(p, pal, r, "Run flow", "Each numbered step matches a pass in the timeline.");
-    let plot = Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 84.0), pos2(r.right() - 24.0, r.bottom() - 24.0));
+    let plot = Rect::from_min_max(pos2(r.left() + 24.0, r.top() + FLOW_HEAD), pos2(r.right() - 24.0, r.bottom() - 24.0));
     p.rect_filled(plot, cr(10.0), pal.inset);
     let agents = rep.agents();
     if agents.is_empty() {
         text(p, plot.center(), Align2::CENTER_CENTER, "No passes yet", 13.0, W::Regular, false, pal.faint);
         return;
     }
-    let lane_w = 140.0;
-    let row_h = (plot.height() / agents.len() as f32).min(46.0);
+    let lane_w = 160.0;
+    let row_h = FLOW_LANE;
     let top = plot.top() + (plot.height() - row_h * agents.len() as f32) / 2.0;
     let clip = p.with_clip_rect(plot);
     for (i, a) in agents.iter().enumerate() {
@@ -316,9 +352,9 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     }
     p.line_segment([pos2(plot.left() + lane_w, plot.top()), pos2(plot.left() + lane_w, plot.bottom())], Stroke::new(1.0, pal.border));
     let n = rep.passes.len();
-    let (x_from, x_to) = (plot.left() + lane_w + 24.0, plot.right() - 24.0);
-    let step = if n > 1 { ((x_to - x_from) / (n - 1) as f32).min(86.0) } else { 0.0 };
-    let radius = (step * 0.4).clamp(3.5, 11.0).min(row_h * 0.4);
+    let (x_from, x_to) = (plot.left() + lane_w + 36.0, plot.right() - 36.0);
+    let step = if n > 1 { (x_to - x_from) / (n - 1) as f32 } else { 0.0 };
+    let radius = if n > 1 { (step * 0.4).clamp(3.5, 14.0) } else { 14.0 };
     let pos: Vec<egui::Pos2> = rep
         .passes
         .iter()
@@ -332,11 +368,19 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
         let (a, b) = (pos[k - 1], pos[k]);
         let mid = (b.x - a.x) / 2.0;
         p.add(egui::epaint::CubicBezierShape::from_points_stroke([a, pos2(a.x + mid, a.y), pos2(b.x - mid, b.y), b], false, Color32::TRANSPARENT, Stroke::new(1.4, pal.faint)));
+        if radius >= 8.0 {
+            let tip = pos2(b.x - radius - 1.0, b.y);
+            p.add(egui::Shape::convex_polygon(vec![tip, tip + vec2(-6.0, -4.0), tip + vec2(-6.0, 4.0)], pal.faint, Stroke::NONE));
+        }
     }
     for (k, ps) in rep.passes.iter().enumerate() {
         let lane = agents.iter().position(|a| *a == ps.agent).unwrap_or(0);
         let col = pal.series_at(lane);
         p.circle_filled(pos[k], radius, pal.card);
+        // where the run ended (or is now)
+        if k + 1 == n {
+            p.circle_filled(pos[k], radius, col.gamma_multiply(0.25));
+        }
         p.circle_stroke(pos[k], radius, Stroke::new(1.5, if ps.result == PassResult::Failed { pal.bad } else { col }));
         if radius >= 8.0 {
             text(p, pos[k], Align2::CENTER_CENTER, &ps.n.to_string(), 11.0, W::Semi, false, pal.text);
@@ -404,7 +448,7 @@ fn timeline(ui: &mut Ui, p: &Painter, pal: &Palette, r: Rect, rep: &RunReport, f
     p.rect_filled(head, 0.0, pal.inset);
     let hy = head.center().y;
     let (num_x, agent_x, result_x, start_x, dur_x) = (r.left() + 26.0, r.left() + 70.0, x(0.27), x(0.38), x(0.47));
-    let (tools_r, in_r, cached_r, out_r, hit_r) = (x(0.665), x(0.775), x(0.865), x(0.945), r.right() - 26.0);
+    let (tools_r, in_r, cached_r, out_r, hit_r) = (x(0.65), x(0.755), x(0.84), x(0.915), r.right() - 26.0);
     for (s, px, al) in [("#", num_x, Align2::LEFT_CENTER), ("Agent", agent_x, Align2::LEFT_CENTER), ("Result", result_x, Align2::LEFT_CENTER), ("Start", start_x, Align2::LEFT_CENTER), ("Duration", dur_x, Align2::LEFT_CENTER), ("Tools", tools_r, Align2::RIGHT_CENTER), ("Input tokens", in_r, Align2::RIGHT_CENTER), ("Cached input", cached_r, Align2::RIGHT_CENTER), ("Output tokens", out_r, Align2::RIGHT_CENTER), ("Cache hit", hit_r, Align2::RIGHT_CENTER)] {
         text(p, pos2(px, hy), al, s, 11.5, W::Medium, false, pal.muted);
     }

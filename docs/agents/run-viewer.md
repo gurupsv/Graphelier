@@ -43,7 +43,7 @@ the design's agent filter (`docs/ACTIVITY_VIEWER_DESIGN.md`). Tests `app::smoke_
 **Langfuse (phase B, done)**: `langfuse.rs` `LangfuseSource` runs `tools/relay_obs_langfuse.py` (embedded with
 `include_str!`, standard library only) as `python -I -c <script>` on the tab's interpreter (`App::run_python`);
 `exec.rs` `call` speaks the **provider contract** (one JSON request on stdin, one JSON answer on stdout, a 45 s limit, 8
-MB cap, no shell, answer parsed then scrubbed with `Scrubber::value`; keys and `LANGFUSE_HOST` only through the
+MB cap, no shell, answer parsed then scrubbed with `Scrubber::value`; keys and `LANGFUSE_BASE_URL` (`langfuse::script_env` fills it from `LANGFUSE_HOST` too) only through the
 environment, which is just the `LANGFUSE_*` and proxy variables of the workflow / profile / shell); `contract.rs`
 documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
@@ -53,7 +53,16 @@ capped). The viewer header has Source, a range (Last 24 hours default / week / m
 span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
 makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level
 deeper). It keeps at most 2000 steps and cuts the longest texts to fit a shared budget, as Relay reads at most 8 MB.
-Tests: fake HTTP server in `langfuse::tests`, `app::smoke_tests::the_run_viewer_asks_langfuse_*`.
+The header's *Profile* list (Langfuse source only, `RunDashState::langfuse_profile`, not saved) picks whose variables
+are read; by default it follows the tab's profile and it never changes what a run gets.
+A server in Langfuse v4 *events-only* mode answers 404 (naming `events_only`) to `/api/public/traces`; the script then
+reads `/api/public/v2/observations`: root observations (`isRootObservation`) are the list, `traceId=` pages (cursor)
+are one trace, input and output are JSON text to decode, and graph nodes are `CHAIN` observations.
+While the source is read the header shows a spinner; a newly picked run replaces the old report with *Loading the run…*
+(`fetching` in `rundash_ui`), a refresh of the same run keeps it on screen.
+Page order (`view::page`): head, outcome + token + cache cards in thirds, four figures, the run flow across the page (a
+lane per agent), timeline, recent activity, footer.
+Tests: fake HTTP server in `langfuse::tests`, `app::smoke_tests::the_run_viewer_reads_langfuse_from_the_profile_picked_there`, `app::smoke_tests::the_run_viewer_asks_langfuse_*`.
 
 **Planned (phase C):** custom providers configured only in the per-user settings file (never from a workflow, which must
 not make Relay run a program) speaking the same contract, a Settings "Observability" page, the contract documented in

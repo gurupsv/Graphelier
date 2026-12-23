@@ -214,7 +214,7 @@ fn fan_out_lambda(keys: &[(String, Vec<(String, NodeId)>)], router: &str) -> Str
 
 /// Does the compiled graph need a checkpointer (human input, breakpoints, or asked for)?
 pub fn needs_checkpointer(g: &Graph) -> bool {
-    g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || (n.kind == Kind::Agent && !n.cfg.approve_tools.is_empty()))
+    g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || (matches!(n.kind, Kind::Agent | Kind::ToolNode) && !n.cfg.approve_tools.is_empty()))
 }
 
 /// Does a node written by Relay cache its results (`NodeCfg::cache`)? Then the graph compiles with `cache=InMemoryCache()`.

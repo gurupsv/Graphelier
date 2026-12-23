@@ -35,6 +35,7 @@ pub enum Icon {
     Minus,
     Fit,
     SidebarRight,
+    SidebarLeft,
     Check,
     Keyboard,
     Dots,
@@ -229,6 +230,10 @@ pub fn paint(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
             g.path(&[(10.0, 2.5), (13.5, 2.5), (13.5, 6.0)], false);
             g.path(&[(13.5, 10.0), (13.5, 13.5), (10.0, 13.5)], false);
             g.path(&[(6.0, 13.5), (2.5, 13.5), (2.5, 10.0)], false);
+        }
+        Icon::SidebarLeft => {
+            g.rect((2.5, 3.0), (13.5, 13.0), 2.0);
+            g.line((6.0, 3.0), (6.0, 13.0));
         }
         Icon::SidebarRight => {
             g.rect((2.5, 3.0), (13.5, 13.0), 2.0);

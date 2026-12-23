@@ -548,7 +548,7 @@ print(" ".join(out))
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         assert!(g.all_state_fields().iter().any(|(k, _)| k == "messages"));
         let code = crate::export::langgraph_python(&g, "Drawn loop");
-        assert!(code.contains("def _model_step(") && code.contains("act = ToolNode([lookup])") && code.contains(".bind_tools([lookup])"), "{code}");
+        assert!(code.contains("def _model_step(") && code.contains("act = _loop_tools(ToolNode([lookup]), [], 0)") && code.contains(".bind_tools([lookup])"), "{code}");
         let back = crate::importer::import_python(&code, None).unwrap().graph;
         let kinds: Vec<Kind> = ["think", "act"].iter().map(|i| back.nodes.iter().find(|n| n.ident == *i).unwrap().kind).collect();
         assert_eq!(kinds, [Kind::Model, Kind::ToolNode]);
@@ -599,6 +599,100 @@ for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let line = "human,ai,tool,ai answer: found x";
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), format!("{line}\n{line}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent expanded into a loop: approval (reject, then approve) and the call limits of the Model step and the
+    /// Tool node, a tool that reads the state, fallback models and the offline mock model, module and runtime.
+    #[test]
+    fn a_drawn_loop_asks_first_limits_calls_and_sees_the_state() {
+        let mut g = approval_graph();
+        let worker = g.nodes.iter().find(|n| n.ident == "worker").unwrap().id;
+        g.tools[0].reads_state = true;
+        g.tools[0].code = "return f\"found {query} for {state['input']}\"".into();
+        g.node_mut(worker).unwrap().cfg.max_tool_calls = 1;
+        g.expand_agent(worker).unwrap();
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-loop-options-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |g: &crate::model::Graph, tag: &str| {
+            std::fs::write(dir.join(format!("loop_{tag}.py")), crate::export::langgraph_python(g, "Loop")).unwrap();
+            for (path, text) in crate::projectdir::to_files(g, "Loop", "").unwrap() {
+                let p = dir.join(format!("rt_{tag}")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        };
+        write(&g, "tools");
+        g.node_mut(worker).unwrap().cfg.max_model_calls = 1;
+        write(&g, "model");
+        let script = r##"
+import importlib, json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import langchain.chat_models as chat_models
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+class Fake(BaseChatModel):
+    """For the generated modules; the runtime runs on the offline mock model, as the app does."""
+    @property
+    def _llm_type(self):
+        return "fake"
+    def bind_tools(self, tools, **kwargs):
+        return self
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        call = {"name": "lookup", "args": {"query": "[mock query]"}, "id": "c1", "type": "tool_call"}
+        msg = AIMessage(content="", tool_calls=[call]) if messages[-1].type == "human" else AIMessage(content="[mock openai:gpt-4o-mini] done")
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+chat_models.init_chat_model = lambda *a, **k: Fake()
+generated = {tag: importlib.import_module("loop_" + tag).app for tag in ("tools", "model")}
+import relay_run
+relay_run.install_mock_llm()
+from langgraph.types import Command
+out = {}
+for tag in ("tools", "model"):
+    apps = (generated[tag], relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)), ignore_breakpoints=True))
+    for i, app in enumerate(apps):
+        for reply in ("yes", "not now"):
+            cfg = {"configurable": {"thread_id": f"{tag}{i}{reply}"}}
+            asked = [x.value for chunk in app.stream({"input": "cats"}, cfg, stream_mode="updates") for x in chunk.get("__interrupt__", ())]
+            final = app.invoke(Command(resume=relay_run.approval_answer(asked[0], reply)), cfg)
+            out.setdefault(f"{tag} {reply}", []).append([len(asked), [str(m.content) for m in final["messages"] if m.type == "tool"], final["reply"]])
+
+from langchain_core.messages import HumanMessage
+class Short(Fake):
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="SHORT"))])
+
+old = [HumanMessage("old " * 400, id="1"), AIMessage("older answer " * 400, id="2"), HumanMessage("recent", id="3"), AIMessage("recent answer", id="4")]
+for keep in (0, 2):
+    step = relay_run._model_step({"messages": old}, Short(), "", "now", "reply", [], keep, 0, relay_run._summarization(lambda: Short(), 50, 2))
+    out[f"summary {keep}"] = [type(m).__name__ + ":" + ("kept" if "older answer" in str(m.content) else "gone") for m in step["messages"]]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_FALLBACK_MODELS").env_remove("LLM_MAX_MODEL_CALLS").env_remove("LLM_MAX_TOOL_CALLS").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for (key, tool, reply) in [("tools yes", "found [mock query] for cats", "[mock openai:gpt-4o-mini]"), ("tools not now", "not now", "[mock openai:gpt-4o-mini]"), ("model yes", "found [mock query] for cats", "Model call limit reached: 1 of 1")] {
+            let both = v.get(key).unwrap().arr();
+            assert_eq!(both.len(), 2, "{v:?}");
+            for r in both {
+                assert_eq!(json::to_string(&r.arr()[1]), format!("[\"{tool}\"]"), "{key}: {v:?}");
+                assert!(r.arr()[2].str().is_some_and(|s| s.starts_with(reply)), "{key}: {v:?}");
+            }
+        }
+        // summarising replaces the whole list (old messages gone), also when the history is trimmed afterwards
+        for tag in ["summary 0", "summary 2"] {
+            let added: Vec<&str> = v.get(tag).unwrap().arr().iter().filter_map(Value::str).collect();
+            assert!(added[0].starts_with("RemoveMessage") && added.iter().all(|m| m.ends_with("gone")), "{tag}: {added:?}");
+        }
+        assert!(v.get("summary 2").unwrap().arr().len() < v.get("summary 0").unwrap().arr().len(), "{v:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1884,6 +1978,130 @@ print(json.dumps(out))
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The tool-call limit, run end to end: a model that asks for two tool calls in one turn gets the second refused when
+    /// the limit is 1 (the node's value, then LLM_MAX_TOOL_CALLS), in the generated module and the runtime.
+    #[test]
+    fn the_tool_call_limit_refuses_further_calls() {
+        let Some(py) = python() else { return };
+        let mut g = approval_graph();
+        let worker = g.nodes.iter().find(|n| n.ident == "worker").unwrap().id;
+        {
+            let c = &mut g.node_mut(worker).unwrap().cfg;
+            c.fallback_models.clear();
+            c.approve_tools.clear();
+            c.model = "openai:gpt-4o-mini".into();
+        }
+        let dir = std::env::temp_dir().join(format!("relay-test-toollimit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |g: &crate::model::Graph, tag: &str| {
+            std::fs::write(dir.join(format!("tl_{tag}.py")), crate::export::langgraph_python(g, "Limits")).unwrap();
+            for (path, text) in crate::projectdir::to_files(g, "Limits", "").unwrap() {
+                let p = dir.join(format!("rt_{tag}")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        };
+        write(&g, "env");
+        g.node_mut(worker).unwrap().cfg.max_tool_calls = 1;
+        write(&g, "own");
+        let script = r##"
+import importlib, json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+import langchain.chat_models as chat_models
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+class TwoCalls(BaseChatModel):
+    """Asks for `lookup` twice in its first turn, then answers with what the tool messages said."""
+    @property
+    def _llm_type(self):
+        return "two-calls"
+    def bind_tools(self, tools, **kwargs):
+        return self
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        results = [str(m.content) for m in messages if m.type == "tool"]
+        calls = [{"name": "lookup", "args": {"query": q}, "id": q, "type": "tool_call"} for q in ("cats", "dogs")]
+        msg = AIMessage(content=" | ".join(results)) if results else AIMessage(content="", tool_calls=calls)
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+chat_models.init_chat_model = lambda *a, **k: TwoCalls()
+
+def ask(tag):
+    app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)))
+    gen = importlib.import_module("tl_" + tag)
+    cfg = {"configurable": {"thread_id": tag}}
+    return [app.invoke({"input": "x"}, cfg)["reply"], gen.app.invoke({"input": "x"}, cfg)["reply"]]
+
+out = {"none": ask("env"), "own": ask("own")}
+os.environ["LLM_MAX_TOOL_CALLS"] = "1"
+del sys.modules["tl_env"]  # the module keeps the agent it built without the variable
+out["env"] = ask("env")
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_MAX_TOOL_CALLS").env_remove("LLM_MAX_MODEL_CALLS").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for (tag, limited) in [("none", false), ("own", true), ("env", true)] {
+            let replies = v.get(tag).unwrap().arr();
+            assert_eq!(replies.len(), 2, "{v:?}");
+            for r in replies.iter().filter_map(Value::str) {
+                assert!(r.contains("found cats"), "{tag}: {v:?}");
+                assert_eq!(!r.contains("found dogs"), limited, "{tag}: {v:?}");
+                assert_eq!(r.to_lowercase().contains("limit"), limited, "{tag}: {v:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nodes running side by side publish with `get_stream_writer()`: every event names the node that published it, also
+    /// when two publish the very same object.
+    #[test]
+    fn custom_events_of_parallel_nodes_name_their_node() {
+        let Some(py) = python() else { return };
+        let script = r##"
+import json, sys, time
+sys.path.insert(0, sys.argv[1])
+import relay_run
+relay_run.track_publishers()
+from typing import TypedDict
+from langgraph.config import get_stream_writer
+from langgraph.graph import StateGraph, START, END
+
+class State(TypedDict, total=False):
+    x: str
+
+SAME = {"step": 1}
+def node(name):
+    def run(state):
+        write = get_stream_writer()
+        write(SAME)
+        time.sleep(0.05)
+        write(f"from {name}")
+        return {}
+    return run
+
+g = StateGraph(State)
+for n in ("left", "right"):
+    g.add_node(n, node(n))
+    g.add_edge(START, n)
+    g.add_edge(n, END)
+seen = []
+relay_run.emit = lambda **e: seen.append([e.get("node", ""), e["data"] if isinstance(e["data"], str) else "same"])
+for chunk in g.compile().stream({}, stream_mode="custom"):
+    relay_run.custom_event(chunk)
+print(json.dumps(sorted(seen)))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&tools).stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), r#"[["left", "from left"], ["left", "same"], ["right", "from right"], ["right", "same"]]"#);
+    }
+
     /// Call limits and request options: the node's own value wins over the variable, the variable applies when the node
     /// sets none, in the generated module and the runtime. The approval graph's agent makes two model calls (the tool
     /// call, then the answer), so a limit of 1 ends it after the approved call with LangChain's "run limit (1/1)" note.
@@ -2281,11 +2499,21 @@ print(json.dumps(out))
         let module = crate::export::langgraph_python(&g, "MCP");
         assert!(module.contains("        tools=_mcp_tools(\"echo\", {\"transport\": \"stdio\", \"command\": "), "{module}");
         std::fs::write(dir.join("mcp_mod.py"), &module).unwrap();
-        for (path, text) in crate::projectdir::to_files(&g, "MCP", "").unwrap() {
-            let p = dir.join("project").join(path);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        }
+        let write = |g: &crate::model::Graph, folder: &str| {
+            for (path, text) in crate::projectdir::to_files(g, "MCP", "").unwrap() {
+                let p = dir.join(folder).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        };
+        write(&g, "project");
+        // the same agent with the server marked "ask first": every tool it gives waits for approval
+        g.node_mut(agent).unwrap().cfg.approve_tools = vec!["mcp:echo".into()];
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let ask_module = crate::export::langgraph_python(&g, "MCP");
+        assert!(ask_module.contains("+ _tool_approval([t.name for t in _mcp_tools(\"echo\", "), "{ask_module}");
+        std::fs::write(dir.join("mcp_ask.py"), &ask_module).unwrap();
+        write(&g, "project_ask");
         let script = r##"
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -2315,6 +2543,12 @@ relay_run._MCP_LISTED.clear()
 app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
 out["rt"] = app.invoke({})["reply"]
 out["bound"] = bound
+import mcp_ask
+ask_rt = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project_ask")), ignore_breakpoints=True)
+out["asked"] = []
+for i, a in enumerate((mcp_ask.app, ask_rt)):
+    for chunk in a.stream({}, {"configurable": {"thread_id": f"ask{i}"}}, stream_mode="updates"):
+        out["asked"] += [c["name"] for x in chunk.get("__interrupt__", ()) for c in x.value["action_requests"]]
 server = {"transport": "stdio", "command": sys.executable, "args": [sys.argv[3]], "env": []}
 out["late"] = []
 for seconds in ("0.001", "soon"):
@@ -2342,6 +2576,7 @@ print(json.dumps(out))
         let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
         let v = json::parse(&text).unwrap();
         assert_eq!([v.s("gen"), v.s("rt")], ["HI! [passed]", "HI! [passed]"], "{text}");
+        assert_eq!(json::to_string(v.get("asked").unwrap()), r#"["shout","shout"]"#, "{text}");
         assert!(!text.contains("whisper"), "the server's tools list keeps only shout: {text}");
         let late: Vec<&str> = v.get("late").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
         assert_eq!(late.len(), 4, "{text}");

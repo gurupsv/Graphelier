@@ -123,7 +123,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   * `described_params` writes a described parameter as `Annotated[type, "description"]` (`Any` without a type); the
     runtime
     sets the same annotation on the function after `exec`.
-  * A tool that reads the state starts with `state = _state()`; agents with such a tool run inside
+  * A tool that reads the state starts with `state = _state()`; agents with such a tool, and a drawn loop's Tool node, run inside
     `with _tools_see(state):` (`nodegen::STATE_HELPER`, same text in `relay_run.py`, which wraps every agent call).
     This is a context variable, not LangGraph's `InjectedState`: the agent runs its own graph, whose state is its
     messages. Tool calls in worker threads see it. `toolpkg::from_package` / `relay_run.from_package` keep such tools

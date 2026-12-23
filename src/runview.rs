@@ -359,6 +359,16 @@ pub enum RunView {
 /// Set for the runner only, from the graph (not a setting of the user's).
 const PII_REDACT_VAR: &str = "RELAY_PII_REDACT";
 
+/// One tool call that waits for approval.
+#[derive(Clone, Debug)]
+pub struct ApprovalCall {
+    pub name: String,
+    /// The arguments as compact JSON.
+    pub args: String,
+    /// `None` until the person chose.
+    pub approve: Option<bool>,
+}
+
 pub struct RunState {
     /// The reply of the model call each node is waiting for, as far as it has arrived (`llm_token`); the finished
     /// answer is the `llm_end` line. Not saved: a saved run shows the answers.
@@ -379,6 +389,8 @@ pub struct RunState {
     /// Text the user types to answer a human-input node.
     pub reply: String,
     pub prompt: String,
+    /// The tool calls a waiting approval asks about: each name, its arguments, and what was chosen for it.
+    pub calls: Vec<ApprovalCall>,
     pub handle: Option<Handle>,
     pub node_run: HashMap<String, NodeRun>,
     /// Last update each node returned (pretty JSON), for the inspector's "Run data" tab.
@@ -517,6 +529,7 @@ impl RunState {
             in_flight: vec![],
             status: RunStatus::Idle,
             reply: String::new(),
+            calls: Vec::new(),
             prompt: String::new(),
             handle: None,
             node_run: HashMap::new(),
@@ -634,6 +647,7 @@ impl RunState {
         self.answer_cache = None;
         self.reply.clear();
         self.prompt.clear();
+        self.calls.clear();
     }
 
     /// Nodes still marked running when the run ends or is stopped are no longer running.
@@ -936,8 +950,8 @@ impl RunState {
                 r.push_intro("Running", format!("graph `{}`", e.s("graph")));
             }
             "custom" => {
-                // what a node published with get_stream_writer(); LangGraph does not say which node, so it is the one
-                // that is running (none or several: the line stays outside any node)
+                // what a node published with get_stream_writer(); the runner names the node. A runner that does not
+                // (or a publisher it could not see) leaves it to the one that is running: none or several, no node.
                 let data = e.get("data").cloned().unwrap_or(Value::Null);
                 let owner = match (node.is_empty(), r.activity.len()) {
                     (false, _) => node.clone(),
@@ -1155,6 +1169,7 @@ impl RunState {
                 } else {
                     e.get("value").map(plain).unwrap_or_default()
                 };
+                r.calls = e.get("calls").map_or(&[][..], Value::arr).iter().map(|c| ApprovalCall { name: c.s("name"), args: c.get("args").map(json::to_string).unwrap_or_default(), approve: None }).collect();
                 r.status = RunStatus::Waiting;
                 let title = if is_bp { "Breakpoint" } else { "Waiting for you" };
                 let prompt = r.prompt.clone();
@@ -1363,6 +1378,7 @@ impl RunState {
 
     /// The user answered (or released a breakpoint): the waiting node goes on.
     fn resume(&mut self, now: f64) {
+        self.calls.clear();
         let at = self.t_of(now);
         self.log_rec(history::rec_reply(at));
         self.status = RunStatus::Running;
@@ -1856,6 +1872,27 @@ impl App {
 
     pub fn stop_run(&mut self, now: f64) {
         self.run.stop(now, "The run was stopped.");
+    }
+
+    /// Answer a waiting approval with what was chosen for each call; the text typed in the box is the reason the model
+    /// reads for the rejected ones. Does nothing until every call has a choice.
+    pub fn answer_calls(&mut self, now: f64) {
+        if self.run.status != RunStatus::Waiting || self.run.calls.is_empty() || self.run.calls.iter().any(|c| c.approve.is_none()) {
+            return;
+        }
+        let reason = std::mem::take(&mut self.run.reply).trim().to_string();
+        let reason = if reason.is_empty() { "not approved".to_string() } else { reason };
+        let decision = |approve: bool| match approve {
+            true => json::obj(vec![("type", json::string("approve"))]),
+            false => json::obj(vec![("type", json::string("reject")), ("message", json::string(&reason))]),
+        };
+        let decisions = self.run.calls.iter().map(|c| decision(c.approve == Some(true))).collect();
+        let shown: Vec<String> = self.run.calls.iter().map(|c| if c.approve == Some(true) { format!("approved {}", c.name) } else { format!("rejected {} ({reason})", c.name) }).collect();
+        if let Some(h) = self.run.handle.as_mut() {
+            h.reply(&json::to_string(&json::obj(vec![("decisions", Value::Arr(decisions))])));
+        }
+        self.run.note(LineKind::Info, "You replied", shown.join(", "), now);
+        self.run.resume(now);
     }
 
     pub fn answer_run(&mut self, now: f64) {

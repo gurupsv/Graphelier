@@ -257,6 +257,57 @@ fn label(ui: &mut Ui, spans: &[Span], size: f32, heading: bool) {
     ui.add(egui::Label::new(job(spans, size, heading, wrap)).wrap());
 }
 
+/// Narrowest a table column gets; a table with more columns than fit this way scrolls sideways.
+const MIN_COLUMN: f32 = 56.0;
+
+/// Widths for columns that would like to be `natural` wide and share `room`: the narrow ones keep their width, and what
+/// they leave is split evenly among the wider ones.
+fn column_widths(natural: &[f32], room: f32) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..natural.len()).collect();
+    order.sort_by(|a, b| natural[*a].total_cmp(&natural[*b]));
+    let mut widths = natural.to_vec();
+    let mut left = room;
+    for (done, &i) in order.iter().enumerate() {
+        widths[i] = natural[i].min((left / (order.len() - done) as f32).max(MIN_COLUMN));
+        left -= widths[i];
+    }
+    widths
+}
+
+/// A table as wide as its text needs, up to the width there is. egui's `Grid` alone starts wrapping cells at its
+/// smallest width and then keeps the columns that narrow, so the widths are worked out here.
+fn table(ui: &mut Ui, n: usize, rows: &[Vec<Vec<Span>>], size: f32) {
+    let spacing = egui::vec2(12.0, 4.0);
+    let cell = |r: usize, spans: &[Span], wrap: f32| {
+        let mut j = job(spans, size, r == 0, wrap);
+        if r == 0 {
+            j.sections.iter_mut().for_each(|s| s.format.color = pal().muted);
+        }
+        j
+    };
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut natural = vec![0.0_f32; columns];
+    for (r, row) in rows.iter().enumerate() {
+        for (c, spans) in row.iter().enumerate() {
+            let width = ui.fonts_mut(|f| f.layout_job(cell(r, spans, f32::INFINITY))).size().x;
+            natural[c] = natural[c].max(width.ceil());
+        }
+    }
+    let widths = column_widths(&natural, ui.available_width() - spacing.x * columns.saturating_sub(1) as f32);
+    egui::ScrollArea::horizontal().id_salt(("md_table", n)).show(ui, |ui| {
+        egui::Grid::new(("md_grid", n)).striped(true).spacing(spacing).min_col_width(0.0).show(ui, |ui| {
+            for (r, row) in rows.iter().enumerate() {
+                for (spans, width) in row.iter().zip(&widths) {
+                    // a laid out galley: the grid cannot wrap it again
+                    let galley = ui.fonts_mut(|f| f.layout_job(cell(r, spans, *width)));
+                    ui.add(egui::Label::new(galley));
+                }
+                ui.end_row();
+            }
+        });
+    });
+}
+
 /// Draw `text` as Markdown.
 pub fn show(ui: &mut Ui, text: &str) {
     let base = 12.0;
@@ -285,22 +336,7 @@ pub fn show(ui: &mut Ui, text: &str) {
                     ui.add(egui::Label::new(RichText::new(code).monospace().size(11.0).color(pal().ink)).wrap());
                 });
             }
-            Block::Table(rows) => {
-                egui::ScrollArea::horizontal().id_salt(("md_table", n)).show(ui, |ui| {
-                    egui::Grid::new(("md_grid", n)).striped(true).spacing(egui::vec2(12.0, 4.0)).show(ui, |ui| {
-                        for (r, row) in rows.iter().enumerate() {
-                            for cell in row {
-                                let mut j = job(cell, base - 0.5, r == 0, 240.0);
-                                if r == 0 {
-                                    j.sections.iter_mut().for_each(|s| s.format.color = pal().muted);
-                                }
-                                ui.add(egui::Label::new(j).wrap());
-                            }
-                            ui.end_row();
-                        }
-                    });
-                });
-            }
+            Block::Table(rows) => table(ui, n, rows, base - 0.5),
             Block::Rule => kit_rule(ui),
         }
     }
@@ -343,6 +379,31 @@ mod tests {
         assert!(s.iter().any(|x| x.strike && x.text == "no"));
         assert!(s.iter().any(|x| x.link && x.text == "docs"));
         assert!(text(&s).ends_with("docs (http://a.test) snake_case_name 2 * 3 a**b"), "{}", text(&s));
+    }
+
+    #[test]
+    fn columns_share_the_width_and_narrow_ones_keep_theirs() {
+        assert_eq!(column_widths(&[60.0, 70.0, 80.0], 600.0), [60.0, 70.0, 80.0]);
+        assert_eq!(column_widths(&[900.0, 70.0, 900.0], 470.0), [200.0, 70.0, 200.0]);
+        assert_eq!(column_widths(&[900.0, 900.0], 10.0), [MIN_COLUMN, MIN_COLUMN]);
+    }
+
+    #[test]
+    fn table_cells_stay_on_one_line_when_there_is_room() {
+        let text = "| Date | Conditions | Wind |\n|---|---|---|\n| Thu 25 Dec (Christmas) | Overcast | up to 25 km/h |";
+        let ctx = egui::Context::default();
+        let mut lines = vec![];
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 400.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| show(ui, text));
+            lines = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.rows.len())),
+                _ => None,
+            }).collect();
+            out.textures_delta.clear();
+        }
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert!(lines.iter().all(|(_, rows)| *rows == 1), "{lines:?}");
     }
 
     #[test]

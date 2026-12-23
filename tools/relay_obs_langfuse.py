@@ -2,7 +2,7 @@
 
 Relay starts this script with the workflow's Python (`python -I -c <this file>`), writes one JSON request to stdin and
 reads one JSON answer from stdout. The keys and the address come from the environment, never from the command line:
-LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_HOST.
+LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL.
 
 Requests
   {"op": "list", "from": <unix seconds or null>, "workflow": <name or null>, "limit": 50}
@@ -17,6 +17,10 @@ Answers
 
 `status` is one of completed, failed, running, stopped, unknown. Everything but the id and the status may be left out.
 Traces of a workflow carry the tag `relay-workflow:<name>` (written by relay_run.py).
+
+Two server APIs are read. `/api/public/traces` first; a Langfuse v4 server in events-only mode has removed it and says
+so, and then everything comes from `/api/public/v2/observations`, where a trace is its observations and the root one
+stands for the trace.
 """
 import base64
 import json
@@ -41,6 +45,10 @@ def fail(msg):
     sys.exit(1)
 
 
+class EventsOnly(Exception):
+    """The server only has the observations API."""
+
+
 def env(name):
     v = os.environ.get(name, "").strip()
     if not v:
@@ -48,8 +56,8 @@ def env(name):
     return v
 
 
-def api(path, **query):
-    host = env("LANGFUSE_HOST").rstrip("/")
+def api(path, missing="Langfuse has no such trace (HTTP 404)", **query):
+    host = env("LANGFUSE_BASE_URL").rstrip("/")
     token = base64.b64encode(f"{env('LANGFUSE_PUBLIC_KEY')}:{env('LANGFUSE_SECRET_KEY')}".encode()).decode()
     q = {k: v for k, v in query.items() if v is not None}
     url = f"{host}/api/public/{path}" + (("?" + urllib.parse.urlencode(q)) if q else "")
@@ -61,7 +69,13 @@ def api(path, **query):
         if e.code in (401, 403):
             fail("Langfuse refused the keys (HTTP %d): check LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY" % e.code)
         if e.code == 404:
-            fail("Langfuse has no such trace (HTTP 404)")
+            try:
+                why = e.read(4000).decode("utf-8", "replace")
+            except OSError:
+                why = ""
+            if "events_only" in why:
+                raise EventsOnly from None
+            fail(missing)
         fail(f"Langfuse answered HTTP {e.code}")
     except urllib.error.URLError as e:
         fail(f"cannot reach {host}: {e.reason}")
@@ -289,12 +303,61 @@ def status_of_trace(t, obs):
     return "completed"
 
 
+def decoded(v):
+    """The observations API sends input and output as text; JSON in it becomes a value again."""
+    if isinstance(v, str) and v.lstrip()[:1] in ("{", "["):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def observations(wanted, **query):
+    """Rows of the observations API, page by page, until `wanted` of them or the end. A page may be empty and still
+    have a next one."""
+    rows, cursor = [], None
+    for _ in range(20):
+        data = api("v2/observations", missing="Langfuse has no observations API at this address (HTTP 404)", cursor=cursor, **query)
+        rows.extend(o for o in data.get("data") or [] if isinstance(o, dict))
+        cursor = (data.get("meta") or {}).get("cursor")
+        if not cursor or len(rows) >= wanted:
+            break
+    return rows
+
+
+def roots_as_traces(tag, limit, start):
+    """The newest traces, from their root observations, shaped like the rows of `/api/public/traces`."""
+    flt = json.dumps([{"type": "arrayOptions", "column": "tags", "operator": "any of", "value": [tag]}]) if tag else None
+    roots = observations(limit, fields="core,basic,metrics,trace_context", isRootObservation="true", limit=limit, fromStartTime=start, filter=flt)
+    traces = {}
+    for o in roots:
+        if o.get("traceId"):
+            traces.setdefault(o["traceId"], {"id": o["traceId"], "name": o.get("traceName") or o.get("name"), "timestamp": o.get("startTime"), "latency": o.get("latency")})
+    return list(traces.values())[:limit]
+
+
+def trace_from_observations(trace_id):
+    """One trace in the shape of `/api/public/traces/{id}`."""
+    obs = observations(MAX_STEPS * 2, fields="core,basic,io,model,usage,metrics,trace_context", traceId=trace_id, limit=1000)
+    if not obs:
+        fail("Langfuse has no such trace")
+    for o in obs:
+        o["input"], o["output"] = decoded(o.get("input")), decoded(o.get("output"))
+    root = min((o for o in obs if not o.get("parentObservationId")), key=lambda o: o.get("startTime") or "", default={})
+    return {"id": trace_id, "name": root.get("traceName") or root.get("name"), "timestamp": root.get("startTime"), "latency": root.get("latency"), "input": root.get("input"), "output": root.get("output"), "project": root.get("projectId"), "observations": obs}
+
+
 def list_runs(req):
     tag = (TAG_PREFIX + req["workflow"]) if req.get("workflow") else None
     limit = max(1, min(int(req.get("limit") or 50), 100))
-    data = api("traces", limit=limit, orderBy="timestamp.desc", tags=tag, fromTimestamp=iso(req["from"]) if req.get("from") else None)
+    start = iso(req["from"]) if req.get("from") else None
+    try:
+        traces = api("traces", missing="Langfuse has no traces API at this address (HTTP 404)", limit=limit, orderBy="timestamp.desc", tags=tag, fromTimestamp=start).get("data", [])
+    except EventsOnly:
+        traces = roots_as_traces(tag, limit, start)
     runs = []
-    for t in data.get("data", []):
+    for t in traces:
         unix = parse_time(t.get("timestamp"))
         if unix is None or not t.get("id"):
             continue
@@ -315,7 +378,10 @@ def observations_of(t):
 
 
 def get_run(req):
-    t = api("traces/" + urllib.parse.quote(str(req["id"]), safe=""))
+    try:
+        t = api("traces/" + urllib.parse.quote(str(req["id"]), safe=""))
+    except EventsOnly:
+        t = trace_from_observations(str(req["id"]))
     obs = observations_of(t)
     by_id = {o.get("id"): o for o in obs}
     t0 = parse_time(t.get("timestamp")) or min((parse_time(o.get("startTime")) or 1e18 for o in obs), default=0)
@@ -332,7 +398,7 @@ def get_run(req):
 
     roots = [o for o in obs if not o.get("parentObservationId")]
     root_id = roots[0].get("id") if roots else None
-    nodes = sorted((o for o in obs if o.get("parentObservationId") == root_id and o.get("type") == "SPAN" and not str(o.get("name", "")).startswith("__")), key=lambda o: o.get("startTime") or "")
+    nodes = sorted((o for o in obs if o.get("parentObservationId") == root_id and o.get("type") in ("SPAN", "CHAIN", "AGENT") and not str(o.get("name", "")).startswith("__")), key=lambda o: o.get("startTime") or "")
     passes, index = [], {}
     for n, o in enumerate(nodes, 1):
         s, e = parse_time(o.get("startTime")), parse_time(o.get("endTime"))
@@ -383,7 +449,8 @@ def get_run(req):
     status = "failed" if any(p["result"] == "failed" for p in passes) else status_of_trace(t, obs)
     lat = t.get("latency")
     seconds = float(lat) if isinstance(lat, (int, float)) else (max((p["start"] + p["secs"] for p in passes), default=0.0) or None)
-    host = env("LANGFUSE_HOST").rstrip("/")
+    host = env("LANGFUSE_BASE_URL").rstrip("/")
+    page = f"project/{urllib.parse.quote(str(t['project']), safe='')}/traces" if t.get("project") else "trace"
     steps = steps_of(obs, by_id, pass_of, t0, status == "running")
     dropped = len(steps) > MAX_STEPS
     steps = steps[-MAX_STEPS:]
@@ -401,7 +468,7 @@ def get_run(req):
         "status": status, "seconds": seconds,
         "tokens": {"input": totals[0], "cached": totals[1], "output": totals[2], "reasoning": totals[3]} if calls else None,
         "model_calls": len(calls) if calls else None, "tool_calls": sum(p["tools"] for p in passes), "model": model,
-        "output": text_of(t.get("output")), "link": f"{host}/trace/{urllib.parse.quote(str(t['id']), safe='')}",
+        "output": text_of(t.get("output")), "link": f"{host}/{page}/{urllib.parse.quote(str(t['id']), safe='')}",
         "passes": passes, "calls": calls, "activity": activity[:30],
         "steps": steps, "dropped": dropped, "final_state": final,
     }}

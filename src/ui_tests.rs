@@ -423,6 +423,39 @@ fn chat_window() -> Window {
     Window::new(app)
 }
 
+/// An approval of tool calls has buttons: one call is answered at once, several each get their own choice and are
+/// sent together, with the typed text as the reason for the rejected ones.
+#[test]
+fn approvals_are_answered_with_buttons() {
+    let ask = |win: &mut Window, calls: &str| {
+        let line = format!(r#"{{"event":"interrupt","value":["Approve the tool call?"],"next":["worker"],"calls":{calls}}}"#);
+        win.app.run.status = crate::runview::RunStatus::Running;
+        win.app.run.apply_event(&crate::json::parse(&line).unwrap(), 1.0);
+        win.settle();
+    };
+    let note = |win: &Window| win.app.run.lines.iter().rev().find(|l| l.title == "You replied").map(|l| format!("{} {}", l.body, l.detail)).unwrap_or_default();
+    let mut win = chat_window();
+    ask(&mut win, r#"[{"name":"lookup","args":{"query":"cats"}}]"#);
+    let approve = win.at("Approve");
+    win.click(approve);
+    assert!(note(&win).contains("approved lookup"), "{}", note(&win));
+    assert!(win.app.run.calls.is_empty() && !win.shows("Reject"), "the buttons are gone once answered");
+
+    ask(&mut win, r#"[{"name":"lookup","args":{}},{"name":"delete","args":{"id":7}}]"#);
+    let send = win.at("Send choices");
+    win.click(send);
+    assert_eq!(win.app.run.calls.len(), 2, "nothing is sent until every call has a choice");
+    let chips = |win: &Window, text: &str| win.painted.iter().filter(|p| p.text == text).map(|p| p.shown.center()).collect::<Vec<_>>();
+    let (yes, no) = (chips(&win, "Approve"), chips(&win, "Reject"));
+    assert_eq!((yes.len(), no.len()), (2, 2));
+    win.click(yes[0]);
+    win.click(no[1]);
+    win.app.run.reply = "keep that one".into();
+    let send = win.at("Send choices");
+    win.click(send);
+    assert!(note(&win).contains("approved lookup, rejected delete (keep that one)"), "{}", note(&win));
+}
+
 #[test]
 fn a_request_typed_into_the_chat_starts_a_run_with_it() {
     let mut win = chat_window();
@@ -547,4 +580,39 @@ fn every_symbol_in_the_code_has_a_glyph() {
         }
     }
     assert!(missing.is_empty(), "symbols without a glyph: {missing:#?}");
+
+}
+
+#[test]
+fn the_library_and_inspector_resize_by_their_edge_and_hide_and_come_back() {
+    use crate::app::{INSPECTOR_W, LIBRARY_W};
+    let mut app = App::new();
+    app.sel = Sel::None;
+    let mut w = Window::new(app);
+    let x_of = |w: &Window, text: &str| w.painted.iter().find(|p| p.text == text).map(|p| p.shown.center().x);
+    let screen = w.size.x;
+    // the panels start under the tab row
+    let top = crate::app::TOPBAR_H + crate::app::DOCTABS_H + crate::app::TABS_H;
+    // the inspector centres this line, so it tells how wide the panel is
+    let middle = |w: &Window, width: f32| x_of(w, "Nothing selected").is_some_and(|x| (x - (screen - width / 2.0)).abs() < 1.0);
+    assert!(middle(&w, INSPECTOR_W));
+
+    w.drag(pos2(LIBRARY_W, 500.0), pos2(330.0, 500.0), Modifiers::NONE);
+    assert_eq!(w.app.config.panels.library_w, 330.0);
+    w.drag(pos2(screen - INSPECTOR_W, 500.0), pos2(screen - 420.0, 500.0), Modifiers::NONE);
+    assert_eq!(w.app.config.panels.inspector_w, 420.0);
+    assert!(middle(&w, 420.0));
+    // never narrower than the panel can show
+    w.drag(pos2(330.0, 500.0), pos2(20.0, 500.0), Modifiers::NONE);
+    assert_eq!(w.app.config.panels.library_w, *crate::config::Panels::LIBRARY.start());
+
+    let library_w = w.app.config.panels.library_w;
+    w.click(pos2(library_w - 26.0, top + 29.0));
+    assert!(!w.app.library_open && !w.app.config.panels.library);
+    assert_eq!(x_of(&w, "Node library"), None);
+    w.click(pos2(35.0, top + 41.0));
+    assert!(w.app.library_open && x_of(&w, "Node library").is_some());
+
+    w.click(pos2(screen - 26.0, top + 26.0));
+    assert!(!w.app.inspector_open && x_of(&w, "Nothing selected").is_none());
 }

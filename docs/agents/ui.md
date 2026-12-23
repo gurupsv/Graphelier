@@ -91,6 +91,11 @@ left "Node library" panel + drag-from-library logic
 
 right "Node inspector" panel (name, routing rules, connections, scrolling rules view)
 
+Side panels: `Config::panels` holds shown/hidden and width of the library and the inspector (`App::library_open`,
+`inspector_open`; change them with `App::set_panel`). `App::panel_divider` is drawn after the canvas and the panels so it
+wins the pointer; `app_ui` narrows both for one frame when the canvas would get less than `CANVAS_MIN_W`. `LIBRARY_W` /
+`INSPECTOR_W` are only the usual widths.
+
 ### `src/chrome.rs`
 
 top bar (New / Open / Save / Export), document tabs, the tab row with the run controls at its right end (run status

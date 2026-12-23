@@ -49,19 +49,23 @@ history.
 4. Tick the same tools on the Model and on the Tool node.
 
 *Model* settings: tools, model, temperature, reasoning, guardrails, system prompt, user message, the state key for the
-final answer, history size. The user message is added when a turn starts, not when the run comes back from the tools.
-*Tool node* settings: the tools it can run (MCP servers included).
+final answer, history size, summarising, fallback models and model calls per turn. The user message is added when a turn starts, not when the run comes back from the tools.
+*Tool node* settings: the tools it can run (MCP servers included), *ask first* per tool, and tool calls per turn. Its
+tools may read the workflow state.
+
+**Expanding an agent.** *Expand into a loop* in an AI agent's inspector turns it into these blocks, keeping its
+settings and connections (Undo brings the agent back). It refuses, naming the reason, for an agent with handoffs,
+sub-agents, structured answer fields, extra context keys, a continued conversation, clearing of old tool results, no
+tools, or imported code.
 
 **Choosing between this and AI agent.** AI agent is shorter and has more options. Use the drawn loop when you need to
 see or change the steps between the model and its tools.
 
 **Limits.**
-* AI agent only: summarising, fallback models, call limits, clearing old tool results, "ask first", handoffs,
-  sub-agents, structured answer fields, context from earlier steps.
-* Tools that read the workflow state work only with an AI agent (validation says so).
+* AI agent only: clearing old tool results, handoffs, sub-agents, structured answer fields, context from earlier steps.
+* The loop keeps the conversation in the shared history, so an expanded agent's later steps see its tool calls too.
 * A Tool node has no timeout.
-* No action turns an existing AI agent into the drawn loop.
-* In **Mock** runs the model never asks for a tool, so the loop ends after one call.
+* In **Mock** runs the model calls one tool once per turn.
 
 **Import.** Code that uses `ToolNode(...)`, with a model-calling node that branches to it and is called back, opens as
 these two blocks.
@@ -140,7 +144,7 @@ Postgres needs `langgraph-checkpoint-postgres` and `psycopg[binary]`.
 
 ## Tracing
 
-**Langfuse.** Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (and `LANGFUSE_HOST` if self-hosted) and install
+**Langfuse.** Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (and `LANGFUSE_BASE_URL`, or the older `LANGFUSE_HOST`, if self-hosted; the Run viewer's Langfuse source needs one of them, Langfuse Cloud included) and install
 `langfuse`. Runs from Relay and from a project's runner are traced. An exported `.py` traces only when the workflow
 declares `LANGFUSE_PUBLIC_KEY` in Environment and the file is run as a script; code that imports `app` passes its own
 callbacks. `RELAY_LANGFUSE=0` turns tracing off.
@@ -215,7 +219,9 @@ Shift- or Cmd/Ctrl-click adds a node to the selection and Shift+drag on the back
 move and are deleted together. Copy, cut, paste and duplicate keep the connections between the copied nodes and bring
 the tools and MCP servers their agents use into the other tab. Find a node by name or function name (Enter for the next
 match). Drag a document tab to reorder it. The
-inspector holds each block's settings, name, connections, last output and notes. The status bar lists validation
+inspector holds each block's settings, name, connections, last output and notes. Drag the edge of the library or the
+inspector to resize it (double-click the edge for the usual width); the button in its corner hides it and a button
+(top left of the canvas, or beside Run) shows it again. Both choices are remembered. The status bar lists validation
 problems (unconnected outputs, unreachable nodes, bad or duplicate names, missing model or output key, unknown tools).
 **Shortcuts.** `Ctrl/Cmd+,` Settings, `N` new tab, `W` close, `O` open, `S` save (`Shift+S` save as), `Enter` run,
 `Z` undo (`Shift+Z` or `Ctrl+Y` redo); `C` copy, `X` cut, `V` paste, `D` duplicate, `A` select all, `F` find node; `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
@@ -263,7 +269,8 @@ conversation history, output key.
 * *Sub-agents* (*Agents it may ask*): one `ask_<agent>(task)` tool each. The asked agent starts empty, returns only its
   answer, writes nothing to state. Give it a *When to ask it* text. No cycles, no handoffs or "ask first" inside it.
 * *Agent handoffs* (*Can hand off to*): `transfer_to_<node>(task)` ends the agent and the run continues at that node.
-* *Ask first* (per tool): each call waits for approval. Reply `approve`/`yes`, `{"args": {...}}`, or a reason to reject.
+* *Ask first* (per tool or MCP server): each call waits for approval. Use the **Approve** / **Reject** buttons (several
+  calls are answered one by one), or reply `approve`/`yes`, `{"args": {...}}`, or a reason to reject.
   In the runner, `--human file:answers.json` answers; otherwise exit code 3; `--human default` rejects.
 
 **Settings** (node value wins, then the variable, then off or the provider's default):
@@ -418,7 +425,9 @@ nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off)
 ## Run viewer, history, timeline, compare
 
 **Viewer** (`Ctrl/Cmd+Shift+R`): an overview of one run; *Open activity* lists every step with details, filters and
-search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut).
+search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut); its *Profile* list chooses
+which profile's address and keys are used (the tab's profile until you pick one; runs are not affected). Works with
+Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched.
 **History** (folded on the left until clicked): the last 30 runs, in `.relay/runs` next to the project (scrubbed, ignored by git): *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `RELAY_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).

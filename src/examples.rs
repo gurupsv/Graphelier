@@ -25,8 +25,9 @@ const EXAMPLES: [Example; 2] = [
     Example {
         open: "WeatherHelper",
         files: &[
-            file!("WeatherHelper/prompts/ai_agent_1.system.md"),
+            file!("WeatherHelper/prompts/travel_planner.system.md"),
             file!("WeatherHelper/tools/get_weather.py"),
+            file!("WeatherHelper/tools/get_weather.description.md"),
             file!("WeatherHelper/relay.layout.json"),
             file!("WeatherHelper/relay.workflow.schema.json"),
             file!("WeatherHelper/relay.workflow.json"),
@@ -103,9 +104,11 @@ mod tests {
             assert!(app.open_error.is_none(), "{path}: {:?}", app.open_error);
         }
         assert_eq!(app.workflow_name, "Weather based Travel Planner");
-        // the agent can call the tool, and the tool's code defines a function of that name
+        // the agent can call the tool; its code is the body of the function and its description comes from its own file
         let tool = app.graph.tools.iter().find(|t| t.name == "get_weather").expect("the weather tool");
-        assert!(tool.code.contains("def get_weather("), "{}", tool.code);
+        assert!(tool.code.starts_with("import json") && tool.description.starts_with("Daily weather"), "{}: {}", tool.description, tool.code);
+        let module = crate::export::langgraph_python(&app.graph, &app.workflow_name);
+        assert!(module.contains("def get_weather(place: str, start_date: str, end_date: str) -> str:"), "{module}");
         assert!(app.graph.nodes.iter().any(|n| n.cfg.tools == ["get_weather"]), "attached to the agent");
         assert!(app.doc_count() >= 2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -129,7 +132,7 @@ mod tests {
         let dir = scratch("edited");
         let mut app = App::new();
         app.offer_examples_in(&dir, 1.0);
-        let prompt = dir.join("WeatherHelper/prompts/ai_agent_1.system.md");
+        let prompt = dir.join("WeatherHelper/prompts/travel_planner.system.md");
         std::fs::write(&prompt, "mine").unwrap();
         app.config.projects.clear();
         app.offer_examples_in(&dir, 2.0);

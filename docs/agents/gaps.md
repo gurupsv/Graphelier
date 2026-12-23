@@ -24,5 +24,5 @@ What is missing on purpose or not yet built. Paths are relative to the repositor
 * UI changes are covered by headless tests (`app::smoke_tests`, `ui_tests`: pointer and key driving, and a check that no
   screen paints text over text); layout has not been compared pixel-wise with the design.
 * Only the macOS/Linux build of `rfd` has been compiled in CI-like conditions here; Windows is untested.
-* Drawn agent loops (Model / Tool node): no action converts an AI agent into one; no middleware besides guardrails,
-  no tools that read the state, and `--mock` never asks for a tool.
+* Drawn agent loops (Model / Tool node): no middleware besides guardrails, summarising, fallbacks and the limits (no
+  clearing of old tool results), no handoffs, sub-agents or structured answer.

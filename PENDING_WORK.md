@@ -22,8 +22,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ### P4. Try the new features in the running app
 * **Why:** they are tested headlessly only; layout and wording have not been seen.
 * **What:** Model and Tool node blocks, their inspector panels and library cards; the Guardrails section; *keeping at
-  most N messages*; the arrows and dots that used to draw as empty boxes (tested against the fonts, not seen). Run a drawn loop with a real model and tool (mock runs never ask for a tool, and no real provider
-  call has been made by any test).
+  most N messages*; the arrows and dots that used to draw as empty boxes (tested against the fonts, not seen); *Expand
+  into a loop* and the loop's own options; the Approve / Reject buttons of the chat; dragging, hiding and showing the
+  library and inspector. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`.
 
 ## 2. Unverified paths
@@ -61,13 +62,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** a token limit for `_trim_history`.
 * **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/relay_run.py`, `src/inspector.rs`.
 
-### P9. Drawn agent loop is thinner than AI agent
-* **Why:** choosing it means losing options, and building one is manual.
-* **What:** an "Expand agent" action that converts an existing AI agent into the loop; summarising, fallback models, call limits and "ask first" for the loop; tools that
-  read the state; a tool call in mock runs so the loop can be tried offline.
-* **Where:** `Kind::Model` / `Kind::ToolNode` in `src/model.rs`, `src/nodegen.rs`, `src/inspector.rs`,
-  `tools/relay_run.py` (`model_node`, `install_mock_llm`).
-
 ### P27. Subgraph usability
 * **Why:** a subgraph is hard to inspect.
 * **What:** show the child's own steps in the run log, open it by double-click (today the inspector button), support a single-file `.relay.json` child.
@@ -77,11 +71,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Why:** replies with nested data cannot be typed.
 * **What:** nested objects, enums, optional fields.
 * **Where:** `ANSWER_TYPES` in `src/model.rs`, `src/inspector.rs`, `src/nodegen.rs`, `tools/relay_run.py`, schema.
-
-### P29. Tool approval is basic
-* **Why:** the reply is typed, and MCP tools cannot be gated.
-* **What:** approve / reject buttons, separate answers for several calls in one turn, "ask first" for MCP tools.
-* **Where:** `src/runlog.rs`, `src/inspector.rs`, `_tool_approval` in `src/nodegen.rs` and `tools/relay_run.py`.
 
 ### P30. MCP support covers tools only
 * **Why:** servers needing sign-in or keeping state do not work well.
@@ -122,16 +111,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.
 * **Where:** `env::tracing`, `tools/relay_runner.py`, `tools/relay_run.py`, `src/export.rs`.
-
-### P38. Tool-call limit never tested by a run
-* **Why:** the model-call limit is run end to end, the tool limit is not; mock runs call at most one tool.
-* **What:** let the mock call a tool more than once and test `LLM_MAX_TOOL_CALLS` and the node value.
-* **Where:** `install_mock_llm` and `_call_limits` in `tools/relay_run.py`, tests in `src/runner.rs`.
-
-### P39. Custom events of parallel nodes are unassigned
-* **Why:** with several nodes running, a published line sits outside any node.
-* **What:** find the publishing node, for example from LangGraph's subgraph or task metadata.
-* **Where:** `custom_event` in `tools/relay_run.py`, the `custom` case in `src/runview.rs`.
 
 ### P43. Agent tools: what the scan fixes did not try
 * **Why:** the Windows branches (folder lock, `taskkill`) have never run. An MCP server still gets a new session per

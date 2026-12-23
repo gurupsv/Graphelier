@@ -23,6 +23,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    **Human input**, **Conditional** (a decision), **Merge**, **End**.
 3. Drag from a block's output port to another block's input to set the flow. Click an edge to choose
    *as soon as the source finishes* or *after all joined sources finish* (parallel branches).
+   The library and the inspector beside the canvas can be widened or narrowed by dragging their edge (double-click:
+   usual width) and hidden with the button in their corner; a button brings each back, and Relay remembers both.
 4. Select a block to configure it in the inspector:
    * **AI agent** – model (`provider:model`), system prompt, user message with `{state.key}`
      placeholders, temperature, tools, conversation history, the state key that receives the answer.
@@ -36,9 +38,12 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      the rule `state.messages[-1].tool_calls` → Tool node → back to Model, and the default branch onwards; tick the same
      tools on both. The user message is added when a turn starts, not when the run comes back from the tools; the output
      key gets the final answer. The Model block has the model, temperature, reasoning, guardrail and history settings;
-     summarising, fallbacks, call limits, “ask first”, handoffs and sub-agents are AI-agent only. Tools that read the
-     state need an AI agent, and a tool node takes no timeout. A loop written with `ToolNode` imports as these blocks.
-     In mock runs the model asks for no tools, so the loop ends after one call.
+     summarising, fallback models and a model-call limit per turn; the Tool node has **ask first** and a tool-call limit
+     per turn, and its tools may read the state. **Expand into a loop** on an AI agent draws it this way (it says why
+     when a setting of that agent has no place in a loop: handoffs, sub-agents, structured answer, extra context keys,
+     continuing its conversation, clearing old tool results). Handoffs and sub-agents stay AI-agent only, and a tool
+     node takes no timeout. A loop written with `ToolNode` imports as these blocks. In mock runs the model calls one
+     tool once per turn.
    * **Conditional** – branches named and ordered by you, decided either by Python rules over
      `state.key` or by a model that reads each branch's description. A branch may have several destinations:
      hold **Shift** while dropping a connection on its port to add one (a plain drop re-routes the branch); the
@@ -76,10 +81,11 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * AI agent – **call limits**: `LLM_MAX_MODEL_CALLS` ends an agent's run after that many model calls; `LLM_MAX_TOOL_CALLS`
      refuses tool calls past that many in one run (LangChain `ModelCallLimitMiddleware` / `ToolCallLimitMiddleware`). Unset = no limit
      (Add variable → *Limit model and tool calls per run*). Complements the GUI loop auto-stop for CI runs.
-   * AI agent – **ask first** next to a tool in *Tools the agent may call*: every call of that tool waits for your approval
-     (LangChain `HumanInTheLoopMiddleware`). The Run tab asks "Approve the tool call …?": reply `approve` (or `yes`) to
-     run it, `{"args": {...}}` to run it with other arguments, or anything else to reject it (the model reads your
-     reply as the reason). `relay_run.py run` stops with exit code 3 unless `--human file:answers.json` answers it
+   * AI agent and Tool node – **ask first** next to a tool (or an MCP server, which then asks for each of its tools): every call of that tool waits for your approval
+     (LangChain `HumanInTheLoopMiddleware` in an agent). The Run tab asks "Approve the tool call …?" with **Approve**
+     and **Reject** buttons (what you typed is the reason for a rejection); several calls in one turn are answered one
+     by one, then **Send choices**. You can also reply `approve` (or `yes`), `{"args": {...}}` to run it with other
+     arguments, or anything else to reject it (the model reads your reply as the reason). `relay_run.py run` stops with exit code 3 unless `--human file:answers.json` answers it
      (`{"<agent node>": "yes"}`); `--human default` rejects. In mock runs the agent calls such a tool once, so the step can
      be tried offline.
    * AI agent – **Summarise after** N tokens, **keeping the last** M messages: past that size older messages are replaced
@@ -247,7 +253,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    the titles and texts. `Up` / `Down` move, `Right` / `Left` open and close a pass, `E` goes to the next failed step.
    A live run is followed: the newest step stays selected until you pick another or scroll up (*Follow* or *Jump to
    latest* turns it back on). *Export* saves the whole run, with prompts and tool output, as a Markdown file (secrets
-   are masked as on screen). `Esc` clears the search, then goes back, as *Overview* does. With Langfuse as the source the steps come from the trace; very long texts are cut there. Relay records prompts, replies and tool results whole, so run files can get large: delete the runs you
+   are masked as on screen). `Esc` clears the search, then goes back, as *Overview* does. With Langfuse as the source the steps come from the trace; very long texts are cut there, and *Profile* in the header chooses which profile's Langfuse address and keys are read (the tab's until you pick one; the workflow's own values still win). Langfuse v4 servers in events-only mode are supported. Relay records prompts, replies and tool results whole, so run files can get large: delete the runs you
    do not need in History. Past 64 MB a run file keeps every step with its texts cut to 600 characters. Runs saved by
    earlier versions hold only the start of long texts. A run of the project folder (CI) still logs 600 characters unless
    `RELAY_EVENT_CHARS` says otherwise (0 = everything).
@@ -387,7 +393,7 @@ the input is folded once a run starts, and the divider between input and log can
 the final state.
 
 **Observability (Langfuse):** set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (preset "Langfuse tracing" in
-"Add variable…"; add `LANGFUSE_HOST` for a self-hosted instance) in Environment or in the shell that started
+"Add variable…"; add `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`) for a self-hosted instance; the Run viewer needs one of them, Langfuse Cloud included) in Environment or in the shell that started
 Relay, and install `langfuse` in the Python you run with (`pip install langfuse`). Every run from Relay is then
 traced: nodes, LLM calls and tool calls. The State & tools tab (Observability) and the Run tab show whether
 tracing is on. `RELAY_LANGFUSE=0` turns it off. A project folder's runner traces too. The exported `.py` module gets the
@@ -437,7 +443,7 @@ This split is deliberate: pause / step / retry are **debugging tools of the IDE 
 them. To find out why a CI run went wrong:
 * read the job log: one line per node, model call and tool call, secrets hidden;
 * keep `--events events.jsonl` as a build artifact for the full event stream;
-* turn on Langfuse tracing: set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (and `LANGFUSE_HOST`) in the job,
+* turn on Langfuse tracing: set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (and `LANGFUSE_BASE_URL`) in the job,
   and every prompt, model answer and tool call is traced;
 * to debug it step by step, open the same project folder in Relay with the same input, and pause, step or retry there.
 
