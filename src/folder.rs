@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use egui::{pos2, vec2, Align2, Id, Key, Rect, RichText, Stroke, Ui};
+use egui::{pos2, vec2, Align2, Color32, Id, Key, Rect, RichText, Stroke, Ui};
 
 use crate::app::App;
 use crate::ci::{self, Extras};
@@ -93,8 +93,9 @@ impl Act {
 const PICK_FLASH: f64 = 0.14;
 
 /// One row of a top bar drop-down: an icon tile, the label and, after two spaces, a note in grey. It lights up under
-/// the pointer and fills while pressed or once picked. Returns whether it was clicked.
-fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool) -> bool {
+/// the pointer and fills while pressed or once picked. Text too wide for the row ends in "…". `tip` is shown on
+/// hover. Returns whether it was clicked.
+fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool, tip: Option<&str>) -> bool {
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), sense);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -118,11 +119,24 @@ fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool) -
     p.rect_filled(square, cr(6.0), tile);
     icons::paint(p, icon, square.center(), 14.0, glyph);
     let (title, rest) = label.split_once("  ").unwrap_or((label, ""));
-    let drawn = text(p, pos2(rect.left() + 38.0, cy), Align2::LEFT_CENTER, title, 12.5, W::Semi, false, ink);
+    // One line each, cut with "…" at the row's right edge so nothing is painted outside the menu.
+    let line = |x: f32, s: &str, size: f32, w: W, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), egui::FontId::new(size, family(p.ctx(), w, false)), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - 8.0 - x).max(0.0));
+        let g = p.layout_job(job);
+        let at = Align2::LEFT_CENTER.anchor_size(pos2(x, cy), g.size());
+        p.galley(at.min, g, color);
+        at.right()
+    };
+    let end = line(rect.left() + 38.0, title, 12.5, W::Semi, ink);
     if !rest.is_empty() {
-        text(p, pos2(drawn.right() + 8.0, cy), Align2::LEFT_CENTER, rest.trim(), 11.0, W::Regular, false, note);
+        line(end + 8.0, rest.trim(), 11.0, W::Regular, note);
     }
-    resp.clicked()
+    let clicked = resp.clicked();
+    if let Some(tip) = tip {
+        resp.on_hover_text(tip);
+    }
+    clicked
 }
 
 /// How many recently opened workflows the Open menu lists.
@@ -303,14 +317,10 @@ fn dir_name(dir: &Path) -> String {
     dir.file_name().and_then(|f| f.to_str()).unwrap_or("folder").to_string()
 }
 
-/// A recently opened workflow as one menu row: the name of the project folder (or of the file), then its path, which
-/// `menu_row` draws in grey. The popup is 300 px wide, so a long path is cut short from the left, keeping the end.
+/// A recently opened workflow as one menu row: the name of the project folder, or of the file. Its path is the row's
+/// tooltip.
 fn recent_label(path: &Path) -> String {
-    let name = if App::is_project_path(path) { dir_name(&projectdir::folder_of(path)) } else { path.file_name().and_then(|f| f.to_str()).unwrap_or("workflow").to_string() };
-    let full = path.display().to_string();
-    let n = full.chars().count();
-    let tail = if n > 44 { format!("…{}", full.chars().skip(n - 44).collect::<String>()) } else { full };
-    format!("{name}  {tail}")
+    if App::is_project_path(path) { dir_name(&projectdir::folder_of(path)) } else { path.file_name().and_then(|f| f.to_str()).unwrap_or("workflow").to_string() }
 }
 
 impl App {
@@ -663,6 +673,12 @@ impl App {
         self.menu = if self.menu.is_some_and(|(k, _)| k == kind) { None } else { Some((kind, anchor)) };
     }
 
+    /// The workflows the Open menu lists, in its order: `Act::OpenRecent(n)` is the n-th of them. A path that is gone
+    /// (forgotten on the Tool library page, moved or deleted) is skipped rather than offered.
+    fn recent_paths(&self) -> impl Iterator<Item = &String> {
+        self.config.projects.iter().filter(|p| Path::new(p).exists()).take(RECENT_OPEN)
+    }
+
     fn menu_items(&self, kind: Menu) -> Vec<(String, bool, Act)> {
         match kind {
             Menu::Open => {
@@ -670,19 +686,9 @@ impl App {
                     ("File…  (.py or .json)".to_string(), true, Act::OpenFile),
                     ("Folder…  (Relay project)".to_string(), true, Act::OpenFolder),
                 ];
-                // The workflows opened here before, most recent first. A path that is gone (forgotten on the Tool
-                // library page, moved or deleted) is skipped rather than offered.
-                let mut n = 0;
-                for p in &self.config.projects {
-                    if n == RECENT_OPEN {
-                        break;
-                    }
-                    let path = Path::new(p);
-                    if !path.exists() {
-                        continue;
-                    }
-                    v.push((recent_label(path), true, Act::OpenRecent(n)));
-                    n += 1;
+                // The workflows opened here before, most recent first.
+                for (n, p) in self.recent_paths().enumerate() {
+                    v.push((recent_label(Path::new(p)), true, Act::OpenRecent(n)));
                 }
                 v
             }
@@ -732,7 +738,8 @@ impl App {
                             ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, pal().border));
                             ui.add_space(3.0);
                         }
-                        if menu_row(ui, label, act.icon(), *enabled, picked.is_some_and(|(p, _)| p == i)) && picked.is_none() {
+                        let path = if let Act::OpenRecent(n) = act { self.recent_paths().nth(*n) } else { None };
+                        if menu_row(ui, label, act.icon(), *enabled, picked.is_some_and(|(p, _)| p == i), path.map(String::as_str)) && picked.is_none() {
                             clicked = Some(i);
                         }
                     }
@@ -755,8 +762,7 @@ impl App {
                 Act::OpenFile => self.pick_and_import(now),
                 Act::OpenFolder => self.pick_and_open_folder(now),
                 Act::OpenRecent(n) => {
-                    // The rows are the first `RECENT_OPEN` existing entries of the list, in order.
-                    let path = self.config.projects.iter().filter(|p| Path::new(p).exists()).nth(n).cloned();
+                    let path = self.recent_paths().nth(n).cloned();
                     match path {
                         Some(p) => self.import_file(Path::new(&p), now),
                         None => self.show_toast("That workflow is no longer on this computer", now),
@@ -1419,14 +1425,9 @@ mod tests {
         // the missing path is skipped, the list stops at ten, and the row numbers stay in order
         assert_eq!(recent, (0..10).collect::<Vec<_>>(), "{items:?}");
         assert_eq!(items.len(), 12);
-        // a row is named after the project folder and carries its path
-        assert!(items[2].0.starts_with("flow0  "), "{:?}", items[2].0);
-        assert!(items[2].0.ends_with("flow0"), "{:?}", items[2].0);
-        // a long path is cut from the left, so the popup keeps its 300 px
-        let long = std::env::temp_dir().join("a-long-folder-name-never-typically-exists");
-        let label = recent_label(&long);
-        assert!(label.starts_with("a-long-folder-name-never-typically-exists  …"), "{label:?}");
-        assert!(label.chars().count() < 90, "{label:?}");
+        // a row is named after the project folder; its path is not part of the row
+        assert_eq!(items[2].0, "flow0");
+        assert_eq!(app.recent_paths().next().map(Path::new), Some(dirs[0].as_path()));
         // clicking one opens that workflow, through the same path as File… and Folder…
         let (mut app2, dir, _) = project("recent-open");
         app2.import_file(&dir, 1.0);
@@ -1453,11 +1454,9 @@ mod tests {
         let items = app.menu_items(Menu::Open);
         assert_eq!(items.len(), 3, "the manifest is offered");
         assert_eq!(items[2].2, Act::OpenRecent(0));
-        assert!(items[2].0.starts_with("flow  "), "{:?}", items[2].0);
-        assert!(items[2].0.ends_with(projectdir::MANIFEST), "{:?}", items[2].0);
+        assert_eq!(items[2].0, "flow");
         // the row and the click dispatch resolve the same entry
-        let resolved = app.config.projects.iter().find(|p| Path::new(p).exists()).cloned().unwrap();
-        assert_eq!(Path::new(&resolved), manifest);
+        assert_eq!(app.recent_paths().next().map(Path::new), Some(manifest.as_path()));
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

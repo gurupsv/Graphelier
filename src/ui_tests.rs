@@ -365,6 +365,29 @@ fn the_profile_chip_tooltip_is_not_shown_when_the_pointer_is_elsewhere() {
     assert!(!w.shows("The profile this tab runs with"), "the chip tooltip is shown without hovering the chip");
 }
 
+#[test]
+fn a_recent_row_stays_inside_the_open_menu_and_shows_its_path_on_hover() {
+    let dir = std::env::temp_dir().join(format!("relay-test-recent-menu-{}", std::process::id()));
+    let name = "a-workflow-folder-with-a-name-much-too-long-for-the-menu";
+    std::fs::create_dir_all(dir.join(name)).unwrap();
+    let path = dir.join(name).display().to_string();
+    let mut app = App::new();
+    app.config.projects = vec![path.clone()];
+    let mut w = Window::new(app);
+    w.click(w.at("Open"));
+    let row = w.painted.iter().find(|p| p.text == name).expect("the recent row").shown;
+    let heading = w.painted.iter().find(|p| p.text == "Folder…").expect("the menu").shown;
+    // the menu is 300 px wide and the label starts 44 px from its left edge
+    assert!(row.right() <= heading.left() - 44.0 + 300.0, "the name spills out of the menu: {row:?}");
+    assert!(!w.shows(&path), "the path is only in the tooltip");
+    w.frame(vec![Event::PointerMoved(row.center())], Modifiers::NONE);
+    for _ in 0..10 {
+        w.settle();
+    }
+    assert!(w.shows(&path), "hovering the row shows where the workflow is");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every screen at the smallest window and at the design size: no line of text is painted across another one.
 #[test]
 fn no_screen_paints_text_over_text() {

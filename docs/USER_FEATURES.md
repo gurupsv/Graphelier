@@ -192,7 +192,8 @@ ask. Exporting does not count as saving.
 
 ## Recently opened workflows
 
-**Open** is a drop-down: **File…**, **Folder…**, then up to 10 recently opened workflows.
+**Open** is a drop-down: **File…**, **Folder…**, then up to 10 recently opened workflows, each listed by name. Hover one
+to see where it is.
 
 When that list has nothing to open (the first start, or every entry forgotten, moved or deleted), it holds two example
 workflows to learn the editor with: **Dev pipeline** and **WeatherHelper**. They are editable copies in the `examples`
