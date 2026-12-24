@@ -594,8 +594,9 @@ impl Cx<'_> {
     }
 
     /// Relay's "for each item" router (`nodegen::map_router_def`): a body that is only
-    /// `return _send_each(state, "list", "item", ["a", ...]) or "default"`. Gives (list key, item key, default branch).
-    fn map_router(&self, d: &DefInfo) -> Option<(String, String, String)> {
+    /// `return _send_each(state, "list", "item", ["a", ...]) or "default"`, with an optional `lambda state, item: ..` for
+    /// what a node receives. Gives (list key, item key, default branch, that expression or "").
+    fn map_router(&self, d: &DefInfo) -> Option<(String, String, String, String)> {
         let start = d.body.start + usize::from(d.docstring.is_some());
         if start + 1 != d.body.end {
             return None;
@@ -613,14 +614,26 @@ impl Cx<'_> {
             }
             depth == 0 && matches!(&t.tok, Tok::Name(n) if n == "or")
         })?;
-        let Expr::Call { func, args, .. } = parse_expr(self.src, &toks[1..or])? else { return None };
-        let default = self.resolve_str(&parse_expr(self.src, &toks[or + 1..])?)?;
-        match (func.last_name(), args.as_slice()) {
-            (Some("_send_each"), [Expr::Name(p), list, item, Expr::List(_)]) if *p == d.param => {
-                Some((self.resolve_str(list)?, self.resolve_str(item)?, default))
+        // `lambda state, item: ..` as the last argument is cut out first: its comma is not an argument separator
+        let mut call = toks[1..or].to_vec();
+        let mut payload = String::new();
+        if let Some(at) = call.iter().position(|t| matches!(&t.tok, Tok::Name(n) if n == "lambda")) {
+            let head: Vec<&Tok> = call.iter().skip(at + 1).take(4).map(|t| &t.tok).collect();
+            let shaped = matches!(head.as_slice(), [Tok::Name(a), Tok::Op(","), Tok::Name(b), Tok::Op(":")] if a == "state" && b == "item");
+            let close = call.len().checked_sub(1)?;
+            if !shaped || at == 0 || close <= at + 5 {
+                return None;
             }
-            _ => None,
+            payload = payload_expr(self.src.get(call[at + 5].span.start..call[close].span.start)?.trim());
+            call.drain(at - 1..close); // with the comma before it
         }
+        let Expr::Call { func, args, .. } = parse_expr(self.src, &call)? else { return None };
+        let default = self.resolve_str(&parse_expr(self.src, &toks[or + 1..])?)?;
+        let (list, item) = match (func.last_name(), args.as_slice()) {
+            (Some("_send_each"), [Expr::Name(p), list, item, Expr::List(_)]) if *p == d.param => (list, item),
+            _ => return None,
+        };
+        Some((self.resolve_str(list)?, self.resolve_str(item)?, default, payload))
     }
 
     /// Read a router written as `if cond: return "a"` / `elif` / `else` / `return "b"`.
@@ -1032,7 +1045,7 @@ impl<'a, 'b> B<'a, 'b> {
                         self.g.settings.checkpointer = true;
                     }
                 }
-                ("cache", Some(("InMemoryCache", _))) => {}
+                ("cache", Some(("InMemoryCache" | "_node_cache", _))) => {}
                 _ => self.warnings.push(format!("compile({name}=…) stays in the source and isn't shown; Run in Relay doesn't use it")),
             }
         }
@@ -1134,7 +1147,7 @@ impl<'a, 'b> B<'a, 'b> {
 
         // a "for each item" router: two branches, the items' nodes under every key but the default's
         let map_mode = def.as_ref().and_then(|d| self.cx.map_router(d));
-        if let Some((_, _, default)) = &map_mode {
+        if let Some((_, _, default, _)) = &map_mode {
             let each = entries
                 .iter()
                 .find(|(k, _)| k != default)
@@ -1144,7 +1157,7 @@ impl<'a, 'b> B<'a, 'b> {
 
         // 2. rules (with conditions when the router is a simple if/return chain)
         let decomposed = match &map_mode {
-            Some((_, _, default)) => {
+            Some((_, _, default, _)) => {
                 let each = entries.iter().find(|(k, _)| k != default).map(|(k, _)| k.clone());
                 Some(each.into_iter().map(|k| (k, None)).chain([(default.clone(), None)]).collect::<Vec<_>>())
             }
@@ -1197,9 +1210,10 @@ impl<'a, 'b> B<'a, 'b> {
         };
         let rule_list: Vec<Rule> = rules.iter().map(|(r, _)| r.clone()).collect();
         let id = self.g.push_node(Kind::Conditional, name, ident, rule_list.clone());
-        if let (Some((list, item, _)), Some(n)) = (&map_mode, self.g.node_mut(id)) {
+        if let (Some((list, item, _, payload)), Some(n)) = (&map_mode, self.g.node_mut(id)) {
             n.cfg.map_over = list.clone();
             n.cfg.map_as = item.clone();
+            n.cfg.map_payload = payload.clone();
         }
         self.routers_seen.insert((fn_name.clone(), sig), id);
         self.routers_src.insert(
@@ -1474,9 +1488,219 @@ fn decorated(cx: &Cx, src: &str) -> Vec<Decorated> {
     out.into_iter().map(|(_, d)| d).collect()
 }
 
+/// Where `break` and `continue` left a loop from.
+#[derive(Default)]
+struct Jumps {
+    breaks: Vec<NodeId>,
+    continues: Vec<NodeId>,
+}
+
+/// Follows an entrypoint's statements, keeping the nodes control can come from (the frontier) and noting an edge for
+/// every task call. It reads the shape of the code only: no condition is evaluated.
+struct Flow<'a> {
+    lines: &'a [Line],
+    /// (function name, node) of every task.
+    tasks: &'a [(String, NodeId)],
+    end: NodeId,
+    edges: Vec<(NodeId, NodeId)>,
+}
+
+impl Flow<'_> {
+    fn link(&mut self, from: &[NodeId], to: NodeId) {
+        for &f in from {
+            if f != to && !self.edges.contains(&(f, to)) {
+                self.edges.push((f, to));
+            }
+        }
+    }
+
+    /// The task calls of a statement as (node, is inside `gather(..)`), inner calls first (they run first).
+    fn calls(&self, toks: &[Token]) -> Vec<(NodeId, bool)> {
+        let mut out: Vec<(usize, NodeId, bool)> = vec![];
+        let close = |open: usize| {
+            let mut depth = 0i32;
+            for (i, t) in toks.iter().enumerate().skip(open) {
+                match t.tok {
+                    Tok::Op("(") => depth += 1,
+                    Tok::Op(")") => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    return i;
+                }
+            }
+            toks.len()
+        };
+        let gathers: Vec<(usize, usize)> = (1..toks.len())
+            .filter(|&i| toks[i].tok == Tok::Op("(") && matches!(&toks[i - 1].tok, Tok::Name(n) if n == "gather"))
+            .map(|i| (i, close(i)))
+            .collect();
+        for i in 0..toks.len().saturating_sub(1) {
+            let Tok::Name(name) = &toks[i].tok else { continue };
+            let plain = i == 0 || !matches!(&toks[i - 1].tok, Tok::Op(".") | Tok::Name(_)) || matches!(&toks[i - 1].tok, Tok::Name(k) if k != "def");
+            if toks[i + 1].tok != Tok::Op("(") || !plain {
+                continue;
+            }
+            if let Some((_, id)) = self.tasks.iter().find(|(f, _)| f == name) {
+                out.push((close(i + 1), *id, gathers.iter().any(|&(a, z)| a < i && i < z)));
+            }
+        }
+        out.sort_by_key(|c| c.0);
+        out.into_iter().map(|c| (c.1, c.2)).collect()
+    }
+
+    /// Runs the calls of one statement from `front`: one after the other, except those gathered together.
+    fn statement(&mut self, toks: &[Token], mut front: Vec<NodeId>) -> Vec<NodeId> {
+        let calls = self.calls(toks);
+        let together: Vec<NodeId> = calls.iter().filter(|c| c.1).map(|c| c.0).collect();
+        let mut gathered = false;
+        for (id, in_gather) in calls {
+            if !in_gather {
+                self.link(&front, id);
+                front = vec![id];
+            } else if !gathered {
+                gathered = true;
+                for t in &together {
+                    self.link(&front, *t);
+                }
+                front = together.clone();
+            }
+        }
+        front
+    }
+
+    /// The statements of `range` (all at the indentation of its first one, or deeper), from `front`.
+    fn block(&mut self, range: std::ops::Range<usize>, mut front: Vec<NodeId>, jumps: &mut Jumps, depth: usize) -> Vec<NodeId> {
+        let join = |a: &mut Vec<NodeId>, b: &[NodeId]| {
+            for x in b {
+                if !a.contains(x) {
+                    a.push(*x);
+                }
+            }
+        };
+        let mut i = range.start;
+        // tasks started one after another without waiting (`a = research(x)`) run side by side
+        let mut started: Option<(Vec<NodeId>, Vec<NodeId>)> = None;
+        // an `if` chain: the frontier where its next condition is tested, what left its bodies, whether it has an `else`
+        let mut chain: Option<(Vec<NodeId>, Vec<NodeId>, bool)> = None;
+        while i < range.end {
+            let lines = self.lines;
+            let line = &lines[i];
+            let mut next = i + 1;
+            while next < range.end && lines[next].indent > line.indent {
+                next += 1;
+            }
+            let words: Vec<&str> = line.toks.iter().take(2).filter_map(|t| if let Tok::Name(n) = &t.tok { Some(n.as_str()) } else { None }).collect();
+            let head = match words.first() {
+                Some(&"async") => words.get(1).copied().unwrap_or(""),
+                first => first.copied().unwrap_or(""),
+            };
+            if !matches!(head, "elif" | "else") {
+                if let Some((tested, mut left, has_else)) = chain.take() {
+                    if !has_else {
+                        join(&mut left, &tested);
+                    }
+                    front = left;
+                }
+            }
+            // the `:` that ends a block's header; a statement after it on the same line is its body
+            let mut level = 0i32;
+            let colon = line.toks.iter().position(|t| {
+                match t.tok {
+                    Tok::Op("(" | "[" | "{") => level += 1,
+                    Tok::Op(")" | "]" | "}") => level -= 1,
+                    _ => {}
+                }
+                level == 0 && t.tok == Tok::Op(":")
+            });
+            let is_block = matches!(head, "if" | "elif" | "else" | "for" | "while" | "try" | "except" | "finally" | "with" | "def" | "class");
+            let header = if is_block { &line.toks[..colon.unwrap_or(line.toks.len())] } else { &line.toks[..] };
+            let waits = line.toks.iter().any(|t| matches!(&t.tok, Tok::Name(n) if n == "await" || n == "result" || n == "return"));
+            let future = !is_block && !waits && line.toks.iter().any(|t| t.tok == Tok::Op("=")) && !self.calls(&line.toks).is_empty();
+            if future {
+                let (before, mut all) = started.take().unwrap_or_else(|| (front.clone(), vec![]));
+                let after = self.statement(&line.toks, before.clone());
+                join(&mut all, &after);
+                front = all.clone();
+                started = Some((before, all));
+                i = next;
+                continue;
+            }
+            started = None;
+            // the body: the indented lines, or what follows the colon
+            let inline = colon.filter(|&c| is_block && c + 1 < line.toks.len()).map(|c| &line.toks[c + 1..]);
+            let body = i + 1..next;
+            let run = |flow: &mut Self, from: Vec<NodeId>, jumps: &mut Jumps| match inline {
+                Some(toks) => flow.one(toks, from, jumps),
+                None => flow.block(body.clone(), from, jumps, depth + 1),
+            };
+            match head {
+                "def" | "class" => {}
+                "if" => {
+                    let tested = self.statement(header, front.clone());
+                    let left = run(self, tested.clone(), jumps);
+                    chain = Some((tested, left, false));
+                    front = vec![];
+                }
+                "elif" | "else" if chain.is_some() => {
+                    let (tested, mut left, _) = chain.take().unwrap_or_default();
+                    let tested = self.statement(header, tested);
+                    let out = run(self, tested.clone(), jumps);
+                    join(&mut left, &out);
+                    chain = Some((tested, left, head == "else"));
+                }
+                "for" | "while" => {
+                    let tested = self.statement(header, front.clone());
+                    let mut inner = Jumps::default();
+                    let mut out = run(self, tested.clone(), &mut inner);
+                    // once more from where an iteration ends, which adds the edges back to the start of the body
+                    if depth < 6 {
+                        join(&mut out, &inner.continues);
+                        let again = if head == "while" { self.statement(header, out.clone()) } else { out.clone() };
+                        let second = run(self, again, &mut inner);
+                        join(&mut out, &second);
+                    }
+                    join(&mut out, &tested);
+                    join(&mut out, &inner.breaks);
+                    front = out;
+                }
+                "except" => {
+                    let out = run(self, front.clone(), jumps);
+                    join(&mut front, &out);
+                }
+                "try" | "with" | "finally" | "else" => front = run(self, front.clone(), jumps),
+                _ => front = self.one(&line.toks, front, jumps),
+            }
+            i = next;
+        }
+        if let Some((tested, mut left, has_else)) = chain {
+            if !has_else {
+                join(&mut left, &tested);
+            }
+            front = left;
+        }
+        front
+    }
+
+    /// A simple statement: its calls, then where `return`, `raise`, `break` and `continue` send control.
+    fn one(&mut self, toks: &[Token], front: Vec<NodeId>, jumps: &mut Jumps) -> Vec<NodeId> {
+        let front = self.statement(toks, front);
+        match toks.first().map(|t| &t.tok) {
+            Some(Tok::Name(n)) if n == "return" => {
+                let end = self.end;
+                self.link(&front, end);
+            }
+            Some(Tok::Name(n)) if n == "break" => jumps.breaks.extend(front),
+            Some(Tok::Name(n)) if n == "continue" => jumps.continues.extend(front),
+            Some(Tok::Name(n)) if n == "raise" => {}
+            _ => return front,
+        }
+        vec![]
+    }
+}
+
 /// A module written with LangGraph's functional API: the `@entrypoint` becomes Start, every `@task` a node, and the
-/// tasks the entrypoint calls are chained by dynamic edges in the order of their first call (the real order is
-/// Python control flow). A read-only picture: warnings say so, and Export writes a StateGraph, not this form.
+/// entrypoint's calls, branches and loops become dynamic edges (`Flow`). A read-only picture: warnings say so, and Export writes a StateGraph, not this form.
 fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<Imported, String>> {
     let found = decorated(cx, src);
     let entries: Vec<&Decorated> = found.iter().filter(|d| d.entry).collect();
@@ -1499,41 +1723,47 @@ fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<I
         dynamic: vec![],
     };
     b.warnings.push(format!(
-        "line {ln}: this file uses LangGraph's functional API (`@entrypoint` / `@task`), not `StateGraph`. It is shown as a picture: tasks are nodes, dashed edges follow the order the entrypoint first calls them (loops and branches are Python code and are not drawn). Export writes a StateGraph, not this file's form."
+        "line {ln}: this file uses LangGraph's functional API (`@entrypoint` / `@task`), not `StateGraph`. It is shown as a picture: tasks are nodes and dashed edges follow the calls, with the entrypoint's branches and loops (their conditions are Python code and are not shown). Export writes a StateGraph, not this file's form."
     ));
     for extra in &entries[1..] {
         b.warn(line_no(src, cx.defs[&extra.func][extra.def].span.start), format!("another `@entrypoint` (`{}`) was ignored: one workflow per import", extra.func));
     }
-    // the entrypoint's body, and where it first calls each task (not `x.research(`, not `my_research(`)
-    let body = if info.body.is_empty() { "" } else { &src[cx.lines[info.body.start].span.start..cx.lines[info.body.end - 1].span.end] };
-    let first_call = |func: &str| {
-        let pat = format!("{func}(");
-        body.match_indices(&pat).map(|(i, _)| i).find(|&i| i == 0 || !body[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.'))
-    };
-    let mut called: Vec<(usize, NodeId)> = vec![];
+    let mut ids: Vec<(String, NodeId)> = vec![];
     for t in &tasks {
         let def = &cx.defs[&t.func][t.def];
         let text = &src[def.span.clone()];
         let ident = b.unique_ident(&t.name);
         let id = b.g.push_node(infer_kind(&t.name, "", text), humanize(&t.name), ident, vec![]);
         b.by_key.insert(t.name.clone(), id);
-        match first_call(&t.func) {
-            Some(at) => called.push((at, id)),
-            None => b.warn(line_no(src, def.span.start), format!("task `{}` is never called by the entrypoint `{}`; it is shown without edges", t.name, entry.func)),
+        ids.push((t.func.clone(), id));
+    }
+    let start = b.endpoint(START_KEY);
+    let end = b.endpoint(END_KEY);
+
+    // the entrypoint's control flow, then the tasks each task calls itself
+    let mut flow = Flow { lines: &cx.lines, tasks: &ids, end, edges: vec![] };
+    let mut jumps = Jumps::default();
+    let last = flow.block(info.body.clone(), vec![start], &mut jumps, 0);
+    flow.link(&last, end);
+    for (t, (_, id)) in tasks.iter().zip(&ids) {
+        for line in cx.defs[&t.func][t.def].body.clone() {
+            for sub in flow.calls(&cx.lines[line].toks) {
+                flow.link(&[*id], sub.0);
+            }
+        }
+    }
+    for (from, to) in std::mem::take(&mut flow.edges) {
+        b.add_edge(from, 0, to, EdgeKind::Dynamic);
+    }
+    for (t, (_, id)) in tasks.iter().zip(&ids) {
+        if !b.g.edges.iter().any(|e| e.to == *id) {
+            let def = &cx.defs[&t.func][t.def];
+            b.warn(line_no(src, def.span.start), format!("task `{}` is never called by the entrypoint `{}`; it is shown without edges", t.name, entry.func));
         }
     }
     if tasks.is_empty() {
         b.warn(ln, format!("the entrypoint `{}` calls no `@task`: there is nothing to draw but Start and End", entry.func));
     }
-    called.sort();
-    let start = b.endpoint(START_KEY);
-    let end = b.endpoint(END_KEY);
-    let mut prev = start;
-    for (_, id) in &called {
-        b.add_edge(prev, 0, *id, EdgeKind::Dynamic);
-        prev = *id;
-    }
-    b.add_edge(prev, 0, end, EdgeKind::Dynamic);
     let mut graph = b.g;
     crate::layout::auto_layout(&mut graph);
     let stem = path.and_then(|p| p.file_stem()).and_then(|s| s.to_str()).map(humanize).unwrap_or_else(|| humanize(&entry.func));
@@ -1869,6 +2099,30 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
     })
 }
 
+/// A worker-input expression as the inspector writes it: `state["x"]` back to `state.x`, `_status(` to `status(`
+/// (the reverse of `nodegen::py_expr`).
+fn payload_expr(code: &str) -> String {
+    let mut out = String::new();
+    let mut rest = code;
+    while let Some(at) = rest.find("state[\"") {
+        let after = &rest[at + 7..];
+        match after.split_once("\"]") {
+            Some((key, tail)) if crate::model::is_py_ident(key) => {
+                out.push_str(&rest[..at]);
+                out.push_str("state.");
+                out.push_str(key);
+                rest = tail;
+            }
+            _ => {
+                out.push_str(&rest[..at + 7]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("_status(", "status(")
+}
+
 /// `lambda state: {"a": ["a:x", "a:y"], "b": ["b"]}[router(state)]` (`export::fan_out_lambda`): the router expression
 /// and, per branch it returns, the path_map keys it fans out to. Anything else: None.
 /// Per branch a router returns, the path_map keys it fans out to.
@@ -1881,8 +2135,24 @@ fn fan_out_path(path: &Expr) -> Option<(Expr, FanOut)> {
     let param = param.trim();
     let mut toks = pysrc::lex(body);
     toks.retain(|t| !matches!(t.tok, pysrc::Tok::Newline));
-    let Some(Expr::Subscript(table, call)) = pysrc::parse_expr(body, &toks) else { return None };
-    let (Expr::Dict(pairs), Expr::Call { func, args, .. }) = (*table, *call) else { return None };
+    // one branch: `{..}[router(state)]`; several: `sum(map({..}.get, router(state)), [])`
+    let (table, call) = match pysrc::parse_expr(body, &toks)? {
+        Expr::Subscript(table, call) => (*table, *call),
+        Expr::Call { func, mut args, .. } if func.last_name() == Some("sum") && args.len() == 2 => {
+            let Expr::Call { func, mut args, .. } = args.swap_remove(0) else { return None };
+            if func.last_name() != Some("map") || args.len() != 2 {
+                return None;
+            }
+            let call = args.pop()?;
+            let Expr::Attr(table, get) = args.pop()? else { return None };
+            if get != "get" {
+                return None;
+            }
+            (*table, call)
+        }
+        _ => return None,
+    };
+    let (Expr::Dict(pairs), Expr::Call { func, args, .. }) = (table, call) else { return None };
     if !matches!(args.as_slice(), [Expr::Name(a)] if a == param) {
         return None;
     }
@@ -2168,12 +2438,82 @@ mod tests {
         assert_eq!(idents, ["research", "draft_report", "review", "archive"], "@task(name=..) names the task");
         let id = |k: &str| i.graph.nodes.iter().find(|n| n.ident == k || (k == "start" && n.kind == Kind::Start) || (k == "end" && n.kind == Kind::End)).unwrap().id;
         let chain: Vec<(NodeId, NodeId)> = i.graph.edges.iter().map(|e| (e.from, e.to)).collect();
-        assert_eq!(chain, vec![(id("start"), id("research")), (id("research"), id("draft_report")), (id("draft_report"), id("review")), (id("review"), id("end"))], "the order of first calls");
+        let (start, research, draft, review, end) = (id("start"), id("research"), id("draft_report"), id("review"), id("end"));
+        // the loop goes back from `write` to `review`; it ends by `break` (after review) or when it has run out
+        assert_eq!(chain, vec![(start, research), (research, draft), (draft, review), (review, draft), (draft, end), (review, end)], "the calls with the loop");
         assert!(i.graph.edges.iter().all(|e| e.kind == EdgeKind::Dynamic), "dashed: the order is Python code");
         assert!(i.warnings.iter().any(|w| w.contains("functional API")), "{:?}", i.warnings);
         assert!(i.warnings.iter().any(|w| w.contains("task `archive` is never called")), "{:?}", i.warnings);
         // a module with no entrypoint is still an error, not an empty graph
         assert!(import_python("from langgraph.func import task\n\n@task\ndef a(x):\n    return x\n", None).is_err());
+    }
+
+    #[test]
+    fn a_functional_entrypoint_shows_branches_parallel_calls_and_tasks_calling_tasks() {
+        let src = r#"
+import asyncio
+from langgraph.func import entrypoint, task
+
+
+@task
+def clean(x):
+    return x
+
+
+@task
+def plan(x):
+    return clean(x).result()
+
+
+@task
+def web(x):
+    return x
+
+
+@task
+def docs(x):
+    return x
+
+
+@task
+def short(x):
+    return x
+
+
+@task
+def long(x):
+    return x
+
+
+@task
+def join(a, b):
+    return a + b
+
+
+@entrypoint()
+async def flow(x):
+    p = await plan(x)
+    if len(p) > 3:
+        a = await long(p)
+    else:
+        a = await short(p)
+    found, read = await asyncio.gather(web(a), docs(a))
+    left = web(found)
+    right = docs(read)
+    return await join(left.result(), right.result())
+"#;
+        let i = imp(src);
+        let name = |id: NodeId| i.graph.node(id).map(|n| match n.kind {
+            Kind::Start => "start".to_string(),
+            Kind::End => "end".to_string(),
+            _ => n.ident.clone(),
+        }).unwrap_or_default();
+        let mut edges: Vec<String> = i.graph.edges.iter().map(|e| format!("{}>{}", name(e.from), name(e.to))).collect();
+        edges.sort();
+        let mut want = ["start>plan", "plan>clean", "plan>long", "plan>short", "long>web", "long>docs", "short>web", "short>docs", "docs>web", "web>docs", "web>join", "docs>join", "join>end"];
+        want.sort_unstable();
+        assert_eq!(edges, want, "{:?}", i.warnings);
+        assert!(!i.warnings.iter().any(|w| w.contains("never called")), "{:?}", i.warnings);
     }
 
     #[test]

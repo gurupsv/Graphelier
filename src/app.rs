@@ -151,6 +151,8 @@ pub struct App {
     pub notes: Vec<String>,
     /// A failed Open, shown in a modal until dismissed (a toast is too easy to miss).
     pub open_error: Option<String>,
+    /// The last "List tools" of an MCP server.
+    pub mcp_list: Option<crate::mcplist::Listing>,
     pub insp_scroll: f32,
 }
 
@@ -222,6 +224,7 @@ impl App {
             rundash: Default::default(),
             notes: vec![],
             open_error: None,
+            mcp_list: None,
             insp_scroll: 0.0,
         }
     }
@@ -329,6 +332,17 @@ impl App {
             return self.open_project(path, now);
         }
         self.import_python_file(path, now);
+    }
+
+    /// Opens the workflow a subgraph node runs, given the file that defines it, or switches to its tab.
+    pub(crate) fn open_subgraph(&mut self, manifest: &Path, now: f64) {
+        if manifest.file_name().is_some_and(|f| f == crate::projectdir::MANIFEST) {
+            self.open_folder(manifest.parent().unwrap_or(manifest), now);
+        } else if let Some(i) = self.find_doc_by_path(manifest) {
+            self.switch_to(i);
+        } else {
+            self.open_project(manifest, now);
+        }
     }
 
     fn open_project(&mut self, path: &Path, now: f64) {

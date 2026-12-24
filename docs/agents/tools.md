@@ -136,6 +136,9 @@ root. Start at [AGENTS.md](../../AGENTS.md).
     synchronously.
     * The runtime builds `async def`, wraps errors with an async wrapper, then `_sync_also(tool(fn))`.
     * Async tools stay inline in Package mode (`toolpkg::from_package` = `relay_run.from_package`).
+  * `writes` (comma separated keys): `_write_state(key, value)` collects into the `_tools_see(state, keys)` block, and
+    the node returns what was written. `artifact` = `response_format="content_and_artifact"`; `models` = code emitted
+    before the tool (the runtime `exec`s it). Such writing tools stay inline in Package mode.
   * Checks have the same texts in `ToolDef::option_problems` and `relay_run.tool_option_problems`.
   * Tests: `runner::tests::tools_describe_their_parameters_read_the_state_and_return_errors_to_the_model` (module and
     runtime, scripted model) and `toollib::tests::tool_options_round_trip_and_leave_the_hash_of_other_tools_alone`.
@@ -270,7 +273,10 @@ reports it (`literal_secret` / `clean_url`; `_literal_secret` / `_url_secret` in
 and `McpServer::cleaned` removes it from everything written (`to_json`, `py`, share file, settings). Generated code:
 `tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `relay_run.py`): lists the tools once per
 process with `langchain-mcp-adapters` and wraps each async tool in a synchronous `StructuredTool` that runs one session
-per call and returns its text. UI: State & tools "MCP servers", the inspector's tool list.
+per call and returns its text. `keep_session` (dict key `session`) holds one session on a loop of its own thread for the
+whole process; `resources` / `prompts` add `<name>_read_resource` / `<name>_get_prompt`. These keys are written only
+when set. `mcplist.rs` is the "List tools" button: a short Python process calls `_mcp_tools` with the tab's run
+environment; its output is scrubbed. UI: State & tools "MCP servers", the inspector's tool list.
 
 Test: `runner::tests::an_agent_calls_the_tools_of_an_mcp_server` (server `fixtures/mcp/echo_server.py`, kept out of the
 `fixtures/*.py` glob: it is not a workflow)

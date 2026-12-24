@@ -38,7 +38,7 @@ pub fn usable_id(id: &str) -> bool {
 pub fn from_package(g: &Graph, t: &ToolDef) -> bool {
     // a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
     // an async tool too: its sync wrapper (`_sync_also`) is part of the module that defines it, not of the package
-    g.settings.package_tools && !t.reads_state && !t.is_async && t.origin.as_ref().is_some_and(|o| o.library == t.name && usable_id(&o.library))
+    g.settings.package_tools && !t.reads_state && !t.is_async && t.writes.trim().is_empty() && t.origin.as_ref().is_some_and(|o| o.library == t.name && usable_id(&o.library))
 }
 
 /// The tools of a workflow that come from the package.

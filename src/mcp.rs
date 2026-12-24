@@ -34,6 +34,12 @@ pub struct McpServer {
     pub headers: Vec<(String, String)>,
     /// Only these tools of the server (empty = all).
     pub tools: Vec<String>,
+    /// One session for the whole process instead of one per call, for servers that keep state between calls.
+    pub keep_session: bool,
+    /// Also give agents a tool that reads the server's resources.
+    pub resources: bool,
+    /// Also give agents a tool that fills in the server's prompts.
+    pub prompts: bool,
 }
 
 impl McpServer {
@@ -129,11 +135,12 @@ impl McpServer {
         let args: Vec<String> = s.args.iter().filter(|a| !a.trim().is_empty()).cloned().collect();
         let env: Vec<String> = s.env.iter().filter(|v| !v.trim().is_empty()).cloned().collect();
         let tools: Vec<String> = s.tools.iter().filter(|v| !v.trim().is_empty()).cloned().collect();
+        let extra: String = [("session", s.keep_session), ("resources", s.resources), ("prompts", s.prompts)].iter().filter(|(_, on)| *on).map(|(k, _)| format!(", \"{k}\": True")).collect();
         if s.transport == "http" {
             let headers: Vec<String> = s.headers.iter().map(|(h, v)| format!("{}: {}", py_str(h.trim()), py_str(v))).collect();
-            format!("{{\"transport\": \"http\", \"url\": {}, \"headers\": {{{}}}, \"tools\": {}}}", py_str(s.url.trim()), headers.join(", "), list(&tools))
+            format!("{{\"transport\": \"http\", \"url\": {}, \"headers\": {{{}}}, \"tools\": {}{extra}}}", py_str(s.url.trim()), headers.join(", "), list(&tools))
         } else {
-            format!("{{\"transport\": \"stdio\", \"command\": {}, \"args\": [{}], \"env\": {}, \"tools\": {}}}", py_str(s.command.trim()), args.iter().map(|a| py_str(a)).collect::<Vec<_>>().join(", "), list(&env), list(&tools))
+            format!("{{\"transport\": \"stdio\", \"command\": {}, \"args\": [{}], \"env\": {}, \"tools\": {}{extra}}}", py_str(s.command.trim()), args.iter().map(|a| py_str(a)).collect::<Vec<_>>().join(", "), list(&env), list(&tools))
         }
     }
 
@@ -156,6 +163,11 @@ impl McpServer {
         if !s.tools.is_empty() {
             e.push(("tools", strs(&s.tools)));
         }
+        for (k, on) in [("keep_session", s.keep_session), ("resources", s.resources), ("prompts", s.prompts)] {
+            if on {
+                e.push((k, Value::Bool(true)));
+            }
+        }
         obj(e)
     }
 
@@ -171,6 +183,9 @@ impl McpServer {
             url: v.s("url"),
             headers: v.get("headers").map_or(&[][..], Value::arr).iter().map(|h| (h.s("name"), h.s("value"))).collect(),
             tools: strs("tools"),
+            keep_session: v.b("keep_session"),
+            resources: v.b("resources"),
+            prompts: v.b("prompts"),
         }
     }
 }

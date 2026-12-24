@@ -8,8 +8,8 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ## 1. Do first: protect and check what exists
 
 ### P2. Add a git remote and push
-* **Why:** the repository has no remote, so the branch (37 commits ahead of `main`) has no backup.
-* **What:** `git remote add origin <url>`, then `git push -u origin validation-hardening`. Needs the repository URL.
+* **Why:** the repository has no remote, so `main` has no backup.
+* **What:** `git remote add origin <url>`, then `git push -u origin main`. Needs the repository URL.
 * **Where:** git configuration.
 
 ### P3. Add CI
@@ -24,8 +24,19 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** Model and Tool node blocks, their inspector panels and library cards; the Guardrails section; *keeping at
   most N messages*; the arrows and dots that used to draw as empty boxes (tested against the fonts, not seen); *Expand
   into a loop* and the loop's own options; the Approve / Reject buttons of the chat; dragging, hiding and showing the
-  library and inspector. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
-* **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`.
+  library and inspector. In the Run viewer: the timeline's *Output tokens* and *Cache hit* headings, the run flow's curves and
+  arrows (needs a run with several passes), and, with the Langfuse source, the page layout, the *Profile* list, the loading
+  spinner and the trace link. The newer settings: a Tool node that picks the way, *What each run receives*, the router's
+  several-branches and task fields, tool writes / artifact / classes, the MCP checkboxes and **List tools**, *Choose
+  file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
+* **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
+
+### P45. Rename Relay to Graphelier
+* **Why:** another app already uses the name Relay. Graphelier is the chosen replacement; no code has been renamed, and
+  trademark registers have not been searched.
+* **What:** revise `docs/RENAME_PLAN.md` (written for "Flowright", not committed) for Graphelier, then carry it out. Keep
+  existing projects, settings and previously exported files opening.
+* **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
 ## 2. Unverified paths
 
@@ -62,50 +73,27 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** a token limit for `_trim_history`.
 * **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/relay_run.py`, `src/inspector.rs`.
 
-### P27. Subgraph usability
-* **Why:** a subgraph is hard to inspect.
-* **What:** show the child's own steps in the run log, open it by double-click (today the inspector button), support a single-file `.relay.json` child.
-* **Where:** `tools/relay_runner.py`, `src/runlog.rs`, `src/canvas.rs`, `subgraph_of` in `src/nodegen.rs`.
+### P30. MCP: no OAuth, no sampling
+* **Why:** servers that need a sign-in flow, or that ask the client's model for text, do not work.
+* **What:** OAuth for http servers, sampling. Also reopen a kept session after the server dies.
+* **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/relay_run.py`.
 
-### P28. Structured answers are flat only
-* **Why:** replies with nested data cannot be typed.
-* **What:** nested objects, enums, optional fields.
-* **Where:** `ANSWER_TYPES` in `src/model.rs`, `src/inspector.rs`, `src/nodegen.rs`, `tools/relay_run.py`, schema.
-
-### P30. MCP support covers tools only
-* **Why:** servers needing sign-in or keeping state do not work well.
-* **What:** resources, prompts, sampling, OAuth, one session per run, listing a server's tools in the UI (names are typed).
-* **Where:** `src/mcp.rs`, `src/settings_view.rs`, MCP helpers in `src/nodegen.rs` and `tools/relay_run.py`.
-
-### P31. Tool features
-* **Why:** tools take simple arguments and return text.
-* **What:** nested or Pydantic argument schemas, content blocks / artifacts, writing state from a tool.
-* **Where:** `src/toolparams.rs`, `src/model.rs`, `src/nodegen.rs`, `tools/relay_run.py`.
-
-### P32. Model options not offered
-* **Why:** tool use cannot be forced or serialised, and provider settings cannot be passed.
-* **What:** `tool_choice`, `parallel_tool_calls`, provider-specific arguments, following the environment rule.
-* **Where:** `_llm_options` in `src/nodegen.rs` and `tools/relay_run.py`, `src/inspector.rs`.
-
-### P33. The model router picks one route
-* **Why:** it cannot fan out.
-* **What:** choosing several routes at once, and a `Send` result from the model.
-* **Where:** `_ask_route` in `src/nodegen.rs` and `tools/relay_run.py`.
-
-### P34. `Send` and `Command` authoring limits
-* **Why:** some graphs cannot be drawn or are not shown clearly.
-* **What:** mark map branches and handoffs on the canvas, a map payload other than the state plus the item, editable hand-written `Send` / `Command` code, `Command` from Tool nodes.
-* **Where:** `src/canvas.rs`, `src/importer.rs`, `src/nodegen.rs`, `tools/relay_run.py`.
+### P34. Hand-written `Send` / `Command` in imported code
+* **Why:** it imports as dashed, display-only edges and cannot be edited in Relay (graphs built in Relay can use a Tool
+  node that picks the way).
+* **What:** editing an imported function's body, or reading such code back into settings.
+* **Where:** `src/importer.rs`, `src/export.rs`, `src/inspector.rs`.
 
 ### P35. Functional API is import-only
 * **Why:** such workflows are a read-only picture.
-* **What:** authoring and writing back, branches and loops of the entrypoint, tasks calling tasks, more `await` forms.
-* **Where:** `src/importer.rs`, `src/export.rs`.
+* **What:** authoring and writing back. The picture also misses `match` blocks and calls made through helper functions.
+* **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P36. Node cache limits
-* **Why:** cached results are lost between runs, and imported modules get no cache.
-* **What:** a durable cache; `compile(cache=..)` for nodes added to an imported graph.
-* **Where:** `src/export.rs` (`uses_cache`), `tools/relay_run.py`.
+### P46. Paths built but not run
+* **Why:** tests did not cover them.
+* **What:** the Redis node cache (`CACHE_URL=redis://`); a tool returning content blocks (a `-> list` return); tool
+  choice, parallel tool calls, provider arguments and multi-route / task routers against a real provider.
+* **Where:** `CACHE_HELPER`, `tool_def`, `ASK_ROUTE_HELPER` in `src/nodegen.rs`.
 
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
@@ -113,10 +101,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `env::tracing`, `tools/relay_runner.py`, `tools/relay_run.py`, `src/export.rs`.
 
 ### P43. Agent tools: what the scan fixes did not try
-* **Why:** the Windows branches (folder lock, `taskkill`) have never run. An MCP server still gets a new session per
-  call, which for stdio starts the process again.
-* **What:** run `check.py`'s tools on Windows; consider a session that stays open.
-* **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`, `_mcp_tools`.
+* **Why:** the Windows branches (folder lock, `taskkill`) have never run.
+* **What:** run `check.py`'s tools on Windows.
+* **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`.
 
 ### P47. App icon outside the running window
 * **Why:** the icon follows the appearance only in the window, the Dock and the top bar.

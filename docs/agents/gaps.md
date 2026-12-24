@@ -16,8 +16,8 @@ What is missing on purpose or not yet built. Paths are relative to the repositor
   Undo / redo covers the graph only (not the run, settings, profiles or the tool library) and is not saved with the
   project. See `docs/LANGGRAPH_CAPABILITIES.md` section 3 for what is next (project templates,
   `max_concurrency`, long-term memory, input / output / context schemas, time travel).
-* Agent handoffs are not drawn on the canvas (the inspector lists them; an import of the exported code shows them
-  dashed).
+* Handoffs of imported agents are not drawn (the import already shows their `Command` targets dashed).
+* A kept MCP session that dies (the server crashed) is not reopened in the same process.
 * Only Relay's own map router form is read back as a map router; hand-written `Send` code imports as dashed dynamic
   edges (display-only, never exported).
 * UI changes are covered by headless tests (`app::smoke_tests`, `ui_tests`: pointer and key driving, and a check that no

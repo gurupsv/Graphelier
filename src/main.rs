@@ -6,6 +6,7 @@ mod canvas;
 mod chrome;
 mod markdown;
 mod mcp;
+mod mcplist;
 mod ci;
 mod config;
 #[cfg(test)]

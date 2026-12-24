@@ -1015,6 +1015,14 @@ impl RunState {
                 r.end_group(&node, GroupState::Failed, at);
                 r.node_stats.entry(node).or_default().last_ms = ms;
             }
+            // the nodes of a subgraph, reported under the node that runs it
+            "step_start" if !node.is_empty() => r.set_what(&node, format!("step {}", e.s("name")), now),
+            "step_end" if !node.is_empty() => {
+                r.push_in_node(&node, LineKind::Update, format!("step · {}{took}", e.s("name")), e.s("output"), String::new(), at);
+            }
+            "step_error" if !node.is_empty() => {
+                r.push_in_node(&node, LineKind::Error, format!("step · {} failed{took}", e.s("name")), e.s("message"), String::new(), at);
+            }
             "llm_token" => {
                 // cleaned again as a whole: a secret split over two pieces is hidden once both have arrived
                 let joined = format!("{}{}", r.streaming.get(&node).map_or("", String::as_str), e.s("text"));
@@ -2605,6 +2613,20 @@ mod tests {
         // Pause needs a runner that supports it
         r.pause_now(3.0);
         assert!(!r.pause_asked, "no process to ask");
+    }
+
+    #[test]
+    fn the_steps_of_a_subgraph_are_logged_under_its_node_and_scrubbed() {
+        let (mut r, _base) = recording_run("steps", &["hunter2-hunter2"]);
+        ingest(&mut r, 100.0, r#"{"event":"start","graph":"app"}"#);
+        ingest(&mut r, 101.0, r#"{"event":"node_start","node":"research"}"#);
+        ingest(&mut r, 101.1, r#"{"event":"step_start","node":"research","name":"shout"}"#);
+        ingest(&mut r, 101.2, r#"{"event":"step_end","node":"research","name":"shout","ms":12,"output":"{\"summary\": \"hunter2-hunter2\"}"}"#);
+        ingest(&mut r, 101.3, r#"{"event":"step_error","node":"research","name":"check","ms":3,"message":"ValueError: no"}"#);
+        let steps: Vec<(&str, &str)> = r.lines.iter().filter(|l| l.title.starts_with("step · ")).map(|l| (l.title.as_str(), l.body.as_str())).collect();
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!(steps[0].0.starts_with("step · shout · ") && !steps[0].1.contains("hunter2"), "{steps:?}");
+        assert!(steps[1].0.starts_with("step · check failed") && steps[1].1.contains("ValueError"), "{steps:?}");
     }
 
     #[test]

@@ -75,6 +75,9 @@
           },
           "reads_state": { "type": "boolean", "description": "The body gets `state`, a copy of the workflow state when the agent was called." },
           "errors_to_model": { "type": "boolean", "description": "An exception in the body is returned to the model as \"error: Type: message\" instead of failing the run." },
+          "writes": { "type": "string", "description": "State keys the body may set with _write_state(key, value), comma separated." },
+          "artifact": { "type": "boolean", "description": "The body returns (content, artifact): the model reads content, the artifact stays on the tool message." },
+          "models": { "type": "string", "description": "Python written before the function: imports and classes (for example pydantic models) its parameters are typed with." },
           "async": { "type": "boolean", "description": "The body is a coroutine (async def, may await); agents still call it like any tool." },
           "origin": {
             "type": "object",
@@ -113,7 +116,10 @@
               "properties": { "name": { "type": "string" }, "value": { "type": "string", "description": "$VAR / ${VAR} is read from the environment at run time." } }
             }
           },
-          "tools": { "type": "array", "items": { "type": "string" }, "description": "Only these tools of the server (empty or missing = all)." }
+          "tools": { "type": "array", "items": { "type": "string" }, "description": "Only these tools of the server (empty or missing = all)." },
+          "keep_session": { "type": "boolean", "description": "One session for the whole process instead of one per tool call." },
+          "resources": { "type": "boolean", "description": "Also give agents a <name>_read_resource tool." },
+          "prompts": { "type": "boolean", "description": "Also give agents a <name>_get_prompt tool." }
         }
       }
     },
@@ -178,14 +184,14 @@
         "clear_after": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "0 = LLM_CLEAR_AFTER, else LangChain's default" },
         "answer_fields": {
           "type": "array",
-          "description": "Agents: a structured answer (response_format) instead of text, one field each; the output key then holds a dict.",
+          "description": "Agents: a structured answer (response_format) instead of text, one field each; the output key then holds a dict. A name a.b is a field of the object (or list[object]) a; type enum:one|two limits the value; a trailing ? makes the field optional.",
           "items": {
             "type": "object",
             "required": ["name", "type"],
             "additionalProperties": false,
             "properties": {
               "name": { "type": "string" },
-              "type": { "enum": ["str", "int", "float", "bool", "list[str]"] },
+              "type": { "type": "string", "pattern": "^(str|int|float|bool|list\\[str\\]|object|list\\[object\\]|enum:[^?]+)\\??$" },
               "description": { "type": "string" }
             }
           }
@@ -201,6 +207,9 @@
         "llm_timeout": { "type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds per model request; 0 = LLM_TIMEOUT" },
         "llm_max_retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 100, "description": "Retries of a failed model call; null = LLM_MAX_RETRIES" },
         "max_tokens": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "Longest answer in tokens; 0 = LLM_MAX_TOKENS" },
+        "tool_choice": { "type": "string", "description": "Agents and Model nodes: auto, required (a call before answering), none or a tool name; empty = LLM_TOOL_CHOICE" },
+        "parallel_tool_calls": { "type": ["boolean", "null"], "description": "May one reply call several tools; null = LLM_PARALLEL_TOOL_CALLS" },
+        "model_args": { "type": "string", "description": "A JSON object of further arguments of the provider's chat model (no secrets); empty = LLM_MODEL_ARGS" },
         "top_p": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Nucleus sampling; null = LLM_TOP_P" },
         "seed": { "type": ["integer", "null"], "minimum": 0, "description": "Sampling seed; null = LLM_SEED" },
         "summarize_keep": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "0 = LLM_SUMMARIZE_KEEP, else LangChain's default" },
@@ -229,6 +238,10 @@
         "router_model": { "type": "string" },
         "router_prompt": { "$ref": "#/$defs/text" },
         "router_instruction": { "type": "string", "description": "LLM routers: what the model is told after the routes; {routes} = the route names. Empty = \"Answer with exactly one of: {routes}\"." },
+        "router_multi": { "type": "boolean", "description": "LLM routers: may take several branches at once; they run in parallel." },
+        "router_send": { "type": "string", "description": "LLM routers: state key of a task the model gives each branch it uses (LangGraph Send); a branch may get several tasks. Empty = none." },
+        "map_payload": { "type": "string", "description": "Map routers: Python expression for what each worker receives, using state.<key> and item. Empty = the state plus the item." },
+        "goto_code": { "type": "boolean", "description": "Tool nodes: the code returns Command(goto=..); the node's edges are the places it may go." },
         "router_structured": { "type": "boolean", "description": "LLM routers: answer through a tool whose route must be one of the names (with_structured_output) instead of text." },
         "map_over": { "type": "string", "description": "Rule routers: a state key holding a list. Set = the first branch's nodes run once per item, in parallel (LangGraph Send); the default branch is taken for an empty list." },
         "subagents": { "type": "array", "items": { "type": "string" }, "description": "Agents: other agents (by ident) this agent may ask, one ask_<ident>(task) tool each. The asked agent starts with an empty conversation and returns only its answer." },

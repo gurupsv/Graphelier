@@ -348,9 +348,61 @@ def _checkpointer(needed: bool):
     raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
 
 
+def _tool_settings(choice: str = "", parallel=None) -> tuple:
+    """How a model uses its tools. `choice`: auto, required, none or a tool name (else LLM_TOOL_CHOICE); `parallel`:
+    may one reply call several tools (else LLM_PARALLEL_TOOL_CALLS, 1 or 0). Empty / None = the provider's default."""
+    choice = choice or os.environ.get("LLM_TOOL_CHOICE", "").strip()
+    if parallel is None:
+        value = os.environ.get("LLM_PARALLEL_TOOL_CALLS", "").strip().lower()
+        if value not in ("", "0", "false", "no", "1", "true", "yes"):
+            raise ValueError(f"LLM_PARALLEL_TOOL_CALLS must be 1 or 0, got {value!r}")
+        parallel = value in ("1", "true", "yes") if value else None
+    return choice, parallel
+
+
+def _forces_a_call(choice: str) -> bool:
+    return choice not in ("", "auto", "none")
+
+
+def _tool_options(choice: str = "", parallel=None) -> list:
+    """The tool settings (`_tool_settings`) as agent middleware. A choice that forces a call holds only until the first
+    tool result, or the agent could never answer."""
+    choice, parallel = _tool_settings(choice, parallel)
+    if not choice and parallel is None:
+        return []
+    from langchain.agents.middleware import wrap_model_call
+
+    @wrap_model_call
+    def tool_options(request, handler):
+        changes = {}
+        if parallel is not None:
+            changes["model_settings"] = {**request.model_settings, "parallel_tool_calls": parallel}
+        answered = bool(request.messages) and request.messages[-1].type == "tool"
+        if choice and request.response_format is None and not (answered and _forces_a_call(choice)):
+            changes["tool_choice"] = "any" if choice == "required" else choice
+        return handler(request.override(**changes))
+
+    return [tool_options]
+
+
+def _bind_tools(model, tools, choice: str = "", parallel=None):
+    """`model.bind_tools(tools)` with the tool settings (`_tool_settings`), for the Model node of a drawn loop."""
+    choice, parallel = _tool_settings(choice, parallel)
+    options = {} if parallel is None else {"parallel_tool_calls": parallel}
+    if not choice:
+        return model.bind_tools(tools, **options)
+    chosen = model.bind_tools(tools, tool_choice="any" if choice == "required" else choice, **options)
+    if not _forces_a_call(choice):
+        return chosen
+    from langchain_core.runnables import RunnableLambda
+
+    free = model.bind_tools(tools, **options)
+    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+
+
 def _llm_options(reasoning: str = "", **own) -> dict:
     """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
-    and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
+    `extra` and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
     LLM_MAX_RETRIES, LLM_MAX_TOKENS (output length), LLM_TOP_P (0 to 1), LLM_SEED, LLM_REASONING_EFFORT."""
     options = {}
     for name, key, cast in (
@@ -379,6 +431,18 @@ def _llm_options(reasoning: str = "", **own) -> dict:
         if effort not in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
             raise ValueError(f"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}")
         options["reasoning_effort"] = effort
+    # further arguments of the provider's chat model, a JSON object; the node's replaces the variable's
+    name, text = ("The node's provider arguments", own["extra"]) if own.get("extra") else ("LLM_MODEL_ARGS", os.environ.get("LLM_MODEL_ARGS", "").strip())
+    if text:
+        import json
+
+        try:
+            extra = json.loads(text)
+        except ValueError:
+            extra = None
+        if not isinstance(extra, dict):
+            raise ValueError(f"{name} must be a JSON object, got {text!r}")
+        options.update(extra)
     return options
 
 
@@ -425,7 +489,7 @@ def _writer_agent():
         + _summarization(lambda: init_chat_model("openai:gpt-4o-mini", **_llm_options()), 0, 0)
         + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])
         + _context_edits(0, 0)
-        + _call_limits(0, 0),
+        + _call_limits(0, 0) + _tool_options("", None),
     )
 
 

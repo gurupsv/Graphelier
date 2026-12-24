@@ -134,6 +134,7 @@ Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/
 | `venv.rs` | Relay's Python environment |
 | `interp.rs` | which Python a run uses |
 | `mcp.rs` | MCP servers |
+| `mcplist.rs` | "List tools" of an MCP server |
 | `tooltpl.rs` | ready-made tool templates |
 | `toollib.rs` | tool library |
 | `toolpage.rs` | tool library page |

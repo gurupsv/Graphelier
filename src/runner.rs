@@ -548,7 +548,7 @@ print(" ".join(out))
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         assert!(g.all_state_fields().iter().any(|(k, _)| k == "messages"));
         let code = crate::export::langgraph_python(&g, "Drawn loop");
-        assert!(code.contains("def _model_step(") && code.contains("act = _loop_tools(ToolNode([lookup]), [], 0)") && code.contains(".bind_tools([lookup])"), "{code}");
+        assert!(code.contains("def _model_step(") && code.contains("act = _loop_tools(ToolNode([lookup]), [], 0)") && code.contains(", [lookup], \"\", None)"), "{code}");
         let back = crate::importer::import_python(&code, None).unwrap().graph;
         let kinds: Vec<Kind> = ["think", "act"].iter().map(|i| back.nodes.iter().find(|n| n.ident == *i).unwrap().kind).collect();
         assert_eq!(kinds, [Kind::Model, Kind::ToolNode]);
@@ -1737,6 +1737,431 @@ print(json.dumps(out))
     /// answers with fields (`response_format`), so its output key holds a dict of them; “Chat” gets a long history and
     /// a low `summarize_after`, so its own conversation ends up with a summary in place of the older messages. With
     /// both numbers unset (node and environment) nothing is summarised; LLM_SUMMARIZE_AFTER turns it on.
+    /// An LLM router that may take several branches runs them side by side; one that hands out tasks runs a node per
+    /// task. Both the exported module and the runtime, through the mock model.
+    #[test]
+    fn an_llm_router_takes_several_branches_or_hands_out_tasks() {
+        use crate::model::Kind;
+        for send in ["", "task"] {
+            let mut g = crate::model::Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let router = g.add_node(Kind::Conditional, egui::pos2(0.0, 100.0));
+            let billing = g.add_node(Kind::Agent, egui::pos2(-200.0, 200.0));
+            let shipping = g.add_node(Kind::Agent, egui::pos2(200.0, 200.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+            for (id, ident) in [(billing, "billing"), (shipping, "shipping")] {
+                let n = g.node_mut(id).unwrap();
+                n.ident = ident.into();
+                n.name = ident.into();
+                n.cfg.output_key = format!("{ident}_reply");
+                n.cfg.model = "openai:gpt-4o-mini".into();
+                n.cfg.prompt = if send.is_empty() { "{state.input}".into() } else { "{state.task}".into() };
+                n.cfg.use_history = false;
+            }
+            {
+                let n = g.node_mut(router).unwrap();
+                n.ident = "triage".into();
+                n.cfg.llm_router = true;
+                n.cfg.router_multi = send.is_empty();
+                n.cfg.router_send = send.into();
+                n.cfg.router_model = "openai:gpt-4o-mini".into();
+                n.cfg.router_prompt = "{state.input}".into();
+                n.rules[0].name = "billing".into();
+                n.rules[1].name = "shipping".into();
+            }
+            assert!(g.connect(start, 0, router, 0) && g.connect(router, 0, billing, 0) && g.connect(router, 1, shipping, 0));
+            assert!(g.connect(billing, 0, end, 0) && g.connect(shipping, 0, end, 0));
+            if !send.is_empty() {
+                // a node that runs once per task needs a reducer for what it writes
+                assert!(g.issues().iter().any(|i| i.contains("runs once per task")), "{:?}", g.issues());
+                for key in ["billing_reply", "shipping_reply"] {
+                    g.state_fields.push((key.into(), "Annotated[str, operator.add]".into()));
+                }
+            }
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            let code = crate::export::langgraph_python(&g, "Triage");
+            let back = crate::importer::import_python(&code, None).unwrap();
+            assert_eq!(back.graph.edges.len(), g.edges.len(), "{code}\n{:?}", back.warnings);
+
+            let Some(py) = python() else { continue };
+            let dir = std::env::temp_dir().join(format!("relay-test-router-many-{send}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("router_mod.py"), &code).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Triage", "").unwrap() {
+                let p = dir.join("as_rt").join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+import router_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+out = {}
+for name, app in (("gen", router_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    ran = []
+    for step in app.stream({"input": "a late parcel and a double charge"}, stream_mode="updates"):
+        ran.extend(step)
+    out[name] = sorted(ran)
+print(json.dumps(out))
+"##;
+            let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+            let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+            assert!(run.status.success(), "{}\n{code}", String::from_utf8_lossy(&run.stderr));
+            let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+            for name in ["gen", "rt"] {
+                let ran: Vec<&str> = v.get(name).map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
+                assert_eq!(ran, ["billing", "shipping"], "{send} {name}");
+            }
+        }
+    }
+
+    /// A tool may write a state key, return an artifact beside what the model reads, and take a nested argument typed
+    /// by its own class: in the exported module and in the runtime, through the mock model.
+    #[test]
+    fn a_tool_writes_state_returns_an_artifact_and_takes_a_nested_argument() {
+        use crate::model::{Kind, ToolDef};
+        for drawn in [false, true] {
+            let mut g = crate::model::Graph::default();
+            g.tools.push(ToolDef {
+                name: "place_order".into(),
+                description: "Place an order.".into(),
+                params: "order: Order | None = None".into(),
+                returns: "tuple".into(),
+                code: "_write_state(\"order_id\", \"A-1\")\nreturn \"placed\", {\"lines\": len(order.items) if order else 0}".into(),
+                writes: "order_id".into(),
+                artifact: true,
+                models: "from pydantic import BaseModel\n\n\nclass Item(BaseModel):\n    sku: str = \"x\"\n\n\nclass Order(BaseModel):\n    items: list[Item] = []".into(),
+                errors_to_model: true,
+                ..Default::default()
+            });
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let agent = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+            {
+                let n = g.node_mut(agent).unwrap();
+                n.ident = "clerk".into();
+                n.name = "clerk".into();
+                n.cfg.tools = vec!["place_order".into()];
+                n.cfg.approve_tools = vec!["place_order".into()];
+                n.cfg.model = "openai:gpt-4o-mini".into();
+                n.cfg.prompt = "{state.input}".into();
+                n.cfg.use_history = true;
+            }
+            assert!(g.connect(start, 0, agent, 0) && g.connect(agent, 0, end, 0));
+            g.settings.checkpointer = true;
+            if drawn {
+                g.expand_agent(agent).unwrap();
+            }
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            assert!(g.all_state_fields().iter().any(|(k, _)| k == "order_id"));
+            let code = crate::export::langgraph_python(&g, "Order");
+            assert!(code.contains("class Order(BaseModel):") && code.contains("content_and_artifact"), "{code}");
+            let back = crate::importer::import_python(&code, None).unwrap();
+            assert_eq!(back.graph.nodes.len(), g.nodes.len(), "{code}\n{:?}", back.warnings);
+
+            let Some(py) = python() else { continue };
+            let dir = std::env::temp_dir().join(format!("relay-test-tool-writes-{drawn}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("order_mod.py"), &code).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Order", "").unwrap() {
+                let p = dir.join("as_rt").join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+relay_run.install_mock_llm()
+from langgraph.types import Command
+import order_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+out = {}
+order_mod.place_order.metadata = {"relay_approval": True}  # the mock calls only marked tools (the runtime marks its own)
+for name, app in (("gen", order_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    config = {"configurable": {"thread_id": name}}
+    app.invoke({"input": "two lamps"}, config)
+    end = app.invoke(Command(resume={"decisions": [{"type": "approve"}]}), config)
+    out[name] = end.get("order_id", "")
+print(json.dumps(out))
+"##;
+            let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+            let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+            assert!(run.status.success(), "{}\n{code}", String::from_utf8_lossy(&run.stderr));
+            let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+            assert_eq!((v.s("gen"), v.s("rt")), ("A-1".to_string(), "A-1".to_string()), "drawn={drawn}");
+        }
+    }
+
+    /// CACHE_URL picks the node cache (in memory, or a SQLite file that serves later runs), and a cached node added
+    /// to an imported graph gives the source's compile() that cache.
+    #[test]
+    fn cached_nodes_can_keep_results_on_disk_and_work_in_imported_graphs() {
+        let source = "from typing import TypedDict\nfrom langgraph.graph import StateGraph, START, END\n\n\nclass State(TypedDict):\n    input: str\n\n\ndef first(state: State):\n    return {}\n\n\nbuilder = StateGraph(State)\nbuilder.add_node(\"first\", first)\nbuilder.add_edge(START, \"first\")\nbuilder.add_edge(\"first\", END)\napp = builder.compile()\n";
+        let mut g = crate::importer::import_python(source, None).unwrap().graph;
+        let first = g.nodes.iter().find(|n| n.ident == "first").unwrap().id;
+        let tool = g.add_node(crate::model::Kind::Tool, egui::pos2(0.0, 300.0));
+        {
+            let n = g.node_mut(tool).unwrap();
+            n.ident = "slow".into();
+            n.name = "slow".into();
+            n.cfg.code = "with open(os.environ['COUNTER'], 'a') as f:\n    f.write('x')\nreturn {}".into();
+            n.cfg.cache = true;
+        }
+        let end = g.nodes.iter().find(|n| n.kind == crate::model::Kind::End).unwrap().id;
+        g.edges.retain(|e| !(e.from == first && e.to == end));
+        assert!(g.connect(first, 0, tool, 0) && g.connect(tool, 0, end, 0));
+        let code = crate::export::patch(&g, g.provenance.as_deref().unwrap()).unwrap();
+        assert!(code.contains("app = builder.compile(cache=_node_cache())") && code.contains("def _node_cache():"), "{code}");
+        assert!(crate::importer::import_python(&code, None).unwrap().warnings.iter().all(|w| !w.contains("compile(cache")), "{code}");
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-node-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cached_mod.py"), format!("import os\n{code}")).unwrap();
+        let script = "import sys\nsys.path.insert(0, sys.argv[1])\nimport cached_mod\ncached_mod.app.invoke({'input': 'a'})\n";
+        // (CACHE_URL, how often the node's body ran after two processes); SQLite needs an optional package
+        let sqlite = Command::new(&py).args(["-c", "import langgraph.cache.sqlite"]).output().unwrap().status.success();
+        let cases = [("memory", 2), ("sqlite", 1)];
+        for (kind, ran) in cases.into_iter().filter(|(k, _)| sqlite || *k != "sqlite") {
+            let counter = dir.join(format!("{kind}.count"));
+            let url = if kind == "sqlite" { format!("sqlite:{}", dir.join("cache.db").display()) } else { kind.to_string() };
+            for _ in 0..2 {
+                let run = Command::new(&py).args(["-c", script]).arg(&dir).env("CACHE_URL", &url).env("COUNTER", &counter).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+                assert!(run.status.success(), "{}\n{code}", String::from_utf8_lossy(&run.stderr));
+            }
+            assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), ran, "{kind}");
+        }
+    }
+
+    /// A Tool node whose code returns Command picks the way itself (and may Send), and a map router may give its
+    /// workers an input of their own: in the exported module and in the runtime.
+    #[test]
+    fn a_tool_node_routes_with_command_and_a_map_router_shapes_its_worker_input() {
+        use crate::model::Kind;
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let choose = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+        let split = g.add_node(Kind::Conditional, egui::pos2(0.0, 200.0));
+        let shout = g.add_node(Kind::Tool, egui::pos2(-200.0, 300.0));
+        let skipped = g.add_node(Kind::Tool, egui::pos2(200.0, 300.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 500.0));
+        for (id, ident, code) in [
+            (choose, "choose", "return Command(update={\"docs\": [\"a\", \"b\"]}, goto=\"seed\")"),
+            (shout, "shout", "return {\"results\": [state[\"text\"] + state[\"mark\"]]}"),
+            (skipped, "skipped", "return {\"results\": [\"wrong\"]}"),
+        ] {
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.into();
+            n.name = ident.into();
+            n.cfg.code = code.into();
+        }
+        g.node_mut(choose).unwrap().cfg.goto_code = true;
+        let seed = g.add_node(Kind::UpdateState, egui::pos2(0.0, 150.0));
+        {
+            let n = g.node_mut(seed).unwrap();
+            n.ident = "seed".into();
+            n.name = "seed".into();
+            n.cfg.updates = vec![("mark".into(), "\"!\"".into())];
+        }
+        {
+            let n = g.node_mut(split).unwrap();
+            n.ident = "split".into();
+            n.cfg.map_over = "docs".into();
+            n.cfg.map_as = "text".into();
+            n.cfg.map_payload = "{\"text\": item.upper(), \"mark\": state.mark}".into();
+        }
+        g.state_fields.push(("results".into(), "Annotated[list, operator.add]".into()));
+        g.state_fields.push(("mark".into(), "str".into()));
+        assert!(g.connect(start, 0, choose, 0) && g.connect(choose, 0, seed, 0) && g.connect_also(choose, 0, skipped, 0));
+        assert!(g.connect(seed, 0, split, 0) && g.connect(split, 0, shout, 0) && g.connect(split, 1, end, 0));
+        assert!(g.connect(shout, 0, end, 0) && g.connect(skipped, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let code = crate::export::langgraph_python(&g, "Route");
+        assert!(code.contains("-> Command[Literal[\"seed\", \"skipped\"]]:") && !code.contains("add_edge(\"choose\""), "{code}");
+        assert!(code.contains("lambda state, item: {\"text\": item.upper(), \"mark\": state[\"mark\"]}"), "{code}");
+        let back = crate::importer::import_python(&code, None).unwrap();
+        let router = back.graph.nodes.iter().find(|n| n.maps()).expect("the map router imports back");
+        assert_eq!(router.cfg.map_payload, "{\"text\": item.upper(), \"mark\": state.mark}");
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("relay-test-goto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("route_mod.py"), &code).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Route", "").unwrap() {
+            let p = dir.join("as_rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import relay_run
+import route_mod
+d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+out = {}
+for name, app in (("gen", route_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    out[name] = sorted(app.invoke({"docs": []})["results"])
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("CACHE_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}\n{code}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for name in ["gen", "rt"] {
+            let results: Vec<&str> = v.get(name).map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
+            assert_eq!(results, ["A!", "B!"], "{name}");
+        }
+    }
+
+    /// A real MCP server over stdio: its tools, resources and prompts reach an agent's tool list, and a kept session
+    /// keeps the server's state between calls (a call of its own otherwise starts a fresh server).
+    #[test]
+    fn an_mcp_server_gives_tools_resources_and_prompts_and_may_keep_one_session() {
+        let Some(py) = python() else { return };
+        let has = Command::new(&py).args(["-c", "import mcp, langchain_mcp_adapters"]).output().is_ok_and(|o| o.status.success());
+        if !has {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("relay-test-mcp-offers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("server.py"),
+            r#"
+from mcp.server.fastmcp import FastMCP
+
+app = FastMCP("t")
+calls = []
+
+
+@app.tool()
+def count() -> str:
+    """How often this server was asked."""
+    calls.append(1)
+    return str(len(calls))
+
+
+@app.resource("memo://greeting")
+def greeting() -> str:
+    """A greeting."""
+    return "hello from a resource"
+
+
+@app.prompt()
+def review(topic: str) -> str:
+    """Asks for a review."""
+    return f"Review {topic}."
+
+
+app.run()
+"#,
+        )
+        .unwrap();
+        let server = crate::mcp::McpServer { command: py.clone(), args: vec![dir.join("server.py").display().to_string()], resources: true, prompts: true, ..crate::mcp::McpServer::new("t") };
+        let kept = crate::mcp::McpServer { keep_session: true, name: "k".into(), resources: false, prompts: false, ..server.clone() };
+        let script = r##"
+import ast, json, sys
+sys.path.insert(0, sys.argv[1])
+import relay_run
+tools = {t.name: t for t in relay_run._mcp_tools("t", ast.literal_eval(sys.argv[2]))}
+kept = {t.name: t for t in relay_run._mcp_tools("k", ast.literal_eval(sys.argv[3]))}
+print(json.dumps({
+    "names": sorted(tools),
+    "fresh": [tools["count"].invoke({}), tools["count"].invoke({})],
+    "kept": [kept["count"].invoke({}), kept["count"].invoke({})],
+    "resource": tools["t_read_resource"].invoke({"uri": "memo://greeting"}),
+    "prompt": tools["t_get_prompt"].invoke({"prompt": "review", "arguments": {"topic": "docs"}}),
+    "about": tools["t_read_resource"].description + tools["t_get_prompt"].description,
+}))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&tools).arg(server.py()).arg(kept.py()).env_remove("RELAY_MCP_TIMEOUT").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
+        let v = json::parse(&text).unwrap();
+        let list = |k: &str| v.get(k).map_or(&[][..], Value::arr).iter().filter_map(Value::str).map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(list("names"), ["count", "t_get_prompt", "t_read_resource"], "{text}");
+        assert_eq!((list("fresh"), list("kept")), (vec!["1".to_string(), "1".into()], vec!["1".to_string(), "2".into()]), "{text}");
+        assert_eq!(v.s("resource"), "hello from a resource", "{text}");
+        assert!(v.s("prompt").contains("Review docs."), "{text}");
+        assert!(v.s("about").contains("memo://greeting") && v.s("about").contains("review(topic)"), "{text}");
+    }
+
+    #[test]
+    fn tool_settings_and_provider_arguments_reach_the_model() {
+        let Some(py) = python() else { return };
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import relay_run
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
+
+@tool
+def lookup() -> str:
+    """Look it up."""
+    return "found"
+
+seen = []
+class Model(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        seen.append([kwargs.get("tool_choice"), kwargs.get("parallel_tool_calls")])
+        return self
+
+def replies():
+    return iter([AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "1"}]), AIMessage(content="done")])
+
+out = {}
+agent = create_agent(Model(messages=replies()), tools=[lookup], middleware=relay_run._tool_options("required", False))
+agent.invoke({"messages": [("user", "go")]})
+out["agent"], seen = seen, []
+loop = relay_run._bind_tools(Model(messages=replies()), [lookup], "lookup", None)
+from langchain_core.messages import HumanMessage, ToolMessage
+first = loop.invoke([HumanMessage("go")])
+assert loop.invoke([HumanMessage("go"), first, ToolMessage("found", tool_call_id="1")]).content == "done"
+out["loop_binds"] = seen
+os.environ["LLM_TOOL_CHOICE"] = "none"
+os.environ["LLM_PARALLEL_TOOL_CALLS"] = "1"
+os.environ["LLM_MODEL_ARGS"] = '{"presence_penalty": 1, "user": "env"}'
+out["env"] = list(relay_run._tool_settings())
+out["args"] = relay_run._llm_options()
+out["own"] = relay_run._llm_options(extra='{"user": "node"}')
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py)
+            .arg("-c")
+            .arg(script)
+            .arg(&tools)
+            .env_remove("LLM_TOOL_CHOICE")
+            .env_remove("LLM_PARALLEL_TOOL_CALLS")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let text = |k: &str| json::to_string(v.get(k).unwrap()).replace([' ', '\n'], "");
+        // forced on the first call, free once a tool has answered
+        assert_eq!(text("agent"), r#"[["any",false],[null,false]]"#);
+        assert_eq!(text("loop_binds"), r#"[["lookup",null],[null,null]]"#);
+        assert_eq!(text("env"), r#"["none",true]"#);
+        assert!(text("args").contains(r#""user":"env""#) && text("args").contains("presence_penalty"), "{v:?}");
+        assert_eq!(text("own"), r#"{"user":"node"}"#);
+    }
+
     #[test]
     fn agents_answer_with_fields_and_long_conversations_are_summarised() {
         use crate::model::Kind;
@@ -1754,7 +2179,15 @@ print(json.dumps(out))
             n.cfg.model = "openai:gpt-4o-mini".into();
             n.cfg.prompt = "{state.input}".into();
         }
-        g.node_mut(judge).unwrap().cfg.answer_fields = vec![("score".into(), "int".into(), "1 to 5".into()), ("verdict".into(), "str".into(), String::new())];
+        let field = |n: &str, t: &str, d: &str| (n.to_string(), t.to_string(), d.to_string());
+        g.node_mut(judge).unwrap().cfg.answer_fields = vec![
+            field("score", "int", "1 to 5"),
+            field("verdict", "enum:pass|fail", ""),
+            field("source", "object?", ""),
+            field("source.name", "str", ""),
+            field("points", "list[object]", ""),
+            field("points.text", "str", ""),
+        ];
         {
             let c = &mut g.node_mut(chat).unwrap().cfg;
             c.use_history = true;
@@ -1838,7 +2271,9 @@ print(json.dumps(out))
         for name in ["gen", "rt", "gen60", "rt60"] {
             let r = v.get(name).unwrap();
             let j = r.get("judgement").unwrap();
-            assert_eq!((j.get("score").and_then(Value::num), j.s("verdict")), (Some(0.0), "[mock verdict]".into()), "{name}: {v:?}");
+            assert_eq!((j.get("score").and_then(Value::num), j.s("verdict")), (Some(0.0), "pass".into()), "{name}: {v:?}");
+            assert_eq!(j.get("source").map(|o| o.s("name")), Some("[mock name]".into()), "{name}: {v:?}");
+            assert_eq!(j.get("points").map_or(&[][..], Value::arr).first().map(|o| o.s("text")), Some("[mock text]".into()), "{name}: {v:?}");
             let summarised = r.get("summary").and_then(Value::bool) == Some(true);
             assert_eq!(summarised, name.ends_with("60"), "{name}: summarised only when LLM_SUMMARIZE_AFTER is set: {v:?}");
         }
@@ -2248,7 +2683,7 @@ print(json.dumps(out))
             "retry_policy=RetryPolicy(max_attempts=3, initial_interval=0.01, backoff_factor=1.0, jitter=False, retry_on=_exceptions([\"ValueError\"])), error_handler=_on_error(\"problem\", \"recover\")",
             "graph.add_node(\"costly\", costly, cache_policy=CachePolicy())",
             "graph.add_node(\"recover\", recover, defer=True)",
-            "cache=InMemoryCache()",
+            "cache=_node_cache()",
         ] {
             assert!(module.contains(want), "{want}\n{module}");
         }
@@ -2426,6 +2861,12 @@ print(json.dumps(out))
         assert!(module.contains("return _subgraph_call(_research_graph(), state, [(\"topic\", \"topic\")], [(\"notes\", \"summary\")], json.loads("), "{module}");
         assert!(module.contains("def shout(state: State) -> dict:"), "the child module is embedded: {module}");
         std::fs::write(dir.join("parent_mod.py"), &module).unwrap();
+        // the same child saved as one file runs the same way
+        std::fs::write(dir.join("shouter.relay.json"), crate::project::to_json(&child, "Shouter", "")).unwrap();
+        let single = build("../shouter.relay.json", "single");
+        assert!(single.issues().is_empty(), "{:?}", single.issues());
+        write(&single, "Single", "single");
+        std::fs::write(dir.join("single_mod.py"), crate::export::langgraph_python(&single, "Single")).unwrap();
         let looped = build(".", "loop");
         write(&looped, "Loop", "loop");
         let cycle = "Research: the subgraph project “.” runs this workflow again (a cycle)";
@@ -2439,6 +2880,9 @@ import relay_run
 import parent_mod
 out = {"gen": parent_mod.app.invoke({"topic": "hi"})}
 out["rt"] = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "parent"))).invoke({"topic": "hi"})
+import single_mod
+out["single_gen"] = single_mod.app.invoke({"topic": "hi"})
+out["single_rt"] = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "single"))).invoke({"topic": "hi"})
 try:
     relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "loop")))
 except relay_run.DefinitionError as e:
@@ -2450,7 +2894,20 @@ print(json.dumps(out))
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
         let v = json::parse(&text).unwrap();
-        for path in ["gen", "rt"] {
+        // a run in the app reports the child's node as a step of the subgraph node
+        let out = Command::new(&py)
+            .arg(tools.join("relay_runner.py"))
+            .arg(dir.join("parent_mod.py"))
+            .args(["--input", "{\"topic\": \"hi\"}"])
+            .env_remove("CHECKPOINT_URL")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let events = String::from_utf8_lossy(&out.stdout);
+        let steps: Vec<Value> = events.lines().filter_map(|l| json::parse(l).ok()).filter(|e| e.s("event").starts_with("step_")).collect();
+        assert_eq!(steps.iter().map(|e| (e.s("event"), e.s("node"), e.s("name"))).collect::<Vec<_>>(), [("step_start".to_string(), "research".to_string(), "shout".to_string()), ("step_end".into(), "research".into(), "shout".into())], "{events}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(steps[1].s("output").contains("hi!"), "{events}");
+        for path in ["gen", "rt", "single_gen", "single_rt"] {
             let state = v.get(path).unwrap();
             assert_eq!((state.s("topic"), state.s("notes")), ("hi".to_string(), "hi!".to_string()), "{path}: {text}");
             assert!(state.get("summary").is_none(), "only the mapped key comes back: {text}");

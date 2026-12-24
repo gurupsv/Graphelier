@@ -21,7 +21,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Reducers (`Annotated[list, operator.add]`, `add_messages`) | How concurrent/ repeated updates to a key merge | Type presets "chat messages" and "list (each node appends)"; any type text is accepted | **Done** |
 | Node = function `state -> dict` | A step that returns state updates | Tool (Python step), Update state, AI agent, Human input, Merge blocks | **Done** |
 | `START`, `END`, `add_edge` | Fixed flow | Start/End blocks, drag port to port | **Done** |
-| Functional API (`@entrypoint`, `@task`) | Workflows as plain Python functions; order is control flow | Import only: tasks as nodes, dashed edges in first-call order, warnings | **Import done** (read-only picture; no authoring, branches and loops not drawn) |
+| Functional API (`@entrypoint`, `@task`) | Workflows as plain Python functions; order is control flow | Import only: tasks as nodes, dashed edges following calls, branches and loops | **Import done** (read-only picture; no authoring) |
 | Fan-out (several edges from one node) | Parallel branches in the same superstep | Several edges from one output port | **Done** |
 | `add_edge([a, b], c)` | Wait for all listed sources | Edge inspector: "After ALL joined sources finish" | **Done** |
 | `add_conditional_edges(src, router, path_map)` | Route by a function's return value | Decision block, one output port per branch | **Done** |

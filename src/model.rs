@@ -230,6 +230,12 @@ pub struct NodeCfg {
     pub top_p: Option<f32>,
     /// Sampling seed; `None` = `LLM_SEED`.
     pub seed: Option<u64>,
+    /// Which tool the model uses: "", auto, required, none or a tool name; empty = `LLM_TOOL_CHOICE`.
+    pub tool_choice: String,
+    /// May one reply call several tools; `None` = `LLM_PARALLEL_TOOL_CALLS`.
+    pub parallel_tool_calls: Option<bool>,
+    /// Further arguments of the provider's chat model as a JSON object; empty = `LLM_MODEL_ARGS`. Never secrets.
+    pub model_args: String,
     // --- Tool (Python step) -----------------------------------------------------------------
     /// Function body. `state` is the graph state; return a dict of state updates.
     pub code: String,
@@ -247,6 +253,14 @@ pub struct NodeCfg {
     pub router_instruction: String,
     /// The model answers through a tool whose `route` must be one of the names (`with_structured_output`) instead of text.
     pub router_structured: bool,
+    /// An LLM router that may take several branches at once; they run in parallel.
+    pub router_multi: bool,
+    /// State key of the task an LLM router gives each branch it uses (LangGraph `Send`); empty = no tasks.
+    pub router_send: String,
+    /// A map router's worker input, a Python expression over `state.<key>` and `item`; empty = the state plus the item.
+    pub map_payload: String,
+    /// A Tool node whose code returns `Command(goto=..)`: its edges are the places it may go, not edges of their own.
+    pub goto_code: bool,
     /// Map mode (rule routers): the state key holding a list. Non-empty = the first branch's nodes run once per item, in
     /// parallel (LangGraph `Send`), the second (default) branch is taken when the list is empty.
     pub map_over: String,
@@ -305,8 +319,82 @@ pub struct NodeCfg {
     pub notes: String,
 }
 
-/// Field types of a structured answer (`NodeCfg::answer_fields`; `_answer_format` maps them to JSON schema).
-pub const ANSWER_TYPES: [&str; 5] = ["str", "int", "float", "bool", "list[str]"];
+/// Field types of a structured answer (`NodeCfg::answer_fields`; `_answer_format` maps them to JSON schema). Besides
+/// these a type may be `enum:one|two`, and any type may end in `?` (the model may leave the field out).
+pub const ANSWER_TYPES: [&str; 7] = ["str", "int", "float", "bool", "list[str]", "object", "list[object]"];
+
+/// What is wrong with a node's tool choice and provider arguments, without the node's name (`relay_run.py`
+/// `option_problems`: same texts).
+fn option_problems(c: &NodeCfg) -> Vec<String> {
+    let mut out = vec![];
+    let choice = c.tool_choice.trim();
+    if !matches!(choice, "" | "auto" | "required" | "none") && !c.tools.iter().any(|t| t == choice) {
+        out.push(format!("tool choice “{choice}” is not auto, required, none or a tool it uses"));
+    }
+    let args = c.model_args.trim();
+    if !args.is_empty() {
+        match crate::json::parse(args) {
+            Ok(v @ crate::json::Value::Obj(_)) => {
+                if let Some(k) = secret_key(&v) {
+                    out.push(format!("provider arguments cannot hold “{k}”: secrets come from the environment"));
+                }
+            }
+            _ => out.push("provider arguments are not a JSON object".into()),
+        }
+    }
+    out
+}
+
+/// The first key, at any depth, that would put a credential into a project file.
+fn secret_key(v: &crate::json::Value) -> Option<String> {
+    use crate::json::Value;
+    match v {
+        Value::Obj(pairs) => pairs.iter().find_map(|(k, v)| {
+            let low = k.to_lowercase();
+            let secret = ["api_key", "apikey", "secret", "password", "authorization", "header", "credential"].iter().any(|w| low.contains(w)) || low == "token" || low.ends_with("_token");
+            if secret {
+                Some(k.clone())
+            } else {
+                secret_key(v)
+            }
+        }),
+        Value::Arr(items) => items.iter().find_map(secret_key),
+        _ => None,
+    }
+}
+
+/// What is wrong with a node's answer fields, without the node's name (`relay_run.py` `answer_problems`: same texts).
+fn answer_field_problems(fields: &[(String, String, String)]) -> Vec<String> {
+    let mut out = vec![];
+    let base = |t: &str| t.trim().trim_end_matches('?').to_string();
+    let is_object = |t: &str| matches!(base(t).as_str(), "object" | "list[object]");
+    for (i, (f, t, _)) in fields.iter().enumerate() {
+        let (f, t) = (f.trim(), t.trim());
+        if !f.split('.').all(is_py_ident) {
+            out.push(format!("answer field “{f}” is not a valid Python name"));
+        } else if fields[..i].iter().any(|(g, _, _)| g.trim() == f) {
+            out.push(format!("two answer fields are named “{f}”"));
+        } else if let Some((parent, _)) = f.rsplit_once('.') {
+            if !fields[..i].iter().any(|(g, u, _)| g.trim() == parent && is_object(u)) {
+                out.push(format!("answer field “{f}” needs an object or list[object] field “{parent}” listed before it"));
+            }
+        }
+        let kind = base(t);
+        if let Some(choices) = kind.strip_prefix("enum:") {
+            let all: Vec<&str> = choices.split('|').map(str::trim).collect();
+            if all.iter().any(|c| c.is_empty()) || all.iter().enumerate().any(|(j, c)| all[..j].contains(c)) {
+                out.push(format!("answer field “{f}” needs different, non-empty choices separated by |"));
+            }
+        } else if !ANSWER_TYPES.contains(&kind.as_str()) || t.ends_with("??") {
+            out.push(format!("answer field “{f}” has the type “{t}”; use one of {}, enum:a|b", ANSWER_TYPES.join(", ")));
+        }
+        let prefix = format!("{f}.");
+        if is_object(t) && !fields.iter().any(|(g, _, _)| g.trim().starts_with(&prefix)) {
+            out.push(format!("answer field “{f}” is an object with no fields: add one named “{f}.name”"));
+        }
+    }
+    out
+}
 
 /// Values of `NodeCfg::reasoning` and `LLM_REASONING_EFFORT` (passed to the provider as `reasoning_effort`;
 /// OpenAI knows none .. xhigh, Anthropic low .. max: a provider rejects a level it does not know).
@@ -344,6 +432,9 @@ impl Default for NodeCfg {
             max_tokens: 0,
             top_p: None,
             seed: None,
+            tool_choice: String::new(),
+            parallel_tool_calls: None,
+            model_args: String::new(),
             code: String::new(),
             updates: vec![],
             llm_router: false,
@@ -351,6 +442,10 @@ impl Default for NodeCfg {
             router_prompt: "Pick the best route for this input:\n{state.input}".into(),
             router_instruction: String::new(),
             router_structured: false,
+            router_multi: false,
+            router_send: String::new(),
+            map_payload: String::new(),
+            goto_code: false,
             map_over: String::new(),
             map_as: "item".into(),
             handoffs: vec![],
@@ -423,9 +518,27 @@ pub struct ToolDef {
     pub errors_to_model: bool,
     /// The body is a coroutine (`async def`: it may `await`); it still runs in synchronous agents (`_sync_also`).
     pub is_async: bool,
+    /// State keys the body may set with `_write_state(key, value)`, comma separated; the node that ran the tool
+    /// returns them with its own update.
+    pub writes: String,
+    /// The body returns `(content, artifact)`: the model reads `content`, `artifact` stays on the tool message.
+    pub artifact: bool,
+    /// Python written before the function: the classes (e.g. pydantic models) its parameters are typed with.
+    pub models: String,
 }
 
 impl ToolDef {
+    /// The names in `writes`, without blanks or repeats.
+    pub fn write_keys(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for k in self.writes.split(',').map(str::trim) {
+            if !k.is_empty() && !out.iter().any(|x| x == k) {
+                out.push(k.to_string());
+            }
+        }
+        out
+    }
+
     /// The parameter list with each described parameter as `Annotated[type, "description"]` (`Any` when it has no
     /// type); `None` when there is nothing to describe or the list is not a plain one (`toolparams::parse`).
     pub fn described_params(&self) -> Option<String> {
@@ -474,6 +587,13 @@ impl ToolDef {
         }
         if self.reads_state && names.as_ref().is_some_and(|v| v.iter().any(|x| x == "state")) {
             out.push(format!("Tool “{}”: reads the workflow state, so a parameter cannot be named “state”", self.name));
+        }
+        for k in self.write_keys() {
+            if !is_py_ident(&k) {
+                out.push(format!("Tool “{}”: writes “{k}”, which is not a valid Python name", self.name));
+            } else if k == "messages" {
+                out.push(format!("Tool “{}”: cannot write “messages”, the node that runs it does", self.name));
+            }
         }
         out.dedup();
         out
@@ -569,6 +689,21 @@ impl Node {
     /// goto=..)`), one output port per branch, the last branch the default.
     pub fn commands(&self) -> bool {
         self.kind == Kind::UpdateState && !self.rules.is_empty()
+    }
+
+    /// A Tool node that picks where the run goes itself (`cfg.goto_code`).
+    pub fn code_routes(&self) -> bool {
+        self.kind == Kind::Tool && self.cfg.goto_code
+    }
+
+    /// An LLM router that hands each branch it uses one or more tasks (`cfg.router_send`).
+    pub fn sends_tasks(&self) -> bool {
+        self.kind == Kind::Conditional && self.cfg.llm_router && !self.cfg.router_send.trim().is_empty()
+    }
+
+    /// An LLM router that can take several branches in one step.
+    pub fn picks_many(&self) -> bool {
+        self.sends_tasks() || (self.kind == Kind::Conditional && self.cfg.llm_router && self.cfg.router_multi)
     }
 
     /// A rule router in "for each item" mode: its first branch runs once per item of `cfg.map_over` (LangGraph `Send`).
@@ -1362,6 +1497,9 @@ impl Graph {
                 }
                 _ => {}
             }
+            if n.kind == Kind::Agent && self.is_asked(n) && !self.tool_write_keys(n).is_empty() {
+                out.push(format!("{}: another agent asks it, so what its tools write to the state would be lost: remove “Writes state keys” from its tools", n.name));
+            }
             self.node_key_and_rule_issues(n, &mut out);
         }
         if self.provenance.is_none() {
@@ -1451,11 +1589,25 @@ impl Graph {
             Kind::Tool => returned_keys(&c.code),
             _ => vec![],
         };
+        if matches!(n.kind, Kind::Agent | Kind::ToolNode) {
+            out.extend(self.tool_write_keys(n));
+        }
         if !c.on_error.trim().is_empty() {
             out.push(error_key_of(c));
         }
         out.retain(|k| !k.is_empty());
         out.dedup();
+        out
+    }
+
+    /// The state keys the tools of `n` may write (`ToolDef::writes`).
+    pub fn tool_write_keys(&self, n: &Node) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for k in n.cfg.tools.iter().filter_map(|t| self.find_tool(t)).flat_map(|t| t.write_keys()) {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
         out
     }
 
@@ -1468,6 +1620,11 @@ impl Graph {
                 out.push(format!("{}: the {what} is empty", n.name));
             } else if !is_py_ident(k) {
                 out.push(format!("{}: {what} “{k}” is not a valid Python name", n.name));
+            }
+        }
+        if !n.cfg.map_payload.trim().is_empty() {
+            if let Some(problem) = expr_problem(&n.cfg.map_payload) {
+                out.push(format!("{}: the worker input is not a Python expression: {problem}", n.name));
             }
         }
         if !item.is_empty() && item == list {
@@ -1508,11 +1665,14 @@ impl Graph {
         let mut seen: Vec<(String, usize, usize)> = vec![];
         for src in &self.nodes {
             let mut by_port: Vec<(usize, Vec<NodeId>)> = vec![];
-            for e in self.edges.iter().filter(|e| e.from == src.id && e.kind != EdgeKind::Dynamic) {
-                match by_port.iter_mut().find(|(p, _)| *p == e.port) {
+            // a node whose code picks the way: which of its edges run together is unknown
+            for e in self.edges.iter().filter(|e| e.from == src.id && e.kind != EdgeKind::Dynamic && !src.code_routes()) {
+                // a router that can take several branches: all their nodes can run side by side
+                let port = if src.picks_many() { 0 } else { e.port };
+                match by_port.iter_mut().find(|(p, _)| *p == port) {
                     Some((_, v)) if !v.contains(&e.to) => v.push(e.to),
                     Some(_) => {}
-                    None => by_port.push((e.port, vec![e.to])),
+                    None => by_port.push((port, vec![e.to])),
                 }
             }
             for (_, targets) in by_port.into_iter().filter(|(_, v)| v.len() > 1) {
@@ -1559,12 +1719,37 @@ impl Graph {
         seen
     }
 
+    /// Checks of a router that hands out tasks (`Node::sends_tasks`): its key, and that what its nodes write can take
+    /// one write per task. `tools/relay_run.py` `send_problems` has the same rules and texts.
+    fn send_issues(&self, n: &Node, out: &mut Vec<String>) {
+        let key = n.cfg.router_send.trim();
+        if !is_py_ident(key) {
+            out.push(format!("{}: task key “{key}” is not a valid Python name", n.name));
+        }
+        let types = self.all_state_fields();
+        for i in 0..n.rules.len() {
+            for w in self.targets(n.id, i).iter().filter_map(|t| self.node(*t)) {
+                if w.kind == Kind::End {
+                    out.push(format!("{}: a task has to go to a node, not to End", n.name));
+                    continue;
+                }
+                for k in self.node_writes(w) {
+                    if !types.iter().any(|(f, ty)| f == &k && has_reducer(ty)) {
+                        out.push(format!("“{}” runs once per task, in parallel, and writes “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”)", w.name));
+                    }
+                }
+            }
+        }
+    }
+
     /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Trimming
     /// replaces the whole list, so such a node never trims: it would lose the others' messages. `tools/relay_run.py`
     /// `_history_beside` is the same rule.
     pub fn writes_history_beside(&self, id: NodeId) -> bool {
         let messages = |n: &Node| self.node_writes(n).iter().any(|k| k == "messages");
-        let mapped = self.nodes.iter().filter(|n| n.maps()).any(|m| self.targets(m.id, 0).contains(&id)) && self.node(id).is_some_and(messages);
+        let sent = |m: &Node| (0..m.rules.len()).any(|i| self.targets(m.id, i).contains(&id));
+        let mapped = (self.nodes.iter().filter(|n| n.maps()).any(|m| self.targets(m.id, 0).contains(&id)) || self.nodes.iter().filter(|n| n.sends_tasks()).any(sent))
+            && self.node(id).is_some_and(messages);
         mapped || self.side_by_side().iter().any(|(k, a, b)| k == "messages" && (self.nodes[*a].id == id || self.nodes[*b].id == id))
     }
 
@@ -1613,6 +1798,13 @@ impl Graph {
 
     fn node_key_and_rule_issues(&self, n: &Node, out: &mut Vec<String>) {
         let c = &n.cfg;
+        if n.code_routes() {
+            // `relay_run.py` `goto_problems` has the same text
+            let odd = |e: &Edge| e.kind == EdgeKind::Join || self.node(e.to).is_some_and(|t| t.kind == Kind::Conditional);
+            if self.edges.iter().any(|e| e.from == n.id && odd(e)) {
+                out.push(format!("{}: its code picks the next node, so it cannot connect to a router or a join", n.name));
+            }
+        }
         if n.kind == Kind::Subgraph && c.subgraph.trim().is_empty() {
             out.push(format!("{} has no subgraph project", n.name));
         }
@@ -1657,20 +1849,12 @@ impl Graph {
                 if c.top_p.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
                     out.push(format!("{}: top_p must be between 0 and 1", n.name));
                 }
-                // structured answer: `relay_run.py` `answer_problems` has the same texts
-                for (i, (f, t, _)) in c.answer_fields.iter().enumerate() {
-                    let f = f.trim();
-                    if !is_py_ident(f) {
-                        out.push(format!("{}: answer field “{f}” is not a valid Python name", n.name));
-                    } else if c.answer_fields[..i].iter().any(|(g, _, _)| g.trim() == f) {
-                        out.push(format!("{}: two answer fields are named “{f}”", n.name));
-                    }
-                    if !ANSWER_TYPES.contains(&t.trim()) {
-                        out.push(format!("{}: answer field “{f}” has the type “{}”; use one of {}", n.name, t.trim(), ANSWER_TYPES.join(", ")));
-                    }
-                }
+                out.extend(answer_field_problems(&c.answer_fields).into_iter().chain(option_problems(c)).map(|p| format!("{}: {p}", n.name)));
             }
-            Kind::Model => key("output key", &c.output_key),
+            Kind::Model => {
+                key("output key", &c.output_key);
+                out.extend(option_problems(c).into_iter().map(|p| format!("{}: {p}", n.name)));
+            }
             Kind::Human => key("answer key", &c.answer_key),
             Kind::UpdateState => {
                 for (k, _) in &c.updates {
@@ -1699,6 +1883,7 @@ impl Graph {
             }
             Kind::Conditional if n.rules.is_empty() => out.push(format!("{} has no branches", n.name)),
             Kind::Conditional if n.maps() => self.map_issues(n, out),
+            Kind::Conditional if n.sends_tasks() => self.send_issues(n, out),
             Kind::Conditional if !c.llm_router => Self::branch_rule_issues(n, out),
             Kind::Agent => {
                 self.handoff_issues(n, out);
@@ -2055,6 +2240,14 @@ impl Graph {
         for n in self.nodes.iter().filter(|n| n.maps() && !self.is_imported(n.id)) {
             add(&n.cfg.map_over, "list");
             add(&n.cfg.map_as, "str");
+        }
+        for n in self.nodes.iter().filter(|n| n.sends_tasks() && !self.is_imported(n.id)) {
+            add(&n.cfg.router_send, "str");
+        }
+        for n in self.nodes.iter().filter(|n| matches!(n.kind, Kind::Agent | Kind::ToolNode) && !self.is_imported(n.id)) {
+            for k in self.tool_write_keys(n) {
+                add(&k, "str");
+            }
         }
         for n in &self.nodes {
             for k in self.state_reads(n) {
@@ -2508,6 +2701,20 @@ pub fn subgraph_dir(base: Option<&std::path::Path>, path: &str) -> std::path::Pa
     base.map_or_else(|| std::env::current_dir().unwrap_or_default(), std::path::Path::to_path_buf).join(p)
 }
 
+/// The file that defines the workflow a subgraph path leads to: a project folder's manifest, or a single-file
+/// `.relay.json` workflow.
+pub fn subgraph_manifest(base: Option<&std::path::Path>, path: &str) -> Option<std::path::PathBuf> {
+    if path.trim().is_empty() {
+        return None;
+    }
+    let target = subgraph_dir(base, path);
+    if target.is_file() {
+        return target.extension().is_some_and(|e| e == "json").then_some(target);
+    }
+    let manifest = target.join(crate::projectdir::MANIFEST);
+    manifest.is_file().then_some(manifest)
+}
+
 /// `picked` relative to `base` when it is inside it or next to it (`../shared/flow`), else absolute; `/` separators.
 pub fn relative_to(base: Option<&std::path::Path>, picked: &std::path::Path) -> String {
     let Some(base) = base else { return picked.display().to_string() };
@@ -2527,6 +2734,35 @@ pub fn relative_to(base: Option<&std::path::Path>, picked: &std::path::Path) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_choice_and_provider_arguments_are_checked() {
+        let mut c = NodeCfg { tools: vec!["lookup".into()], tool_choice: "lookup".into(), model_args: r#"{"max_tokens_to_sample": 5}"#.into(), ..Default::default() };
+        assert_eq!(option_problems(&c), Vec::<String>::new());
+        c.tool_choice = "serch".into();
+        c.model_args = r#"{"a": {"api_key": "x"}}"#.into();
+        let got = option_problems(&c);
+        assert!(got[0].contains("“serch”") && got[1].contains("“api_key”"), "{got:?}");
+        c.model_args = "[1]".into();
+        assert!(option_problems(&c)[1].contains("not a JSON object"));
+    }
+
+    #[test]
+    fn nested_choice_and_optional_answer_fields_are_checked() {
+        let check = |fields: &[(&str, &str)]| answer_field_problems(&fields.iter().map(|(f, t)| (f.to_string(), t.to_string(), String::new())).collect::<Vec<_>>());
+        let good = [("kind", "enum:a|b?"), ("who", "object"), ("who.name", "str"), ("who.tags", "list[object]?"), ("who.tags.text", "str")];
+        assert_eq!(check(&good), Vec::<String>::new());
+        for (fields, expected) in [
+            (vec![("who.name", "str")], "listed before it"),
+            (vec![("who", "object")], "object with no fields"),
+            (vec![("k", "enum:a|a")], "different, non-empty choices"),
+            (vec![("k", "text")], "use one of"),
+            (vec![("k", "str??")], "use one of"),
+        ] {
+            let got = check(&fields);
+            assert!(got.iter().any(|p| p.contains(expected)), "{fields:?}: {got:?}");
+        }
+    }
 
     #[test]
     fn a_state_type_is_a_type_and_never_a_call() {

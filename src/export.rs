@@ -141,19 +141,19 @@ fn wiring_lines(
         if from.kind == Kind::Conditional {
             continue; // written with the conditional's incoming edge
         }
-        if from.commands() {
+        if from.commands() || from.code_routes() {
             continue; // the node's Command(goto=..) routes it; `Command[Literal[..]]` tells LangGraph where it may go
         }
         if to.kind == Kind::Conditional {
             let keys = branch_keys(g, to);
             // a "for each item" router returns Sends itself (its path_map only draws the edges): never the lambda
-            let fan_out = !to.maps() && keys.iter().any(|(_, k)| k.len() > 1);
+            let fan_out = !to.maps() && !to.sends_tasks() && keys.iter().any(|(_, k)| k.len() > 1);
             let mapping: Vec<String> =
                 keys.iter().flat_map(|(_, k)| k.iter().map(|(key, t)| format!("{}: {}", py_str(key), node_ref(g, *t, consts)))).collect();
             // a branch with several destinations: the router still returns its branch name, a lambda turns it into the
             // list of path_map keys and LangGraph runs those nodes in parallel (`fan_out_lambda`, read back by the importer)
-            let path = if fan_out { fan_out_lambda(&keys, &router_name(to)) } else { router_name(to) };
-            let map = if fan_out || to.maps() || with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
+            let path = if fan_out { fan_out_lambda(&keys, &router_name(to), to.picks_many()) } else { router_name(to) };
+            let map = if fan_out || to.maps() || to.picks_many() || with_map(to) { format!(", {{{}}}", mapping.join(", ")) } else { String::new() };
             lines.push(format!("{builder}.add_conditional_edges({}, {path}{map})", node_ref(g, from.id, consts)));
         } else if e.kind == EdgeKind::Join {
             if !joined.insert(e.to) {
@@ -204,12 +204,17 @@ pub fn branch_keys(g: &Graph, router: &Node) -> Vec<(String, Vec<(String, NodeId
 }
 
 /// `lambda state: {"a": ["a:x", "a:y"], "b": ["b"]}[router(state)]`: the path of a router with a branch that fans out.
-fn fan_out_lambda(keys: &[(String, Vec<(String, NodeId)>)], router: &str) -> String {
+fn fan_out_lambda(keys: &[(String, Vec<(String, NodeId)>)], router: &str, several: bool) -> String {
     let lists: Vec<String> = keys
         .iter()
         .map(|(branch, k)| format!("{}: [{}]", py_str(branch), k.iter().map(|(key, _)| py_str(key)).collect::<Vec<_>>().join(", ")))
         .collect();
-    format!("lambda state: {{{}}}[{router}(state)]", lists.join(", "))
+    if several {
+        // the router returns a list of branches: their destinations are joined
+        format!("lambda state: sum(map({{{}}}.get, {router}(state)), [])", lists.join(", "))
+    } else {
+        format!("lambda state: {{{}}}[{router}(state)]", lists.join(", "))
+    }
 }
 
 /// Does the compiled graph need a checkpointer (human input, breakpoints, or asked for)?
@@ -217,7 +222,7 @@ pub fn needs_checkpointer(g: &Graph) -> bool {
     g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || (matches!(n.kind, Kind::Agent | Kind::ToolNode) && !n.cfg.approve_tools.is_empty()))
 }
 
-/// Does a node written by Relay cache its results (`NodeCfg::cache`)? Then the graph compiles with `cache=InMemoryCache()`.
+/// Does a node written by Relay cache its results (`NodeCfg::cache`)? Then the graph compiles with `cache=_node_cache()`.
 pub fn uses_cache(g: &Graph) -> bool {
     g.nodes.iter().any(|n| n.cfg.cache && !g.is_imported(n.id) && !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional))
 }
@@ -305,7 +310,7 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
         opts.push(format!("interrupt_after={after}"));
     }
     if uses_cache(g) {
-        opts.push("cache=InMemoryCache()".into());
+        opts.push("cache=_node_cache()".into());
     }
     wiring.push_str(&format!("\napp = graph.compile({})\n", opts.join(", ")));
 
@@ -515,6 +520,20 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
     }
 
     let mut edits: Vec<(usize, usize, String)> = vec![];
+    // a cached node of Relay's needs a cache on the source's own compile()
+    let mut compile_args = String::new();
+    if uses_cache(g) {
+        let calls = compile_calls(&p.source, &p.builder);
+        if calls.is_empty() {
+            return Err("a node caches its results, and the source has no compile() call to give a cache".into());
+        }
+        for (at, comma, has_cache) in calls {
+            if !has_cache {
+                compile_args = format!("{}cache=_node_cache()", if comma { ", " } else { "" });
+                edits.push((at, at, compile_args.clone()));
+            }
+        }
+    }
     let last = p.wiring.len().saturating_sub(1);
     for (i, sp) in p.wiring.iter().enumerate() {
         edits.push((sp.start, sp.end, if i == last { wiring_text.clone() } else { String::new() }));
@@ -525,8 +544,8 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
             edits.push((d.start, d.end, String::new()));
         }
     }
-    if !prep.new_defs.is_empty() || wiring_text.contains("RetryPolicy(") {
-        let support = nodegen::support_for(&format!("{}{wiring_text}", prep.new_defs), &p.source);
+    if !prep.new_defs.is_empty() || wiring_text.contains("RetryPolicy(") || !compile_args.is_empty() {
+        let support = nodegen::support_for(&format!("{}{wiring_text}{compile_args}", prep.new_defs), &p.source);
         edits.push((p.defs_at, p.defs_at, format!("{support}{}", prep.new_defs)));
     }
     edits.sort_by_key(|e| (e.0, e.1));
@@ -543,6 +562,43 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
         out.replace_range(a..b, &text);
     }
     Ok(out)
+}
+
+/// The `<builder>.compile(..)` calls of `source`: where its closing parenthesis is, whether an argument there needs a
+/// comma before it, and whether it already passes `cache=`.
+fn compile_calls(source: &str, builder: &str) -> Vec<(usize, bool, bool)> {
+    use crate::pysrc::Tok;
+    let receiver = builder.rsplit('.').next().unwrap_or(builder);
+    let is_op = |t: &Tok, op: &str| matches!(t, Tok::Op(o) if *o == op);
+    let toks = crate::pysrc::lex(source);
+    let mut out = vec![];
+    for i in 2..toks.len().saturating_sub(1) {
+        let call = matches!(&toks[i].tok, Tok::Name(n) if n == "compile")
+            && is_op(&toks[i - 1].tok, ".")
+            && matches!(&toks[i - 2].tok, Tok::Name(n) if n == receiver)
+            && is_op(&toks[i + 1].tok, "(");
+        if !call {
+            continue;
+        }
+        let (mut depth, mut has_cache) = (0, false);
+        for j in i + 1..toks.len() {
+            let t = &toks[j].tok;
+            if ["(", "[", "{"].iter().any(|o| is_op(t, o)) {
+                depth += 1;
+            } else if [")", "]", "}"].iter().any(|o| is_op(t, o)) {
+                depth -= 1;
+                if depth == 0 {
+                    let before = toks[..j].iter().rev().find(|t| !matches!(t.tok, Tok::Newline)).map(|t| &t.tok);
+                    let comma = before.is_some_and(|b| !is_op(b, "(") && !is_op(b, ","));
+                    out.push((toks[j].span.start, comma, has_cache));
+                    break;
+                }
+            } else if depth == 1 && matches!(t, Tok::Name(n) if n == "cache") && toks.get(j + 1).is_some_and(|n| is_op(&n.tok, "=")) {
+                has_cache = true;
+            }
+        }
+    }
+    out
 }
 
 /// For sources whose builder code can't be edited in place: keep the file as it is and append the
@@ -570,7 +626,8 @@ pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
         &|n| p.routers.get(&n.id).is_none_or(|rs| rs.had_map || rs.rules != n.rules),
     )
     .join("\n");
-    out.push_str(&nodegen::support_for(&format!("{}{appended_wiring}", prep.new_defs), &p.source));
+    let cache = if uses_cache(g) { "cache=_node_cache()" } else { "" };
+    out.push_str(&nodegen::support_for(&format!("{}{appended_wiring}{cache}", prep.new_defs), &p.source));
     out.push_str("\n\n");
     out.push_str(&prep.new_defs);
     out.push_str(&format!("relay_graph = _RelayStateGraph({})\n", p.state_name));
@@ -596,6 +653,9 @@ pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
     if !opts.is_empty() {
         out.push_str("from langgraph.checkpoint.memory import InMemorySaver as _RelayInMemorySaver\n");
         opts.insert(0, "checkpointer=_RelayInMemorySaver()".into());
+    }
+    if uses_cache(g) {
+        opts.push("cache=_node_cache()".to_string());
     }
     out.push_str(&format!("relay_app = relay_graph.compile({})\n", opts.join(", ")));
     Some(out)

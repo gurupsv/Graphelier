@@ -267,7 +267,8 @@ rules: the node's own system prompt comes first, then the text of a **File** in 
 conversation history, output key.
 **Options.**
 * *Context from earlier steps*: ticked outputs are added under the message as labelled sections; empty ones left out.
-* *Answer with fields*: a structured answer (str, int, float, bool, list[str]); the output key holds a dict.
+* *Answer with fields*: a structured answer (text, numbers, yes/no, lists, a fixed choice, nested objects and lists of
+  objects; any field can be optional); the output key holds a dict.
 * *Continue its own conversation when a loop comes back*: kept in `state.<ident>_conversation`.
 * *Sub-agents* (*Agents it may ask*): one `ask_<agent>(task)` tool each. The asked agent starts empty, returns only its
   answer, writes nothing to state. Give it a *When to ask it* text. No cycles, no handoffs or "ask first" inside it.
@@ -282,6 +283,8 @@ conversation history, output key.
 | --- | --- |
 | Model calls / tool calls per run | `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS` |
 | Answer tokens, top_p, seed | `LLM_MAX_TOKENS`, `LLM_TOP_P`, `LLM_SEED` |
+| Tool choice, parallel tool calls | `LLM_TOOL_CHOICE`, `LLM_PARALLEL_TOOL_CALLS` |
+| Provider arguments (a JSON object) | `LLM_MODEL_ARGS` |
 | Request timeout, retries | `LLM_TIMEOUT`, `LLM_MAX_RETRIES` |
 | Reasoning effort (`none` to `max`, provider dependent) | `LLM_REASONING_EFFORT` |
 | Fallback models (tried when a call fails) | `LLM_FALLBACK_MODELS` |
@@ -304,21 +307,28 @@ dropping on its port), which run in parallel.
 * **LLM router:** a model reads the branch descriptions. Temperature from the node, else `LLM_ROUTER_TEMPERATURE`.
   *How to answer* replaces the closing instruction; *Answer through a tool* forces a valid branch name. A reply naming
   no branch or several takes the last one and logs a line.
+  *May choose several branches* runs them in parallel; naming a *task* state key has the model give each chosen branch
+  one or more tasks, and its nodes run once per task.
 * **Once for each item of a list** (map-reduce): the first branch runs once per item in parallel; the second is taken
-  for an empty list. Keys the workers write need a reducer.
+  for an empty list. Keys the workers write need a reducer. Each run receives the state plus its item, or the dict you
+  write under *What each run receives* (from `item` and `state.<key>`).
+* **Code that picks the way:** an Update state block with branches, or a **Tool node** with *The code picks the next
+  node* (return `Command(goto=…)`, or `goto=[Send(…)]`). Such lines, and agent handoffs, are dashed and labelled.
 
 ## Update state, Human input, Subgraph
 
 **Update state** can *Pick the next node here*: conditions are checked on the state before the update.
 **Human input** pauses the run and asks in the Run tab (checkpointer required, set up for you).
-**Subgraph:** *Choose folder…* (relative to this workflow), *Open in a tab*. *Passed in* / *Taken back* map keys; with
+**Subgraph:** *Choose folder…* or *Choose file…* (a project folder or one `.relay.json`, relative to this workflow);
+double-click the block to open it. The run log shows its steps. *Passed in* / *Taken back* map keys; with
 no rows, shared keys go both ways. Exported Python embeds it; the runner loads the folder at run start. Ship the folder
 with the project. `requirements.txt` lists what subgraphs need too; an existing one is kept, so add new packages to it.
 
 ## Reliability and debugging (any block)
 
 Retries (first wait, backoff, longest wait, exact waits, which exceptions); cache results for the same input (in
-memory); **Run last**; **Timeout (s)** (not Human input or Tool node; synchronous code is abandoned, not stopped);
+memory, or SQLite / Redis through `CACHE_URL` outside Relay's own runs; a durable cache keeps old results after a node
+is edited, until they expire); **Run last**; **Timeout (s)** (not Human input or Tool node; synchronous code is abandoned, not stopped);
 **Async code** for Python steps; **On failure go to** another node, with `node: ErrorType: message` in a state key;
 pause before / after. Unset means LangGraph's defaults. These are per node, not environment variables.
 
@@ -328,7 +338,8 @@ pause before / after. Unset means LangGraph's defaults. These are per node, not 
 parallel that write one key need a reducer. **Checkpointer** and **recursion limit** are set here; the tab previews the
 generated Python.
 **Tools:** `@tool` functions with one row per parameter (name, type, default). Options: parameter descriptions; *reads
-the workflow state*; *return errors to the model*; *async body*.
+the workflow state*; *writes state keys* (`_write_state("key", value)` in the body); *returns (content, artifact)*;
+classes (Pydantic, enums) for the parameters; *return errors to the model*; *async body*.
 **Fetch URL** preset reads http and https only: `file:`, `ftp:`, `data:` URLs and
 link-local (cloud metadata) addresses are refused, redirects included. A workflow that still has an older copy of the
 preset is flagged in the notes card when opened: remove the tool and add it again. So is an older copy of the removed
@@ -357,6 +368,9 @@ source code. Edit file refuses a line number whose quoted line also stands nearb
 State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). An agent
 enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. `RELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, no limit. Secrets stay
 out of the project: name the variables a command gets; write `$VAR` in an HTTP header.
+
+Per server: *Keep one session for the run* (servers that keep state), *Let agents read its resources*, *Let agents use
+its prompts*. **List tools** starts or contacts the server and lets you tick the tools to keep. No OAuth, no sampling.
 
 ## Tool library and tool updates
 
@@ -472,7 +486,8 @@ appended as `relay_app`. An untouched import exports byte for byte.
 Open a `.py`, drop it on the window, or pass it on the command line. Nothing is executed.
 Read: `StateGraph` / `MessageGraph` / `Graph` builders, `add_node`, `add_sequence`, edges and joins, conditional edges
 (simple `if/elif/else` routers become editable rules; others stay opaque), `Command` / `Send` targets (dashed,
-display only), `Workflow(agents=…, routes=…)` objects, and the functional API (`@entrypoint` / `@task`, as a picture).
+display only), `Workflow(agents=…, routes=…)` objects, and the functional API (`@entrypoint` / `@task`, as a picture of the calls with
+branches and loops).
 What cannot be mapped is listed in *Import notes*.
 
 ## Command line

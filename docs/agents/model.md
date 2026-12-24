@@ -67,7 +67,15 @@ Start at [AGENTS.md](../../AGENTS.md).
   `destinations=`).
   Its edges are never written as `add_edge` and cannot be join sources. `Graph::set_commands` switches it (inspector:
   *Pick the next node here*); `branch_rule_issues` checks its rules like a rule router's.
-* **Subgraphs** (`Kind::Subgraph`, `NodeCfg::subgraph` = a project folder relative to `Graph::base_dir`,
+* **Code routes** (`Node::code_routes`: a Tool node with `goto_code`): the code returns `Command(goto=..)`, possibly
+  with `Send`s; the node's edges become `-> Command[Literal[..]]` (runtime: `destinations=`), never `add_edge`, and may
+  not lead into a router or a join.
+* **Map worker input** (`NodeCfg::map_payload`): a dict expression over `item` and `state.x`, passed to `_send_each` as
+  a lambda; the importer reads that form back.
+* **Subgraph steps**: `_subgraph_call` passes the child's node names as `relay_steps` metadata; the tracer emits
+  `step_start` / `step_end` / `step_error` under the parent node (`RunState::apply_event`).
+* **Subgraphs** (`Kind::Subgraph`, `NodeCfg::subgraph` = a project folder or a single `.relay.json` relative to
+  `Graph::base_dir` (`model::subgraph_manifest`, `nodegen::read_subgraph`),
   `subgraph_inputs` (its key, ours) /
   `subgraph_outputs` (ours, its key); none = the keys both workflows have, `nodegen::subgraph_keys` =
   `relay_run.subgraph_keys`):
@@ -97,8 +105,10 @@ Start at [AGENTS.md](../../AGENTS.md).
     error_handler=_on_error(key, target))`). The runtime's `reliability_options` passes the same options.
   * Retry details are written only with `retry > 0`; `retry_on` names go through `_exceptions([..])`.
   * `_exceptions` / `_on_error` are `nodegen::RELIABILITY_HELPER`, with the same text in `relay_run.py`.
-  * Any caching node makes the graph compile with `cache=InMemoryCache()` (`export::uses_cache`). A patched imported
-    module keeps its own `compile()`, so a cache there needs the user's `cache=`.
+  * Any caching node makes the graph compile with `cache=_node_cache()` (`nodegen::CACHE_HELPER`, same text in
+    `relay_run.py`; `CACHE_URL` = memory, SQLite or Redis; the in-app runner removes it). A patched imported module gets
+    `cache=` added to its `compile()` (`export::compile_calls`), or the export falls back to appending when there is
+    none.
   * The error handler replaces the node's edges on failure: only the target runs, and End is allowed. It counts as a way
     into its target (`issues()` "no incoming edge"), and its key (`model::error_key_of`, default `error`) is a state
     field.
@@ -226,7 +236,8 @@ Start at [AGENTS.md](../../AGENTS.md).
   when none; markdown around the label ignored). `status(state.test_report) == "pass"` is an exact match
   (`pass_needs_seam` is not `pass`) and costs no model call: prefer it over an LLM router when the agent writes a status
   line. Test: `runner::tests::status_rules_route_on_the_reports_status_line`.
-* **LLM routers** ask through `_ask_route(llm, prompt, routes, router, instruction="", structured=False)`
+* **LLM routers** ask through `_ask_route(llm, prompt, routes, router, instruction="", structured=False, several=False,
+  send=None)`; `router_multi` returns a list, `router_send` (a state key) turns the answer into `Send`s
   (`nodegen::ASK_ROUTE_HELPER`, same text in `relay_run.py`, a `runtime` test compares them): the prompt, the routes
   with descriptions, then `NodeCfg::router_instruction` (`{routes}` = the names; empty = "Answer with exactly one of:
   {routes}", the old prompt). `router_structured` uses `with_structured_output` with a `choose_route` schema (`route`
@@ -266,7 +277,9 @@ Start at [AGENTS.md](../../AGENTS.md).
   `relay_run.py`):
   a `ToolStrategy` over a JSON schema, so any tool-calling model can answer; the node returns
   `result["structured_response"]`
-  (a dict) under its output key, whose state type is then `dict` (`all_state_fields`, runtime `fields`). Answer-field
+  (a dict) under its output key, whose state type is then `dict` (`all_state_fields`, runtime `fields`). The tuple stays
+  flat: a name `a.b` nests under the earlier `object` / `list[object]` field `a`, a type `enum:x|y` limits the value and
+  a trailing `?` leaves the field out of `required`. Answer-field
   checks have
   the same texts in `issues()` and `problems_of`
   (`runtime::tests::agent_setting_mistakes_read_the_same_in_relay_and_the_runtime`).
@@ -274,6 +287,10 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Agent middleware order** is fixed: `_summarization(..) + _model_fallback(..) + _context_edits(..) +
   _call_limits(..)`, then `+ _tool_approval(..)` for an agent with "ask first" tools. The first four are written for
   every generated agent and return `[]` when their setting is off.
+* **Tool settings** (`NodeCfg::tool_choice`, `parallel_tool_calls`; `nodegen::TOOL_SETTINGS_HELPER`, same text in
+  `relay_run.py`): agents with tools get `_tool_options(..)` middleware, a drawn loop's Model node `_bind_tools(..)`. A
+  forced choice stops applying once the latest message is a tool result, and never overrides a structured answer's own.
+  `NodeCfg::model_args` is `extra=` of `_llm_options` (else `LLM_MODEL_ARGS`); `model::option_problems` refuses secrets.
 * **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `relay_run.py`):
   `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit),
   per agent run; the model limit ends the agent with LangChain's "run limit (n/n)" message, the tool limit refuses

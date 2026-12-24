@@ -49,13 +49,19 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      hold **Shift** while dropping a connection on its port to add one (a plain drop re-routes the branch); the
      chosen branch then runs all of them in parallel (exported as a `lambda` over the router that lists their
      `path_map` keys, `branch:node`, which Relay reads back on import).
+     A router that asks a model can also **choose several branches**, or **hand out tasks**: name a state key, and the
+     model gives each branch it picks one or more tasks; its nodes run once per task (`Send`) and read it there.
      **Once for each item of a list** (map-reduce, LangGraph `Send`): name the list's state key and the key each run gets its item
      under; the first branch's nodes then run once per item, all at the same time, each with the whole state plus its item, and the
-     second branch is taken when the list is empty. Give what the workers write a reducer (e.g. “list (each node appends)”) so every
+     second branch is taken when the list is empty. *What each run receives* can replace that with a Python dict built
+     from `item` and `state.<key>` (only state keys reach the node). Give what the workers write a reducer (e.g. “list (each node appends)”) so every
      run's result is kept; validation names a key that has none.
    * **Tool / Update state / Human input** – the Python body, the keys to set, or the question to ask. An Update-state node
      can also **pick the next node itself** (LangGraph `Command(update=…, goto=…)`): tick *Pick the next node here*, add
      branches with conditions (checked on the state before its update; the last is the default) and connect each output.
+     A **Tool node** can pick the way too: tick *The code picks the next node* and return `Command(update=…, goto=…)`,
+     or `goto=[Send(…)]` to run a node several times. Connect every node it may name; those lines are dashed, marked
+     *goto*. Handoffs are drawn as dashed *hands off* lines.
    * **Sub-agents (agent as a tool)**: *Agents it may ask* on an agent gives it one `ask_<agent>(task)` tool per chosen
      agent. The asked agent starts with an empty conversation, returns only its answer and writes nothing to state, so its
      reading stays out of the caller's context. Give it a *When to ask it* text; one that only gets asked needs no edges.
@@ -66,8 +72,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      graph=Command.PARENT)`); a node reached only by handoffs needs no edge. Tell the agent in its prompt when to hand off.
      In mock runs an agent whose prompt names one of its handoff tools calls the first one named.
    * AI agent – "Context from earlier steps": tick the outputs of other steps (for example the preflight's report) and they are added under the message as labelled sections, left out while empty.
-   * AI agent – **Answer with fields**: give the agent a structured answer (fields of type str, int, float, bool or
-     list[str], each with an optional description). The model answers through a tool with exactly those fields
+   * AI agent – **Answer with fields**: give the agent a structured answer (fields of type str, int, float, bool,
+     list[str], a choice (`enum:pass|fail`), object or list[object], each with an optional description and able to be
+     optional; `address.city` is a field inside the object `address`). The model answers through a tool with exactly those fields
      (LangChain `response_format`) and the output key holds them as a dict, so a router rule can read
      `state.judgement["score"]`. Without fields the answer is text. Mock runs fill each field with a placeholder.
    * AI agent – **Fallback models**: when a model call fails (an outage, a rate limit after its retries), the same call
@@ -103,8 +110,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      text then). State keys keep what a run was given.
    * A loop can end itself before LangGraph's recursion limit: a rule such as `state.remaining_steps < 3` declares
      LangGraph's managed `RemainingSteps` value.
-   * Subgraph – runs another Relay project **folder** as one step. Its path is relative to this workflow's folder
-     (*Choose folder…*; *Open in a tab* edits it). *Passed in* fills the subgraph's keys from this workflow's,
+   * Subgraph – runs another Relay project **folder**, or a single `.relay.json` file, as one step. Its path is
+     relative to this workflow's folder (*Choose folder…* / *Choose file…*; double-click the block or *Open in a tab*
+     edits it). The run log shows each step of the subgraph under the block. *Passed in* fills the subgraph's keys from this workflow's,
      *Taken back* copies its results into this workflow's keys; with no rows, every key both workflows have goes both
      ways. The subgraph starts from its own initial values and shares the run's checkpointer. Exported Python embeds
      the subgraph's generated module, so the file stays standalone. The runtime loads the folder when the run starts,
@@ -114,8 +122,10 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    * Any block – *Reliability & debugging*:
      * retry attempts; with them, the first wait, the backoff, the longest wait, exact waits (no jitter), and which
        exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default);
-     * **Cache results for the same input**, kept for N seconds (0 = for the whole process; an in-memory cache, never
-       on disk);
+     * **Cache results for the same input**, kept for N seconds (0 = no expiry). The cache is in memory
+       unless `CACHE_URL` names a SQLite file (`sqlite:cache.db`, needs `langgraph-checkpoint-sqlite`) or Redis
+       (`redis://…`, needs `redis`); runs started in Relay always use memory. A durable cache keeps serving old
+       results after you edit a node, until they expire;
      * **Run last**: the node waits for every other branch (`defer=True`);
      * **Timeout (s)** (not for human input): a slower call fails with `TimeoutError`, which retries and *On
        failure go to* handle like any error. Async code is cancelled. Synchronous code (an agent, a plain Python
@@ -145,14 +155,21 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      can try again instead of the run failing.
    * *Async body*: the tool is an `async def`, so its body can `await` an async client (`httpx.AsyncClient`, an
      async SDK). Agents call it like any other tool: a synchronous entry runs the coroutine to its end.
-   A tool that reads the state, or has an async body, is always written inline, also in Package mode.
+   * *Writes state keys*: the body calls `_write_state("key", value)` and the value is saved to that state key after
+     the agent or Tool node (the last write wins; lists are joined).
+   * *Returns (content, artifact)*: the model reads the first value, the message keeps the second.
+   * *Classes for the parameters*: Pydantic models or enums, with their imports, used as parameter types.
+   A tool that reads or writes the state, or has an async body, is always written inline, also in Package mode.
    **MCP servers** (State & tools, below the tools) are a second tool source: a `stdio` server is a command Relay
    starts (arguments one per line), an `http` server a streamable-HTTP URL. An agent enables a server in the inspector
    and gets every tool it offers, or only the ones listed under *Only these tools*. Needs
    `pip install langchain-mcp-adapters` (the project's `requirements.txt` lists it). `RELAY_MCP_TIMEOUT` (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit. Keys stay out of the project:
    a stdio server gets the variables you **name** (plus PATH and HOME), an http header value may contain `$VAR`
    (`Authorization: Bearer $GITHUB_TOKEN`), read when the run starts; the Production check lists them. The server's
-   tools are listed once per run; each call opens its own session.
+   tools are listed once per run; each call opens its own session, unless *Keep one session for the run* is ticked
+   (for servers that keep state). *Let agents read its resources* and *use its prompts* add the tools
+   `<server>_read_resource` and `<server>_get_prompt`. **List tools** starts or contacts the server and shows what it
+   offers, with a checkbox for each. OAuth sign-in and sampling are not supported.
    **+ Add tool…** also offers ready-made *Project files* tools for coding agents: **List directory** (`list_dir`), **Read file**
    (`read_file`, numbered rows, 300-line windows), **Search files (grep)** (`grep`, regex with globs and context),
    **Git diff** (`git_diff`, uncommitted changes including new files; a file whose change has more than `RELAY_GIT_DIFF_LINES`
@@ -349,6 +366,8 @@ meaning "read the model from the `LLM_MODEL` variable, else use Claude Sonnet". 
 field accepts `provider:model`, `$NAME` or `$NAME|fallback`. Before a real run Relay lists keys that look
 missing for the providers in use.
 
+**Tool choice, parallel calls and provider arguments:** `LLM_TOOL_CHOICE` (`auto`, `required`, `none` or a tool name), `LLM_PARALLEL_TOOL_CALLS` (`1` / `0`) and `LLM_MODEL_ARGS` (a JSON object passed to the provider's chat model, such as `{"presence_penalty": 1}`), or the same settings on an AI agent or Model node, which win. A forced choice (`required` or a tool name) holds until the first tool result, so the agent can still answer. Keys and tokens are refused in a node's provider arguments.
+
 **Output length, top_p and seed:** set `LLM_MAX_TOKENS` (output length), `LLM_TOP_P` (0 to 1) and `LLM_SEED` in the Environment table (Add variable → *Output length, top_p and seed*). A node can set its own (inspector: *Limits and request options*), which wins. Unset = the provider's default. Opt-in because not every provider accepts each option; a provider that rejects one fails the call with its own error.
 
 **Model timeout and retries:** set `LLM_TIMEOUT` (seconds per request) and `LLM_MAX_RETRIES` in the Environment table (Add variable →
@@ -475,7 +494,8 @@ Files that describe their flow with a `Workflow(agents=[...], routes={...})` obj
 writes plain LangGraph). So are modules written with LangGraph's **functional API** (`@entrypoint` / `@task`), as a
 picture:
 * every task becomes a node, named as LangGraph names it (`@task(name=..)` wins);
-* dashed edges follow the order in which the entrypoint first calls the tasks (loops and branches stay Python code);
+* dashed edges follow the calls, with the entrypoint's `if` branches, loops, early returns, `gather` and tasks that
+  call tasks (conditions stay Python code);
 * a task the entrypoint never calls appears without edges, with a note;
 * Export writes a StateGraph sketch, not functional-API code, and never touches the original file.
 

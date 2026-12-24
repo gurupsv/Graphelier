@@ -60,6 +60,15 @@ pub fn hash(t: &ToolDef) -> String {
     if t.errors_to_model {
         extra.push_str("errors_to_model\n");
     }
+    if !t.writes.trim().is_empty() {
+        extra.push_str(&format!("writes {}\n", t.writes.trim()));
+    }
+    if t.artifact {
+        extra.push_str("artifact\n");
+    }
+    if !t.models.trim().is_empty() {
+        extra.push_str(&format!("models {}\n", t.models.trim_end()));
+    }
     if t.is_async {
         extra.push_str("async\n");
     }
@@ -88,6 +97,15 @@ pub fn options_to_json(t: &ToolDef) -> Vec<(&'static str, Value)> {
     if t.reads_state {
         e.push(("reads_state", Value::Bool(true)));
     }
+    if !t.writes.trim().is_empty() {
+        e.push(("writes", string(t.writes.trim())));
+    }
+    if t.artifact {
+        e.push(("artifact", Value::Bool(true)));
+    }
+    if !t.models.trim().is_empty() {
+        e.push(("models", string(&t.models)));
+    }
     if t.errors_to_model {
         e.push(("errors_to_model", Value::Bool(true)));
     }
@@ -103,6 +121,9 @@ pub fn options_from_json(v: &Value, t: &mut ToolDef) {
     t.reads_state = v.get("reads_state").and_then(Value::bool) == Some(true);
     t.errors_to_model = v.get("errors_to_model").and_then(Value::bool) == Some(true);
     t.is_async = v.get("async").and_then(Value::bool) == Some(true);
+    t.writes = v.s("writes");
+    t.artifact = v.get("artifact").and_then(Value::bool) == Some(true);
+    t.models = v.s("models");
 }
 
 /// The `origin` entry of a tool in a project file.

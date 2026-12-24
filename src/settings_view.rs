@@ -390,6 +390,13 @@ impl App {
         kit::section(ui, &format!("MCP servers ({})", self.graph.mcp_servers.len()));
         kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here. RELAY_MCP_TIMEOUT (seconds) limits how long a server may take; unset, there is no limit.");
         let mut remove: Option<usize> = None;
+        let (mut ask, mut cancel) = (None, false);
+        if let Some(listing) = self.mcp_list.as_mut() {
+            if !listing.poll() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+            }
+        }
+        let listing = &self.mcp_list;
         for (i, m) in self.graph.mcp_servers.iter_mut().enumerate() {
             kit::card(ui, |ui| {
                 changed |= kit::field(ui, "Name (agents use it)", &mut m.name, true);
@@ -427,13 +434,67 @@ impl App {
                     m.tools = v;
                     changed = true;
                 }
+                changed |= kit::check(ui, &mut m.keep_session, "Keep one session for the run (the server keeps state between calls)");
+                changed |= kit::check(ui, &mut m.resources, "Let agents read its resources");
+                changed |= kit::check(ui, &mut m.prompts, "Let agents use its prompts");
                 for p in m.problems() {
                     ui.label(RichText::new(p).size(11.0).color(pal().danger));
+                }
+                let key = crate::mcplist::key(m);
+                let mine = listing.as_ref().filter(|l| l.key == key);
+                match mine.map(|l| &l.result) {
+                    Some(None) => {
+                        ui.label(RichText::new("Asking the server…").size(11.0).color(pal().muted));
+                        if kit::small_button(ui, "Cancel", "Stop waiting for the server") {
+                            cancel = true;
+                        }
+                    }
+                    found => {
+                        if m.problems().is_empty() && kit::small_button(ui, "List tools", "Starts or contacts the server, as a run would, and shows what it offers") {
+                            ask = Some(m.clone());
+                        }
+                        match found {
+                            Some(Some(Err(e))) => {
+                                ui.label(RichText::new(e).size(11.0).color(pal().danger));
+                            }
+                            Some(Some(Ok(tools))) => {
+                                kit::hint(ui, &format!("{} tools. Unchecked ones are left out.", tools.len()));
+                                for (name, about) in tools {
+                                    let mut on = m.tools.is_empty() || m.tools.contains(name);
+                                    if kit::check(ui, &mut on, name) {
+                                        // an empty list means all, so the first one left out writes the others
+                                        if m.tools.is_empty() {
+                                            m.tools = tools.iter().map(|(n, _)| n.clone()).collect();
+                                        }
+                                        m.tools.retain(|t| t != name);
+                                        if on {
+                                            m.tools.push(name.clone());
+                                        }
+                                        if tools.iter().all(|(n, _)| m.tools.contains(n)) || m.tools.is_empty() {
+                                            m.tools.clear();
+                                        }
+                                        changed = true;
+                                    }
+                                    if !about.is_empty() {
+                                        kit::hint(ui, about);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 if kit::small_button(ui, "Remove server", "Delete this MCP server") {
                     remove = Some(i);
                 }
             });
+        }
+        if cancel {
+            self.mcp_list = None;
+        }
+        if let Some(server) = ask {
+            let now = ui.input(|i| i.time);
+            self.list_mcp_tools(&server, now);
         }
         if let Some(i) = remove {
             let name = format!("{}{}", crate::mcp::PREFIX, self.graph.mcp_servers[i].name);

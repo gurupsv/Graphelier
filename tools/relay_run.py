@@ -50,8 +50,9 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 45  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 46  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
+SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
 LAYOUT = "relay.layout.json"
 DEFAULT_MODEL = "$LLM_MODEL|anthropic:claude-sonnet-5-5"
@@ -103,6 +104,10 @@ CFG_DEFAULTS = {
     "router_prompt": "Pick the best route for this input:\n{state.input}",
     "router_instruction": "",
     "router_structured": False,
+    "router_multi": False,
+    "router_send": "",
+    "map_payload": "",
+    "goto_code": False,
     "map_over": "",
     "map_as": "item",
     "handoffs": [],
@@ -119,6 +124,9 @@ CFG_DEFAULTS = {
     "llm_max_retries": None,
     "max_tokens": 0,
     "top_p": None,
+    "tool_choice": "",
+    "parallel_tool_calls": None,
+    "model_args": "",
     "seed": None,
     "question": "Please review and reply.",
     "answer_key": "",
@@ -170,13 +178,16 @@ class Edge:
 
 
 class Tool:
-    def __init__(self, name, description, params, returns, code, origin, library=None, arg_docs=(), reads_state=False, errors_to_model=False, is_async=False):
+    def __init__(self, name, description, params, returns, code, origin, library=None, arg_docs=(), reads_state=False, errors_to_model=False, is_async=False, writes="", artifact=False, models=""):
         self.name, self.description, self.params, self.returns, self.code, self.origin = name, description, params, returns, code, origin
         self.library = library  # {"library": id, "version": n, "hash": ..} when the tool came from a Relay tool library
         self.arg_docs = [(n, doc) for n, doc in arg_docs if n.strip() and doc.strip()]  # what the model is told per parameter
         self.reads_state = reads_state  # the body gets `state`, a copy of the workflow state (model::ToolDef)
         self.errors_to_model = errors_to_model  # an exception is returned to the model as text
         self.is_async = is_async  # the body is a coroutine (async def); _sync_also gives it a synchronous entry
+        self.writes = list(dict.fromkeys(k.strip() for k in writes.split(",") if k.strip()))  # state keys _write_state may set
+        self.artifact = artifact  # the body returns (content, artifact)
+        self.models = models  # classes its parameters are typed with, defined before the function
 
 
 class Defn:
@@ -241,6 +252,7 @@ def load_definition(arg):
     base = manifest.parent.resolve()
     d = Defn()
     d.base = base
+    d.file = manifest.resolve()
 
     def read(rel, what):
         try:
@@ -270,8 +282,11 @@ def load_definition(arg):
         v = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise DefinitionError(f"{manifest.name} is not valid JSON ({e})") from None
-    if not isinstance(v, dict) or v.get("format") != FORMAT:
+    if not isinstance(v, dict) or v.get("format") not in (FORMAT, SINGLE_FORMAT):
         raise DefinitionError(f"{manifest.name} is not a Relay project (expected \"format\": \"{FORMAT}\")")
+    ids = {}  # a single-file workflow's edges name nodes by id
+    if v.get("format") == SINGLE_FORMAT:
+        ids = {n.get("id"): str(n.get("ident", "")) for n in v.get("nodes") or [] if isinstance(n, dict)}
     version = v.get("version", 0)
     if not isinstance(version, int) or version < 1 or version > 2:
         raise DefinitionError(f"unsupported project version {version}")
@@ -303,6 +318,7 @@ def load_definition(arg):
             "url": str(m.get("url", "")),
             "headers": {str(h.get("name", "")): str(h.get("value", "")) for h in m.get("headers") or [] if isinstance(h, dict)},
             "tools": strs(m.get("tools")),
+            **{k: m.get(k) is True for k in ("keep_session", "resources", "prompts")},
         }
         for m in v.get("mcp_servers") or []
         if isinstance(m, dict)
@@ -325,6 +341,7 @@ def load_definition(arg):
             Tool(
                 name, text(t.get("description"), f"tool “{name}” description"), str(t.get("params", "")), str(t.get("returns", "")), code, code.origin, lib,
                 docs, t.get("reads_state") is True, t.get("errors_to_model") is True, t.get("async") is True,
+                str(t.get("writes") or ""), t.get("artifact") is True, str(t.get("models") or ""),
             )
         )
 
@@ -349,6 +366,8 @@ def load_definition(arg):
                 cfg[k] = x is not False
             elif k in ("temperature", "top_p"):
                 cfg[k] = float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+            elif k == "parallel_tool_calls":
+                cfg[k] = x if isinstance(x, bool) else None
             elif k in ("llm_max_retries", "seed"):
                 cfg[k] = max(0, int(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
             elif k == "llm_timeout":
@@ -376,7 +395,7 @@ def load_definition(arg):
                 cfg[k] = max(0.0, min(hi, float(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
             elif k == "cache_ttl":
                 cfg[k] = max(0, min(31536000, int(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
-            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured", "retry_no_jitter", "cache", "defer", "code_async"):
+            elif k in ("use_history", "resume", "llm_router", "pause_before", "pause_after", "router_structured", "router_multi", "goto_code", "retry_no_jitter", "cache", "defer", "code_async"):
                 cfg[k] = x is True
             elif k in ("tools", "context_keys", "handoffs", "subagents", "fallback_models", "approve_tools", "retry_on", "pii_types"):
                 cfg[k] = [str(y) for y in x] if isinstance(x, list) else []
@@ -392,7 +411,7 @@ def load_definition(arg):
         d.nodes.append(Node(ident, kind, n.get("name") or ident, rules, cfg, origins))
 
     for i, e in enumerate(v.get("edges") or []):
-        a, b = str(e.get("from", "")), str(e.get("to", ""))
+        a, b = str(ids.get(e.get("from"), e.get("from", ""))), str(ids.get(e.get("to"), e.get("to", "")))
         src, dst = d.node(a), d.node(b)
         if src is None or dst is None:
             raise DefinitionError(f"edge #{i + 1} ({a} -> {b}): there is no node named “{a if src is None else b}”")
@@ -461,6 +480,13 @@ def all_state_fields(d):
         if maps(n):
             add(n.cfg["map_over"], "list")
             add(n.cfg["map_as"], "str")
+    for n in d.nodes:
+        if sends_tasks(n):
+            add(n.cfg["router_send"], "str")
+    for n in d.nodes:
+        if n.kind in ("agent", "tool_node"):
+            for k in tool_write_keys(d, n):
+                add(k, "str")
     for n in d.nodes:
         if not n.cfg["llm_router"]:
             for _, expr in n.rules:
@@ -607,6 +633,32 @@ def _env_temperature(name: str) -> dict:
         raise ValueError(f"{name} must be a number, got {value!r}") from None
 
 
+def _node_cache():
+    """Where cached node results are kept, from CACHE_URL: in memory (unset or "memory"), sqlite:PATH (or a path ending
+    in .db) or redis://.... A durable one also serves later runs, so results of a node you changed stay until they expire."""
+    url = os.environ.get("CACHE_URL", "").strip()
+    if url in ("", "memory"):
+        from langgraph.cache.memory import InMemoryCache
+
+        return InMemoryCache()
+    if url.startswith("sqlite:") or url.endswith((".db", ".sqlite", ".sqlite3")):
+        try:
+            from langgraph.cache.sqlite import SqliteCache
+        except ImportError:
+            raise ImportError("CACHE_URL names a SQLite file: pip install langgraph-checkpoint-sqlite") from None
+        path = url[len("sqlite:"):] if url.startswith("sqlite:") else url
+        return SqliteCache(path=path[2:] if path.startswith("//") else path)
+    if url.startswith(("redis://", "rediss://")):
+        try:
+            from langgraph.cache.redis import RedisCache
+            from redis import Redis
+        except ImportError:
+            raise ImportError("CACHE_URL names a Redis server: pip install redis") from None
+        return RedisCache(Redis.from_url(url))
+    scheme = url.split("://")[0] + "://..." if "://" in url else "a value"
+    raise ValueError(f"CACHE_URL must be memory, sqlite:PATH (or a path ending in .db) or redis://..., got {scheme}")
+
+
 def _checkpointer(needed: bool):
     """The graph's checkpointer, from CHECKPOINT_URL: memory, sqlite:PATH (or a path ending in .db) or postgresql://...
     Unset: an in-memory one when the graph needs it (human input, breakpoints, or asked for), else none."""
@@ -749,6 +801,11 @@ def tool_option_problems(t):
             out.append(msg)
     if t.reads_state and names is not None and "state" in names:
         out.append(f"Tool “{t.name}”: reads the workflow state, so a parameter cannot be named “state”")
+    for k in t.writes:
+        if not is_py_ident(k):
+            out.append(f"Tool “{t.name}”: writes “{k}”, which is not a valid Python name")
+        elif k == "messages":
+            out.append(f"Tool “{t.name}”: cannot write “messages”, the node that runs it does")
     return out
 
 
@@ -971,9 +1028,61 @@ def _call_limits(model: int = 0, tools: int = 0) -> list:
     return limits
 
 
+def _tool_settings(choice: str = "", parallel=None) -> tuple:
+    """How a model uses its tools. `choice`: auto, required, none or a tool name (else LLM_TOOL_CHOICE); `parallel`:
+    may one reply call several tools (else LLM_PARALLEL_TOOL_CALLS, 1 or 0). Empty / None = the provider's default."""
+    choice = choice or os.environ.get("LLM_TOOL_CHOICE", "").strip()
+    if parallel is None:
+        value = os.environ.get("LLM_PARALLEL_TOOL_CALLS", "").strip().lower()
+        if value not in ("", "0", "false", "no", "1", "true", "yes"):
+            raise ValueError(f"LLM_PARALLEL_TOOL_CALLS must be 1 or 0, got {value!r}")
+        parallel = value in ("1", "true", "yes") if value else None
+    return choice, parallel
+
+
+def _forces_a_call(choice: str) -> bool:
+    return choice not in ("", "auto", "none")
+
+
+def _tool_options(choice: str = "", parallel=None) -> list:
+    """The tool settings (`_tool_settings`) as agent middleware. A choice that forces a call holds only until the first
+    tool result, or the agent could never answer."""
+    choice, parallel = _tool_settings(choice, parallel)
+    if not choice and parallel is None:
+        return []
+    from langchain.agents.middleware import wrap_model_call
+
+    @wrap_model_call
+    def tool_options(request, handler):
+        changes = {}
+        if parallel is not None:
+            changes["model_settings"] = {**request.model_settings, "parallel_tool_calls": parallel}
+        answered = bool(request.messages) and request.messages[-1].type == "tool"
+        if choice and request.response_format is None and not (answered and _forces_a_call(choice)):
+            changes["tool_choice"] = "any" if choice == "required" else choice
+        return handler(request.override(**changes))
+
+    return [tool_options]
+
+
+def _bind_tools(model, tools, choice: str = "", parallel=None):
+    """`model.bind_tools(tools)` with the tool settings (`_tool_settings`), for the Model node of a drawn loop."""
+    choice, parallel = _tool_settings(choice, parallel)
+    options = {} if parallel is None else {"parallel_tool_calls": parallel}
+    if not choice:
+        return model.bind_tools(tools, **options)
+    chosen = model.bind_tools(tools, tool_choice="any" if choice == "required" else choice, **options)
+    if not _forces_a_call(choice):
+        return chosen
+    from langchain_core.runnables import RunnableLambda
+
+    free = model.bind_tools(tools, **options)
+    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+
+
 def _llm_options(reasoning: str = "", **own) -> dict:
     """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
-    and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
+    `extra` and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
     LLM_MAX_RETRIES, LLM_MAX_TOKENS (output length), LLM_TOP_P (0 to 1), LLM_SEED, LLM_REASONING_EFFORT."""
     options = {}
     for name, key, cast in (
@@ -1002,6 +1111,18 @@ def _llm_options(reasoning: str = "", **own) -> dict:
         if effort not in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
             raise ValueError(f"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}")
         options["reasoning_effort"] = effort
+    # further arguments of the provider's chat model, a JSON object; the node's replaces the variable's
+    name, text = ("The node's provider arguments", own["extra"]) if own.get("extra") else ("LLM_MODEL_ARGS", os.environ.get("LLM_MODEL_ARGS", "").strip())
+    if text:
+        import json
+
+        try:
+            extra = json.loads(text)
+        except ValueError:
+            extra = None
+        if not isinstance(extra, dict):
+            raise ValueError(f"{name} must be a JSON object, got {text!r}")
+        options.update(extra)
     return options
 
 
@@ -1019,7 +1140,7 @@ def context_label(key, own):
 
 def own_options(c):
     """The node's own request options for `_llm_options` (nodegen::own_options): only the ones it sets."""
-    own = {"timeout": c["llm_timeout"] or None, "max_retries": c["llm_max_retries"], "max_tokens": c["max_tokens"] or None, "top_p": c["top_p"], "seed": c["seed"]}
+    own = {"timeout": c["llm_timeout"] or None, "max_retries": c["llm_max_retries"], "max_tokens": c["max_tokens"] or None, "top_p": c["top_p"], "seed": c["seed"], "extra": c["model_args"].strip() or None}
     return {k: v for k, v in own.items() if v is not None}
 
 
@@ -1116,10 +1237,10 @@ def exec_namespace():
     from langchain_core.tools import tool
     from langgraph.graph.message import add_messages
     from langgraph.config import get_stream_writer
-    from langgraph.types import interrupt
+    from langgraph.types import Command, Send, interrupt
 
     return {"os": os, "re": re, "operator": operator, "lru_cache": lru_cache, "AIMessage": AIMessage, "AnyMessage": AnyMessage, "HumanMessage": HumanMessage,
-            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "get_stream_writer": get_stream_writer, "_status": _status, "_state": _state}
+            "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "get_stream_writer": get_stream_writer, "_status": _status, "_state": _state, "_write_state": _write_state, "Command": Command, "Send": Send}
 
 
 PACKAGE_MODULE = "relay_tools"
@@ -1129,7 +1250,7 @@ def from_package(d, t):
     """Package mode: a tool that came from the library and still has its library name is imported from `relay_tools`
     (the rule of toolpkg::from_package in Relay)."""
     # a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
-    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name and not t.reads_state and not t.is_async
+    return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name and not t.reads_state and not t.is_async and not t.writes
 
 
 def package_tool(t):
@@ -1158,6 +1279,8 @@ def build_tool(t, ns, base=None, d=None):
         return package_tool(t)
     local = dict(ns)
     try:
+        if t.models.strip():
+            exec(compile(t.models, f"<tool {t.name} classes>", "exec", dont_inherit=True), local)
         exec(tool_unit(t, base).compile(), local)
     except DefinitionError:
         raise
@@ -1182,6 +1305,8 @@ def build_tool(t, ns, base=None, d=None):
                 try:
                     return await inner(*args, **kwargs)
                 except Exception as e:  # errors go back to the model
+                    if t.artifact:
+                        return f"error: {type(e).__name__}: {e}", None
                     return f"error: {type(e).__name__}: {e}"
 
         else:
@@ -1191,9 +1316,12 @@ def build_tool(t, ns, base=None, d=None):
                 try:
                     return inner(*args, **kwargs)
                 except Exception as e:  # errors go back to the model
+                    if t.artifact:
+                        return f"error: {type(e).__name__}: {e}", None
                     return f"error: {type(e).__name__}: {e}"
 
-    return _sync_also(tool(fn)) if t.is_async else tool(fn)
+    made = tool(response_format="content_and_artifact")(fn) if t.artifact else tool(fn)
+    return _sync_also(made) if t.is_async else made
 
 
 def build_app(d, ignore_breakpoints=False, nested=()):
@@ -1220,7 +1348,8 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                     raise DefinitionError(f"{who} uses the unknown MCP server “{name[4:].strip()}”")
                 server = {"transport": "http", "url": m["url"].strip(), "headers": {k.strip(): v for k, v in m["headers"].items()}} if m["transport"] == "http" else {
                     "transport": "stdio", "command": m["command"].strip(), "args": [a for a in m["args"] if a.strip()], "env": [e.strip() for e in m["env"] if e.strip()]}
-                out += _mcp_tools(m["name"], {**server, "tools": [t.strip() for t in m["tools"] if t.strip()]})
+                extra = {key: True for key, set_ in (("session", m["keep_session"]), ("resources", m["resources"]), ("prompts", m["prompts"])) if set_}
+                out += _mcp_tools(m["name"], {**server, **extra, "tools": [t.strip() for t in m["tools"] if t.strip()]})
                 continue
             t = next((x for x in d.tools if x.name == name), None)
             if t is None:
@@ -1278,6 +1407,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"], own_options(c)), [m.strip() for m in c["fallback_models"] if m.strip()])
                 + _context_edits(c["keep_tool_results"], c["clear_after"])
                 + _call_limits(c["max_model_calls"], c["max_tool_calls"])
+                + (_tool_options(c["tool_choice"].strip(), c["parallel_tool_calls"]) if agent_tools else [])
                 + _tool_approval(approved_names(n))
             )
             if middleware:
@@ -1336,7 +1466,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             if c["resume"]:
                 msgs.extend(state.get(conversation_key(n.ident)) or [])
             msgs.append(HumanMessage(prompt))
-            with _tools_see(state):  # tools that read the workflow state see this one (nodegen: only when one does)
+            with _tools_see(state, tool_write_keys(d, n)) as written:  # tools that read or write the state (nodegen: only when one does)
                 result = runner().invoke({"messages": msgs})
             # what goes into the state passes the guardrails too; the model's messages already have
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
@@ -1349,7 +1479,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 out["messages"] = new if beside else _trim_history(state, new, c["keep_history"])
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
-            return out
+            return {**out, **written}
 
         node.__name__ = n.ident
         node.__doc__ = f"{n.name} ({KIND_LABELS['agent']})"
@@ -1367,7 +1497,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 return model
             # marked (on copies) so the offline mock model calls one, to try the loop without a provider
             marked = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) for t in bound]
-            return model.bind_tools(marked)
+            return _bind_tools(model, marked, c["tool_choice"].strip(), c["parallel_tool_calls"])
 
         @lru_cache(maxsize=None)
         def llm():
@@ -1402,7 +1532,11 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             return new_chat_model(spec, temperature, c["reasoning"], own_options(c))
 
         def route(state):
-            return _ask_route(llm(), _fmt(c["router_prompt"], state), routes, n.ident, c["router_instruction"].strip(), c["router_structured"])
+            send = None
+            if c["router_send"].strip():
+                nodes = {name: [t.ident for t in targets(d, n, i) if t.kind != "end"] for i, (name, _) in enumerate(n.rules)}
+                send = (state, c["router_send"].strip(), nodes)
+            return _ask_route(llm(), _fmt(c["router_prompt"], state), routes, n.ident, c["router_instruction"].strip(), c["router_structured"], c["router_multi"], send)
 
         route.__name__ = n.ident
         return route
@@ -1412,8 +1546,11 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         nodes = [t.ident for t in targets(d, n, 0)]
         lst, item, default = n.cfg["map_over"].strip(), n.cfg["map_as"].strip(), n.rules[-1][0]
 
+        expr = n.cfg["map_payload"].strip()
+        payload = eval("lambda state, item: " + py_expr(expr), dict(ns)) if expr else None  # noqa: S307 - the user's own expression
+
         def route(state):
-            return _send_each(state, lst, item, nodes) or default
+            return _send_each(state, lst, item, nodes, payload) or default
 
         route.__name__ = n.ident
         return route
@@ -1433,16 +1570,17 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         rel = c["subgraph"].strip()
         path = Path(rel) if Path(rel).is_absolute() else d.base / rel
-        if not rel or not (path / MANIFEST).is_file():
+        target = path if path.is_file() and path.suffix == ".json" else path / MANIFEST
+        if not rel or not target.is_file():
             raise DefinitionError(f"{n.name}: the subgraph project “{rel}” does not exist")
-        path = path.resolve()
-        if path == d.base or path in nested:
+        target = target.resolve()
+        if target == d.file or target in nested:
             raise DefinitionError(f"{n.name}: the subgraph project “{rel}” runs this workflow again (a cycle)")
         try:
-            child = load_definition(path)
+            child = load_definition(target)
         except DefinitionError as e:
             raise DefinitionError(f"{n.name}: the subgraph project “{rel}” does not load: {e}") from None
-        app = build_app(child, True, nested + (d.base,))
+        app = build_app(child, True, nested + (d.file,))
         ins, outs = subgraph_keys(n, all_state_fields(d), all_state_fields(child))
         start = default_input(child)
 
@@ -1467,7 +1605,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         elif n.kind == "tool_node":
             from langgraph.prebuilt import ToolNode
 
-            funcs[n.ident] = _loop_tools(ToolNode(tools_of(n.cfg["tools"], f"tool node “{n.name}”")), approved_names(n), n.cfg["max_tool_calls"])
+            funcs[n.ident] = _loop_tools(ToolNode(tools_of(n.cfg["tools"], f"tool node “{n.name}”")), approved_names(n), n.cfg["max_tool_calls"], tool_write_keys(d, n))
         elif n.kind == "tool":
             funcs[n.ident] = user_function(tool_node_unit(n, d.base), n.ident)
         elif n.kind == "update_state":
@@ -1494,6 +1632,8 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             if commands(n):
                 for i in range(len(n.rules)):
                     dests += [END if t.kind == "end" else t.ident for t in targets(d, n, i) if (END if t.kind == "end" else t.ident) not in dests]
+            elif code_routes(n):
+                dests = list(dict.fromkeys(END if t.kind == "end" else t.ident for t in targets(d, n, 0)))
             elif n.kind == "agent":
                 dests = [h.strip() for h in n.cfg["handoffs"] if h.strip()]
             if dests:
@@ -1509,15 +1649,18 @@ def build_app(d, ignore_breakpoints=False, nested=()):
 
     joined = set()
     for e in d.edges:
-        if e.kind == "dynamic" or e.src.kind == "conditional" or commands(e.src):
+        if e.kind == "dynamic" or e.src.kind == "conditional" or commands(e.src) or code_routes(e.src):
             continue  # a routing Update-state node's Command(goto=..) routes it
         if e.dst.kind == "conditional":
             keys = branch_keys(d, e.dst)
             mapping = {key: ref(t) for _, ks in keys for key, t in ks}
             path = funcs[e.dst.ident]
-            if not maps(e.dst) and any(len(ks) > 1 for _, ks in keys):  # a branch with several destinations runs them in parallel
+            if not maps(e.dst) and not sends_tasks(e.dst) and any(len(ks) > 1 for _, ks in keys):  # a branch with several destinations runs them in parallel
                 lists = {branch: [key for key, _ in ks] for branch, ks in keys}
-                path = (lambda route, lists: lambda state: lists[route(state)])(path, lists)
+                if picks_many(e.dst):
+                    path = (lambda route, lists: lambda state: sum(map(lists.get, route(state)), []))(path, lists)
+                else:
+                    path = (lambda route, lists: lambda state: lists[route(state)])(path, lists)
             graph.add_conditional_edges(ref(e.src), path, mapping)
         elif e.kind == "join":
             if e.dst.ident in joined:
@@ -1529,9 +1672,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
 
     cache = {}
     if any(n.cfg["cache"] and n.kind not in ("start", "end", "conditional") for n in d.nodes):
-        from langgraph.cache.memory import InMemoryCache
-
-        cache["cache"] = InMemoryCache()
+        cache["cache"] = _node_cache()
     if nested:
         return graph.compile(**cache)
     opts = dict(cache)
@@ -1628,14 +1769,15 @@ def branch_keys(d, router):
     return out
 
 
-def _send_each(state, key, item_key, nodes):
-    """One Send per item of state[key] and node, with the item under item_key (a "for each item" router)."""
+def _send_each(state, key, item_key, nodes, payload=None):
+    """One Send per item of state[key] and node (a "for each item" router). The node receives payload(state, item),
+    else the state with the item under item_key."""
     items = state.get(key)
     if items is None:
         return []
     if isinstance(items, (str, bytes, dict)) or not hasattr(items, "__iter__"):
         raise TypeError(f"{key} must be a list to run a node once per item, got {type(items).__name__}")
-    return [Send(node, {**state, item_key: item}) for item in items for node in nodes]
+    return [Send(node, payload(state, item) if payload else {**state, item_key: item}) for item in items for node in nodes]
 
 
 def _handoff(node, key):
@@ -1651,16 +1793,99 @@ def _handoff(node, key):
 
 
 def _answer_format(name: str, fields: list):
-    """A structured answer: `fields` is [(name, type, description)], the type one of str, int, float, bool, list[str]."""
+    """A structured answer: `fields` is [(name, type, description)]. The name `a.b` is field b of the object (or of each
+    object of the list) `a`, listed before it. Types: str, int, float, bool, list[str], object, list[object] and
+    enum:one|two; a trailing ? makes a field optional."""
     from langchain.agents.structured_output import ToolStrategy
 
     kinds = {"str": {"type": "string"}, "int": {"type": "integer"}, "float": {"type": "number"}, "bool": {"type": "boolean"}, "list[str]": {"type": "array", "items": {"type": "string"}}}
-    props = {f: dict(kinds[t], **({"description": d} if d else {})) for f, t, d in fields}
-    schema = {"title": name, "description": "Give your answer with these fields.", "type": "object", "properties": props, "required": [f for f, _, _ in fields]}
+    schema = {"title": name, "description": "Give your answer with these fields.", "type": "object", "properties": {}, "required": []}
+    objects = {"": schema}
+    for path, kind, description in fields:
+        parent, _, leaf = path.rpartition(".")
+        optional = kind.endswith("?")
+        kind = kind.rstrip("?")
+        if kind in ("object", "list[object]"):
+            objects[path] = {"type": "object", "properties": {}, "required": []}
+            field = objects[path] if kind == "object" else {"type": "array", "items": objects[path]}
+        elif kind.startswith("enum:"):
+            field = {"type": "string", "enum": [choice.strip() for choice in kind[5:].split("|")]}
+        else:
+            field = dict(kinds[kind])
+        if description:
+            field["description"] = description
+        objects[parent]["properties"][leaf] = field
+        if not optional:
+            objects[parent]["required"].append(leaf)
     return ToolStrategy(schema)
 
 
-ANSWER_TYPES = ("str", "int", "float", "bool", "list[str]")  # model::ANSWER_TYPES
+ANSWER_TYPES = ("str", "int", "float", "bool", "list[str]", "object", "list[object]")  # model::ANSWER_TYPES
+
+
+def option_problems(c) -> list:
+    """What is wrong with a node's tool choice and provider arguments (model.rs `option_problems`: same texts)."""
+    out = []
+    choice = c["tool_choice"].strip()
+    if choice not in ("", "auto", "required", "none") and choice not in c["tools"]:
+        out.append(f"tool choice “{choice}” is not auto, required, none or a tool it uses")
+    args = c["model_args"].strip()
+    if args:
+        try:
+            parsed = json.loads(args)
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            out.append("provider arguments are not a JSON object")
+        else:
+            key = _secret_key(parsed)
+            if key:
+                out.append(f"provider arguments cannot hold “{key}”: secrets come from the environment")
+    return out
+
+
+def _secret_key(value):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            low = k.lower()
+            if any(w in low for w in ("api_key", "apikey", "secret", "password", "authorization", "header", "credential")) or low == "token" or low.endswith("_token"):
+                return k
+            found = _secret_key(v)
+            if found:
+                return found
+    elif isinstance(value, list):
+        return next(filter(None, map(_secret_key, value)), None)
+    return None
+
+
+def answer_problems(fields) -> list:
+    """What is wrong with a node's answer fields (model.rs `answer_field_problems`: same texts)."""
+    out = []
+    names = [f.strip() for f, _, _ in fields]
+    types = [t.strip() for _, t, _ in fields]
+
+    def is_object(t):
+        return t.rstrip("?") in ("object", "list[object]")
+
+    for i, (f, t) in enumerate(zip(names, types)):
+        if not all(is_py_ident(part) for part in f.split(".")):
+            out.append(f"answer field “{f}” is not a valid Python name")
+        elif f in names[:i]:
+            out.append(f"two answer fields are named “{f}”")
+        elif "." in f:
+            parent = f.rsplit(".", 1)[0]
+            if not any(g == parent and is_object(u) for g, u in zip(names[:i], types[:i])):
+                out.append(f"answer field “{f}” needs an object or list[object] field “{parent}” listed before it")
+        kind = t.rstrip("?")
+        if kind.startswith("enum:"):
+            choices = [c.strip() for c in kind[5:].split("|")]
+            if "" in choices or len(set(choices)) != len(choices):
+                out.append(f"answer field “{f}” needs different, non-empty choices separated by |")
+        elif kind not in ANSWER_TYPES or t.endswith("??"):
+            out.append(f"answer field “{f}” has the type “{t}”; use one of {', '.join(ANSWER_TYPES)}, enum:a|b")
+        if is_object(t) and not any(g.startswith(f + ".") for g in names):
+            out.append(f"answer field “{f}” is an object with no fields: add one named “{f}.name”")
+    return out
 
 
 def _turn_start(messages: list) -> int:
@@ -1728,7 +1953,7 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
     return out
 
 
-def _loop_tools(tools, ask=(), max_calls=0):
+def _loop_tools(tools, ask=(), max_calls=0, writes=()):
     """The Tool node of a drawn agent loop: `tools` (a ToolNode) runs the calls of the latest reply, and its tools see
     the workflow state. A call to a tool named in `ask` waits for a person first (the same interrupt as an agent's
     "ask first": approve, edit or reject). `max_calls` (else LLM_MAX_TOOL_CALLS) limits the calls of one turn."""
@@ -1763,10 +1988,10 @@ def _loop_tools(tools, ask=(), max_calls=0):
                     raise ValueError(f"unknown decision {decision['type']!r}: approve, edit or reject")
         changed = [edited.get(c["id"], c) for c in calls]
         allowed = [c for c in changed if c["id"] not in refused]
-        results = []
+        results, written = [], {}
         if allowed or not calls:
             asked = [*messages[:-1], last.model_copy(update={"tool_calls": allowed})] if calls else messages
-            with _tools_see(state):
+            with _tools_see(state, writes) as written:
                 out = tools.invoke({**state, "messages": asked}, config)
             if not isinstance(out, dict):
                 return out
@@ -1779,7 +2004,7 @@ def _loop_tools(tools, ask=(), max_calls=0):
             results.sort(key=lambda m: order.index(m.tool_call_id))
         if edited:  # the history shows what really ran (same message id: replaced in place)
             results = [last.model_copy(update={"tool_calls": changed}), *results]
-        return {"messages": results}
+        return {"messages": results, **written}
 
     return run
 
@@ -1972,6 +2197,7 @@ def _tool_approval(names) -> list:
 
 
 _STATE = contextvars.ContextVar("relay_state", default=None)
+_WRITES = contextvars.ContextVar("relay_writes", default=None)
 
 
 def _state() -> dict:
@@ -1979,47 +2205,89 @@ def _state() -> dict:
     return dict(_STATE.get() or {})
 
 
+def _write_state(key: str, value) -> None:
+    """A tool sets a state key; the node that ran the tool returns it with its own update."""
+    writes = _WRITES.get()
+    if writes is None or key not in writes[0]:
+        raise ValueError(f"this tool may not write state.{key}: name it in the tool's \"Writes state keys\"")
+    writes[1].append((key, value))
+
+
 @contextlib.contextmanager
-def _tools_see(state):
-    """While an agent runs, its tools that read the state (`_state()`) see this one."""
-    token = _STATE.set(state)
+def _tools_see(state, writes=()):
+    """While an agent runs, its tools that read the state (`_state()`) see this one. Gives a dict that holds, once the
+    block ends, what they wrote: the last value of a key wins, lists written to the same key are joined."""
+    written, calls = {}, []
+    token, token_w = _STATE.set(state), _WRITES.set((tuple(writes), calls))
     try:
-        yield
+        yield written
     finally:
         _STATE.reset(token)
+        _WRITES.reset(token_w)
+        for key, value in calls:
+            old = written.get(key)
+            written[key] = old + value if isinstance(old, list) and isinstance(value, list) else value
 
 
-def _ask_route(llm, prompt, routes, router="", instruction="", structured=False) -> str:
+def _routes(reply, routes, router="") -> list:
+    """The routes a reply names, for a router that may take several; the last route, with a note, when it names none."""
+    text = str(reply or "").lower()
+    found = [str(name) for name, _ in routes if re.search(r"(?<![\w-])" + re.escape(str(name).lower()) + r"(?![\w-])", text)]
+    return found or [_route(reply, routes, router)]
+
+
+def _ask_route(llm, prompt, routes, router="", instruction="", structured=False, several=False, send=None):
     """An LLM router's choice. The prompt gets the routes with their descriptions, then the instruction ({routes} = the
-    names; empty = "Answer with exactly one of: {routes}"). `structured`: the model answers through a tool whose `route`
-    must be one of the names (LangChain `with_structured_output`); otherwise its reply is read by `_route`."""
+    names; empty = a default for the mode). `structured`: the model answers through a tool whose routes must be among the
+    names (LangChain `with_structured_output`); otherwise its reply is read by `_route`. `several`: a list of routes,
+    which run in parallel. `send`, as (state, key, {route: nodes}): the model gives each route it uses a task, and every
+    node of that route runs once per task (LangGraph `Send`), the task in the state key."""
     prompt = _guard_value(prompt, _guardrails([]))
     names = [n for n, _ in routes]
-    text = (instruction or "Answer with exactly one of: {routes}").replace("{routes}", ", ".join(names))
+    default = "Answer with exactly one of: {routes}"
+    if several:
+        default = "Answer with one or more of: {routes}, separated by commas."
+    if send:
+        default = "Give one task for each piece of work, choosing its route from: {routes}. A route may get several tasks."
+    text = (instruction or default).replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
-    if not structured:
-        return _route(_text(llm.invoke(prompt).content), routes, router)
-    schema = {
-        "title": "choose_route",
-        "description": "The route to take.",
-        "type": "object",
-        "properties": {"route": {"type": "string", "enum": names}, "reason": {"type": "string", "description": "One sentence: why this route."}},
-        "required": ["route", "reason"],
-    }
+    if not structured and not send:
+        reply = _text(llm.invoke(prompt).content)
+        return _routes(reply, routes, router) if several else _route(reply, routes, router)
+    one = {"type": "string", "enum": names}
+    if send:
+        task = {"type": "object", "properties": {"route": one, "input": {"type": "string", "description": "What this task is about."}}, "required": ["route", "input"]}
+        title, fields = "choose_tasks", {"tasks": {"type": "array", "items": task, "minItems": 1}}
+    elif several:
+        title, fields = "choose_routes", {"routes": {"type": "array", "items": one, "minItems": 1}}
+    else:
+        title, fields = "choose_route", {"route": one}
+    fields["reason"] = {"type": "string", "description": "One sentence: why."}
+    schema = {"title": title, "description": "The route to take.", "type": "object", "properties": fields, "required": list(fields)}
     answer = llm.with_structured_output(schema).invoke(prompt)
-    return _route((answer or {}).get("route", "") if isinstance(answer, dict) else "", routes, router)
+    answer = answer if isinstance(answer, dict) else {}
+    if send:
+        state, key, nodes = send
+        sends = [Send(node, {**state, key: t.get("input", "")}) for t in answer.get("tasks") or [] for node in nodes.get(t.get("route"), [])]
+        return sends or [_route("", routes, router)]
+    if several:
+        return [n for n in names if n in (answer.get("routes") or [])] or [_route("", routes, router)]
+    return _route(answer.get("route", ""), routes, router)
 
 
 _MCP_LISTED = {}
+_MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
 
 
 def _mcp_tools(name, server):
     """The tools of MCP server `name` (LangChain's MCP adapters), listed once per process and made callable from
     synchronous nodes: each call opens a session, runs the tool and returns its text. `server`: {"transport": "stdio",
     "command", "args", "env": [names of variables passed on]} or {"transport": "http", "url", "headers": {header: value,
-    $VAR read from the environment}}, and "tools": the ones to keep (empty = all)."""
+    $VAR read from the environment}}, and "tools": the ones to keep (empty = all). Optional: "session": one session
+    for the whole process; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
     import asyncio
     import concurrent.futures
+    import threading
 
     try:
         from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -2027,7 +2295,7 @@ def _mcp_tools(name, server):
         raise ImportError("MCP servers need the package langchain-mcp-adapters (pip install langchain-mcp-adapters)") from e
     from langchain_core.tools import StructuredTool
 
-    def run(coro):
+    def run(coro, loop=None):
         raw = os.environ.get("RELAY_MCP_TIMEOUT", "").strip()
         try:
             seconds = float(raw) if raw else None  # unset: no timeout of Relay's own
@@ -2043,6 +2311,8 @@ def _mcp_tools(name, server):
             except asyncio.TimeoutError:
                 raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (RELAY_MCP_TIMEOUT)") from None
 
+        if loop is not None:  # a kept session lives on its own loop
+            return asyncio.run_coroutine_threadsafe(limited(), loop).result()
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -2061,20 +2331,85 @@ def _mcp_tools(name, server):
             return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in out)
         return str(out)
 
-    if name not in _MCP_LISTED:
+    def connection():
         if server["transport"] == "http":
             headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
-            conn = {"transport": "streamable_http", "url": server["url"], "headers": headers}
+            return {"transport": "streamable_http", "url": server["url"], "headers": headers}
+        env = {k: need(k) for k in server.get("env", [])}
+        return {"transport": "stdio", "command": server["command"], "args": list(server.get("args", [])), "env": env}
+
+    def client():
+        return MultiServerMCPClient({name: connection()})
+
+    def kept():
+        """The one session of this server, opened on first use and held until the process ends."""
+        with _MCP_SESSIONS.setdefault("", threading.Lock()):
+            if name not in _MCP_SESSIONS:
+                opened, ready, loop = client(), concurrent.futures.Future(), asyncio.new_event_loop()
+                threading.Thread(target=loop.run_forever, daemon=True).start()
+
+                async def hold():
+                    try:
+                        async with opened.session(name) as session:
+                            ready.set_result(session)
+                            await asyncio.Event().wait()
+                    except BaseException as e:  # noqa: BLE001 - reported to whoever asked for the session
+                        if not ready.done():
+                            ready.set_exception(e)
+
+                asyncio.run_coroutine_threadsafe(hold(), loop)
+
+                async def opening():
+                    return await asyncio.wrap_future(ready)
+
+                _MCP_SESSIONS[name] = (loop, run(opening()))
+            return _MCP_SESSIONS[name]
+
+    def using(make):
+        """Runs `make(session)` in this server's session: the kept one, else one of its own."""
+        if server.get("session"):
+            loop, session = kept()
+            return run(make(session), loop)
+
+        async def once():
+            async with client().session(name) as session:
+                return await make(session)
+
+        return run(once())
+
+    if name not in _MCP_LISTED:
+        if server.get("session"):
+            from langchain_mcp_adapters.tools import load_mcp_tools
+
+            _MCP_LISTED[name] = using(load_mcp_tools)
         else:
-            env = {k: need(k) for k in server.get("env", [])}
-            conn = {"transport": "stdio", "command": server["command"], "args": list(server.get("args", [])), "env": env}
-        _MCP_LISTED[name] = run(MultiServerMCPClient({name: conn}).get_tools(server_name=name))
+            _MCP_LISTED[name] = run(client().get_tools(server_name=name))
+    loop = kept()[0] if server.get("session") else None
     keep = set(server.get("tools") or [])
-    return [
-        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw))))(t))
+    out = [
+        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw), loop)))(t))
         for t in _MCP_LISTED[name]
         if not keep or t.name in keep
     ]
+    if server.get("resources"):
+        known = "".join(f"\n- {r.uri}: {r.description or r.name}" for r in using(lambda s: s.list_resources()).resources)
+
+        def read_resource(uri: str) -> str:
+            got = using(lambda s: s.read_resource(uri))
+            return "\n".join(getattr(c, "text", None) or f"(binary content, {c.mimeType})" for c in got.contents)
+
+        about = f"Read a resource of the {name} server by its URI." + (f" Resources:{known}" if known else "")
+        out.append(StructuredTool.from_function(read_resource, name=f"{name}_read_resource", description=about))
+    if server.get("prompts"):
+        known = "".join(f"\n- {p.name}({', '.join(a.name for a in p.arguments or [])}): {p.description or ''}" for p in using(lambda s: s.list_prompts()).prompts)
+
+        def get_prompt(prompt: str, arguments: dict | None = None) -> str:
+            got = using(lambda s: s.get_prompt(prompt, {k: str(v) for k, v in (arguments or {}).items()}))
+            return "\n".join(f"{m.role}: {getattr(m.content, 'text', None) or m.content}" for m in got.messages)
+
+        about = f"Get a prompt of the {name} server, filled with its arguments." + (f" Prompts:{known}" if known else "")
+        out.append(StructuredTool.from_function(get_prompt, name=f"{name}_get_prompt", description=about))
+    return out
 
 
 def _exceptions(names):
@@ -2176,7 +2511,8 @@ def _bounded(fn, seconds=0.0):
 def _subgraph_call(graph, state, inputs, outputs, start):
     """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
     workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
-    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}})
+    steps = [name for name in graph.nodes if name != "__start__"]  # the run log shows these under this node
+    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}}, {"metadata": {"relay_steps": steps}})
     return {here: result[key] for here, key in outputs if key in result}
 
 
@@ -2232,6 +2568,11 @@ def approval_answer(value, reply):
 def commands(n):
     """model::Node::commands: an Update-state node with branches picks its next node itself (Command)."""
     return n.kind == "update_state" and bool(n.rules)
+
+
+def code_routes(n):
+    """model::Node::code_routes: a Tool node whose code returns Command(goto=..)."""
+    return n.kind == "tool" and n.cfg["goto_code"]
 
 
 def reliability_options(d, n, CachePolicy, RetryPolicy):
@@ -2392,6 +2733,11 @@ def map_problems(d, n):
             out.append(f"{n.name}: the {what} is empty")
         elif not is_py_ident(k):
             out.append(f"{n.name}: {what} “{k}” is not a valid Python name")
+    if c["map_payload"].strip():
+        try:
+            ast.parse(py_expr(c["map_payload"].strip()), mode="eval")
+        except SyntaxError as e:
+            out.append(f"{n.name}: the worker input is not a Python expression: {e.msg}")
     if item and item == lst:
         out.append(f"{n.name}: the item key must differ from the list key “{lst}”")
     if len(n.rules) != 2:
@@ -2404,7 +2750,7 @@ def map_problems(d, n):
         if w.kind == "end":
             out.append(f"{n.name}: each item has to go to a node, not to End")
             continue
-        for k in node_writes(w):
+        for k in node_writes(d, w):
             if not any(f == k and has_reducer(t) for f, t in types):
                 out.append(f"“{w.name}” runs once per item of “{lst}”, in parallel, and writes “{k}”: give “{k}” a reducer on State & tools "
                            f"(for example “list (each node appends)”)")
@@ -2438,7 +2784,13 @@ def returned_keys(code):
     return known or []
 
 
-def node_writes(n):
+def tool_write_keys(d, n):
+    """model::Graph::tool_write_keys: the state keys the tools of `n` may write."""
+    names = [x.strip() for x in n.cfg["tools"]]
+    return list(dict.fromkeys(k for name in names for t in d.tools if t.name == name for k in t.writes))
+
+
+def node_writes(d, n):
     """model::Graph::node_writes: the state keys a node writes, as far as the definition tells."""
     c = n.cfg
     if n.kind == "agent":
@@ -2457,6 +2809,8 @@ def node_writes(n):
         out = [k.strip() for k, _ in c["subgraph_outputs"]]
     else:
         out = []
+    if n.kind in ("agent", "tool_node"):
+        out += tool_write_keys(d, n)
     if c["on_error"].strip():
         out.append(error_key_of(c))
     return [k for i, k in enumerate(out) if k and (i == 0 or out[i - 1] != k)]
@@ -2476,7 +2830,7 @@ def _side_by_side(d):
         for targets in (v for v in by_port.values() if len(v) > 1):
             frontier = [(t, b) for b, t in enumerate(targets)]
             for _ in range(len(d.nodes)):
-                writers = [(k, d.nodes.index(n), b) for n, b in frontier for k in node_writes(n)]
+                writers = [(k, d.nodes.index(n), b) for n, b in frontier for k in node_writes(d, n)]
                 for i, (k, a, ba) in enumerate(writers):
                     for k2, b, bb in writers[i + 1:]:
                         if k == k2 and a != b and ba != bb:
@@ -2498,11 +2852,38 @@ def _side_by_side(d):
     return sorted(seen, key=lambda x: (x[1], x[2], x[0]))
 
 
+def sends_tasks(n):
+    """model::Node::sends_tasks: an LLM router that hands each branch it uses one or more tasks."""
+    return n.kind == "conditional" and n.cfg["llm_router"] and bool(n.cfg["router_send"].strip())
+
+
+def picks_many(n):
+    """model::Node::picks_many: an LLM router that can take several branches in one step."""
+    return sends_tasks(n) or (n.kind == "conditional" and n.cfg["llm_router"] and n.cfg["router_multi"])
+
+
+def send_problems(d, n):
+    """model::Graph::send_issues, same texts."""
+    out, key = [], n.cfg["router_send"].strip()
+    if not is_py_ident(key):
+        out.append(f"{n.name}: task key “{key}” is not a valid Python name")
+    types = all_state_fields(d)
+    for i in range(len(n.rules)):
+        for w in targets(d, n, i):
+            if w.kind == "end":
+                out.append(f"{n.name}: a task has to go to a node, not to End")
+                continue
+            for k in node_writes(d, w):
+                if not any(f == k and has_reducer(t) for f, t in types):
+                    out.append(f"“{w.name}” runs once per task, in parallel, and writes “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”)")
+    return out
+
+
 def _history_beside(d, n):
     """model::Graph::writes_history_beside: `n` writes `messages` while another node does, so it never trims."""
-    if "messages" not in node_writes(n):
+    if "messages" not in node_writes(d, n):
         return False
-    if any(n in targets(d, m, 0) for m in d.nodes if maps(m)):
+    if any(n in targets(d, m, 0) for m in d.nodes if maps(m)) or any(n in targets(d, m, i) for m in d.nodes if sends_tasks(m) for i in range(len(m.rules))):
         return True
     i = d.nodes.index(n)
     return any(k == "messages" and i in (a, b) for k, a, b in _side_by_side(d))
@@ -2567,16 +2948,10 @@ def node_key_and_rule_problems(n):
         key("output key", c["output_key"])
         for k in c["context_keys"]:
             key("context key", k)
-        for i, (f, t, _) in enumerate(c["answer_fields"]):  # a structured answer (model.rs, same texts)
-            f = f.strip()
-            if not is_py_ident(f):
-                out.append(f"{n.name}: answer field “{f}” is not a valid Python name")
-            elif any(g.strip() == f for g, _, _ in c["answer_fields"][:i]):
-                out.append(f"{n.name}: two answer fields are named “{f}”")
-            if t.strip() not in ANSWER_TYPES:
-                out.append(f"{n.name}: answer field “{f}” has the type “{t.strip()}”; use one of {', '.join(ANSWER_TYPES)}")
+        out.extend(f"{n.name}: {p}" for p in answer_problems(c["answer_fields"]) + option_problems(c))
     elif n.kind == "model":
         key("output key", c["output_key"])
+        out.extend(f"{n.name}: {p}" for p in option_problems(c))
         out.extend(guardrail_problems(n))
     elif n.kind == "human":
         key("answer key", c["answer_key"])
@@ -2665,8 +3040,14 @@ def problems_of(d, check_env=True):
             out.extend(approval_problems(n))
             if not n.cfg["tools"]:
                 out.append(f"{n.name}: has no tools to run")
+        if code_routes(n) and any(e.src is n and (e.kind == "join" or e.dst.kind == "conditional") for e in d.edges):
+            out.append(f"{n.name}: its code picks the next node, so it cannot connect to a router or a join")
         if maps(n) and n.rules:
             out.extend(map_problems(d, n))
+        if n.kind == "agent" and is_asked(d, n) and tool_write_keys(d, n):
+            out.append(f"{n.name}: another agent asks it, so what its tools write to the state would be lost: remove “Writes state keys” from its tools")
+        if sends_tasks(n):
+            out.extend(send_problems(d, n))
         if n.kind == "agent":
             out.extend(handoff_problems(d, n))
             out.extend(subagent_problems(d, n))
@@ -3083,22 +3464,35 @@ def make_tracer():
                     self.owner[run_id] = name
                     self.prompted -= {p for p in self.prompted if p[0] == name}
                     emit(event="node_start", node=name)
+                meta = metadata or {}
+                if owner and name == meta.get("langgraph_node") and name in (meta.get("relay_steps") or ()):
+                    # a node of a subgraph; a chain of the same name inside it is not a second step
+                    if self.names.get(parent_run_id) != name:
+                        self.kind[run_id], self.names[run_id] = "step", name
+                        self.started[run_id] = time.monotonic()
+                        emit(event="step_start", node=owner, name=name)
             except Exception:  # noqa: BLE001
                 pass
 
         def on_chain_end(self, outputs, *, run_id, **kwargs):
             try:
-                was_node = self.kind.get(run_id) == "node"
+                was = self.kind.get(run_id)
                 owner, name, ms = self._end(run_id)
-                if was_node:
+                if was == "node":
                     emit(event="node_end", node=name, ms=ms)
+                elif was == "step":
+                    update = outputs.update if type(outputs).__name__ == "Command" else outputs  # a Command carries the update
+                    emit(event="step_end", node=owner, name=name, ms=ms, output=_clip(update, _event_chars()) if update else "")
             except Exception:  # noqa: BLE001
                 pass
 
         def on_chain_error(self, error, *, run_id, **kwargs):
             try:
-                was_node = self.kind.get(run_id) == "node"
+                was = self.kind.get(run_id)
+                was_node = was == "node"
                 owner, name, ms = self._end(run_id)
+                if was == "step" and type(error).__name__ != "ParentCommand" and "Interrupt" not in type(error).__name__:
+                    emit(event="step_error", node=owner, name=name, ms=ms, message=f"{type(error).__name__}: {error}")
                 # A pause (interrupt) is not a failure; the runner reports it on its own. Neither is a handoff: an agent's
                 # transfer_to_* tool ends the node with LangGraph's ParentCommand, and the run goes on at its target.
                 if was_node and type(error).__name__ == "ParentCommand":
@@ -3259,7 +3653,8 @@ def install_mock_llm():
 
         answer: dict = {}  # the bound structured-answer tool: {"name", "properties"}
         approval: dict = {}  # the first bound tool that waits for approval: {"name", "properties"}
-        route_names: list = []  # an LLM router's choose_route tool (structured routing): the allowed route names
+        route_names: list = []  # an LLM router's choose_route(s) / choose_tasks tool: the allowed route names
+        route_tool: str = ""
 
         def bind_tools(self, tools, **kwargs):
             from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -3269,9 +3664,14 @@ def install_mock_llm():
             answer = next(({"name": f["name"], "properties": (f.get("parameters") or {}).get("properties") or {}} for f in specs if f["name"].endswith("_answer")), {})
             marked = [f for t, f in zip(tools, specs) if (getattr(t, "metadata", None) or {}).get("relay_approval")]
             approval = {"name": marked[0]["name"], "properties": (marked[0].get("parameters") or {}).get("properties") or {}} if marked else {}
-            routing = next((f for f in specs if f["name"] == "choose_route"), None)
-            route_names = list(((routing or {}).get("parameters") or {}).get("properties", {}).get("route", {}).get("enum") or [])
-            return self.model_copy(update={"handoffs": [f["name"] for f in specs if f["name"].startswith("transfer_to_") or (f["name"].startswith("ask_") and list((f.get("parameters") or {}).get("properties") or {}) == ["task"])], "answer": answer, "approval": approval, "route_names": route_names})
+            routing = next((f for f in specs if f["name"] in ("choose_route", "choose_routes", "choose_tasks")), None)
+            route_names, route_tool = [], ""
+            if routing:
+                route_tool = routing["name"]
+                p = (routing.get("parameters") or {}).get("properties", {})
+                one = p.get("route") or (p.get("routes") or {}).get("items") or (p.get("tasks") or {}).get("items", {}).get("properties", {}).get("route") or {}
+                route_names = list(one.get("enum") or [])
+            return self.model_copy(update={"handoffs": [f["name"] for f in specs if f["name"].startswith("transfer_to_") or (f["name"].startswith("ask_") and list((f.get("parameters") or {}).get("properties") or {}) == ["task"])], "answer": answer, "approval": approval, "route_names": route_names, "route_tool": route_tool})
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             if "unavailable" in self.label:  # a way to try model fallbacks offline
@@ -3291,12 +3691,30 @@ def install_mock_llm():
                 call = {"name": self.approval["name"], "args": args, "id": "mock-approval", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
             if self.answer and messages[-1].type in ("human", "tool"):  # a structured answer: fill each field with a placeholder
-                args = {f: fill.get(p.get("type"), lambda f: None)(f) for f, p in self.answer["properties"].items()}
+                def blank(name, p):  # nested objects and choices are filled too
+                    if "enum" in p:
+                        return p["enum"][0]
+                    if p.get("type") == "object":
+                        return {k: blank(k, v) for k, v in (p.get("properties") or {}).items()}
+                    if (p.get("items") or {}).get("type") == "object":
+                        return [blank(name, p["items"])]
+                    return fill.get(p.get("type"), lambda f: None)(name)
+
+                args = {f: blank(f, p) for f, p in self.answer["properties"].items()}
                 call = {"name": self.answer["name"], "args": args, "id": "mock-answer", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
             if self.route_names:  # a structured LLM router: choose the first route through its tool
-                call = {"name": "choose_route", "args": {"route": self.route_names[0], "reason": "[mock] the first route"}, "id": "mock-route", "type": "tool_call"}
+                args = {"route": self.route_names[0]}
+                if self.route_tool == "choose_routes":  # two, to show them running side by side
+                    args = {"routes": self.route_names[:2]}
+                elif self.route_tool == "choose_tasks":
+                    args = {"tasks": [{"route": r, "input": f"[mock task for {r}]"} for r in self.route_names[:2]]}
+                call = {"name": self.route_tool, "args": {**args, "reason": "[mock] the first route"}, "id": "mock-route", "type": "tool_call"}
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+            several = "Answer with one or more of:"
+            if several in last:  # a router that may take several: the first two
+                names = last.split(several, 1)[1].split(", separated")[0]
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content=", ".join(n.strip() for n in names.split(",")[:2])))])
             if marker not in last and "\n\nRoutes:\n- " in last:  # an LLM router with its own instruction: the first route listed
                 marker, last = "Answer with exactly one of:", "Answer with exactly one of: " + last.split("\n\nRoutes:\n- ", 1)[1].split(":", 1)[0] + ","
             if marker in last:  # an LLM router: pick the first route

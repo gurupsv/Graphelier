@@ -64,8 +64,8 @@ pub fn subgraphs(g: &Graph) -> (Vec<Graph>, Vec<String>) {
             if seen.contains(&canon) {
                 continue;
             }
-            match crate::projectdir::read_dir(&canon) {
-                Ok(o) => children.push(o.loaded.graph),
+            match crate::nodegen::read_subgraph(&canon) {
+                Ok((child, _)) => children.push(child),
                 Err(_) => unread.push(rel),
             }
             seen.push(canon);
@@ -358,6 +358,7 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::LOOP_TOOLS_HELPER), "tools/relay_run.py _loop_tools drifted from nodegen::LOOP_TOOLS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::GUARD_HELPER), "tools/relay_run.py _guard drifted from nodegen::GUARD_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/relay_run.py _route drifted from nodegen::ROUTE_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_SETTINGS_HELPER), "tools/relay_run.py tool settings drifted from nodegen::TOOL_SETTINGS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ANSWER_FORMAT_HELPER), "tools/relay_run.py _answer_format drifted from nodegen::ANSWER_FORMAT_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/relay_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_FALLBACK_HELPER), "tools/relay_run.py _model_fallback drifted from nodegen::MODEL_FALLBACK_HELPER");
@@ -374,6 +375,7 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SUBGRAPH_HELPER), "tools/relay_run.py _subgraph_call drifted from nodegen::SUBGRAPH_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::CACHE_HELPER), "tools/relay_run.py _node_cache drifted from nodegen::CACHE_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ENV_TEMPERATURE_HELPER), "tools/relay_run.py _env_temperature drifted from nodegen::ENV_TEMPERATURE_HELPER");
         assert!(RELAY_RUN_PY.contains(&format!("ROUTER_TEMPERATURE_VAR = \"{}\"", crate::nodegen::ROUTER_TEMPERATURE_VAR)));
@@ -614,7 +616,7 @@ mod tests {
         let expected = [
             "Judge: two answer fields are named “score”",
             "Judge: answer field “2nd” is not a valid Python name",
-            "Judge: answer field “tags” has the type “dict”; use one of str, int, float, bool, list[str]",
+            "Judge: answer field “tags” has the type “dict”; use one of str, int, float, bool, list[str], object, list[object], enum:a|b",
             "Judge: asks for approval of “run_shell”, a tool it does not use",
             "Judge: fallback model “gpt-4o” is not provider:model or $VARIABLE",
             "Judge: top_p must be between 0 and 1",

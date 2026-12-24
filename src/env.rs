@@ -38,7 +38,7 @@ pub fn looks_secret(name: &str) -> bool {
 }
 
 /// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 23] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 26] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
@@ -47,6 +47,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 23] = [
     ("LLM router temperature", &[("LLM_ROUTER_TEMPERATURE", false)]),
     // secret: a Postgres URL carries a password
     ("Durable checkpoints (SQLite / Postgres)", &[("CHECKPOINT_URL", true)]),
+    ("Durable node cache (SQLite / Redis)", &[("CACHE_URL", true)]),
     ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false), ("LLM_CLEAR_TOOL_INPUTS", false)]),
     ("Summarise long conversations", &[("LLM_SUMMARIZE_AFTER", false), ("LLM_SUMMARIZE_KEEP", false)]),
     ("Trim the shared message history", &[("LLM_HISTORY_MESSAGES", false)]),
@@ -54,6 +55,8 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 23] = [
     ("Fallback models", &[("LLM_FALLBACK_MODELS", false)]),
     ("Shared instructions file for agents", &[("LLM_SHARED_PROMPT_FILE", false)]),
     ("Folders grep and read_file may also read (dependency sources)", &[("RELAY_READ_ROOTS", false)]),
+    ("Tool choice and parallel tool calls", &[("LLM_TOOL_CHOICE", false), ("LLM_PARALLEL_TOOL_CALLS", false)]),
+    ("Provider arguments of the chat model (JSON)", &[("LLM_MODEL_ARGS", false)]),
     ("Output length, top_p and seed", &[("LLM_MAX_TOKENS", false), ("LLM_TOP_P", false), ("LLM_SEED", false)]),
     ("Limit model and tool calls per run", &[("LLM_MAX_MODEL_CALLS", false), ("LLM_MAX_TOOL_CALLS", false)]),
     ("CodeGraph limits (output, timeouts)", &[("RELAY_CODEGRAPH_CHARS", false), ("RELAY_CODEGRAPH_MAX_FILES", false), ("RELAY_CODEGRAPH_TIMEOUT", false), ("RELAY_CODEGRAPH_SYNC_TIMEOUT", false)]),

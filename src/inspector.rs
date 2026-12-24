@@ -19,8 +19,8 @@ enum Act {
     DeleteEdge(usize),
     DeleteNode(NodeId),
     SetEdgeKind(usize, EdgeKind),
-    /// Open a subgraph's project folder in a tab of its own.
-    OpenFolder(std::path::PathBuf),
+    /// Open a subgraph's workflow (its defining file) in a tab of its own.
+    OpenSubgraph(std::path::PathBuf),
 }
 
 const MAX_RULES: usize = 8;
@@ -98,7 +98,7 @@ impl App {
                 }
                 self.mark_dirty(now);
             }
-            Some(Act::OpenFolder(dir)) => self.open_folder(&dir, now),
+            Some(Act::OpenSubgraph(manifest)) => self.open_subgraph(&manifest, now),
             None => {}
         }
     }
@@ -321,7 +321,7 @@ impl App {
                 ui.horizontal(|ui| {
                     kit::label(ui, "Keep for (s)");
                     changed |= ui.add(egui::DragValue::new(&mut c.cache_ttl).range(0..=31_536_000).speed(1.0)).changed();
-                    kit::hint(ui, "0 = for the whole run process");
+                    kit::hint(ui, "0 = no expiry. Set CACHE_URL to keep results between runs.");
                 });
             }
             changed |= kit::check(ui, &mut c.defer, "Run last (wait for every other branch)");
@@ -760,7 +760,7 @@ impl App {
     /// Call limits of one agent run and the request options of its model calls; each 0 / unset = its environment variable.
     fn limits_and_options(ui: &mut Ui, nid: u32, c: &mut crate::model::NodeCfg) -> bool {
         let mut changed = false;
-        let set = [c.max_model_calls > 0, c.max_tool_calls > 0, c.llm_timeout > 0.0, c.llm_max_retries.is_some(), c.max_tokens > 0, c.top_p.is_some(), c.seed.is_some()].iter().filter(|b| **b).count();
+        let set = [c.max_model_calls > 0, c.max_tool_calls > 0, c.llm_timeout > 0.0, c.llm_max_retries.is_some(), c.max_tokens > 0, c.top_p.is_some(), c.seed.is_some(), !c.tool_choice.is_empty(), c.parallel_tool_calls.is_some(), !c.model_args.is_empty()].iter().filter(|b| **b).count();
         let title = if set == 0 { "Limits and request options (from the environment)".to_string() } else { format!("Limits and request options ({set} set here)") };
         egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
             let mut whole = |ui: &mut Ui, label: &str, v: &mut u32, max: u32, var: &str| {
@@ -835,6 +835,29 @@ impl App {
                 }
                 (false, None) => false,
             });
+            ui.horizontal(|ui| {
+                kit::label(ui, "Tool choice");
+                changed |= kit::line(ui, &mut c.tool_choice, true);
+            });
+            kit::hint(ui, "auto, required (calls a tool before answering), none or a tool name; empty = LLM_TOOL_CHOICE.");
+            ui.horizontal(|ui| {
+                kit::label(ui, "Parallel tool calls");
+                let shown = |v: Option<bool>| match v {
+                    Some(true) => "allowed",
+                    Some(false) => "one at a time",
+                    None => "from the environment",
+                };
+                egui::ComboBox::from_id_salt(("parallel_tools", nid)).selected_text(shown(c.parallel_tool_calls)).show_ui(ui, |ui| {
+                    for v in [None, Some(true), Some(false)] {
+                        changed |= ui.selectable_value(&mut c.parallel_tool_calls, v, shown(v)).changed();
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                kit::label(ui, "Provider args");
+                changed |= kit::line(ui, &mut c.model_args, true);
+            });
+            kit::hint(ui, "A JSON object for the chat model, e.g. {\"frequency_penalty\": 0.5}; empty = LLM_MODEL_ARGS. Keys and tokens belong in the environment.");
             kit::hint(ui, "A value set here wins over the variable. A provider that does not know an option (seed, top_p) rejects the call.");
         });
         changed
@@ -909,18 +932,41 @@ impl App {
             let mut remove = None;
             for (i, (name, ty, about)) in fields.iter_mut().enumerate() {
                 kit::card(ui, |ui| {
+                    let mut optional = ty.ends_with('?');
+                    let mut kind = ty.trim_end_matches('?').to_string();
+                    let mut edited = false;
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("field").size(10.5).color(pal().muted));
                         changed |= kit::line(ui, name, true);
-                        egui::ComboBox::from_id_salt(("answer_type", nid, i)).selected_text(ty.as_str()).width(78.0).show_ui(ui, |ui| {
+                        let shown = if kind.starts_with("enum:") { "enum" } else { kind.as_str() }.to_string();
+                        egui::ComboBox::from_id_salt(("answer_type", nid, i)).selected_text(shown).width(92.0).show_ui(ui, |ui| {
                             for t in crate::model::ANSWER_TYPES {
-                                if ui.selectable_label(ty == t, t).clicked() {
-                                    *ty = t.to_string();
-                                    changed = true;
+                                if ui.selectable_label(kind == t, t).clicked() {
+                                    kind = t.to_string();
+                                    edited = true;
                                 }
+                            }
+                            if ui.selectable_label(kind.starts_with("enum:"), "enum").clicked() && !kind.starts_with("enum:") {
+                                kind = "enum:yes|no".into();
+                                edited = true;
                             }
                         });
                     });
+                    if let Some(choices) = kind.strip_prefix("enum:") {
+                        let mut choices = choices.to_string();
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("choices").size(10.5).color(pal().muted));
+                            if kit::line(ui, &mut choices, true) {
+                                kind = format!("enum:{}", choices.replace('?', ""));
+                                edited = true;
+                            }
+                        });
+                    }
+                    edited |= ui.checkbox(&mut optional, RichText::new("optional").size(10.5)).changed();
+                    if edited {
+                        *ty = format!("{kind}{}", if optional { "?" } else { "" });
+                        changed = true;
+                    }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("about").size(10.5).color(pal().muted));
                         changed |= kit::line(ui, about, false);
@@ -938,7 +984,7 @@ impl App {
                 fields.push((format!("field_{}", fields.len() + 1), "str".into(), String::new()));
                 changed = true;
             }
-            kit::hint(ui, "With fields, the model answers through a tool with exactly these fields (LangChain response_format) and the output key holds them as a dict: a rule can read state.key[\"field\"]. Without fields the answer is text.");
+            kit::hint(ui, "With fields, the model answers through a tool with exactly these fields (LangChain response_format) and the output key holds them as a dict: a rule can read state.key[\"field\"]. Without fields the answer is text. A field named address.city sits inside the object (or list[object]) field address, listed above it.");
         });
         changed
     }
@@ -947,7 +993,12 @@ impl App {
         let ident = self.graph.nodes[idx].ident.clone();
         kit::label(ui, "Python step");
         ui.label(RichText::new(format!("def {ident}(state: State) -> dict:")).monospace().size(11.0).color(pal().muted));
-        let changed = kit::area(ui, "", &mut self.graph.nodes[idx].cfg.code, 10, true);
+        let mut changed = kit::area(ui, "", &mut self.graph.nodes[idx].cfg.code, 10, true);
+        let c = &mut self.graph.nodes[idx].cfg;
+        changed |= kit::check(ui, &mut c.goto_code, "The code picks the next node (returns Command)");
+        if c.goto_code {
+            kit::hint(ui, "Return Command(update={..}, goto=\"node_name\"), or goto=[Send(\"node_name\", {..})] to run it several times. Connect the output to every node it may name; the dashed lines do not run by themselves.");
+        }
         kit::hint(ui, "The function body. `state` is the graph state (a dict); return the keys to update, e.g. return {\"summary\": text}.");
         changed
     }
@@ -1067,10 +1118,10 @@ impl App {
         let mut changed = false;
         let base = self.graph.base_dir.clone();
         let c = &mut self.graph.nodes[idx].cfg;
-        changed |= kit::field(ui, "Project folder it runs (relative to this workflow's folder)", &mut c.subgraph, true);
+        changed |= kit::field(ui, "Project folder or .relay.json file it runs (relative to this workflow's folder)", &mut c.subgraph, true);
         let dir = crate::model::subgraph_dir(base.as_deref(), &c.subgraph);
-        let found = !c.subgraph.trim().is_empty() && dir.join(crate::projectdir::MANIFEST).is_file();
-        ui.horizontal(|ui| {
+        let found = crate::model::subgraph_manifest(base.as_deref(), &c.subgraph);
+        ui.horizontal_wrapped(|ui| {
             if kit::small_button(ui, "Choose folder…", "Pick a Relay project folder") {
                 let start = base.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
                 if let Some(picked) = rfd::FileDialog::new().set_title("The Relay project this step runs").set_directory(&start).pick_folder() {
@@ -1078,11 +1129,18 @@ impl App {
                     changed = true;
                 }
             }
-            if found && kit::small_button(ui, "Open in a tab", "Edit the subgraph's workflow") {
-                *act = Some(Act::OpenFolder(dir.clone()));
+            if kit::small_button(ui, "Choose file…", "Pick a single-file .relay.json workflow") {
+                let start = base.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+                if let Some(picked) = rfd::FileDialog::new().set_title("The workflow this step runs").set_directory(&start).add_filter("Relay workflow", &["json"]).pick_file() {
+                    c.subgraph = crate::model::relative_to(base.as_deref(), &picked);
+                    changed = true;
+                }
+            }
+            if found.is_some() && kit::small_button(ui, "Open in a tab", "Edit the subgraph's workflow (or double-click the node)") {
+                *act = found.clone().map(Act::OpenSubgraph);
             }
         });
-        if !c.subgraph.trim().is_empty() && !found {
+        if !c.subgraph.trim().is_empty() && found.is_none() {
             ui.label(RichText::new(format!("No Relay project in {}", dir.display())).size(11.0).color(pal().danger));
         }
         if base.is_none() && !c.subgraph.trim().is_empty() && !std::path::Path::new(c.subgraph.trim()).is_absolute() {
@@ -1154,6 +1212,10 @@ impl App {
             if node.maps() {
                 changed |= kit::field(ui, "List (state key)", &mut node.cfg.map_over, true);
                 changed |= kit::field(ui, "Each run gets its item as state key", &mut node.cfg.map_as, true);
+                changed |= kit::field(ui, "What each run receives (Python; empty = the state plus the item)", &mut node.cfg.map_payload, true);
+                if !node.cfg.map_payload.trim().is_empty() {
+                    kit::hint(ui, "A dict built from item and state.<key>, e.g. {\"doc\": item, \"language\": state.language}. Only keys of the state reach the node.");
+                }
                 kit::hint(
                     ui,
                     "The first branch's nodes run once per item, all at the same time (LangGraph Send), each with the whole state plus its item; an empty list takes the second branch. What they write needs a reducer, e.g. “list (each node appends)”.",
@@ -1166,6 +1228,11 @@ impl App {
                 changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
                 kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is taken when the reply names no branch or several; the run log then shows the reply.");
                 changed |= kit::field(ui, "How to answer ({routes} = the branch names; empty = \"Answer with exactly one of: {routes}\")", &mut node.cfg.router_instruction, false);
+                changed |= kit::check(ui, &mut node.cfg.router_multi, "May choose several branches (they run in parallel)");
+                changed |= kit::field(ui, "Give each chosen branch a task, in state key (empty = no tasks)", &mut node.cfg.router_send, true);
+                if !node.cfg.router_send.trim().is_empty() {
+                    kit::hint(ui, "The model writes one task per piece of work; each node of the chosen branch runs once per task, reading it as state.<key>. A branch may get several tasks, so what those nodes write needs a reducer.");
+                }
                 changed |= kit::check(ui, &mut node.cfg.router_structured, "Answer through a tool (structured output)");
                 if node.cfg.router_structured {
                     kit::hint(ui, "The model answers with a route chosen from a fixed list and a one-line reason (with_structured_output), so the reply cannot drift. The model must support tool calling.");

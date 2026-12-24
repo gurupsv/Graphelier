@@ -19,6 +19,8 @@ Detail events (from a LangChain callback handler, only for work done directly in
     {"event": "node_start", "node": "ident"}
     {"event": "node_end", "node": "ident", "ms": 1234}
     {"event": "node_error", "node": "ident", "message": "..."}
+    {"event": "step_start" | "step_end" | "step_error", "node": "ident", "name": "child node", "ms": 12,
+     "output": "...", "message": "..."}   a node of the subgraph that node `ident` runs
     {"event": "llm_start", "node": "ident", "model": "...", "prompt": "last message",
      "system": "...", "user": "..."}   (`system` / `user`: the system and user messages, on the first model call of a
                                        node execution only: later calls of the same execution resend the same ones)
@@ -338,6 +340,8 @@ def main():
     if _scrubber.pii:  # streamed text arrives in pieces, which a redactor cannot check: the answer comes once, cleaned
         os.environ["RELAY_STREAM_TOKENS"] = "0"
     # Checkpoints hold raw state the scrubber has not seen: Relay's own runs keep them in memory, never in a store.
+    if os.environ.pop("CACHE_URL", "").strip() not in ("", "memory"):
+        print("CACHE_URL is not used by runs started in Relay (cached results stay in memory); it applies to runner/relay_run.py and the exported module", file=sys.stderr)
     if os.environ.pop("CHECKPOINT_URL", "").strip():
         print("CHECKPOINT_URL is not used by runs started in Relay (checkpoints stay in memory); it applies to runner/relay_run.py and the exported module", file=sys.stderr)
 

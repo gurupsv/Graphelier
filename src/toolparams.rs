@@ -287,7 +287,13 @@ pub fn ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, params: &mu
 pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: &mut crate::model::ToolDef) -> bool {
     let mut changed = false;
     let described = t.arg_docs.iter().filter(|(_, d)| !d.trim().is_empty()).count();
-    let set = described + usize::from(t.reads_state) + usize::from(t.errors_to_model) + usize::from(t.is_async);
+    let set = described
+        + usize::from(t.reads_state)
+        + usize::from(t.errors_to_model)
+        + usize::from(t.is_async)
+        + usize::from(!t.writes.trim().is_empty())
+        + usize::from(t.artifact)
+        + usize::from(!t.models.trim().is_empty());
     let title = if set == 0 { "Options".to_string() } else { format!("Options ({set} set)") };
     egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
         match parse(&t.params) {
@@ -311,6 +317,15 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
             Some(_) => {}
             None => kit::hint(ui, "Parameter descriptions need a plain parameter list (no *args, **kwargs, / or *)."),
         }
+        changed |= kit::field(ui, "Writes state keys (comma separated)", &mut t.writes, true);
+        if !t.writes.trim().is_empty() {
+            kit::hint(ui, "Set them in the body with _write_state(\"key\", value). The node that ran the tool returns them.");
+        }
+        changed |= kit::check(ui, &mut t.artifact, "Returns (content, artifact)");
+        if t.artifact {
+            kit::hint(ui, "The model reads the first value; the second stays on the tool message for code to use.");
+        }
+        changed |= kit::area(ui, "Classes for the parameters (Python, with their imports)", &mut t.models, 3, true);
         changed |= kit::check(ui, &mut t.reads_state, "Reads the workflow state");
         if t.reads_state {
             kit::hint(ui, "The body gets `state`: a copy of the workflow state as it was when the agent was called, e.g. state.get(\"ticket_id\"). Changing it changes nothing; return what the model should know.");

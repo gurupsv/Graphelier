@@ -111,6 +111,17 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (p - (a + ab * t)).length()
 }
 
+/// A branch's label, saying when its nodes run once per item or per task.
+fn branch_label(router: &Node, port: usize, name: &str) -> String {
+    if router.maps() && port == 0 {
+        format!("{name} · per {}", router.cfg.map_as.trim())
+    } else if router.sends_tasks() {
+        format!("{name} · per task")
+    } else {
+        name.to_string()
+    }
+}
+
 fn draw_port(p: &Painter, c: Pos2, z: f32, color: Color32, hot: bool) {
     let r = 4.0 * z.max(0.6);
     if hot {
@@ -323,7 +334,8 @@ impl App {
             let (a, b) = (to_screen(a), to_screen(b));
             let from = self.graph.node(e.from);
             let cond = from.is_some_and(|n| n.kind == Kind::Conditional);
-            let dashed = e.kind == EdgeKind::Dynamic;
+            let routes = from.is_some_and(Node::code_routes);
+            let dashed = e.kind == EdgeKind::Dynamic || routes;
             let backward = if lr { b.x < a.x - 4.0 * z } else { b.y < a.y - 4.0 * z };
             let (pts, label_at) = if backward {
                 // a loop runs around the far side of both cards: their right, or their bottom when flowing sideways
@@ -345,9 +357,9 @@ impl App {
                 forward_edge(a, b, z, lr)
             };
             let label = if cond {
-                from.and_then(|n| n.rules.get(e.port)).map(|rule| (rule.name.clone(), label_at))
+                from.and_then(|n| n.rules.get(e.port).map(|rule| (branch_label(n, e.port, &rule.name), label_at)))
             } else {
-                None
+                routes.then(|| ("goto".to_string(), label_at))
             };
             drawn.push(DrawnEdge { pts, label, cond, dashed });
         }
@@ -379,6 +391,20 @@ impl App {
                 let stroke = Stroke::new(1.2 * z.max(0.7), pal().selected);
                 p.extend(Shape::dashed_line(&[from, to], stroke, 2.0 * z.max(0.7), 4.0 * z.max(0.7)));
                 p.circle_filled(to, 3.0 * z.max(0.7), pal().selected);
+            }
+        }
+        // handoffs: an agent to the nodes its tools can pass the run to (from its settings, not edges)
+        for a in self.graph.nodes.iter().filter(|n| n.kind == Kind::Agent && !self.graph.is_imported(n.id)) {
+            for h in &a.cfg.handoffs {
+                let Some(b) = self.graph.nodes.iter().find(|b| b.id != a.id && b.ident == h.trim()) else { continue };
+                let (sa, sb) = (a.kind.size(), b.kind.size());
+                let right = a.pos.x + sa.x * 0.5 <= b.pos.x + sb.x * 0.5;
+                let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * 0.7));
+                let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * 0.7));
+                let stroke = Stroke::new(1.5 * z.max(0.7), pal().selected);
+                p.extend(Shape::dashed_line(&[from, to], stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7)));
+                p.circle_filled(to, 3.5 * z.max(0.7), pal().selected);
+                drawn.push(DrawnEdge { pts: vec![], label: Some(("hands off".into(), from + (to - from) * 0.5)), cond: false, dashed: true });
             }
         }
         for de in &drawn {
@@ -422,6 +448,7 @@ impl App {
         }
         let connecting = self.connecting;
         let mut start_connect: Option<Connecting> = None;
+        let mut open_child: Option<std::path::PathBuf> = None;
         let mut port_hot: Vec<(Pos2, bool)> = vec![];
 
         for id in &order {
@@ -455,6 +482,9 @@ impl App {
                 tip.on_hover_ui(|ui| self.run.badge_tooltip(ui, &name, &ident, st, now));
             }
 
+            if resp.double_clicked() && n.kind == Kind::Subgraph {
+                open_child = crate::model::subgraph_manifest(self.graph.base_dir.as_deref(), &n.cfg.subgraph);
+            }
             if resp.clicked() || resp.drag_started() {
                 let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
                 if resp.clicked() && adding {
@@ -541,6 +571,10 @@ impl App {
         }
         if let Some(c) = start_connect {
             self.connecting = Some(c);
+        }
+        if let Some(manifest) = open_child {
+            let now = ui.input(|i| i.time);
+            self.open_subgraph(&manifest, now);
         }
 
         // Live connection preview + completion

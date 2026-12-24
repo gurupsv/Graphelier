@@ -111,7 +111,20 @@ fn own_options(c: &crate::model::NodeCfg) -> String {
     if let Some(s) = c.seed {
         v.push(format!("seed={s}"));
     }
+    if !c.model_args.trim().is_empty() {
+        v.push(format!("extra={}", py_str(c.model_args.trim())));
+    }
     v.join(", ")
+}
+
+/// The node's tool settings as arguments of `_tool_options` / `_bind_tools`.
+fn tool_settings(c: &crate::model::NodeCfg) -> String {
+    let parallel = match c.parallel_tool_calls {
+        Some(true) => "True",
+        Some(false) => "False",
+        None => "None",
+    };
+    format!("{}, {parallel}", py_str(c.tool_choice.trim()))
 }
 
 /// `init_chat_model(..)` of a node with all its model settings (temperature, reasoning, `own_options`).
@@ -171,21 +184,26 @@ fn fmt_f(t: f32) -> String {
 
 /// A map router's body (`return _send_each(state, "docs", "doc", ["worker"]) or "default"`): one `Send` per item and
 /// destination, the item under its key next to the rest of the state. Same text in `tools/relay_run.py` (a `runtime` test).
-pub const SEND_EACH_HELPER: &str = r#"def _send_each(state, key, item_key, nodes):
-    """One Send per item of state[key] and node, with the item under item_key (a "for each item" router)."""
+pub const SEND_EACH_HELPER: &str = r#"def _send_each(state, key, item_key, nodes, payload=None):
+    """One Send per item of state[key] and node (a "for each item" router). The node receives payload(state, item),
+    else the state with the item under item_key."""
     items = state.get(key)
     if items is None:
         return []
     if isinstance(items, (str, bytes, dict)) or not hasattr(items, "__iter__"):
         raise TypeError(f"{key} must be a list to run a node once per item, got {type(items).__name__}")
-    return [Send(node, {**state, item_key: item}) for item in items for node in nodes]
+    return [Send(node, payload(state, item) if payload else {**state, item_key: item}) for item in items for node in nodes]
 "#;
 
 /// A "for each item" router: `_send_each(..)` for the first branch's nodes, else the default branch's name.
 pub fn map_router_def(name: &str, state: &str, n: &Node, nodes: &[String]) -> String {
     let list = nodes.iter().map(|t| py_str(t)).collect::<Vec<_>>().join(", ");
+    let payload = match n.cfg.map_payload.trim() {
+        "" => String::new(),
+        expr => format!(", lambda state, item: {}", py_expr(expr)),
+    };
     format!(
-        "def {name}(state: {state}):\n    \"\"\"{}\"\"\"\n    return _send_each(state, {}, {}, [{list}]) or {}\n",
+        "def {name}(state: {state}):\n    \"\"\"{}\"\"\"\n    return _send_each(state, {}, {}, [{list}]{payload}) or {}\n",
         doc_escape(&n.name),
         py_str(n.cfg.map_over.trim()),
         py_str(n.cfg.map_as.trim()),
@@ -196,6 +214,19 @@ pub fn map_router_def(name: &str, state: &str, n: &Node, nodes: &[String]) -> St
 /// The router function of `n` in `g`: `map_router_def` for a "for each item" router (it needs the destinations), else
 /// `router_def`.
 pub fn router_def_in(g: &crate::model::Graph, name: &str, state: &str, n: &Node) -> String {
+    if n.cfg.llm_router && !n.rules.is_empty() && !n.cfg.router_send.trim().is_empty() {
+        // the router sends the work itself, so it needs each branch's nodes
+        let branches: Vec<String> = n
+            .rules
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let nodes: Vec<String> = g.targets(n.id, i).iter().filter_map(|t| g.node(*t)).filter(|t| t.kind != Kind::End).map(|t| py_str(&t.ident)).collect();
+                format!("{}: [{}]", py_str(&r.name), nodes.join(", "))
+            })
+            .collect();
+        return llm_router_def(name, state, n, &format!("(state, {}, {{{}}})", py_str(n.cfg.router_send.trim()), branches.join(", ")));
+    }
     if n.maps() {
         let nodes: Vec<String> = g.targets(n.id, 0).iter().filter_map(|t| g.node(*t)).map(|t| t.ident.clone()).collect();
         return map_router_def(name, state, n, &nodes);
@@ -232,12 +263,25 @@ pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
     if n.kind == Kind::Subgraph {
         return subgraph_def(g, n, state);
     }
+    if n.code_routes() {
+        let mut to: Vec<String> = vec![];
+        for t in g.targets(n.id, 0).iter().filter_map(|t| g.node(*t)) {
+            let t = py_str(if t.kind == Kind::End { "__end__" } else { &t.ident });
+            if !to.contains(&t) {
+                to.push(t);
+            }
+        }
+        let plain = node_def_with(n, state, false, &g.mcp_servers, None, ("", ""), false, &[]);
+        return if to.is_empty() { plain } else { plain.replacen("-> dict:", &format!("-> Command[Literal[{}]]:", to.join(", ")), 1) };
+    }
     if !n.commands() {
         // a sub-agent reads the state its caller sees, so the caller provides it too
         let sees = n.kind == Kind::Agent && (n.cfg.tools.iter().any(|t| g.find_tool(t).is_some_and(|t| t.reads_state)) || n.cfg.subagents.iter().any(|s| !s.trim().is_empty()));
         // by id: an exporter may have renamed `n` to a free function name
         let asked = g.node(n.id).filter(|o| g.is_asked(o)).map(|o| if g.is_helper(o) { Asked::Only } else { Asked::AlsoNode });
-        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt), g.writes_history_beside(n.id));
+        let writes = g.tool_write_keys(n);
+        let sees = sees || (n.kind == Kind::Agent && !writes.is_empty());
+        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt), g.writes_history_beside(n.id), &writes);
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -281,7 +325,7 @@ fn update_dict(c: &crate::model::NodeCfg) -> String {
 /// LLM mode: a model reads the route names and descriptions and picks one.
 pub fn router_def(name: &str, state: &str, n: &Node) -> String {
     if n.cfg.llm_router && !n.rules.is_empty() {
-        return llm_router_def(name, state, n);
+        return llm_router_def(name, state, n, "");
     }
     let mut s = format!("def {name}(state: {state}) -> str:\n    \"\"\"{}\"\"\"\n", doc_escape(&n.name));
     let last = n.rules.len().saturating_sub(1);
@@ -297,7 +341,7 @@ pub fn router_def(name: &str, state: &str, n: &Node) -> String {
     s
 }
 
-fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
+fn llm_router_def(name: &str, state: &str, n: &Node, send: &str) -> String {
     let c = &n.cfg;
     let routes: Vec<String> = n
         .rules
@@ -312,10 +356,16 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
     if c.router_structured {
         extra.push_str(", structured=True");
     }
+    if !send.is_empty() {
+        extra.push_str(&format!(", send={send}"));
+    } else if c.router_multi {
+        extra.push_str(", several=True");
+    }
+    let returns = if !send.is_empty() || c.router_multi { "list" } else { "str" };
     format!(
         "@lru_cache(maxsize=None)\n\
          def {cache}():\n    return {model}\n\n\n\
-         def {name}(state: {state}) -> str:\n    \"\"\"{doc}\"\"\"\n    \
+         def {name}(state: {state}) -> {returns}:\n    \"\"\"{doc}\"\"\"\n    \
          routes = [{routes}]\n    \
          return _ask_route({cache}(), _fmt({prompt}, state), routes, {router}{extra})\n",
         model = router_node_model_call(c),
@@ -329,7 +379,7 @@ fn llm_router_def(name: &str, state: &str, n: &Node) -> String {
 /// The function for a non-router node.
 #[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
-    node_def_with(n, state, false, &[], None, ("", ""), false)
+    node_def_with(n, state, false, &[], None, ("", ""), false, &[])
 }
 
 /// How other agents use an agent: as a tool besides its node, or only as a tool (no node function).
@@ -337,6 +387,11 @@ pub fn node_def(n: &Node, state: &str) -> String {
 enum Asked {
     AlsoNode,
     Only,
+}
+
+/// State keys as a Python tuple.
+fn key_tuple(keys: &[String]) -> String {
+    format!("({},)", keys.iter().map(|k| py_str(k)).collect::<Vec<_>>().join(", "))
 }
 
 /// `tools_see_state`: one of the agent's tools reads the workflow state, so the agent runs inside `_tools_see(state)`.
@@ -392,7 +447,8 @@ fn system_message(c: &crate::model::NodeCfg, shared: (&str, &str)) -> Option<Str
     }
 }
 
-fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str), history_beside: bool) -> String {
+#[allow(clippy::too_many_arguments)]
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str), history_beside: bool, writes: &[String]) -> String {
     let c = &n.cfg;
     let asy = if n.kind == Kind::Tool && c.code_async { "async " } else { "" };
     let head = format!("{asy}def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
@@ -404,6 +460,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             }
             listed.extend(c.subagents.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| format!("ask_{s}")));
             let tools = tools_list(c, &listed, mcp);
+            let options = if tools.is_empty() { String::new() } else { format!(" + _tool_options({})", tool_settings(c)) };
             let tools = if tools.is_empty() { tools } else { format!("        tools={tools},\n") };
             let runner = format!("_{}_agent", n.ident);
             // middleware, in order: summarising (rewrites the conversation), model fallback, clearing of old tool
@@ -413,7 +470,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let approval = if ask.is_empty() { String::new() } else { format!(" + _tool_approval({ask})") };
             let guards = guardrails_call(c);
             let middleware = format!(
-                "        middleware={guards}\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){approval},\n",
+                "        middleware={guards}\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){options}{approval},\n",
                 node_model_call(&model_expr(&c.model), c),
                 c.summarize_after,
                 c.summarize_keep,
@@ -491,7 +548,9 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             }
             msgs.push("HumanMessage(prompt)".into());
             let call = format!("result = {runner}().invoke({{\"messages\": [{}]}})", msgs.join(", "));
-            if tools_see_state {
+            if !writes.is_empty() {
+                s.push_str(&format!("    with _tools_see(state, {}) as written:\n        {call}\n", key_tuple(writes)));
+            } else if tools_see_state {
                 s.push_str(&format!("    with _tools_see(state):\n        {call}\n"));
             } else {
                 s.push_str(&format!("    {call}\n"));
@@ -503,7 +562,10 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 s.push_str(&format!("    reply = _guard_value(result[\"structured_response\"], {guards})\n"));
             }
             let key = py_str(&c.output_key);
-            let own = if c.resume { format!(", {conversation}: [m for m in result[\"messages\"] if m.type != \"system\"]") } else { String::new() };
+            let mut own = if c.resume { format!(", {conversation}: [m for m in result[\"messages\"] if m.type != \"system\"]") } else { String::new() };
+            if !writes.is_empty() {
+                own.push_str(", **written");
+            }
             if c.use_history {
                 let said = if c.answer_fields.is_empty() { "reply" } else { "json.dumps(reply, ensure_ascii=False)" };
                 let said = format!("[*_guard([HumanMessage(prompt)], {guards}), AIMessage({said})]");
@@ -521,7 +583,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
         }
         Kind::Model => {
             let tools = tools_list(c, &c.tools.iter().filter(|t| crate::mcp::server_of(t).is_none()).cloned().collect::<Vec<_>>(), mcp);
-            let bind = if tools.is_empty() { String::new() } else { format!(".bind_tools({tools})") };
+            let bound = |model: String| if tools.is_empty() { model } else { format!("_bind_tools({model}, {tools}, {})", tool_settings(c)) };
             let runner = format!("_{}_llm", n.ident);
             let own = own_system(c);
             let system = if c.shared_prompt { format!("_with_shared({own}{})", shared_args(shared)) } else { own };
@@ -537,8 +599,9 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 (format!("@lru_cache(maxsize=None)\ndef {name}():\n    return _summarization(lambda: {model}, {}, {})\n\n\n", c.summarize_after, c.summarize_keep), format!("{name}()"))
             };
             format!(
-                "@lru_cache(maxsize=None)\ndef {runner}():\n    return _with_model_fallbacks({model}{bind}, lambda name: {}{bind}, [{}])\n\n\n{summary_fn}{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {}, {}, {summary})\n",
-                node_model_call("name", c),
+                "@lru_cache(maxsize=None)\ndef {runner}():\n    return _with_model_fallbacks({}, lambda name: {}, [{}])\n\n\n{summary_fn}{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {}, {}, {summary})\n",
+                bound(model.clone()),
+                bound(node_model_call("name", c)),
                 fallbacks.join(", "),
                 py_str(c.output_key.trim()),
                 guardrails_call(c),
@@ -551,7 +614,8 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let tools = if tools.is_empty() { "[]".to_string() } else { tools };
             let ask = approval_names(c, mcp);
             let ask = if ask.is_empty() { "[]".to_string() } else { ask };
-            format!("{} = _loop_tools(ToolNode({tools}), {ask}, {})\n", n.ident, c.max_tool_calls)
+            let writes = if writes.is_empty() { String::new() } else { format!(", writes={}", key_tuple(writes)) };
+            format!("{} = _loop_tools(ToolNode({tools}), {ask}, {}{writes})\n", n.ident, c.max_tool_calls)
         }
         Kind::Tool => format!("{head}{}\n", body(&c.code, "return {}")),
         Kind::UpdateState => format!("{head}    return {}\n", update_dict(c)),
@@ -670,7 +734,8 @@ pub const BOUNDED_HELPER: &str = r#"def _bounded(fn, seconds=0.0):
 pub const SUBGRAPH_HELPER: &str = r#"def _subgraph_call(graph, state, inputs, outputs, start):
     """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
     workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
-    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}})
+    steps = [name for name in graph.nodes if name != "__start__"]  # the run log shows these under this node
+    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}}, {"metadata": {"relay_steps": steps}})
     return {here: result[key] for here, key in outputs if key in result}
 "#;
 
@@ -703,6 +768,12 @@ pub struct Subgraph {
 /// Sizes and modification times of the files of a project folder (not `.relay`, `runner`, `.git`).
 fn fingerprint(dir: &std::path::Path) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    if let Ok(m) = std::fs::metadata(dir) {
+        if m.is_file() {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+            return h ^ m.len().wrapping_mul(0x0100_0000_01b3) ^ t;
+        }
+    }
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
@@ -732,15 +803,27 @@ fn fingerprint(dir: &std::path::Path) -> u64 {
     h
 }
 
+/// Reads the workflow of a project folder or of a single `.relay.json` file.
+pub fn read_subgraph(target: &std::path::Path) -> Result<(crate::model::Graph, String), String> {
+    if target.is_file() {
+        let text = crate::safefs::read_text(target).map_err(|e| e.to_string())?;
+        let mut loaded = crate::project::from_json(&text)?;
+        loaded.graph.base_dir = target.parent().map(std::path::Path::to_path_buf);
+        return Ok((loaded.graph, loaded.name));
+    }
+    let opened = crate::projectdir::read_dir(target)?;
+    Ok((opened.loaded.graph, opened.loaded.name))
+}
+
 /// The project a subgraph node runs, generated as a module, or why it cannot be (the texts the runtime uses).
 pub fn subgraph_of(g: &crate::model::Graph, n: &Node) -> Result<Subgraph, String> {
     let rel = n.cfg.subgraph.trim();
-    let dir = crate::model::subgraph_dir(g.base_dir.as_deref(), rel);
     let missing = || format!("{}: the subgraph project “{rel}” does not exist", n.name);
-    if rel.is_empty() || !dir.join(crate::projectdir::MANIFEST).is_file() {
-        return Err(missing());
-    }
-    let canon = dir.canonicalize().map_err(|_| missing())?;
+    let manifest = crate::model::subgraph_manifest(g.base_dir.as_deref(), rel).ok_or_else(missing)?;
+    // a folder is known by its path, a single file by its own (so two files of one folder are not a cycle)
+    let folder = manifest.file_name().is_some_and(|f| f == crate::projectdir::MANIFEST);
+    let target = if folder { manifest.parent().ok_or_else(missing)? } else { manifest.as_path() };
+    let canon = target.canonicalize().map_err(|_| missing())?;
     let own = g.base_dir.as_ref().and_then(|b| b.canonicalize().ok());
     if own.as_ref() == Some(&canon) || SUBGRAPH_STACK.with(|s| s.borrow().contains(&canon)) {
         return Err(format!("{}: the subgraph project “{rel}” runs this workflow again (a cycle)", n.name));
@@ -751,9 +834,7 @@ pub fn subgraph_of(g: &crate::model::Graph, n: &Node) -> Result<Subgraph, String
             return Ok(s);
         }
     }
-    let opened = crate::projectdir::read_dir(&canon).map_err(|e| format!("{}: the subgraph project “{rel}” does not load: {e}", n.name))?;
-    let child = opened.loaded.graph;
-    let name = opened.loaded.name;
+    let (child, name) = read_subgraph(&canon).map_err(|e| format!("{}: the subgraph project “{rel}” does not load: {e}", n.name))?;
     SUBGRAPH_STACK.with(|s| s.borrow_mut().extend(own.clone().into_iter().chain([canon.clone()])));
     let module = crate::export::langgraph_python(&child, &name);
     SUBGRAPH_STACK.with(|s| {
@@ -820,6 +901,7 @@ pub fn subgraph_def(g: &crate::model::Graph, n: &Node, state: &str) -> String {
 /// `InjectedState` would give that graph's messages, not the workflow's keys); tool calls in worker threads see it.
 /// Same text in `tools/relay_run.py`.
 pub const STATE_HELPER: &str = r#"_STATE = contextvars.ContextVar("relay_state", default=None)
+_WRITES = contextvars.ContextVar("relay_writes", default=None)
 
 
 def _state() -> dict:
@@ -827,14 +909,28 @@ def _state() -> dict:
     return dict(_STATE.get() or {})
 
 
+def _write_state(key: str, value) -> None:
+    """A tool sets a state key; the node that ran the tool returns it with its own update."""
+    writes = _WRITES.get()
+    if writes is None or key not in writes[0]:
+        raise ValueError(f"this tool may not write state.{key}: name it in the tool's \"Writes state keys\"")
+    writes[1].append((key, value))
+
+
 @contextlib.contextmanager
-def _tools_see(state):
-    """While an agent runs, its tools that read the state (`_state()`) see this one."""
-    token = _STATE.set(state)
+def _tools_see(state, writes=()):
+    """While an agent runs, its tools that read the state (`_state()`) see this one. Gives a dict that holds, once the
+    block ends, what they wrote: the last value of a key wins, lists written to the same key are joined."""
+    written, calls = {}, []
+    token, token_w = _STATE.set(state), _WRITES.set((tuple(writes), calls))
     try:
-        yield
+        yield written
     finally:
         _STATE.reset(token)
+        _WRITES.reset(token_w)
+        for key, value in calls:
+            old = written.get(key)
+            written[key] = old + value if isinstance(old, list) and isinstance(value, list) else value
 "#;
 
 /// The text a tool's exception becomes when `ToolDef::errors_to_model` is set (same in `tools/relay_run.py`).
@@ -845,13 +941,16 @@ pub fn tool_def(t: &ToolDef) -> String {
     let mut code = body(&t.code, "return \"\"");
     if t.errors_to_model {
         let inner: String = code.lines().map(|l| if l.trim().is_empty() { "\n".to_string() } else { format!("    {l}\n") }).collect();
-        code = format!("    try:\n{inner}    except Exception as e:  # errors go back to the model\n        {TOOL_ERROR_RETURN}\n");
+        let back = if t.artifact { format!("{TOOL_ERROR_RETURN}, None") } else { TOOL_ERROR_RETURN.to_string() };
+        code = format!("    try:\n{inner}    except Exception as e:  # errors go back to the model\n        {back}\n");
     }
     if t.reads_state {
         code = format!("    state = _state()  # a copy of the workflow state\n{code}");
     }
     let def = format!(
-        "@tool\n{}def {}({}) -> {}:\n    \"\"\"{}\"\"\"\n{}\n",
+        "{}@tool{}\n{}def {}({}) -> {}:\n    \"\"\"{}\"\"\"\n{}\n",
+        if t.models.trim().is_empty() { String::new() } else { format!("{}\n\n\n", t.models.trim_end()) },
+        if t.artifact { "(response_format=\"content_and_artifact\")" } else { "" },
         if t.is_async { "async " } else { "" },
         t.name,
         params,
@@ -942,12 +1041,30 @@ pub const CALL_LIMITS_HELPER: &str = r#"def _call_limits(model: int = 0, tools: 
 /// a tool named after the node (`ToolStrategy`, so any model that calls tools can do it); the agent's output key gets
 /// them as a dict. Same text in `tools/relay_run.py` (a `runtime` test compares them).
 pub const ANSWER_FORMAT_HELPER: &str = r#"def _answer_format(name: str, fields: list):
-    """A structured answer: `fields` is [(name, type, description)], the type one of str, int, float, bool, list[str]."""
+    """A structured answer: `fields` is [(name, type, description)]. The name `a.b` is field b of the object (or of each
+    object of the list) `a`, listed before it. Types: str, int, float, bool, list[str], object, list[object] and
+    enum:one|two; a trailing ? makes a field optional."""
     from langchain.agents.structured_output import ToolStrategy
 
     kinds = {"str": {"type": "string"}, "int": {"type": "integer"}, "float": {"type": "number"}, "bool": {"type": "boolean"}, "list[str]": {"type": "array", "items": {"type": "string"}}}
-    props = {f: dict(kinds[t], **({"description": d} if d else {})) for f, t, d in fields}
-    schema = {"title": name, "description": "Give your answer with these fields.", "type": "object", "properties": props, "required": [f for f, _, _ in fields]}
+    schema = {"title": name, "description": "Give your answer with these fields.", "type": "object", "properties": {}, "required": []}
+    objects = {"": schema}
+    for path, kind, description in fields:
+        parent, _, leaf = path.rpartition(".")
+        optional = kind.endswith("?")
+        kind = kind.rstrip("?")
+        if kind in ("object", "list[object]"):
+            objects[path] = {"type": "object", "properties": {}, "required": []}
+            field = objects[path] if kind == "object" else {"type": "array", "items": objects[path]}
+        elif kind.startswith("enum:"):
+            field = {"type": "string", "enum": [choice.strip() for choice in kind[5:].split("|")]}
+        else:
+            field = dict(kinds[kind])
+        if description:
+            field["description"] = description
+        objects[parent]["properties"][leaf] = field
+        if not optional:
+            objects[parent]["required"].append(leaf)
     return ToolStrategy(schema)
 "#;
 
@@ -1043,15 +1160,18 @@ pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
 
 /// MCP tools for an agent (`mcp.rs`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
 pub const MCP_HELPER: &str = r#"_MCP_LISTED = {}
+_MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
 
 
 def _mcp_tools(name, server):
     """The tools of MCP server `name` (LangChain's MCP adapters), listed once per process and made callable from
     synchronous nodes: each call opens a session, runs the tool and returns its text. `server`: {"transport": "stdio",
     "command", "args", "env": [names of variables passed on]} or {"transport": "http", "url", "headers": {header: value,
-    $VAR read from the environment}}, and "tools": the ones to keep (empty = all)."""
+    $VAR read from the environment}}, and "tools": the ones to keep (empty = all). Optional: "session": one session
+    for the whole process; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
     import asyncio
     import concurrent.futures
+    import threading
 
     try:
         from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -1059,7 +1179,7 @@ def _mcp_tools(name, server):
         raise ImportError("MCP servers need the package langchain-mcp-adapters (pip install langchain-mcp-adapters)") from e
     from langchain_core.tools import StructuredTool
 
-    def run(coro):
+    def run(coro, loop=None):
         raw = os.environ.get("RELAY_MCP_TIMEOUT", "").strip()
         try:
             seconds = float(raw) if raw else None  # unset: no timeout of Relay's own
@@ -1075,6 +1195,8 @@ def _mcp_tools(name, server):
             except asyncio.TimeoutError:
                 raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (RELAY_MCP_TIMEOUT)") from None
 
+        if loop is not None:  # a kept session lives on its own loop
+            return asyncio.run_coroutine_threadsafe(limited(), loop).result()
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -1093,43 +1215,133 @@ def _mcp_tools(name, server):
             return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in out)
         return str(out)
 
-    if name not in _MCP_LISTED:
+    def connection():
         if server["transport"] == "http":
             headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
-            conn = {"transport": "streamable_http", "url": server["url"], "headers": headers}
+            return {"transport": "streamable_http", "url": server["url"], "headers": headers}
+        env = {k: need(k) for k in server.get("env", [])}
+        return {"transport": "stdio", "command": server["command"], "args": list(server.get("args", [])), "env": env}
+
+    def client():
+        return MultiServerMCPClient({name: connection()})
+
+    def kept():
+        """The one session of this server, opened on first use and held until the process ends."""
+        with _MCP_SESSIONS.setdefault("", threading.Lock()):
+            if name not in _MCP_SESSIONS:
+                opened, ready, loop = client(), concurrent.futures.Future(), asyncio.new_event_loop()
+                threading.Thread(target=loop.run_forever, daemon=True).start()
+
+                async def hold():
+                    try:
+                        async with opened.session(name) as session:
+                            ready.set_result(session)
+                            await asyncio.Event().wait()
+                    except BaseException as e:  # noqa: BLE001 - reported to whoever asked for the session
+                        if not ready.done():
+                            ready.set_exception(e)
+
+                asyncio.run_coroutine_threadsafe(hold(), loop)
+
+                async def opening():
+                    return await asyncio.wrap_future(ready)
+
+                _MCP_SESSIONS[name] = (loop, run(opening()))
+            return _MCP_SESSIONS[name]
+
+    def using(make):
+        """Runs `make(session)` in this server's session: the kept one, else one of its own."""
+        if server.get("session"):
+            loop, session = kept()
+            return run(make(session), loop)
+
+        async def once():
+            async with client().session(name) as session:
+                return await make(session)
+
+        return run(once())
+
+    if name not in _MCP_LISTED:
+        if server.get("session"):
+            from langchain_mcp_adapters.tools import load_mcp_tools
+
+            _MCP_LISTED[name] = using(load_mcp_tools)
         else:
-            env = {k: need(k) for k in server.get("env", [])}
-            conn = {"transport": "stdio", "command": server["command"], "args": list(server.get("args", [])), "env": env}
-        _MCP_LISTED[name] = run(MultiServerMCPClient({name: conn}).get_tools(server_name=name))
+            _MCP_LISTED[name] = run(client().get_tools(server_name=name))
+    loop = kept()[0] if server.get("session") else None
     keep = set(server.get("tools") or [])
-    return [
-        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw))))(t))
+    out = [
+        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw), loop)))(t))
         for t in _MCP_LISTED[name]
         if not keep or t.name in keep
     ]
+    if server.get("resources"):
+        known = "".join(f"\n- {r.uri}: {r.description or r.name}" for r in using(lambda s: s.list_resources()).resources)
+
+        def read_resource(uri: str) -> str:
+            got = using(lambda s: s.read_resource(uri))
+            return "\n".join(getattr(c, "text", None) or f"(binary content, {c.mimeType})" for c in got.contents)
+
+        about = f"Read a resource of the {name} server by its URI." + (f" Resources:{known}" if known else "")
+        out.append(StructuredTool.from_function(read_resource, name=f"{name}_read_resource", description=about))
+    if server.get("prompts"):
+        known = "".join(f"\n- {p.name}({', '.join(a.name for a in p.arguments or [])}): {p.description or ''}" for p in using(lambda s: s.list_prompts()).prompts)
+
+        def get_prompt(prompt: str, arguments: dict | None = None) -> str:
+            got = using(lambda s: s.get_prompt(prompt, {k: str(v) for k, v in (arguments or {}).items()}))
+            return "\n".join(f"{m.role}: {getattr(m.content, 'text', None) or m.content}" for m in got.messages)
+
+        about = f"Get a prompt of the {name} server, filled with its arguments." + (f" Prompts:{known}" if known else "")
+        out.append(StructuredTool.from_function(get_prompt, name=f"{name}_get_prompt", description=about))
+    return out
 "#;
 
 /// An LLM router's question and how its answer is read. Same text in `tools/relay_run.py` (a `runtime` test compares them).
 /// The default instruction gives the prompt routers always had.
-pub const ASK_ROUTE_HELPER: &str = r#"def _ask_route(llm, prompt, routes, router="", instruction="", structured=False) -> str:
+pub const ASK_ROUTE_HELPER: &str = r#"def _routes(reply, routes, router="") -> list:
+    """The routes a reply names, for a router that may take several; the last route, with a note, when it names none."""
+    text = str(reply or "").lower()
+    found = [str(name) for name, _ in routes if re.search(r"(?<![\w-])" + re.escape(str(name).lower()) + r"(?![\w-])", text)]
+    return found or [_route(reply, routes, router)]
+
+
+def _ask_route(llm, prompt, routes, router="", instruction="", structured=False, several=False, send=None):
     """An LLM router's choice. The prompt gets the routes with their descriptions, then the instruction ({routes} = the
-    names; empty = "Answer with exactly one of: {routes}"). `structured`: the model answers through a tool whose `route`
-    must be one of the names (LangChain `with_structured_output`); otherwise its reply is read by `_route`."""
+    names; empty = a default for the mode). `structured`: the model answers through a tool whose routes must be among the
+    names (LangChain `with_structured_output`); otherwise its reply is read by `_route`. `several`: a list of routes,
+    which run in parallel. `send`, as (state, key, {route: nodes}): the model gives each route it uses a task, and every
+    node of that route runs once per task (LangGraph `Send`), the task in the state key."""
     prompt = _guard_value(prompt, _guardrails([]))
     names = [n for n, _ in routes]
-    text = (instruction or "Answer with exactly one of: {routes}").replace("{routes}", ", ".join(names))
+    default = "Answer with exactly one of: {routes}"
+    if several:
+        default = "Answer with one or more of: {routes}, separated by commas."
+    if send:
+        default = "Give one task for each piece of work, choosing its route from: {routes}. A route may get several tasks."
+    text = (instruction or default).replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
-    if not structured:
-        return _route(_text(llm.invoke(prompt).content), routes, router)
-    schema = {
-        "title": "choose_route",
-        "description": "The route to take.",
-        "type": "object",
-        "properties": {"route": {"type": "string", "enum": names}, "reason": {"type": "string", "description": "One sentence: why this route."}},
-        "required": ["route", "reason"],
-    }
+    if not structured and not send:
+        reply = _text(llm.invoke(prompt).content)
+        return _routes(reply, routes, router) if several else _route(reply, routes, router)
+    one = {"type": "string", "enum": names}
+    if send:
+        task = {"type": "object", "properties": {"route": one, "input": {"type": "string", "description": "What this task is about."}}, "required": ["route", "input"]}
+        title, fields = "choose_tasks", {"tasks": {"type": "array", "items": task, "minItems": 1}}
+    elif several:
+        title, fields = "choose_routes", {"routes": {"type": "array", "items": one, "minItems": 1}}
+    else:
+        title, fields = "choose_route", {"route": one}
+    fields["reason"] = {"type": "string", "description": "One sentence: why."}
+    schema = {"title": title, "description": "The route to take.", "type": "object", "properties": fields, "required": list(fields)}
     answer = llm.with_structured_output(schema).invoke(prompt)
-    return _route((answer or {}).get("route", "") if isinstance(answer, dict) else "", routes, router)
+    answer = answer if isinstance(answer, dict) else {}
+    if send:
+        state, key, nodes = send
+        sends = [Send(node, {**state, key: t.get("input", "")}) for t in answer.get("tasks") or [] for node in nodes.get(t.get("route"), [])]
+        return sends or [_route("", routes, router)]
+    if several:
+        return [n for n in names if n in (answer.get("routes") or [])] or [_route("", routes, router)]
+    return _route(answer.get("route", ""), routes, router)
 "#;
 
 /// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
@@ -1339,7 +1551,7 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
     return out"#;
 
 /// The Tool node of a drawn loop. Same text in `tools/relay_run.py`.
-pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=0):
+pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=0, writes=()):
     """The Tool node of a drawn agent loop: `tools` (a ToolNode) runs the calls of the latest reply, and its tools see
     the workflow state. A call to a tool named in `ask` waits for a person first (the same interrupt as an agent's
     "ask first": approve, edit or reject). `max_calls` (else LLM_MAX_TOOL_CALLS) limits the calls of one turn."""
@@ -1374,10 +1586,10 @@ pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=
                     raise ValueError(f"unknown decision {decision['type']!r}: approve, edit or reject")
         changed = [edited.get(c["id"], c) for c in calls]
         allowed = [c for c in changed if c["id"] not in refused]
-        results = []
+        results, written = [], {}
         if allowed or not calls:
             asked = [*messages[:-1], last.model_copy(update={"tool_calls": allowed})] if calls else messages
-            with _tools_see(state):
+            with _tools_see(state, writes) as written:
                 out = tools.invoke({**state, "messages": asked}, config)
             if not isinstance(out, dict):
                 return out
@@ -1390,9 +1602,36 @@ pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=
             results.sort(key=lambda m: order.index(m.tool_call_id))
         if edited:  # the history shows what really ran (same message id: replaced in place)
             results = [last.model_copy(update={"tool_calls": changed}), *results]
-        return {"messages": results}
+        return {"messages": results, **written}
 
     return run"#;
+
+/// The node cache of a graph with cached nodes. Same text in `tools/relay_run.py`.
+pub const CACHE_HELPER: &str = r#"def _node_cache():
+    """Where cached node results are kept, from CACHE_URL: in memory (unset or "memory"), sqlite:PATH (or a path ending
+    in .db) or redis://.... A durable one also serves later runs, so results of a node you changed stay until they expire."""
+    url = os.environ.get("CACHE_URL", "").strip()
+    if url in ("", "memory"):
+        from langgraph.cache.memory import InMemoryCache
+
+        return InMemoryCache()
+    if url.startswith("sqlite:") or url.endswith((".db", ".sqlite", ".sqlite3")):
+        try:
+            from langgraph.cache.sqlite import SqliteCache
+        except ImportError:
+            raise ImportError("CACHE_URL names a SQLite file: pip install langgraph-checkpoint-sqlite") from None
+        path = url[len("sqlite:"):] if url.startswith("sqlite:") else url
+        return SqliteCache(path=path[2:] if path.startswith("//") else path)
+    if url.startswith(("redis://", "rediss://")):
+        try:
+            from langgraph.cache.redis import RedisCache
+            from redis import Redis
+        except ImportError:
+            raise ImportError("CACHE_URL names a Redis server: pip install redis") from None
+        return RedisCache(Redis.from_url(url))
+    scheme = url.split("://")[0] + "://..." if "://" in url else "a value"
+    raise ValueError(f"CACHE_URL must be memory, sqlite:PATH (or a path ending in .db) or redis://..., got {scheme}")
+"#;
 
 pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
     """The graph's checkpointer, from CHECKPOINT_URL: memory, sqlite:PATH (or a path ending in .db) or postgresql://...
@@ -1428,10 +1667,63 @@ pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
     raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
 "#;
 
+/// Tool choice and parallel tool calls. Same text in `tools/relay_run.py` (a `runtime` test compares them).
+pub const TOOL_SETTINGS_HELPER: &str = r#"def _tool_settings(choice: str = "", parallel=None) -> tuple:
+    """How a model uses its tools. `choice`: auto, required, none or a tool name (else LLM_TOOL_CHOICE); `parallel`:
+    may one reply call several tools (else LLM_PARALLEL_TOOL_CALLS, 1 or 0). Empty / None = the provider's default."""
+    choice = choice or os.environ.get("LLM_TOOL_CHOICE", "").strip()
+    if parallel is None:
+        value = os.environ.get("LLM_PARALLEL_TOOL_CALLS", "").strip().lower()
+        if value not in ("", "0", "false", "no", "1", "true", "yes"):
+            raise ValueError(f"LLM_PARALLEL_TOOL_CALLS must be 1 or 0, got {value!r}")
+        parallel = value in ("1", "true", "yes") if value else None
+    return choice, parallel
+
+
+def _forces_a_call(choice: str) -> bool:
+    return choice not in ("", "auto", "none")
+
+
+def _tool_options(choice: str = "", parallel=None) -> list:
+    """The tool settings (`_tool_settings`) as agent middleware. A choice that forces a call holds only until the first
+    tool result, or the agent could never answer."""
+    choice, parallel = _tool_settings(choice, parallel)
+    if not choice and parallel is None:
+        return []
+    from langchain.agents.middleware import wrap_model_call
+
+    @wrap_model_call
+    def tool_options(request, handler):
+        changes = {}
+        if parallel is not None:
+            changes["model_settings"] = {**request.model_settings, "parallel_tool_calls": parallel}
+        answered = bool(request.messages) and request.messages[-1].type == "tool"
+        if choice and request.response_format is None and not (answered and _forces_a_call(choice)):
+            changes["tool_choice"] = "any" if choice == "required" else choice
+        return handler(request.override(**changes))
+
+    return [tool_options]
+
+
+def _bind_tools(model, tools, choice: str = "", parallel=None):
+    """`model.bind_tools(tools)` with the tool settings (`_tool_settings`), for the Model node of a drawn loop."""
+    choice, parallel = _tool_settings(choice, parallel)
+    options = {} if parallel is None else {"parallel_tool_calls": parallel}
+    if not choice:
+        return model.bind_tools(tools, **options)
+    chosen = model.bind_tools(tools, tool_choice="any" if choice == "required" else choice, **options)
+    if not _forces_a_call(choice):
+        return chosen
+    from langchain_core.runnables import RunnableLambda
+
+    free = model.bind_tools(tools, **options)
+    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+"#;
+
 /// `**_llm_options(..)` of every model call: the same text is in `tools/relay_run.py` (a `runtime` test compares them).
 pub const LLM_OPTIONS_HELPER: &str = r#"def _llm_options(reasoning: str = "", **own) -> dict:
     """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
-    and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
+    `extra` and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),
     LLM_MAX_RETRIES, LLM_MAX_TOKENS (output length), LLM_TOP_P (0 to 1), LLM_SEED, LLM_REASONING_EFFORT."""
     options = {}
     for name, key, cast in (
@@ -1460,6 +1752,18 @@ pub const LLM_OPTIONS_HELPER: &str = r#"def _llm_options(reasoning: str = "", **
         if effort not in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
             raise ValueError(f"LLM_REASONING_EFFORT must be one of none, minimal, low, medium, high, xhigh, max, got {effort!r}")
         options["reasoning_effort"] = effort
+    # further arguments of the provider's chat model, a JSON object; the node's replaces the variable's
+    name, text = ("The node's provider arguments", own["extra"]) if own.get("extra") else ("LLM_MODEL_ARGS", os.environ.get("LLM_MODEL_ARGS", "").strip())
+    if text:
+        import json
+
+        try:
+            extra = json.loads(text)
+        except ValueError:
+            extra = None
+        if not isinstance(extra, dict):
+            raise ValueError(f"{name} must be a JSON object, got {text!r}")
+        options.update(extra)
     return options
 "#;
 const TEXT_HELPER: &str = "def _text(content) -> str:\n    \"\"\"Chat models may return a string or a list of content blocks.\"\"\"\n    if isinstance(content, list):\n        return \"\".join(b.get(\"text\", \"\") if isinstance(b, dict) else str(b) for b in content)\n    return str(content)\n";
@@ -1486,7 +1790,7 @@ pub fn context_label(key: &str, own: bool) -> String {
 /// What replaces a tool result that was cleared from the conversation.
 const CLEARED_PLACEHOLDER: &str = "[earlier tool output cleared to save context; run the command again if you need it]";
 
-const IMPORTS: [(&str, &str); 36] = [
+const IMPORTS: [(&str, &str); 35] = [
     ("os.environ", "import os"),
     ("contextvars.", "import contextvars"),
     ("contextlib.", "import contextlib"),
@@ -1518,7 +1822,6 @@ const IMPORTS: [(&str, &str); 36] = [
     ("RetryPolicy(", "from langgraph.types import RetryPolicy"),
     ("get_stream_writer(", "from langgraph.config import get_stream_writer"),
     ("CachePolicy(", "from langgraph.types import CachePolicy"),
-    ("InMemoryCache()", "from langgraph.cache.memory import InMemoryCache"),
     ("RemoveMessage(", "from langchain_core.messages import RemoveMessage"),
     ("REMOVE_ALL_MESSAGES", "from langgraph.graph.message import REMOVE_ALL_MESSAGES"),
     ("ToolNode(", "from langgraph.prebuilt import ToolNode"),
@@ -1607,7 +1910,7 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(ANSWER_FORMAT_HELPER);
         out.push_str("\n\n");
     }
-    if (code.contains("_state()") || code.contains("_tools_see(") || code.contains("_loop_tools(")) && !existing.contains("def _state(") {
+    if (code.contains("_state()") || code.contains("_write_state(") || code.contains("_tools_see(") || code.contains("_loop_tools(")) && !existing.contains("def _state(") {
         out.push_str(STATE_HELPER);
         out.push_str("\n\n");
     }
@@ -1663,8 +1966,16 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(SEND_EACH_HELPER);
         out.push_str("\n\n");
     }
+    if code.contains("cache=_node_cache()") && !existing.contains("def _node_cache(") {
+        out.push_str(CACHE_HELPER);
+        out.push_str("\n\n");
+    }
     if code.contains("checkpointer=_checkpointer(") && !existing.contains("def _checkpointer(") {
         out.push_str(CHECKPOINTER_HELPER);
+        out.push_str("\n\n");
+    }
+    if (code.contains("_tool_options(") || code.contains("_bind_tools(")) && !existing.contains("def _tool_settings(") {
+        out.push_str(TOOL_SETTINGS_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("_llm_options(") && !existing.contains("def _llm_options(") {
@@ -1733,7 +2044,7 @@ mod tests {
         g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
         let off = node_def(g.node(id).unwrap(), "State");
         assert!(off.contains("tools=[lookup],\n        middleware=_guardrails([], \"\", \"\")\n        + _summarization(lambda: init_chat_model("), "{off}");
-        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _context_edits(0, 0)\n        + _call_limits(0, 0),\n"), "{off}");
+        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _context_edits(0, 0)\n        + _call_limits(0, 0) + _tool_options(\"\", None),\n"), "{off}");
         assert!(!off.contains("_tool_approval"), "{off}");
         {
             let c = &mut g.node_mut(id).unwrap().cfg;
@@ -1741,7 +2052,7 @@ mod tests {
             c.clear_after = 15000;
         }
         let on = node_def(g.node(id).unwrap(), "State");
-        assert!(on.contains("        + _context_edits(6, 15000)\n        + _call_limits(0, 0),"), "{on}");
+        assert!(on.contains("        + _context_edits(6, 15000)\n        + _call_limits(0, 0) + _tool_options(\"\", None),"), "{on}");
         let support = support_for(&on, "");
         assert!(support.contains("def _context_edits(") && support.contains("class _ChunkedClearToolUses(") && support.contains("CLEARED_PLACEHOLDER = \"[earlier tool output cleared"), "{support}");
         assert!(support.contains("from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware"), "{support}");
@@ -1764,7 +2075,7 @@ mod tests {
         }
         let f = node_def(g.node(id).unwrap(), "State");
         assert!(f.contains("+ _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [\"anthropic:claude-haiku-5-5\", os.environ.get(\"BACKUP_MODEL\", \"openai:gpt-4o-mini\")])"), "{f}");
-        assert!(f.contains("+ _context_edits(6, 15000)\n        + _call_limits(0, 0) + _tool_approval([\"lookup\"]),\n"), "{f}");
+        assert!(f.contains("+ _context_edits(6, 15000)\n        + _call_limits(0, 0) + _tool_options(\"\", None) + _tool_approval([\"lookup\"]),\n"), "{f}");
         let support = support_for(&f, "");
         assert!(support.contains("def _model_fallback(") && support.contains("def _tool_approval(") && support.contains("LLM_FALLBACK_MODELS"), "{support}");
         let ident = g.node(id).unwrap().ident.clone();
