@@ -283,6 +283,7 @@ package_app() { # platform-arch, binary
   install -m 755 "$2" "$app/Contents/MacOS/$BIN"
   # strip warns that it invalidates the signature; the app is signed again below
   strip -x "$app/Contents/MacOS/$BIN" 2>/dev/null || die "strip failed"
+  install -m 644 "$ROOT/assets/icon/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
   cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -292,6 +293,7 @@ package_app() { # platform-arch, binary
   <key>CFBundleDisplayName</key><string>$APP_NAME</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>$BIN</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>

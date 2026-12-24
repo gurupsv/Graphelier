@@ -22,18 +22,21 @@ step-by-step instructions from it.
 **What it is for.** Working in a dark or a light window, or matching the rest of the computer.
 
 **How to use.** Settings (the gear, `Ctrl/Cmd+,`) > General > **Appearance**: *Auto*, *Light* or *Dark*. It applies at
-once to every screen, the Run viewer included. *Auto* follows the system's setting and changes with it while Relay is
+once to every screen, the Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a
+light and a dark version. *Auto* follows the system's setting and changes with it while Relay is
 open.
 
 **Settings.** Kept in the settings file on this computer (not in workflows). Default: *Auto*. *Reset all settings*
 returns to *Auto*. There is no environment variable.
 
 **Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this
-choice.
+choice. The icon in Finder, and the Dock icon while Relay is closed, is always the dark one; so is the macOS app
+switcher's (Cmd+Tab). Linux on Wayland and the Windows `.exe` file show no Relay icon yet.
 
 **Verified.** Tests cover saving, the switch from a simulated system theme and both appearances. Screens were checked
 in images rendered without a window, and the dark graph screen in the running app on macOS. Not tried: switching the
 real system appearance, Windows, Linux.
+The app icon showed in both appearances in the macOS app, and followed a change while it ran (checked by hand).
 
 
 ## Agent loop drawn as blocks (Model and Tool node)

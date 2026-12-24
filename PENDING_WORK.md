@@ -118,6 +118,13 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** run `check.py`'s tools on Windows; consider a session that stays open.
 * **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`, `_mcp_tools`.
 
+### P47. App icon outside the running window
+* **Why:** the icon follows the appearance only in the window, the Dock and the top bar.
+* **What:** embed an icon in the Windows `.exe` (needs a resource step); ship a `.desktop` file and icon for Linux
+  (Wayland shows none without it). macOS Cmd+Tab keeps the dark launch icon: changing it needs
+  `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
+* **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
+
 ## 4. Documentation
 
 ### P13. Check documents against behaviour

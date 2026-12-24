@@ -1,6 +1,7 @@
 //! Relay · Agentic Workflow IDE — native Rust implementation of the Figma design.
 
 mod app;
+mod appicon;
 mod canvas;
 mod chrome;
 mod markdown;
@@ -240,11 +241,16 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Relay · Support ops")
+        .with_inner_size([1440.0, 920.0])
+        .with_min_inner_size([1100.0, 640.0]);
+    // Without this eframe shows its own icon. The appearance is not known yet: the first frame corrects it.
+    if let Some(icon) = appicon::window_icon(true) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Relay · Support ops")
-            .with_inner_size([1440.0, 920.0])
-            .with_min_inner_size([1100.0, 640.0]),
+        viewport,
         // winit's default macOS menu quits with `terminate:`, which ends the process without a close request, so unsaved
         // work would be lost. Without the menu, Cmd+Q arrives as a key and `App::app_ui` closes the window.
         #[cfg(target_os = "macos")]

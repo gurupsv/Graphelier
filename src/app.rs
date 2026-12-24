@@ -679,6 +679,7 @@ impl App {
 
     pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
         crate::theme::apply(ui, self.config.appearance);
+        crate::appicon::sync(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark);
         let screen = ui.max_rect();
         let now = ui.input(|i| i.time);
 

@@ -12,6 +12,9 @@ rfd = "0.18.0"
 # Only to switch off the default macOS menu (`main.rs`); eframe already depends on this version.
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false }
+# The Dock icon (`appicon.rs`); eframe already depends on these versions.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSControl", "NSDockTile", "NSImage", "NSImageView", "NSResponder", "NSView"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSThread"] }
 
 [profile.release]
 opt-level = 3

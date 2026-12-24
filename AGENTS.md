@@ -161,6 +161,7 @@ Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/
 | `docs.rs` | document tabs |
 | `undo.rs` | undo / redo |
 | `theme.rs` | colours and text helpers |
+| `appicon.rs` | app icon that follows the appearance: window, Dock, top bar (images from `assets/icon/make.py`) |
 | `icons.rs` | painted icons |
 | `ui_kit.rs` | form widgets |
 | `select.rs` | multi-selection, copy / paste / duplicate, find node |

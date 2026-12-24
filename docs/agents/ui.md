@@ -66,6 +66,13 @@ follows the system live, and the window's title bar matches) and sets the thread
 `is_dark()`. A frame drawn without `app_ui` (some tests) is light. Also text helpers: text(), measure(), cr(), rgb(),
 W weights
 
+### `src/appicon.rs`
+
+the app icon in the current appearance. `sync` (from `App::app_ui`, after `theme::apply`) sends `ViewportCommand::Icon`
+(Windows, X11) and, on macOS, sets the Dock tile's content view (safe API; `setApplicationIconImage` is `unsafe`, so
+the app switcher keeps the dark launch icon). `logo` is the top bar texture. The PNGs and `AppIcon.icns` (bundle, dark
+only, copied by `build_production.sh`) are generated: change `assets/icon/make.py`, never the images.
+
 ### `src/icons.rs`
 
 painter-drawn icons (stand-ins for the Figma SVGs), 16x16 grid scaled at draw time

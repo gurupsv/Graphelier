@@ -9,7 +9,6 @@ use crate::theme::cr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
-    RelayMark,
     Breadcrumb,
     Cloud,
     Export,
@@ -148,13 +147,6 @@ pub fn paint(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
             g.rect((2.0, 2.5), (5.5, 6.0), 1.0);
             g.rect((10.5, 10.0), (14.0, 13.5), 1.0);
             g.path(&[(5.5, 4.25), (8.0, 4.25), (8.0, 11.75), (10.5, 11.75)], false);
-        }
-        Icon::RelayMark => {
-            // Used on the brand tile: white connected steps.
-            g.rect((2.5, 2.5), (6.5, 6.5), 1.2);
-            g.rect((9.5, 9.5), (13.5, 13.5), 1.2);
-            g.path(&[(6.5, 4.5), (11.5, 4.5), (11.5, 9.5)], false);
-            g.path(&[(4.5, 6.5), (4.5, 11.5), (9.5, 11.5)], false);
         }
         Icon::Graph => {
             g.rect((6.0, 2.0), (10.0, 5.5), 1.0);

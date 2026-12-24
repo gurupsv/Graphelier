@@ -16,8 +16,10 @@ impl App {
 
         // Identity: mark, wordmark, breadcrumb, version chip
         let mark = Rect::from_center_size(pos2(r.left() + 22.0 + 16.5, cy), vec2(33.0, 33.0));
-        p.rect_filled(mark, cr(8.0), pal().accent_fill);
-        icons::paint(&p, Icon::RelayMark, mark.center(), 23.0, ON_ACCENT);
+        if let Some(logo) = crate::appicon::logo(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark) {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(logo.id(), mark, uv, egui::Color32::WHITE);
+        }
         text(&p, pos2(r.left() + 67.0, cy), Align2::LEFT_CENTER, "relay", 22.0, W::Bold, false, pal().ink);
         text(&p, pos2(r.left() + 132.0, cy), Align2::LEFT_CENTER, "/", 19.0, W::Regular, false, pal().faint);
         text(&p, pos2(r.left() + 151.0, cy), Align2::LEFT_CENTER, "Workspaces", 13.0, W::Medium, false, pal().muted);
