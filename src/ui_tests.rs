@@ -388,6 +388,22 @@ fn a_recent_row_stays_inside_the_open_menu_and_shows_its_path_on_hover() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn hovering_the_run_tab_says_how_the_run_went() {
+    let mut app = App::new();
+    app.run.status = crate::runview::RunStatus::Finished;
+    app.run.started = Some(0.0);
+    app.run.finished = Some(4.0);
+    let mut w = Window::new(app);
+    assert!(!w.shows("Finished"), "the tab row no longer spells the status out");
+    let tab = w.at("Run");
+    w.frame(vec![Event::PointerMoved(tab)], Modifiers::NONE);
+    for _ in 0..10 {
+        w.settle();
+    }
+    assert!(w.shows("Finished in 4.0s"), "the Run tab has no tooltip");
+}
+
 /// Every screen at the smallest window and at the design size: no line of text is painted across another one.
 #[test]
 fn no_screen_paints_text_over_text() {

@@ -131,6 +131,10 @@ impl App {
             if resp.clicked() {
                 self.tab = tab;
             }
+            if tab == Tab::RunHistory && self.run.status != crate::runview::RunStatus::Idle {
+                crate::runlog::tab_dot(&p, pos2(rect.right() - 14.0, cy - 6.0), &self.run, now);
+                resp.on_hover_text(crate::runlog::status_line(&self.run, now));
+            }
             x += w + 9.0;
         }
 
@@ -163,7 +167,7 @@ impl App {
         }
     }
 
-    /// Run status, the Mock | Live switch and Run / Stop, at the right end of the tab row. Returns the x of its left edge.
+    /// The "Needs your reply" notice, the Mock | Live switch and Run / Stop, at the right end of the tab row. Returns the x of its left edge.
     fn run_controls(&mut self, ui: &mut Ui, r: Rect, now: f64) -> f32 {
         let p = ui.painter_at(r);
         let cy = r.center().y;
@@ -259,22 +263,16 @@ impl App {
         }
         right = purpose.left() - 12.0;
 
-        // Status: click to see the run
-        if let Some((label, color)) = crate::runlog::short_status(&self.run, now) {
-            let w = measure(&p, &label, 12.0, false) + 14.0 + 12.0 + 8.0;
+        // A run that waits for an answer is blocked on the user, so it is said in words; click to see it.
+        if self.run.status == crate::runview::RunStatus::Waiting && !self.run.paused {
+            let label = "Needs your reply";
+            let w = measure(&p, label, 12.0, false) + 24.0;
             let pill = Rect::from_min_size(pos2(right - w, cy - 14.0), vec2(w, 28.0));
             let resp = button(ui, pill, "run_status");
             if resp.hovered() {
                 p.rect_filled(pill, cr(7.0), pal().surface);
             }
-            let st = match self.run.status {
-                crate::runview::RunStatus::Running => crate::runview::GroupState::Running,
-                crate::runview::RunStatus::Waiting => crate::runview::GroupState::Waiting,
-                crate::runview::RunStatus::Failed => crate::runview::GroupState::Failed,
-                _ => crate::runview::GroupState::Done,
-            };
-            crate::runlog::marker(&p, pos2(pill.left() + 14.0, cy), st, now);
-            text(&p, pos2(pill.left() + 14.0 + 12.0, cy), Align2::LEFT_CENTER, &label, 12.0, W::Semi, false, color);
+            text(&p, pill.center(), Align2::CENTER_CENTER, label, 12.0, W::Semi, false, pal().amber_text);
             if resp.on_hover_text("Show the run").clicked() {
                 self.tab = Tab::RunHistory;
             }
@@ -289,7 +287,6 @@ impl App {
         border_line(&p, r.left_top(), r.right_top());
         let cy = r.center().y;
 
-        let now = ui.input(|i| i.time);
         if self.rundash.active {
             text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, "Times are shown in UTC. Saved runs are read from the project's .relay/runs folder.", 11.0, W::Medium, false, pal().muted);
             return;
@@ -302,22 +299,8 @@ impl App {
             text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, &msg, 11.0, W::Medium, true, pal().muted);
             return;
         }
-        if self.tab == Tab::RunHistory {
-            // On the Run tab the status bar tells how the run is going, not about the canvas.
-            let (headline, color) = crate::runlog::status_line(&self.run, now);
-            let mut x = r.left() + 18.0;
-            if self.run.active() {
-                let c = pos2(x + 4.0, cy);
-                p.circle_filled(c, 4.0, color);
-                x += 14.0;
-            }
-            let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &headline, 11.0, W::Semi, false, color);
-            let totals = crate::runlog::totals_line(&self.run);
-            if !totals.is_empty() {
-                let d = text(&p, pos2(t.right() + 10.0, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, pal().dot_sep);
-                text(&p, pos2(d.right() + 10.0, cy), Align2::LEFT_CENTER, &totals, 11.0, W::Medium, true, pal().muted);
-            }
-        } else {
+        // The canvas figures belong to the other tabs; the Run tab says how a run is going on its own tab and tiles.
+        if self.tab != Tab::RunHistory {
             let issues = self.graph.issues();
             let valid = issues.is_empty();
             let (icon, label, color) = if valid {
@@ -351,7 +334,6 @@ impl App {
                 let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &part, 11.0, W::Medium, true, pal().muted);
                 x = t.right() + 10.0;
             }
-
         }
 
         // Right: grid / snap / keyboard shortcuts

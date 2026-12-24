@@ -204,9 +204,11 @@ step, retry), `runview::tests`, `runlog::tests`,
 `app::smoke_tests::a_real_run_pauses_before_each_step_and_a_node_can_be_retried_afterwards`.
 Tokens are always shown through `runlog::tokens` (`65.3k`, `1.7M`). The Node library and the inspector are drawn on the
 Graph tab only; on the
-Run tab the status bar shows `status_line` (the tab row always shows `short_status`), on State & tools it shows neither
-Grid / Snap nor run status. The Run panel draws no headline of its
-own (the tab row and status bar do): it starts with the `kpis` tiles, which are always there (zeros before the
+Run tab the status bar shows no canvas figures and no run status, on State & tools it shows neither Grid / Snap nor run
+status. A run's state is the dot on the Run tab (`runlog::tab_dot`, tooltip `status_line`) and the Total run time tile;
+the tab row adds words only for "Needs your reply". A stopped run is `RunStatus::Failed` with `stopped` set: read it
+through `state_word`, so it does not show as a failure. The Run panel draws no headline of its
+own: it starts with the `kpis` tiles, which are always there (zeros before the
 first run), then the bands. A waiting or paused run's prompt is in `runpanes::outcome_band`.
 `tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending`
 queues each start under it (first-in-first-out per node and tool when an older runner sends none), so parallel calls to
@@ -250,7 +252,7 @@ RunState, start/stop/answer/poll, event handling (`apply_event`), log groups, pe
 
 the "Run" tab UI: figures strip, input pane (the Mock | Live switch and Run / Stop live in `chrome::run_controls`),
 draggable split, grouped log (node headers, one-line turn rows, code blocks, filters, search), Result view. Painted
-headers/tags/times; egui layout only for text blocks. `status_line` / `totals_line` are for the status bar
+headers/tags/times; egui layout only for text blocks. `status_line` / `tab_dot` are for the Run tab button
 **Result tab:** `RunState::results` (one `NodeResult` per return of a node) is shown node by node (latest open, earlier
 runs folded) with the whole final state folded at the end **Folding:** prompt and result lines (`LineKind::Prompt` /
 `Update`) fold under their title (`fold_title`, `RunState::line_open`, folded by default; Collapse all folds them,

@@ -218,7 +218,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    variable. Export > *Add GitHub Actions workflow* and *Add langgraph.json* (serves the graph with `langgraph dev`) do the same later; neither overwrites an existing file. To serve it: `pip install -U "langgraph-cli[inmem]"`, copy `.env.example` to `.env`, then `langgraph dev` in the project folder (Python 3.11 or newer). The server brings its own persistence. A `langgraph build` image has not been tried: check that it holds `relay.workflow.json`, which sits outside `runner/`.
    Run in Relay builds the graph with that same runner code (from the workflow on screen, unsaved edits included), so what you test is what CI runs; the Run tab says which runtime it used. Set `RELAY_RUN_MODE=codegen` in the environment Relay starts in to run the generated Python module instead.
    `.relay.json` single files still open and save as before.
-7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, the **Mock | Live** switch and the run status sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
+7. **Run workflow** (`Ctrl/Cmd+Enter`; the button, and the **Mock | Live** switch sit at the right end of the tab row, so they are there on every tab, and the button becomes **Stop** while a run is going) generates the module and runs it with your Python
    (needs `pip install langgraph langchain langchain-anthropic`, or the provider you use; which Python is chosen in **Settings > Python**,
    and the **Python (this tab)** option under Run > Run options overrides it for one tab. Automatic, the default: a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`, and the
    Run tab's "Python" line says which one and why). The **Run**
@@ -227,9 +227,12 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    model without an API key, or real models using the API keys from the Environment section (see below) or
    your shell. Relay remembers your choice when you restart. The log shows one line per model call and its tool
    calls, opens the details on a click, and folds the earlier turns of a long loop into one row.
-   A strip of figures shows the model and tool calls, input tokens (with the cached part when the provider reports
-   it), output tokens (with the reasoning part), where the time went and how fast the prompt grows. The strip is always on
-   the Run tab and updates as a run goes; the run's status and time are in the tab row and the status bar.
+   A strip of figures shows the model and tool calls, the total run time (with the run's state and the model's share of
+   the time), input tokens (with the cached part when the provider reports it), output tokens (with the reasoning part)
+   and how fast the prompt grows. The strip is always on the Run tab and updates as a run goes. A dot on the **Run** tab
+   shows the run from anywhere: pulsing yellow while running, an amber ring while waiting or paused, then green
+   (finished), red (failed) or grey (stopped); hover it for the status and time. A run that waits for your reply also
+   says so beside **Mock | Live**.
    Under the header a row of node chips filters the log to one node. When one node keeps repeating a tool call (the same
    call again, or one that differs only in numbers or temporary file names and returns the same result), or a
    model call takes far longer than usual, a band says so; *Auto-stop on repeats* (Settings > Run) can end the run

@@ -37,46 +37,59 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
-/// The short form for the tab row, visible on every tab: `Running · 8m 25s`. `None` before the first run.
-pub fn short_status(run: &RunState, now: f64) -> Option<(String, Color32)> {
-    let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
+fn elapsed_of(run: &RunState, now: f64) -> f64 {
+    run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0).max(0.0)
+}
+
+/// What state the run is in, in a word or two, and its colour. `None` before the first run.
+pub fn state_word(run: &RunState) -> Option<(&'static str, Color32)> {
     match run.status {
         RunStatus::Idle => None,
-        RunStatus::Running if run.pause_asked => Some((format!("Pausing · {}", secs(elapsed)), pal().amber_text)),
-        RunStatus::Running => Some((format!("Running · {}", secs(elapsed)), pal().primary)),
-        RunStatus::Waiting if run.paused => Some(("Paused".to_string(), pal().amber_text)),
-        RunStatus::Waiting => Some(("Needs your reply".to_string(), pal().amber_text)),
-        RunStatus::Finished => Some((format!("Finished · {}", secs(elapsed)), pal().success)),
-        RunStatus::Failed => Some((format!("Failed · {}", secs(elapsed)), pal().danger)),
+        RunStatus::Running if run.pause_asked => Some(("Pausing", pal().amber_text)),
+        RunStatus::Running => Some(("Running", pal().primary)),
+        RunStatus::Waiting if run.paused => Some(("Paused", pal().amber_text)),
+        RunStatus::Waiting => Some(("Needs your reply", pal().amber_text)),
+        RunStatus::Finished => Some(("Finished", pal().success)),
+        RunStatus::Failed if run.stopped => Some(("Stopped", pal().muted)),
+        RunStatus::Failed => Some(("Failed", pal().danger)),
     }
 }
 
-/// The headline of the run for the Run tab and the status bar: `Running · 8m 25s`.
-pub fn status_line(run: &RunState, now: f64) -> (String, Color32) {
-    let elapsed = run.started.map(|s| run.finished.unwrap_or(now) - s).unwrap_or(0.0);
+/// The dot on the Run tab: yellow and pulsing while running, an amber ring while the run waits, then green (finished),
+/// red (failed) or grey (stopped). Nothing before the first run. It stays until the next run starts.
+pub fn tab_dot(p: &egui::Painter, c: egui::Pos2, run: &RunState, now: f64) {
     match run.status {
-        RunStatus::Idle => ("Ready".to_string(), pal().muted),
-        RunStatus::Running if run.pause_asked => (format!("Pausing before the next step · {}", secs(elapsed)), pal().amber_text),
-        RunStatus::Running => (format!("Running · {}", secs(elapsed)), pal().primary),
-        RunStatus::Waiting if run.paused => (format!("Paused · {}", secs(elapsed)), pal().amber_text),
-        RunStatus::Waiting => (format!("Waiting for your reply · {}", secs(elapsed)), pal().amber_text),
-        RunStatus::Finished => (format!("Finished in {}", secs(elapsed)), pal().success),
-        RunStatus::Failed => (format!("Failed after {}", secs(elapsed)), pal().danger),
+        RunStatus::Idle => {}
+        RunStatus::Running => {
+            // one pulse every 1.2 s, never fully gone
+            let a = 0.6 + 0.4 * (now * std::f64::consts::TAU / 1.2).cos();
+            p.circle_filled(c, 4.0, RUN_YELLOW.gamma_multiply(a as f32));
+            p.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        RunStatus::Waiting => {
+            p.circle_stroke(c, 3.5, Stroke::new(1.8, pal().glyph_amber));
+        }
+        _ => {
+            if let Some((_, color)) = state_word(run) {
+                p.circle_filled(c, 4.0, color);
+            }
+        }
     }
 }
 
-/// `54 model calls · 78 tool calls · 1.7M in / 18.4k out tokens`, empty before anything ran.
-pub fn totals_line(run: &RunState) -> String {
-    let (llm, tools, tin, tout) = run.totals();
-    let mut parts = vec![];
-    if llm + tools > 0 {
-        parts.push(plural(llm, "model call"));
-        parts.push(plural(tools, "tool call"));
+/// The run's state and time in a line, the tooltip of the Run tab: `Running · 8m 25s`.
+pub fn status_line(run: &RunState, now: f64) -> String {
+    let t = secs(elapsed_of(run, now));
+    match run.status {
+        RunStatus::Idle => "Ready".to_string(),
+        RunStatus::Running if run.pause_asked => format!("Pausing before the next step · {t}"),
+        RunStatus::Running => format!("Running · {t}"),
+        RunStatus::Waiting if run.paused => format!("Paused · {t}"),
+        RunStatus::Waiting => format!("Waiting for your reply · {t}"),
+        RunStatus::Finished => format!("Finished in {t}"),
+        RunStatus::Failed if run.stopped => format!("Stopped after {t}"),
+        RunStatus::Failed => format!("Failed after {t}"),
     }
-    if tin + tout > 0 {
-        parts.push(format!("{} in / {} out tokens", tokens(tin), tokens(tout)));
-    }
-    parts.join(" · ")
 }
 
 /// One figure of the strip under the control bar.
@@ -87,6 +100,12 @@ pub struct Kpi {
     pub sub: String,
     /// Small chart on the right of the tile (prompt sizes), when there is enough to draw.
     pub spark: Vec<u64>,
+    /// Half as wide as the other tiles.
+    pub half: bool,
+    /// A coloured word that starts the sub line.
+    pub lead: Option<(&'static str, Color32)>,
+    /// Shown on hover; empty for none.
+    pub tip: String,
 }
 
 fn secs_short(ms: f64) -> String {
@@ -98,9 +117,9 @@ fn secs_short(ms: f64) -> String {
     }
 }
 
-/// The figures of a run: calls, the token breakup the provider reported, where the time went and how big the
-/// prompt has grown. Always six, zeros before anything ran. No money: prices change too often to keep right here.
-pub fn kpis(run: &RunState) -> Vec<Kpi> {
+/// The figures of a run: calls, how long it has taken and on what, the token breakup the provider reported and how
+/// big the prompt has grown. Always six, zeros before anything ran. No money: prices change too often to keep right here.
+pub fn kpis(run: &RunState, now: f64) -> Vec<Kpi> {
     let (llm, tools, _, _) = run.totals();
     let t = run.tok;
     // nothing to report yet is not the same as a provider that reports nothing
@@ -116,9 +135,10 @@ pub fn kpis(run: &RunState) -> Vec<Kpi> {
         format!("{} new · no cache hits reported", tokens(t.fresh()))
     };
     let out_sub = if t.reasoning > 0 { format!("{} reasoning · {} answer", tokens(t.reasoning), tokens(t.output - t.reasoning)) } else if t.output == 0 && !early { "not reported".to_string() } else { String::new() };
-    let (time_value, time_sub) = match run.time_split() {
-        Some((m, k)) => (format!("{:.0}% model", m * 100.0), format!("{:.0}% tools · {} in tools", k * 100.0, secs(run.tool_ms as f64 / 1000.0))),
-        None => ("–".to_string(), String::new()),
+    let time_value = if run.status == RunStatus::Idle { "–".to_string() } else { secs(elapsed_of(run, now)) };
+    let (time_sub, time_tip) = match run.time_split() {
+        Some((m, k)) => (format!("{:.0}% model", m * 100.0), format!("{:.0}% of the working time in the model, {:.0}% in tools ({}). The total also counts waiting for your reply.", m * 100.0, k * 100.0, secs(run.tool_ms as f64 / 1000.0))),
+        None => (String::new(), String::new()),
     };
     let sizes = run.context_sizes();
     let (ctx_value, ctx_sub) = match (sizes.last(), run.context_trend()) {
@@ -127,13 +147,14 @@ pub fn kpis(run: &RunState) -> Vec<Kpi> {
         (Some(last), _) => (tokens(*last), "per model call".to_string()),
         (None, _) => ("–".to_string(), if early { String::new() } else { "not reported".to_string() }),
     };
+    let tile = |label, value, sub| Kpi { label, value, sub, spark: vec![], half: false, lead: None, tip: String::new() };
     vec![
-        Kpi { label: "Model calls", value: llm.to_string(), sub: run.avg_model_secs().map(|a| format!("avg {}", secs_short(a * 1000.0))).unwrap_or_default(), spark: vec![] },
-        Kpi { label: "Tool calls", value: tools.to_string(), sub: if llm + tools == 0 { String::new() } else { format!("avg {}", secs_short(run.tool_ms as f64 / tool_n)) }, spark: vec![] },
-        Kpi { label: "Input tokens", value: tokens(t.input), sub: in_sub, spark: vec![] },
-        Kpi { label: "Output tokens", value: tokens(t.output), sub: out_sub, spark: vec![] },
-        Kpi { label: "Time", value: time_value, sub: time_sub, spark: vec![] },
-        Kpi { label: "Context size", value: ctx_value, sub: ctx_sub, spark: if sizes.len() >= 3 { sizes } else { vec![] } },
+        Kpi { half: true, ..tile("Model calls", llm.to_string(), run.avg_model_secs().map(|a| format!("avg {}", secs_short(a * 1000.0))).unwrap_or_default()) },
+        Kpi { half: true, ..tile("Tool calls", tools.to_string(), if llm + tools == 0 { String::new() } else { format!("avg {}", secs_short(run.tool_ms as f64 / tool_n)) }) },
+        Kpi { lead: state_word(run), tip: time_tip, ..tile("Total run time", time_value, time_sub) },
+        tile("Input tokens", tokens(t.input), in_sub),
+        tile("Output tokens", tokens(t.output), out_sub),
+        Kpi { spark: if sizes.len() >= 3 { sizes } else { vec![] }, ..tile("Context size", ctx_value, ctx_sub) },
     ]
 }
 
@@ -182,19 +203,42 @@ pub fn alert(run: &RunState, now: f64) -> Option<Alert> {
 
 const KPI_H: f32 = 58.0;
 
-fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) {
+/// Draws the tiles and returns where each one is.
+fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) -> Vec<Rect> {
     let gap = 8.0;
-    let w = (r.width() - gap * (items.len() as f32 - 1.0)) / items.len() as f32;
-    for (i, k) in items.iter().enumerate() {
-        let tile = Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top()), vec2(w, r.height()));
+    let units: f32 = items.iter().map(|k| if k.half { 0.5 } else { 1.0 }).sum();
+    let unit = (r.width() - gap * (items.len() as f32 - 1.0)) / units;
+    let mut left = r.left();
+    let mut tiles = vec![];
+    for k in items {
+        let w = if k.half { unit * 0.5 } else { unit };
+        let tile = Rect::from_min_size(pos2(left, r.top()), vec2(w, r.height()));
+        left += w + gap;
+        tiles.push(tile);
         p.rect_filled(tile, cr(8.0), pal().panel);
         p.rect_stroke(tile, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
         let spark_w = if k.spark.is_empty() { 0.0 } else { (w * 0.3).min(70.0) };
         let text_w = tile.width() - 20.0 - spark_w;
-        text(p, pos2(tile.left() + 10.0, tile.top() + 11.0), Align2::LEFT_CENTER, k.label, 10.5, W::Medium, false, pal().muted);
+        // A narrow window leaves a half tile no room for its full label.
+        let label = match k.label {
+            "Model calls" if fit(p, k.label, 10.5, false, text_w) != k.label => "Models",
+            "Tool calls" if fit(p, k.label, 10.5, false, text_w) != k.label => "Tools",
+            l => l,
+        };
+        text(p, pos2(tile.left() + 10.0, tile.top() + 11.0), Align2::LEFT_CENTER, &fit(p, label, 10.5, false, text_w), 10.5, W::Medium, false, pal().muted);
         text(p, pos2(tile.left() + 10.0, tile.top() + 29.0), Align2::LEFT_CENTER, &fit(p, &k.value, 17.0, false, text_w), 17.0, W::Bold, false, pal().ink);
-        if !k.sub.is_empty() {
-            text(p, pos2(tile.left() + 10.0, tile.top() + 46.0), Align2::LEFT_CENTER, &fit(p, &k.sub, 10.5, false, tile.width() - 20.0), 10.5, W::Regular, false, pal().muted);
+        let mut x = tile.left() + 10.0;
+        let y = tile.top() + 46.0;
+        let mut sub = k.sub.clone();
+        if let Some((word, color)) = k.lead {
+            let drawn = text(p, pos2(x, y), Align2::LEFT_CENTER, &fit(p, word, 10.5, false, tile.width() - 20.0), 10.5, W::Medium, false, color);
+            x = drawn.right();
+            if !sub.is_empty() {
+                sub = format!(" · {sub}");
+            }
+        }
+        if !sub.is_empty() {
+            text(p, pos2(x, y), Align2::LEFT_CENTER, &fit(p, &sub, 10.5, false, (tile.right() - 10.0 - x).max(0.0)), 10.5, W::Regular, false, pal().muted);
         }
         if spark_w > 0.0 {
             let (lo, hi) = (*k.spark.iter().min().unwrap_or(&0) as f32, *k.spark.iter().max().unwrap_or(&1) as f32);
@@ -208,6 +252,7 @@ fn kpi_strip(p: &egui::Painter, r: Rect, items: &[Kpi]) {
             p.add(Shape::line(pts, Stroke::new(1.5, pal().primary)));
         }
     }
+    tiles
 }
 
 /// A node of the workflow rail: its name as the log shows it, and how its run is going.
@@ -1064,11 +1109,16 @@ impl App {
         self.refresh_input();
 
         // ---- panes ----------------------------------------------------------------------------
-        // No headline here: the tab row and the status bar say how the run is going.
+        // No headline here: the Total run time tile and the dot on the Run tab say how the run is going.
         let mut top = r.top() + 12.0;
         let bottom = r.bottom() - 16.0;
-        let tiles = kpis(&self.run);
-        kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
+        let tiles = kpis(&self.run, now);
+        let spots = kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
+        for (k, spot) in tiles.iter().zip(spots) {
+            if !k.tip.is_empty() {
+                ui.interact(spot, ui.scope_id().with(("kpi", k.label)), Sense::hover()).on_hover_text(&k.tip);
+            }
+        }
         top += KPI_H + 10.0;
         if let Some(a) = alert(&self.run, now) {
             let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
@@ -1885,7 +1935,7 @@ mod tests {
 
     #[test]
     fn the_figures_strip_shows_calls_tokens_time_and_context() {
-        let idle = kpis(&RunState::new());
+        let idle = kpis(&RunState::new(), 0.0);
         assert_eq!(idle.len(), 6, "the tiles are there before the first run");
         assert!(idle.iter().all(|k| !k.sub.contains("not reported") && !k.sub.starts_with("avg")), "{idle:?}");
         assert!(strings(RunState::new()).iter().any(|t| t == "Model calls"));
@@ -1896,19 +1946,20 @@ mod tests {
         feed(&mut r, 2.0, r#"{"event":"llm_end","node":"a","model":"m","ms":2000,"text":"","input_tokens":12000,"output_tokens":300}"#);
         feed(&mut r, 3.0, r#"{"event":"llm_end","node":"a","model":"m","ms":2000,"text":"","input_tokens":14000,"output_tokens":300}"#);
         feed(&mut r, 4.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":2000,"output":"ok"}"#);
-        let k = kpis(&r);
+        let k = kpis(&r, 9.0);
         let by = |l: &str| k.iter().find(|k| k.label == l).unwrap().clone();
         assert_eq!((by("Model calls").value.as_str(), by("Model calls").sub.as_str()), ("3", "avg 2.0 s"));
         assert_eq!(by("Tool calls").value, "1");
         assert_eq!((by("Input tokens").value.as_str(), by("Input tokens").sub.as_str()), ("36.0k", "8.0k cached (22%) · 28.0k new"));
         assert_eq!((by("Output tokens").value.as_str(), by("Output tokens").sub.as_str()), ("1.0k", "100 reasoning · 900 answer"));
-        assert_eq!(by("Time").value, "75% model");
+        assert_eq!((by("Total run time").value.as_str(), by("Total run time").sub.as_str(), by("Total run time").lead.map(|l| l.0)), ("9.0s", "75% model", Some("Running")));
+        assert_eq!(idle.iter().find(|k| k.label == "Total run time").unwrap().value, "–");
         assert_eq!((by("Context size").value.as_str(), by("Context size").sub.as_str()), ("14.0k", "+2.0k per call"));
         assert_eq!(by("Context size").spark, [10000, 12000, 14000]);
         // a provider that reports no usage says so instead of showing zeros as facts
         let mut quiet = RunState::new();
         feed(&mut quiet, 1.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":10,"output":"ok"}"#);
-        let q = kpis(&quiet);
+        let q = kpis(&quiet, 9.0);
         assert_eq!(q.iter().find(|k| k.label == "Input tokens").unwrap().sub, "not reported");
     }
 
@@ -2018,7 +2069,7 @@ mod tests {
         assert!(shown.iter().any(|t| t.contains("The run was stopped.")), "{shown:?}");
     }
 
-    /// A live run has no headline either: the tab row says it is running, and the figures are there from the start.
+    /// A live run has no headline either: the Total run time tile says it is running, and the figures are there from the start.
     #[test]
     fn a_running_run_shows_live_figures_and_no_headline() {
         let mut run = RunState::new();
@@ -2091,6 +2142,7 @@ mod tests {
         }
         let mut stopped = two_node_run();
         stopped.stop(9.0, "The run was stopped.");
+        assert_eq!(state_word(&stopped).map(|s| s.0), Some("Stopped"), "a stop is not shown as a failure");
         assert!(outcome_band(&stopped).is_none());
 
         let mut waiting = two_node_run();
@@ -2134,8 +2186,7 @@ mod tests {
         feed(&mut run, 8.0, r#"{"event":"paused","next":["checker"],"state":{"poem":"roses"}}"#);
         let b = outcome_band(&run).unwrap();
         assert!(!b.failed && b.text.starts_with("Paused before: checker"), "{}", b.text);
-        let (short, _) = short_status(&run, 9.0).unwrap();
-        assert_eq!(short, "Paused");
+        assert_eq!(state_word(&run).map(|s| s.0), Some("Paused"));
         run.options_open = true;
         let t = strings(run);
         for want in ["Continue", "Step", "Stop run", "Pause after each step", "Debugging"] {

@@ -1238,7 +1238,7 @@ mod smoke_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Run, Stop, the Mock | Live switch and the run status sit at the right end of the tab row, so they are there on every tab.
+    /// Run, Stop, the Mock | Live switch and a wait for the user sit at the right end of the tab row, so they are there on every tab.
     #[test]
     fn run_controls_and_status_are_on_every_tab() {
         let mut app = demo();
@@ -1247,18 +1247,22 @@ mod smoke_tests {
         for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
             let t = window_texts(&mut app, tab);
             assert!(has(&t, "Run workflow") && has(&t, "Mock") && has(&t, "Live"), "controls on {tab:?}: {t:?}");
-            assert!(!has(&t, "Stop") && !t.iter().any(|x| x.starts_with("Running")), "{tab:?}");
+            assert!(!has(&t, "Stop") && !has(&t, "Needs your reply"), "{tab:?}");
         }
         app.run.status = crate::runview::RunStatus::Running;
         app.run.started = Some(0.0);
         for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
             let t = window_texts(&mut app, tab);
             assert!(has(&t, "Stop") && !has(&t, "Run workflow"), "Stop while running on {tab:?}: {t:?}");
-            assert!(t.iter().any(|x| x.starts_with("Running · ")), "status on {tab:?}: {t:?}");
+            assert!(!t.iter().any(|x| x.starts_with("Running · ")), "the dot replaces the status text on {tab:?}: {t:?}");
+        }
+        app.run.status = crate::runview::RunStatus::Waiting;
+        for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
+            assert!(has(&window_texts(&mut app, tab), "Needs your reply"), "a run blocked on the user says so on {tab:?}");
         }
         app.run.status = crate::runview::RunStatus::Failed;
         let t = window_texts(&mut app, Tab::Graph);
-        assert!(has(&t, "Run workflow") && t.iter().any(|x| x.starts_with("Failed · ")), "{t:?}");
+        assert!(has(&t, "Run workflow") && !has(&t, "Needs your reply") && !t.iter().any(|x| x.starts_with("Failed · ")), "{t:?}");
     }
 
     /// Every tool on the State & tools tab folds to one line (names and one-line descriptions stay), all at once or one by one.
@@ -1308,7 +1312,7 @@ mod smoke_tests {
         app.run.status = crate::runview::RunStatus::Waiting;
         for tab in [Tab::Graph, Tab::StateSchema, Tab::RunHistory] {
             let t = window_texts(&mut app, tab);
-            assert!(has(&t, "Continue") && has(&t, "Step") && !has(&t, "Pause") && has(&t, "Paused"), "{tab:?}: {t:?}");
+            assert!(has(&t, "Continue") && has(&t, "Step") && !has(&t, "Pause") && !has(&t, "Needs your reply"), "{tab:?}: {t:?}");
         }
     }
 
@@ -1330,7 +1334,7 @@ mod smoke_tests {
             assert!(!has(&t, "Run data") && !has(&t, "Nothing selected"), "no inspector on {tab:?}");
         }
         let run = window_texts(&mut app, Tab::RunHistory);
-        assert!(has(&run, "Ready") && !has(&run, "Graph valid"), "the status bar tells about the run: {run:?}");
+        assert!(has(&run, "Total run time") && !has(&run, "Ready") && !has(&run, "Graph valid"), "the run tiles tell about the run: {run:?}");
         app.run.mock = false;
         assert!(window_texts(&mut app, Tab::RunHistory).iter().any(|x| x == "Live models"));
     }

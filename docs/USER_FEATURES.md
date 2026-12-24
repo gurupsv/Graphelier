@@ -410,7 +410,8 @@ Run > Options. **Relay's environment** (Settings > Python) creates `~/.relay/ven
 
 ## Running a workflow
 
-`Ctrl/Cmd+Enter` or **Run workflow** (becomes **Stop**). **Mock** (default; offline fake model, no key) or **Live**.
+`Ctrl/Cmd+Enter` or **Run workflow** (becomes **Stop**). A dot on the **Run** tab shows how the run is going: pulsing
+yellow (running), amber ring (waiting or paused), green (finished), red (failed), grey (stopped); hover it for the time. **Mock** (default; offline fake model, no key) or **Live**.
 Needs `langgraph`, `langchain` and the provider package. Human input and approvals are answered in the Run tab.
 
 ## Chat and final answer
@@ -435,7 +436,7 @@ open. Live text needs a model that streams (not Mock). It is off while a guardra
 ## The Run log
 
 One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
-search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip; a warning when a node repeats itself
+search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip (calls, total run time, tokens, context size); a warning when a node repeats itself
 (the same tool call, or one that differs only in numbers or temporary file names and returns the same result) or a call is unusually slow (*Auto-stop on repeats*: 5, 8, 12 or 20). The canvas marks the running, finished and failed
 nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off). A Python step can report progress with
 `get_stream_writer()`. Secrets are masked in all output.

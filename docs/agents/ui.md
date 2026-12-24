@@ -108,8 +108,8 @@ wins the pointer; `app_ui` narrows both for one frame when the canvas would get 
 
 ### `src/chrome.rs`
 
-top bar (New / Open / Save / Export), document tabs, the tab row with the run controls at its right end (run status
-pill, Mock | Live switch, Run / Stop: on every tab), status bar
+top bar (New / Open / Save / Export), document tabs, the tab row with the run controls at its right end ("Needs your
+reply" notice, Mock | Live switch, Run / Stop: on every tab; the Run tab button carries the run's dot), status bar
 
 ### `src/undo.rs`
 

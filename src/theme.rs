@@ -150,6 +150,8 @@ pub static DARK: Colors = Colors {
 
 /// Text and icons on `accent_fill` and `danger_fill`, the same in both appearances.
 pub const ON_ACCENT: Color32 = rgb(0xffffff);
+/// The pulsing dot of a running workflow, the same in light and dark.
+pub const RUN_YELLOW: Color32 = rgb(0xeab308);
 
 thread_local! {
     // Per thread, not global: only the UI thread draws, and tests run side by side.
