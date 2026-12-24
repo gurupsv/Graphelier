@@ -21,6 +21,7 @@ use crate::ui_kit as kit;
 pub enum Page {
     #[default]
     General,
+    Appearance,
     Profiles,
     Tools,
     Share,
@@ -31,11 +32,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [Page::General, Page::Profiles, Page::Tools, Page::Share, Page::Python, Page::Run, Page::NewWorkflows, Page::Files];
+    pub const ALL: [Page; 9] = [Page::General, Page::Appearance, Page::Profiles, Page::Tools, Page::Share, Page::Python, Page::Run, Page::NewWorkflows, Page::Files];
 
     pub fn title(self) -> &'static str {
         match self {
             Page::General => "General",
+            Page::Appearance => "Appearance",
             Page::Profiles => "Profiles",
             Page::Tools => "Tool library",
             Page::Share => "Team sharing",
@@ -48,7 +50,8 @@ impl Page {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Page::General => "How Relay looks, and where it keeps your settings on this computer.",
+            Page::General => "Where Relay keeps your settings on this computer.",
+            Page::Appearance => "Colours and size of the interface.",
             Page::Profiles => "The variables, keys and run settings of each setup you run with locally.",
             Page::Tools => "Tools you keep on this computer, with versions, to use in any workflow.",
             Page::Share => "Export and import tools and MCP servers, to share a setup with your team.",
@@ -159,6 +162,7 @@ impl App {
             ui.set_width(width);
             match page {
                 Page::General => self.general_page(ui, now),
+                Page::Appearance => self.appearance_page(ui, now),
                 Page::Profiles => self.profiles_page(ui, now),
                 Page::Tools => self.tools_page(ui, now),
                 Page::Share => self.share_page(ui, now),
@@ -196,9 +200,8 @@ impl App {
 
     // ---- General --------------------------------------------------------------------------------
 
-    fn general_page(&mut self, ui: &mut Ui, now: f64) {
-        let path = crate::config::settings_path();
-        kit::section(ui, "Appearance");
+    fn appearance_page(&mut self, ui: &mut Ui, now: f64) {
+        kit::section(ui, "Theme");
         ui.horizontal(|ui| {
             for choice in Appearance::ALL {
                 if kit::toggle_chip(ui, choice.label(), self.config.appearance == choice) && self.config.appearance != choice {
@@ -209,6 +212,20 @@ impl App {
         });
         kit::hint(ui, "Auto follows your system's light or dark setting, also while Relay is open. The Run viewer follows the same choice.");
         kit::separator(ui);
+        kit::section(ui, "Text size");
+        ui.horizontal(|ui| {
+            for choice in TextSize::ALL {
+                if kit::toggle_chip(ui, choice.label(), self.config.text_size == choice) && self.config.text_size != choice {
+                    self.config.text_size = choice;
+                    self.save_config(now);
+                }
+            }
+        });
+        kit::hint(ui, "Medium is the standard size. The whole interface scales with the text, so that everything stays in proportion.");
+    }
+
+    fn general_page(&mut self, ui: &mut Ui, now: f64) {
+        let path = crate::config::settings_path();
         kit::section(ui, "Settings file");
         match &path {
             Some(p) => {
@@ -235,7 +252,7 @@ impl App {
         }
         kit::separator(ui);
         kit::section(ui, "What is kept here");
-        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance, your Mock / Live choice, the auto-stop limit, the Responses API option, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
+        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
         kit::separator(ui);
         kit::section(ui, "Reset");
         if !self.settings_tab.reset_confirm {
@@ -322,7 +339,7 @@ impl App {
         for i in &list {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&i.label).strong().size(12.0).color(pal().ink));
+                    ui.label(RichText::new(&i.label).strong().semi(ui).size(12.0).color(pal().ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::small_button(ui, "Remove", "Take it out of the list (the Python itself is not touched)") {
                             act = Some(Act::Remove(i.id.clone()));
@@ -668,7 +685,7 @@ impl App {
         for row in &rows {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&row.what).strong().size(12.0).color(pal().ink));
+                    ui.label(RichText::new(&row.what).strong().semi(ui).size(12.0).color(pal().ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add_enabled(row.size.is_some(), egui::Button::new(RichText::new("Reveal").size(11.0).color(pal().muted)).fill(pal().panel).stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(5.0))).clicked() {
                             if let Err(e) = reveal(&row.path) {
@@ -879,11 +896,11 @@ mod tests {
     /// Draw the Settings tab once or twice in a headless frame and return the text it showed.
     fn page_texts(app: &mut App) -> Vec<String> {
         let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 1200.0))), ..Default::default() };
         let mut texts = vec![];
         for _ in 0..3 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
-                let r = Rect::from_min_max(pos2(0.0, 118.0), pos2(1440.0, 886.0));
+                let r = Rect::from_min_max(pos2(0.0, 118.0), pos2(1440.0, 1166.0));
                 app.settings_tab_ui(ui, r);
             });
             texts = out

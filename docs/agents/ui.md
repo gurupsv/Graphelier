@@ -8,6 +8,9 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 * Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `DOCTABS_H=38`, `LIBRARY_W=248`,
   `INSPECTOR_W=306`, `GRID=16`. Regions are positioned from the Figma coordinates; keep pixel values
   from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
+* **Headings and lines**: section headings come from `ui_kit::section` (or `ui_kit::heading` for a folding section):
+  14 pt, `ink`, sentence case. Lines between sections and panels use `pal().divider`; boxes and fields use
+  `pal().border`.
 * **Light and dark**: never write a colour outside `theme.rs` and `rundash/palette.rs`. Draw with `pal().ink`,
   `pal().panel` and so on, read in the frame that paints (never stored). `primary` / `danger` are for text, icons and
   lines; a fill under white text is `accent_fill` / `danger_fill` with `ON_ACCENT`. A new token needs a value in both
@@ -127,6 +130,16 @@ Ctrl+Y (not while a text field has focus: it keeps its own undo), buttons next t
 ### `src/ui_kit.rs`
 
 plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
+
+**Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
+everything; painted panels need no code for it. A larger size leaves fewer points in the window:
+`ui_tests::no_screen_paints_text_over_text` covers the smallest window at each size.
+
+**Fonts.** Inter and IBM Plex Mono (`assets/fonts`) lead the two egui families; heavier weights are named families.
+Painted text takes a `W`; widget text takes `.medium(ui)`, `.semi(ui)` or `.semi_mono(ui)` (`theme::Weighted`), as
+`RichText::strong` changes only the colour. Never name a `FontFamily::Name` directly: `theme::family` falls back to
+the regular face in a context without the fonts, where egui would panic. `main.rs` installs them before the first
+frame.
 
 **Symbols.** egui's proportional fonts lack arrows, `●`, `○`, `↻` and more; `theme::install_fonts` adds the bundled Hack
 font as their last fallback. `⌘`, `✓` and `✕` are in no bundled font: write `Cmd+`, a word or `×`.

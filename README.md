@@ -418,7 +418,8 @@ The analysis of what LangGraph offers and what is built is in
 | **New / Open / Save** | New workflow in a project folder you choose (or untitled); open a project folder, `.py` (LangGraph code) or `.relay.json` (`Ctrl/Cmd+Shift+O` opens a folder); save into the folder. Closing a tab or the window with unsaved changes asks first (`Cmd+Q` on macOS too; Quit in the Dock does not ask). |
 | **Export** | A graph built here: a drop-down with *Runner project (folder)* / *Save and update runner* and *Python module (.py)* (a LangGraph module, asks where once). An imported graph: writes `<name>.relay.py` next to the original (never overwrites it). |
 | **Debugging** | Pause, step and *Retry from here* on a run (IDE only). |
-| **Light / dark** | Settings > General > Appearance: *Auto* (follows the system, also while Relay runs), *Light* or *Dark*, for every screen including the Run viewer and the app icon (window, macOS Dock, top bar); kept in the settings file. |
+| **Light / dark** | Settings > Appearance > Theme: *Auto* (follows the system, also while Relay runs), *Light* or *Dark*, for every screen including the Run viewer and the app icon (window, macOS Dock, top bar); kept in the settings file. |
+| **Text size** | Settings > Appearance > Text size: *Small*, *Medium* (the standard) or *Large*. The whole interface scales with the text; kept in the settings file. |
 | **Run history** | Saved runs with timeline, compare, delete; a Run viewer for one run's steps (see *Run viewer and activity*). |
 | **Profiles** | Per-setup variables, secrets, Mock / Live and Python, chosen per tab; *Use Responses API* for OpenAI models. |
 | **Tool library** | Versioned tools on this computer, a `relay_tools` package mode, and team sharing of tools and MCP servers. |
@@ -499,10 +500,9 @@ the same graph.
 
 ## Known gaps vs. the Figma design
 
-* **Icons and fonts are stand-ins.** The icon SVGs and the Inter / IBM Plex Mono fonts could not be
-  downloaded while building, so icons are drawn with the egui painter (`src/icons.rs`) and text uses egui's
-  bundled fonts with weight approximated by overdraw. Layout, colours and metrics match the design;
-  glyph shapes and type rendering do not match pixel for pixel.
+* **Icons are stand-ins.** The icon SVGs could not be downloaded while building, so icons are drawn with the
+  egui painter (`src/icons.rs`). Text uses the design's fonts, Inter and IBM Plex Mono (`assets/fonts`, SIL Open
+  Font License). Layout, colours and metrics match the design; icons do not match pixel for pixel.
 
 ## Production builds
 
@@ -588,6 +588,5 @@ docs/           USER_FEATURES.md, LANGGRAPH_CAPABILITIES.md, agents/ (developer 
 
 ## Swapping in the real assets
 
-Drop the Figma SVG exports and font files into `assets/`, add `egui_extras` (with the `svg` feature)
-and replace the calls in `icons::paint` with `egui::Image` draws; register the fonts with
-`egui::Context::set_fonts`.
+Drop the Figma SVG exports into `assets/`, add `egui_extras` (with the `svg` feature) and replace the calls
+in `icons::paint` with `egui::Image` draws.

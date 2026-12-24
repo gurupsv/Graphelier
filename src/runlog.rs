@@ -462,7 +462,7 @@ fn result_content(ui: &mut Ui, run: &RunState) {
         let Some(last) = all.last() else { continue };
         let id = base.with(("result", node));
         ui.horizontal(|ui| {
-            ui.label(RichText::new(node).size(12.5).strong().color(pal().ink));
+            ui.label(RichText::new(node).size(12.5).strong().semi(ui).color(pal().ink));
             let runs = if all.len() > 1 { format!("run {} of {} · ", last.iteration, all.len()) } else { String::new() };
             ui.label(RichText::new(format!("{runs}returned at {}", secs(last.at))).size(11.0).color(pal().muted));
             if kit::small_button(ui, "Copy", "Copy this result as JSON") {
@@ -486,7 +486,7 @@ fn result_content(ui: &mut Ui, run: &RunState) {
         ui.add_space(10.0);
     }
     if let Some(fs) = &run.final_state {
-        egui::CollapsingHeader::new(RichText::new("Final state (everything together)").size(12.0).strong().color(pal().ink)).id_salt("result_final").default_open(run.results.is_empty()).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("Final state (everything together)").size(12.0).strong().semi(ui).color(pal().ink)).id_salt("result_final").default_open(run.results.is_empty()).show(ui, |ui| {
             block(ui, base.with("result_final_block"), "", fs, true, true, pal().ink);
         });
     }
@@ -570,7 +570,7 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
             ui.spacing_mut().item_spacing.y = 3.0;
             match l.kind {
                 LineKind::Llm => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().semi(ui).color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
                     block(ui, id.with("body"), "", &l.body, false, wrap, pal().ink);
                     if !l.detail.is_empty() {
                         egui::CollapsingHeader::new(RichText::new("prompt").size(11.5).color(pal().muted)).id_salt(id.with("prompt")).show(ui, |ui| {
@@ -586,7 +586,7 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
                     }
                 }
                 LineKind::Tool => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().semi(ui).color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
                     block(ui, id.with("input"), "input", &l.detail, true, wrap, pal().ink);
                     if runturn::is_short(&l.body) {
                         // "ok [exit code 0]" does not need a box of its own.
@@ -606,14 +606,14 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
                     }
                 }
                 LineKind::Error => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().danger)).wrap_mode(TextWrapMode::Wrap));
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().semi(ui).color(pal().danger)).wrap_mode(TextWrapMode::Wrap));
                     block(ui, id.with("body"), "", &l.body, true, wrap, pal().ink);
                 }
                 LineKind::Log => {
                     block(ui, id.with("body"), "", &l.body, true, true, pal().muted);
                 }
                 LineKind::Info | LineKind::Waiting | LineKind::Done | LineKind::Node => {
-                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
+                    ui.add(egui::Label::new(RichText::new(&l.title).size(11.5).strong().semi(ui).color(pal().ink)).wrap_mode(TextWrapMode::Wrap));
                     block(ui, id.with("body"), "", &l.body, false, wrap, pal().ink);
                 }
             }
@@ -898,7 +898,7 @@ fn log_content(ui: &mut Ui, run: &RunState, now: f64) -> Vec<Toggle> {
     if run.lines.is_empty() {
         ui.add_space(30.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("No runs yet").size(15.0).strong().color(pal().ink));
+            ui.label(RichText::new("No runs yet").size(15.0).strong().semi(ui).color(pal().ink));
             kit::hint(ui, "Press “Run workflow”. Each node folds its model and tool calls here as it runs.");
         });
         return toggles;
@@ -1024,7 +1024,7 @@ fn nested_row(ui: &mut Ui, run: &RunState, nested: &runturn::Nested, li: usize, 
 pub fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
     let seg = |ui: &mut Ui, label: &str, on: bool, fg: Color32, fill: Color32, tip: &str| -> bool {
         let (fg, fill, edge) = if on { (fg, fill, pal().label_border) } else { (pal().muted, pal().panel, pal().border) };
-        let b = egui::Button::new(RichText::new(label).size(11.5).strong().color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
+        let b = egui::Button::new(RichText::new(label).size(11.5).strong().semi(ui).color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
         ui.add(b).on_hover_text(tip).clicked()
     };
     let mut changed = false;
@@ -1305,7 +1305,7 @@ impl App {
                     false => {
                         child.add_space(30.0);
                         child.vertical_centered(|ui| {
-                            ui.label(RichText::new("No result yet").size(15.0).strong().color(pal().ink));
+                            ui.label(RichText::new("No result yet").size(15.0).strong().semi(ui).color(pal().ink));
                             kit::hint(ui, "The final state of the graph appears here when the run finishes.");
                         });
                     }
@@ -1378,7 +1378,7 @@ impl App {
         }
         if !at_bottom && self.run.active() {
             let btn = Rect::from_min_size(pos2(area.right() - 150.0, area.bottom() - 36.0), vec2(136.0, 26.0));
-            let b = egui::Button::new(RichText::new("Jump to latest").size(11.5).strong().color(ON_ACCENT)).fill(pal().accent_fill).corner_radius(cr(13.0));
+            let b = egui::Button::new(RichText::new("Jump to latest").size(11.5).strong().semi(ui).color(ON_ACCENT)).fill(pal().accent_fill).corner_radius(cr(13.0));
             if ui.put(btn, b).clicked() {
                 self.run.jump_latest = true;
             }

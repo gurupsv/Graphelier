@@ -289,7 +289,7 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
     let described = t.arg_docs.iter().filter(|(_, d)| !d.trim().is_empty()).count();
     let set = described + usize::from(t.reads_state) + usize::from(t.errors_to_model) + usize::from(t.is_async);
     let title = if set == 0 { "Options".to_string() } else { format!("Options ({set} set)") };
-    egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
+    egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("tool_options", &salt)).default_open(set > 0).show(ui, |ui| {
         match parse(&t.params) {
             Some(rows) if !rows.is_empty() => {
                 kit::label(ui, "What the model is told about each parameter");

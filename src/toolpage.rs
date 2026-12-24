@@ -395,7 +395,7 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("@tool").monospace().size(11.0).color(pal().primary));
-                    ui.label(RichText::new(&t.id).monospace().size(12.0).strong().color(pal().ink));
+                    ui.label(RichText::new(&t.id).monospace().size(12.0).strong().semi_mono(ui).color(pal().ink));
                     kit::chip(ui, &format!("v{}", t.revision), pal().primary, pal().primary_soft);
                     for r in &t.requires {
                         kit::chip(ui, r, pal().muted, pal().surface);
@@ -577,7 +577,7 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| match &r.scan {
                     Ok(s) => {
-                        ui.label(RichText::new(&s.name).size(12.5).strong().color(pal().ink));
+                        ui.label(RichText::new(&s.name).size(12.5).strong().semi(ui).color(pal().ink));
                         kit::chip(ui, &format!("{} linked tool{}", s.items.len(), if s.items.len() == 1 { "" } else { "s" }), pal().muted, pal().surface);
                         if s.outdated() > 0 {
                             kit::chip(ui, &format!("{} out of date", s.outdated()), pal().danger, pal().surface);
@@ -654,7 +654,7 @@ impl App {
         let mut keep = true;
         let next = self.library.get(&d.id).map_or(1, |t| t.revision + 1);
         kit::card(ui, |ui| {
-            ui.label(RichText::new(format!("Editing {} (saving makes v{next})", d.id)).size(12.0).strong().color(pal().ink));
+            ui.label(RichText::new(format!("Editing {} (saving makes v{next})", d.id)).size(12.0).strong().semi(ui).color(pal().ink));
             kit::field(ui, "Description (the model reads this)", &mut d.def.description, false);
             crate::toolparams::ui(ui, "draft", &mut d.def.params);
             kit::field(ui, "Returns", &mut d.def.returns, true);
@@ -905,7 +905,7 @@ mod tests {
         app.open_settings(Some(Page::Tools));
         let t = page_texts(&mut app);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
-        assert!(has(&t, "WORKFLOWS") && has(&t, "Update all (4)") && has(&t, "Pipeline") && has(&t, "4 out of date") && has(&t, "11 linked tools"), "{t:?}");
+        assert!(has(&t, "Workflows") && has(&t, "Update all (4)") && has(&t, "Pipeline") && has(&t, "4 out of date") && has(&t, "11 linked tools"), "{t:?}");
         assert!(t.iter().any(|x| x.contains(&format!("code_explore: relay:code_explore has v{}", crate::tooltpl::rev("code_explore")))), "{t:?}");
         assert!(t.iter().any(|x| x.contains("gone") && x.contains("couldn't")) || t.iter().any(|x| x.contains("gone")), "a missing workflow is listed with its path: {t:?}");
         // one click
@@ -949,7 +949,7 @@ mod tests {
         app.open_settings(Some(Page::Tools));
         let t = page_texts(&mut app);
         let has = |s: &str| t.iter().any(|x| x == s);
-        assert!(has("MY TOOLS") && has("STARTER TOOLS") && has("TOOL PACKAGE") && has("Build tool package…") && has("LIBRARY FOLDERS") && has("read_it") && has("v1") && has("TEAM_KEY"), "{t:?}");
+        assert!(has("My tools") && has("Starter tools") && has("Tool package") && has("Build tool package…") && has("Library folders") && has("read_it") && has("v1") && has("TEAM_KEY"), "{t:?}");
         assert!(has("Add to this workflow") && has("Duplicate to My tools") && has("list_dir"), "{t:?}");
         // duplicate a starter, edit a tool
         app.tool_ui.editing = Some(Draft { id: "read_it".into(), def: tool("return 2"), requires: "TEAM_KEY".into() });

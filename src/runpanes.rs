@@ -44,7 +44,7 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
     if tl.lanes.is_empty() {
         child.add_space(30.0);
         child.vertical_centered(|ui| {
-            ui.label(RichText::new("Nothing has run yet").size(15.0).strong().color(pal().ink));
+            ui.label(RichText::new("Nothing has run yet").size(15.0).strong().semi(ui).color(pal().ink));
             kit::hint(ui, "Each node's executions appear here as bars, with its model and tool calls underneath.");
         });
         return None;
@@ -146,7 +146,7 @@ fn table(ui: &mut Ui, id: &str, head: [&str; 3], rows: &[runreport::Row]) {
     egui::Grid::new(ui.scope_id().with(id)).num_columns(4).spacing([18.0, 5.0]).min_col_width(60.0).striped(true).show(ui, |ui| {
         ui.label(RichText::new("").size(10.5));
         for h in head {
-            ui.label(RichText::new(h).size(10.5).strong().color(pal().muted));
+            ui.label(RichText::new(h).size(10.5).strong().semi(ui).color(pal().muted));
         }
         ui.end_row();
         for r in rows {
@@ -166,7 +166,7 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
     let Some(base) = base else {
         child.add_space(30.0);
         child.vertical_centered(|ui| {
-            ui.label(RichText::new("Nothing to compare yet").size(15.0).strong().color(pal().ink));
+            ui.label(RichText::new("Nothing to compare yet").size(15.0).strong().semi(ui).color(pal().ink));
             kit::hint(ui, "Choose a saved run under History on the left (Compare) to see what changed against this one.");
         });
         return;
@@ -174,7 +174,7 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
     let width = area.width() - 36.0;
     ScrollArea::vertical().id_salt("run_compare").auto_shrink([false, false]).show(&mut child, |ui| {
         ui.set_width(width);
-        ui.label(RichText::new("This run against the saved one").size(14.0).strong().color(pal().ink));
+        ui.label(RichText::new("This run against the saved one").size(14.0).strong().semi(ui).color(pal().ink));
         kit::hint(ui, &format!("This run: {} · {}.  Compared with: {} · {}.  Less time, fewer tokens and fewer calls count as better.", cur.label, cur.outcome, base.label, base.outcome));
         ui.add_space(8.0);
         table(ui, "cmp_totals", ["This run", "Saved run", "Change"], &runreport::compare_totals(cur, base));
@@ -191,7 +191,7 @@ pub fn compare_view(ui: &mut Ui, area: Rect, cur: &Summary, base: Option<&Summar
                 kit::hint(ui, &format!("{n} key{} {}, {same} the same.", if n == 1 { "" } else { "s" }, if n == 1 { "differs" } else { "differ" }));
                 for c in changes {
                     kit::card(ui, |ui| {
-                        ui.label(RichText::new(&c.key).monospace().size(11.5).strong().color(pal().ink));
+                        ui.label(RichText::new(&c.key).monospace().size(11.5).strong().semi_mono(ui).color(pal().ink));
                         ui.label(RichText::new(format!("this run:  {}", c.a.as_deref().unwrap_or("(not set)"))).monospace().size(11.0).color(pal().ink));
                         ui.label(RichText::new(format!("saved run: {}", c.b.as_deref().unwrap_or("(not set)"))).monospace().size(11.0).color(pal().muted));
                     });

@@ -680,6 +680,7 @@ impl App {
     pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
         crate::theme::apply(ui, self.config.appearance);
         crate::appicon::sync(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark);
+        crate::theme::apply_size(ui.ctx(), self.config.text_size);
         let screen = ui.max_rect();
         let now = ui.input(|i| i.time);
 
@@ -869,7 +870,7 @@ impl App {
         let mut close = ui.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter));
         egui::Modal::new(Id::unique("open_error")).show(ui.ctx(), |ui| {
             ui.set_width(420.0);
-            ui.label(egui::RichText::new("Couldn't open the file").size(16.0).strong());
+            ui.label(egui::RichText::new("Couldn't open the file").size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label(msg);
             ui.add_space(12.0);
@@ -901,7 +902,7 @@ impl App {
         let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
         egui::Modal::new(Id::unique("quit_confirm")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Quit Relay?").size(16.0).strong());
+            ui.label(egui::RichText::new("Quit Relay?").size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label("These workflows have changes that haven't been saved:");
             for title in titles.iter().take(SHOWN) {
@@ -941,7 +942,7 @@ impl App {
         let (title, _) = self.doc_title(i);
         egui::Modal::new(Id::unique("close_confirm")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new(format!("Close “{title}”?")).size(16.0).strong());
+            ui.label(egui::RichText::new(format!("Close “{title}”?")).size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label("It has changes that haven't been saved or exported.");
             ui.add_space(12.0);
@@ -1044,7 +1045,7 @@ impl App {
 }
 
 pub fn border_line(p: &egui::Painter, a: Pos2, b: Pos2) {
-    p.line_segment([a, b], Stroke::new(1.0, pal().border));
+    p.line_segment([a, b], Stroke::new(1.0, pal().divider));
 }
 
 #[cfg(test)]
@@ -1260,7 +1261,7 @@ mod smoke_tests {
         }
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         let closed = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
-        assert!(has(&closed, "TOOLS FOR AGENTS (2)") && !has(&closed, "Remove tool") && !has(&closed, "Collapse all"), "the tools section starts closed: {closed:?}");
+        assert!(has(&closed, "Tools for agents (2)") && !has(&closed, "Remove tool") && !has(&closed, "Collapse all"), "the tools section starts closed: {closed:?}");
         app.tools_open = true;
         let open = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
         assert!(has(&open, "Collapse all") && has(&open, "Expand all"), "{open:?}");
@@ -1767,11 +1768,11 @@ mod smoke_tests {
     }
 
     #[test]
-    fn the_appearance_is_chosen_on_the_general_settings_page() {
+    fn the_appearance_is_chosen_on_the_appearance_settings_page() {
         let mut app = demo();
-        app.open_settings(Some(crate::settings_tab::Page::General));
+        app.open_settings(Some(crate::settings_tab::Page::Appearance));
         let texts = window_texts(&mut app, Tab::Graph);
-        for want in ["APPEARANCE", "Auto", "Light", "Dark"] {
+        for want in ["Theme", "Auto", "Light", "Dark", "Text size", "Small", "Medium", "Large"] {
             assert!(texts.iter().any(|t| t.eq_ignore_ascii_case(want)), "{want} missing: {texts:?}");
         }
     }
@@ -2110,7 +2111,7 @@ mod smoke_tests {
             texts
         };
         let has = |s: &str| t.iter().any(|x| x.contains(s));
-        assert!(t.iter().any(|x| x == "VARIABLES THIS WORKFLOW USES"), "{t:?}");
+        assert!(t.iter().any(|x| x == "Variables this workflow uses"), "{t:?}");
         assert!(has("TEAM_TOKEN") && has("LLM_MODEL") && has("optional, not set") && has("missing: production must set it"), "{t:?}");
         assert!(has("Production has to set: TEAM_TOKEN (secret)"), "{t:?}");
         assert!(has("provided by the profile"), "the key Default provides: {t:?}");

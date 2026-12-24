@@ -68,7 +68,7 @@ impl App {
         for s in &servers {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&s.name).monospace().size(12.0).strong().color(pal().ink));
+                    ui.label(RichText::new(&s.name).monospace().size(12.0).strong().semi_mono(ui).color(pal().ink));
                     kit::chip(ui, &s.transport, pal().primary, pal().primary_soft);
                     for v in s.vars() {
                         kit::chip(ui, &v, pal().muted, pal().surface);
@@ -247,7 +247,7 @@ impl App {
                     kit::card(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             kit::chip(ui, if kind == Kind::Tool { "tool" } else { "MCP" }, pal().primary, pal().primary_soft);
-                            ui.label(RichText::new(&name).monospace().size(12.0).strong().color(pal().ink));
+                            ui.label(RichText::new(&name).monospace().size(12.0).strong().semi_mono(ui).color(pal().ink));
                         });
                         let cur = self.settings_tab.share.resolutions.get(&k).cloned();
                         ui.horizontal_wrapped(|ui| {
@@ -370,7 +370,7 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     kit::chip(ui, if it.kind == Kind::Tool { "tool" } else { "MCP" }, pal().primary, pal().primary_soft);
-                    ui.label(RichText::new(&it.name).monospace().size(12.0).strong().color(pal().ink));
+                    ui.label(RichText::new(&it.name).monospace().size(12.0).strong().semi_mono(ui).color(pal().ink));
                     let (text, color) = match &it.status {
                         Status::New => ("new".to_string(), pal().primary),
                         Status::Same => ("same as yours".to_string(), pal().muted),

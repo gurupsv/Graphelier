@@ -6,24 +6,29 @@ use egui::{Color32, FontId, RichText, Stroke, TextEdit, Ui};
 use crate::theme::*;
 
 pub fn label(ui: &mut Ui, s: &str) {
-    ui.label(RichText::new(s).size(11.5).strong().color(pal().ink));
+    ui.label(RichText::new(s).size(11.5).medium(ui).color(pal().ink));
 }
 
 pub fn hint(ui: &mut Ui, s: &str) {
     ui.label(RichText::new(s).size(11.0).color(pal().muted));
 }
 
-/// `UPPERCASE` section heading.
+/// The text of a section heading, also for folding sections: larger than what it heads, in the text colour.
+pub fn heading(ui: &Ui, title: &str) -> RichText {
+    RichText::new(title).size(14.0).semi(ui).color(pal().ink)
+}
+
 pub fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(6.0);
-    ui.label(RichText::new(title.to_uppercase()).size(10.0).strong().color(pal().muted));
+    ui.add_space(2.0);
+    ui.label(heading(ui, title));
+    ui.add_space(4.0);
 }
 
 pub fn separator(ui: &mut Ui) {
-    ui.add_space(4.0);
+    ui.add_space(14.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, pal().border);
-    ui.add_space(4.0);
+    ui.painter().rect_filled(rect, 0.0, pal().divider);
+    ui.add_space(8.0);
 }
 
 /// One-line text field with a caption above it.
@@ -59,7 +64,7 @@ pub fn button(ui: &mut Ui, text: &str, primary: bool, danger: bool) -> bool {
     } else {
         (pal().ink, pal().panel)
     };
-    let b = egui::Button::new(RichText::new(text).size(11.5).strong().color(fg))
+    let b = egui::Button::new(RichText::new(text).size(11.5).medium(ui).color(fg))
         .fill(fill)
         .stroke(Stroke::new(1.0, if primary { pal().accent_fill } else { pal().border }))
         .corner_radius(cr(6.0))

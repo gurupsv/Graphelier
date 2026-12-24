@@ -840,7 +840,7 @@ impl RunState {
         }
         match st {
             NodeRun::Running => {
-                ui.label(RichText::new("● Running").size(12.0).strong().color(pal().primary));
+                ui.label(RichText::new("● Running").size(12.0).strong().semi(ui).color(pal().primary));
                 ui.label(RichText::new(name).size(11.5).color(pal().muted));
                 if let Some(a) = self.activity.get(ident) {
                     ui.add_space(3.0);
@@ -852,7 +852,7 @@ impl RunState {
                 }
             }
             NodeRun::Failed => {
-                ui.label(RichText::new("● Failed").size(12.0).strong().color(pal().danger));
+                ui.label(RichText::new("● Failed").size(12.0).strong().semi(ui).color(pal().danger));
                 ui.label(RichText::new(name).size(11.5).color(pal().muted));
                 if let Some(m) = self.node_err.get(ident) {
                     ui.add_space(3.0);
@@ -863,7 +863,7 @@ impl RunState {
             }
             NodeRun::Done => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("● Finished").size(12.0).strong().color(pal().success));
+                    ui.label(RichText::new("● Finished").size(12.0).strong().semi(ui).color(pal().success));
                     let n = if times > 1 { format!("{name} · ran {times} times") } else { name.to_string() };
                     ui.label(RichText::new(n).size(11.5).color(pal().muted));
                 });
@@ -887,7 +887,7 @@ impl RunState {
                 kit::hint(ui, "Select the node and open “Run data” for the full output.");
             }
             NodeRun::Waiting => {
-                ui.label(RichText::new("● Paused").size(12.0).strong().color(pal().glyph_amber));
+                ui.label(RichText::new("● Paused").size(12.0).strong().semi(ui).color(pal().glyph_amber));
                 ui.label(RichText::new(name).size(11.5).color(pal().muted));
                 if !self.prompt.is_empty() {
                     ui.add_space(3.0);

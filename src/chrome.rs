@@ -48,7 +48,7 @@ impl App {
         };
         let tr = text(&p, pos2(div_x - 8.0, cy), Align2::RIGHT_CENTER, label, 12.0, W::Regular, false, if self.unsaved && !saving { pal().glyph_amber } else { pal().muted });
         icons::paint(&p, Icon::Cloud, pos2(tr.left() - 8.0 - 9.0, cy), 18.0, if saving { pal().primary } else { pal().muted });
-        p.line_segment([pos2(div_x, cy - 10.5), pos2(div_x, cy + 10.5)], Stroke::new(1.0, pal().border));
+        p.line_segment([pos2(div_x, cy - 10.5), pos2(div_x, cy + 10.5)], Stroke::new(1.0, pal().divider));
 
         let ghost = |ui: &mut Ui, rect: Rect, id: &str, icon: Icon, label: &str, tip: &str| -> bool {
             let resp = button(ui, rect, id);
@@ -448,7 +448,7 @@ impl App {
             if active {
                 active_span = (tab.left(), tab.right());
                 p.rect_filled(tab, top_round, pal().panel);
-                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().border), StrokeKind::Inside);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().divider), StrokeKind::Inside);
                 p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, pal().primary);
             } else if resp.hovered() {
                 p.rect_filled(tab, top_round, pal().muted.gamma_multiply(0.07));
@@ -495,7 +495,7 @@ impl App {
             if active {
                 active_span = (tab.left(), tab.right());
                 p.rect_filled(tab, top_round, pal().panel);
-                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().border), StrokeKind::Inside);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().divider), StrokeKind::Inside);
                 p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, pal().primary);
             } else if resp.hovered() {
                 p.rect_filled(tab, top_round, pal().muted.gamma_multiply(0.07));
@@ -536,7 +536,7 @@ impl App {
             if active {
                 active_span = (tab.left(), tab.right());
                 p.rect_filled(tab, top_round, pal().panel);
-                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().border), StrokeKind::Inside);
+                p.rect_stroke(tab, top_round, Stroke::new(1.0, pal().divider), StrokeKind::Inside);
                 p.rect_filled(Rect::from_min_size(tab.min + vec2(8.0, 0.0), vec2(tab.width() - 16.0, 2.0)), 0.0, pal().primary);
             } else if resp.hovered() {
                 p.rect_filled(tab, top_round, pal().muted.gamma_multiply(0.07));
@@ -568,7 +568,7 @@ impl App {
 
         // Baseline under the tabs, open under the active one so it joins the page.
         let y = r.bottom() - 0.5;
-        let line = Stroke::new(1.0, pal().border);
+        let line = Stroke::new(1.0, pal().divider);
         p.line_segment([pos2(r.left(), y), pos2(active_span.0, y)], line);
         p.line_segment([pos2(active_span.1, y), pos2(r.right(), y)], line);
 

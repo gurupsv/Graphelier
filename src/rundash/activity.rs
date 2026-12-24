@@ -1,6 +1,7 @@
 //! The Activity view of the Run viewer: every pass and step of a run in a list, and everything known about the
 //! selected one beside it. Draws from `RunReport` only; a live run adds what is still arriving (`Live`).
 
+use crate::theme::Weighted;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
@@ -828,7 +829,7 @@ fn detail_pane(ui: &mut Ui, pal: &Palette, r: Rect, rep: &RunReport, st: &mut Ac
     };
     let mut action = None;
     ScrollArea::vertical().id_salt(("act_detail", key)).auto_shrink([false, false]).show(&mut child, |ui| {
-        ui.add(egui::Label::new(RichText::new(&d.title).size(15.0).strong().color(pal.text)).wrap());
+        ui.add(egui::Label::new(RichText::new(&d.title).size(15.0).strong().semi(ui).color(pal.text)).wrap());
         ui.add(egui::Label::new(RichText::new(&d.sub).size(12.0).color(pal.muted)).wrap());
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -837,7 +838,7 @@ fn detail_pane(ui: &mut Ui, pal: &Palette, r: Rect, rep: &RunReport, st: &mut Ac
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.label(RichText::new(*name).size(11.0).color(pal.muted));
-                    ui.label(RichText::new(value).size(13.0).strong().color(pal.text));
+                    ui.label(RichText::new(value).size(13.0).strong().semi(ui).color(pal.text));
                 });
             }
         });
@@ -876,7 +877,7 @@ fn block(ui: &mut Ui, pal: &Palette, id: (Key, usize), label: &str, content: &st
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(12.0).strong().color(pal.text));
+        ui.label(RichText::new(label).size(12.0).strong().semi(ui).color(pal.text));
         if ui.small_button("Copy").clicked() {
             ui.ctx().copy_text(content.to_string());
         }

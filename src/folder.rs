@@ -785,7 +785,7 @@ impl App {
         let target = d.target();
         egui::Modal::new(Id::unique("new_workflow")).show(ui.ctx(), |ui| {
             ui.set_width(480.0);
-            ui.label(RichText::new("New workflow").size(16.0).strong());
+            ui.label(RichText::new("New workflow").size(16.0).strong().semi(ui));
             ui.add_space(8.0);
             ui.label("Name");
             let name = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
@@ -875,7 +875,7 @@ impl App {
         let folder = self.folder.as_ref().map_or(String::new(), |f| dir_name(&f.dir));
         egui::Modal::new(Id::unique("external_edit")).show(ui.ctx(), |ui| {
             ui.set_width(440.0);
-            ui.label(RichText::new(format!("{folder} changed outside Relay")).size(16.0).strong());
+            ui.label(RichText::new(format!("{folder} changed outside Relay")).size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label("These files were edited, and this tab has changes that are not saved:");
             ui.add_space(4.0);
@@ -919,7 +919,7 @@ impl App {
         let (w, h) = ((screen.x - 80.0).clamp(480.0, 1000.0), (screen.y - 120.0).clamp(300.0, 760.0));
         egui::Modal::new(Id::unique("merge_edit")).show(ui.ctx(), |ui| {
             ui.set_width(w);
-            ui.label(RichText::new("Choose what each change keeps").size(16.0).strong());
+            ui.label(RichText::new("Choose what each change keeps").size(16.0).strong().semi(ui));
             ui.add_space(2.0);
             let (shown, open) = (m.shown(), m.unresolved());
             let (a, b) = m.taken();
@@ -945,7 +945,7 @@ impl App {
                 for fm in m.files.iter_mut().filter(|f| f.shown() > 0) {
                     let (n, c, o) = (fm.shown(), fm.conflicts(), fm.unresolved());
                     let title = format!("{}   ·   {n} change{}{}", fm.path, if n == 1 { "" } else { "s" }, if o > 0 { format!(" ({o} to choose)") } else if c > 0 { " (conflicts chosen)".into() } else { String::new() });
-                    egui::CollapsingHeader::new(RichText::new(title).monospace().size(12.5).strong()).id_salt(("merge_file", &fm.path)).default_open(c > 0 || n <= 3).show(ui, |ui| {
+                    egui::CollapsingHeader::new(RichText::new(title).monospace().size(12.5).strong().semi_mono(ui)).id_salt(("merge_file", &fm.path)).default_open(c > 0 || n <= 3).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if ui.small_button("This tab's version").clicked() {
                                 fm.set_all(Side::Mine);
@@ -1001,7 +1001,7 @@ fn hunk_ui(ui: &mut Ui, hk: &mut crate::merge::Hunk) {
         ui.horizontal(|ui| {
             let was: String = hk.base.iter().take(12).map(|l| l.trim_end_matches(['\n', '\r'])).collect::<Vec<_>>().join("\n");
             let was = if hk.base.is_empty() { "Before: nothing (these lines are new)".to_string() } else { format!("Before either side changed it:\n{was}{}", if hk.base.len() > 12 { "\n…" } else { "" }) };
-            ui.label(RichText::new(tag).color(tint).strong().size(12.0)).on_hover_text(was);
+            ui.label(RichText::new(tag).color(tint).strong().semi(ui).size(12.0)).on_hover_text(was);
             ui.label(RichText::new(format!("line {}", hk.line)).color(pal().muted).size(12.0));
         });
         ui.add_space(4.0);
@@ -1011,7 +1011,7 @@ fn hunk_ui(ui: &mut Ui, hk: &mut crate::merge::Hunk) {
                 ui.vertical(|ui| {
                     ui.set_width(half);
                     let on = hk.choice == Some(side);
-                    let label = RichText::new(if on { format!("● {name}: kept") } else { format!("○ Keep {}", name.to_lowercase()) }).color(if on { pal().primary } else { pal().glyph_amber }).strong().size(12.0);
+                    let label = RichText::new(if on { format!("● {name}: kept") } else { format!("○ Keep {}", name.to_lowercase()) }).color(if on { pal().primary } else { pal().glyph_amber }).strong().semi(ui).size(12.0);
                     if ui.selectable_label(on, label).clicked() {
                         hk.choice = Some(side);
                     }

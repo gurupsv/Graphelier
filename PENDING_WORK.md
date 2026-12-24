@@ -151,5 +151,5 @@ Larger items, not started unless said.
 ## Accepted limits (not pending)
 
 Recorded so they are not raised again as new work: Quit in the Dock and logging out do not ask about unsaved tabs; no
-macOS app menu or Cmd+H; export drops comments between wiring statements and turns constants into strings; icons and
-fonts are stand-ins. Windows builds are untested. See `docs/agents/gaps.md`.
+macOS app menu or Cmd+H; export drops comments between wiring statements and turns constants into strings; icons are
+stand-ins. Windows builds are untested. See `docs/agents/gaps.md`.

@@ -112,7 +112,7 @@ impl App {
         if self.config.from_v1 {
             let project_vars: Vec<String> = PROJECT_SPECIFIC.iter().filter(|n| self.config.def(n).is_some()).map(|n| n.to_string()).collect();
             kit::card(ui, |ui| {
-                ui.label(RichText::new("Your earlier global variables are Default's values now.").size(12.0).strong().color(pal().ink));
+                ui.label(RichText::new("Your earlier global variables are Default's values now.").size(12.0).strong().semi(ui).color(pal().ink));
                 kit::hint(ui, "Every other profile starts with all variables Not set, so nothing is inherited by accident: give each one a value, link it to Default, or use Fill from Default.");
                 for n in &project_vars {
                     ui.add_space(4.0);
@@ -172,7 +172,7 @@ impl App {
 
         kit::separator(ui);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&prof.name).size(15.0).strong().color(pal().ink));
+            ui.label(RichText::new(&prof.name).size(15.0).strong().semi(ui).color(pal().ink));
             if self.profile_id() == sel {
                 kit::chip(ui, "this tab", pal().primary, pal().primary_soft);
             } else if kit::small_button(ui, "Use in this tab", "Run the open workflow with this profile") {
@@ -433,7 +433,7 @@ impl App {
                         self.settings_tab.prof.renaming = None;
                     }
                 } else {
-                    ui.label(RichText::new(name).monospace().size(12.0).strong().color(pal().ink));
+                    ui.label(RichText::new(name).monospace().size(12.0).strong().semi_mono(ui).color(pal().ink));
                 }
                 if secret {
                     kit::chip(ui, "secret", pal().glyph_amber, pal().surface);
@@ -678,7 +678,7 @@ mod tests {
         for id in [DEFAULT_ID.to_string(), work.clone()] {
             app.settings_tab.prof.sel = id.clone();
             let t = page_texts(&mut app);
-            for s in ["PROFILES", "VARIABLES", "EFFECTIVE ENVIRONMENT", "OPENAI_API_KEY", "LLM_MODEL", "From shell", "Not set", "Value"] {
+            for s in ["Profiles", "Variables", "Effective environment", "OPENAI_API_KEY", "LLM_MODEL", "From shell", "Not set", "Value"] {
                 assert!(t.iter().any(|x| x == s), "{id}: {s} in {t:?}");
             }
             for s in ["Same as Default", "Fill from Default", "Delete this profile…"] {

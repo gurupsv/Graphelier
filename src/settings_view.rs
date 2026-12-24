@@ -174,7 +174,7 @@ impl App {
             egui::Frame::new().stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(6.0)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&u.name).monospace().size(12.0).strong().color(pal().ink));
+                    ui.label(RichText::new(&u.name).monospace().size(12.0).strong().semi_mono(ui).color(pal().ink));
                     kit::chip(ui, if u.secret { "secret" } else { "plain" }, if u.secret { pal().glyph_amber } else { pal().muted }, pal().surface);
                     let (label, color) = match st {
                         Status::Provided(Source::Profile) => ("provided by the profile", pal().success),
@@ -372,7 +372,7 @@ impl App {
         let mut changed = false;
         kit::separator(ui);
         let count = self.graph.tools.len();
-        let title = RichText::new(format!("TOOLS FOR AGENTS ({count})")).size(10.0).strong().color(pal().muted);
+        let title = kit::heading(ui, &format!("Tools for agents ({count})"));
         let shown = self.tools_open;
         let r = egui::CollapsingHeader::new(title).id_salt("tools_section").open(Some(shown)).show(ui, |ui| {
             changed |= self.tools_body(ui, now);
@@ -483,7 +483,7 @@ impl App {
                     }
                     ui.label(RichText::new("@tool").monospace().size(11.0).color(pal().primary));
                     if folded {
-                        ui.label(RichText::new(&t.name).monospace().size(12.0).strong().color(if is_py_ident(&t.name) { pal().ink } else { pal().danger }));
+                        ui.label(RichText::new(&t.name).monospace().size(12.0).strong().semi_mono(ui).color(if is_py_ident(&t.name) { pal().ink } else { pal().danger }));
                         let about = t.description.lines().next().unwrap_or("").trim().to_string();
                         let mut note = match (about.is_empty(), used.contains(&t.name)) {
                             (false, true) => format!("{about} · used by an agent"),
@@ -551,7 +551,7 @@ impl App {
         let mut from_library: Option<String> = None;
         egui::ComboBox::from_id_salt("add_tool").selected_text("+ Add tool…").show_ui(ui, |ui| {
             if !self.library.tools.is_empty() {
-                ui.label(RichText::new("From my library (a copy that can be updated)").size(10.0).strong().color(pal().muted));
+                ui.label(RichText::new("From my library (a copy that can be updated)").size(10.0).strong().semi(ui).color(pal().muted));
                 for t in &self.library.tools {
                     if ui.selectable_label(false, format!("{}  v{}", t.id, t.revision)).clicked() {
                         from_library = Some(t.id.clone());
@@ -566,7 +566,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Project files (work in the project directory)").size(10.0).strong().color(pal().muted));
+            ui.label(RichText::new("Project files (work in the project directory)").size(10.0).strong().semi(ui).color(pal().muted));
             for preset in ToolDef::PROJECT_PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
                     self.graph.add_tool_preset(preset);
@@ -574,7 +574,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Code graph (needs the codegraph command)").size(10.0).strong().color(pal().muted));
+            ui.label(RichText::new("Code graph (needs the codegraph command)").size(10.0).strong().semi(ui).color(pal().muted));
             for preset in ToolDef::CODE_PRESETS {
                 if ui.selectable_label(false, preset).clicked() {
                     self.graph.add_tool_preset(preset);
@@ -590,7 +590,7 @@ impl App {
 
     fn code_preview(&self, ui: &mut Ui) {
         kit::separator(ui);
-        egui::CollapsingHeader::new(RichText::new("GENERATED PYTHON (preview)").size(10.0).strong().color(pal().muted)).id_salt("code_preview").default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(kit::heading(ui, "Generated Python (preview)")).id_salt("code_preview").default_open(false).show(ui, |ui| {
             let cwd = std::env::current_dir().unwrap_or_default();
             let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
             kit::hint(ui, &format!("Written to {} by Export.", plan.path.display()));

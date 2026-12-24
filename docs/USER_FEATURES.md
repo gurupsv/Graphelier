@@ -21,13 +21,13 @@ step-by-step instructions from it.
 
 **What it is for.** Working in a dark or a light window, or matching the rest of the computer.
 
-**How to use.** Settings (the gear, `Ctrl/Cmd+,`) > General > **Appearance**: *Auto*, *Light* or *Dark*. It applies at
-once to every screen, the Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a
-light and a dark version. *Auto* follows the system's setting and changes with it while Relay is
-open.
+**How to use.** Settings (the gear, `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
+Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a light and a dark version.
+*Auto* follows the system's setting and changes with it while Relay is open. The same page has
+*Text size*: *Small*, *Medium* (the standard) or *Large*. It scales the whole interface and is remembered.
 
-**Settings.** Kept in the settings file on this computer (not in workflows). Default: *Auto*. *Reset all settings*
-returns to *Auto*. There is no environment variable.
+**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto* and *Medium*. *Reset all settings*
+returns to them. There is no environment variable.
 
 **Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this
 choice. The icon in Finder, and the Dock icon while Relay is closed, is always the dark one; so is the macOS app
@@ -384,7 +384,7 @@ Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *
 profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
 Relay started from. *Effective environment* and *Import a .env file…* are there too. `RELAY_CONFIG_DIR` moves the file.
 Secret values never reach project files or exported Python.
-**Settings tab** also has: the appearance (under General), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
+**Settings tab** also has: the appearance (theme and text size), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
 the files Relay keeps.
 
 ## Python used for runs
@@ -484,4 +484,4 @@ What cannot be mapped is listed in *Import notes*.
 
 From source: `cargo run --release`. `./build_production.sh [macos|linux|windows|all]` writes archives to `dist/`
 (macOS needs a Mac; the signature is ad-hoc unless `CODESIGN_IDENTITY` is set; no notarisation).
-**Limits.** Windows builds have not been tested. Icons and fonts are stand-ins for the design's.
+**Limits.** Windows builds have not been tested. Icons are stand-ins for the design's.

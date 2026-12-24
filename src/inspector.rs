@@ -585,7 +585,7 @@ impl App {
         changed |= Self::guardrails(ui, nid, c);
         changed |= Self::limits_and_options(ui, nid, c);
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().color(pal().ink)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
             changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
             kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
         });
@@ -686,7 +686,7 @@ impl App {
         kit::hint(ui, "Past that size, older messages are replaced by a summary the agent's own model writes (one extra model call each time). Runs before the tool-result clearing.");
         ui.add_space(4.0);
         let enabled = tool_names.iter().filter(|t| c.tools.contains(t)).count();
-        egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().color(pal().ink)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Tools the agent may call ({enabled})")).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("agent_tools", nid)).default_open(false).show(ui, |ui| {
             for t in &tool_names {
                 let mut on = c.tools.contains(t);
                 let server = crate::mcp::server_of(t);
@@ -718,7 +718,7 @@ impl App {
         });
         ui.add_space(4.0);
         let asking = c.subagents.len();
-        egui::CollapsingHeader::new(RichText::new(format!("Agents it may ask ({asking})")).size(11.5).strong().color(pal().ink)).id_salt(("agent_subagents", nid)).default_open(asking > 0).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Agents it may ask ({asking})")).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("agent_subagents", nid)).default_open(asking > 0).show(ui, |ui| {
             for (ident, name) in &agents {
                 let mut on = c.subagents.iter().any(|s| s.trim() == ident);
                 if kit::check(ui, &mut on, &format!("{name}  (ask_{ident})")) {
@@ -737,7 +737,7 @@ impl App {
         });
         ui.add_space(4.0);
         let handing = c.handoffs.len();
-        egui::CollapsingHeader::new(RichText::new(format!("Can hand off to ({handing})")).size(11.5).strong().color(pal().ink)).id_salt(("agent_handoffs", nid)).default_open(handing > 0).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Can hand off to ({handing})")).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("agent_handoffs", nid)).default_open(handing > 0).show(ui, |ui| {
             for (ident, name) in &targets {
                 let mut on = c.handoffs.iter().any(|h| h.trim() == ident);
                 if kit::check(ui, &mut on, &format!("{name}  (transfer_to_{ident})")) {
@@ -762,7 +762,7 @@ impl App {
         let mut changed = false;
         let set = [c.max_model_calls > 0, c.max_tool_calls > 0, c.llm_timeout > 0.0, c.llm_max_retries.is_some(), c.max_tokens > 0, c.top_p.is_some(), c.seed.is_some()].iter().filter(|b| **b).count();
         let title = if set == 0 { "Limits and request options (from the environment)".to_string() } else { format!("Limits and request options ({set} set here)") };
-        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
             let mut whole = |ui: &mut Ui, label: &str, v: &mut u32, max: u32, var: &str| {
                 ui.horizontal(|ui| {
                     kit::label(ui, label);
@@ -844,7 +844,7 @@ impl App {
     fn guardrails(ui: &mut Ui, nid: u32, c: &mut crate::model::NodeCfg) -> bool {
         let mut changed = false;
         let on = !c.pii_types.is_empty() || !c.block_pattern.is_empty();
-        egui::CollapsingHeader::new(RichText::new("Guardrails").size(11.5).strong().color(pal().ink)).id_salt(("guardrails", nid)).default_open(on).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("Guardrails").size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("guardrails", nid)).default_open(on).show(ui, |ui| {
             kit::hint(ui, "Personal data the model must not see or say. None ticked = LLM_PII_TYPES.");
             for t in crate::model::PII_TYPES {
                 let mut ticked = c.pii_types.iter().any(|x| x == t);
@@ -877,7 +877,7 @@ impl App {
     fn fallback_models(ui: &mut Ui, nid: u32, models: &mut Vec<String>) -> bool {
         let mut changed = false;
         let title = if models.is_empty() { "Fallback models (LLM_FALLBACK_MODELS)".to_string() } else { format!("Fallback models ({})", models.len()) };
-        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("fallback_models", nid)).default_open(!models.is_empty()).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("fallback_models", nid)).default_open(!models.is_empty()).show(ui, |ui| {
             let mut remove = None;
             for (i, m) in models.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -905,7 +905,7 @@ impl App {
     fn answer_fields(ui: &mut Ui, nid: u32, fields: &mut Vec<(String, String, String)>) -> bool {
         let mut changed = false;
         let title = if fields.is_empty() { "Answer with fields (off: text)".to_string() } else { format!("Answer with fields ({})", fields.len()) };
-        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().color(pal().ink)).id_salt(("answer_fields", nid)).default_open(!fields.is_empty()).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("answer_fields", nid)).default_open(!fields.is_empty()).show(ui, |ui| {
             let mut remove = None;
             for (i, (name, ty, about)) in fields.iter_mut().enumerate() {
                 kit::card(ui, |ui| {
@@ -1254,7 +1254,7 @@ impl App {
         let incoming: Vec<String> = self.graph.edges.iter().filter(|e| e.to == id).filter_map(|e| self.graph.node(e.from).map(|n| n.ident.clone())).collect();
         let outgoing: Vec<String> = self.graph.edges.iter().filter(|e| e.from == id).filter_map(|e| self.graph.node(e.to).map(|n| n.ident.clone())).collect();
         for (label, items) in [("Incoming", incoming), ("Outgoing", outgoing)] {
-            ui.label(RichText::new(label.to_uppercase()).size(10.0).strong().color(pal().muted));
+            kit::label(ui, label);
             if items.is_empty() {
                 ui.label(RichText::new("none").size(11.5).color(pal().faint));
             }

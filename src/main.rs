@@ -263,9 +263,13 @@ fn main() -> eframe::Result {
     let result = eframe::run_native(
         "Relay",
         options,
-        Box::new(|_cc| {
+        Box::new(|cc| {
+            // Before the first frame, so that it already has the heavier families.
+            theme::install_fonts(&cc.egui_ctx);
             let mut app = app::App::new();
             app.offer_examples(0.0);
+            // Also before the first frame: opening a file fits the graph to the window, in points of the chosen size.
+            theme::apply_size(&cc.egui_ctx, app.config.text_size);
             // `relay path/to/graph.py` opens that file straight away.
             if let Some(path) = std::env::args_os().nth(1) {
                 app.import_file(std::path::Path::new(&path), 0.0);

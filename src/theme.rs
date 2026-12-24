@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use egui::{pos2, vec2, Align2, Color32, Context, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, SystemTheme, Theme, ThemePreference, Ui, ViewportCommand, Visuals};
+use egui::{pos2, vec2, Align2, Color32, Context, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, RichText, Stroke, SystemTheme, Theme, ThemePreference, Ui, ViewportCommand, Visuals};
 
 pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -18,6 +18,8 @@ pub struct Colors {
     pub surface: Color32,
     pub canvas: Color32,
     pub border: Color32,
+    /// Lines between major sections and panels; stronger than `border`, which outlines boxes and fields.
+    pub divider: Color32,
     pub node_border: Color32,
     pub label_border: Color32,
     pub grid_dot: Color32,
@@ -67,6 +69,7 @@ pub static LIGHT: Colors = Colors {
     surface: rgb(0xfaf9fc),
     canvas: rgb(0xf8f7fb),
     border: rgb(0xe7e4ed),
+    divider: rgb(0xcbc6d6),
     node_border: rgb(0xe2deeb),
     label_border: rgb(0xddd4f7),
     grid_dot: rgb(0xddd8e8),
@@ -108,6 +111,7 @@ pub static DARK: Colors = Colors {
     surface: rgb(0x23212d),
     canvas: rgb(0x131218),
     border: rgb(0x343140),
+    divider: rgb(0x4d4960),
     node_border: rgb(0x3f3b4c),
     label_border: rgb(0x4b3f7c),
     grid_dot: rgb(0x2f2c3a),
@@ -209,6 +213,60 @@ impl Appearance {
     }
 }
 
+/// How large the interface is drawn (Settings -> Appearance). It scales everything, not only the text: most of Relay
+/// is painted at fixed positions, which larger text alone would run over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl TextSize {
+    pub const ALL: [TextSize; 3] = [TextSize::Small, TextSize::Medium, TextSize::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextSize::Small => "Small",
+            TextSize::Medium => "Medium",
+            TextSize::Large => "Large",
+        }
+    }
+
+    /// The word kept in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            TextSize::Small => "small",
+            TextSize::Medium => "medium",
+            TextSize::Large => "large",
+        }
+    }
+
+    pub fn from_key(s: &str) -> TextSize {
+        TextSize::ALL.into_iter().find(|a| a.key() == s).unwrap_or_default()
+    }
+
+    /// egui's zoom factor.
+    pub fn zoom(self) -> f32 {
+        match self {
+            TextSize::Small => 0.9,
+            TextSize::Medium => 1.0,
+            TextSize::Large => 1.15,
+        }
+    }
+}
+
+/// Applies a size when the choice changes, from the next frame on. Not every frame, so that Cmd/Ctrl with + and -
+/// still zooms until another size is picked.
+pub fn apply_size(ctx: &Context, size: TextSize) {
+    let key = egui::Id::unique("relay_text_size");
+    if ctx.data(|d| d.get_temp::<TextSize>(key)).unwrap_or_default() != size {
+        ctx.set_zoom_factor(size.zoom());
+        ctx.data_mut(|d| d.insert_temp(key, size));
+    }
+}
+
 /// egui's own widgets (fields, menus, tooltips, scroll bars) in Relay's colours.
 fn visuals(c: &Colors, dark: bool) -> Visuals {
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
@@ -231,13 +289,80 @@ fn visuals(c: &Colors, dark: bool) -> Visuals {
 }
 
 /// Give egui both sets of visuals and the spacing Relay uses. Without a word from the system, Auto is light.
-/// egui's proportional fonts lack the arrows, dots and other symbols the panels use (they drew as empty boxes); Hack,
-/// the bundled monospace font, has them, so it is the last fallback of the proportional family too.
+/// The bundled faces (`assets/fonts`, SIL Open Font License): name and file.
+const FACES: [(&str, &[u8]); 7] = [
+    ("inter", include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+    ("inter-medium", include_bytes!("../assets/fonts/Inter-Medium.ttf")),
+    ("inter-semibold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+    ("inter-bold", include_bytes!("../assets/fonts/Inter-Bold.ttf")),
+    ("plex", include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")),
+    ("plex-medium", include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf")),
+    ("plex-semibold", include_bytes!("../assets/fonts/IBMPlexMono-SemiBold.ttf")),
+];
+
+/// The heavier faces, each a family of its own: family, face, whether it is monospace. There is no bold monospace;
+/// [`W::Bold`] uses the semibold one.
+const WEIGHTS: [(&str, &str, bool); 5] = [("medium", "inter-medium", false), ("semibold", "inter-semibold", false), ("bold", "inter-bold", false), ("mono-medium", "plex-medium", true), ("mono-semibold", "plex-semibold", true)];
+
+/// Inter and IBM Plex Mono come first; egui's own fonts stay behind them for the symbols they lack. Ubuntu and the
+/// monospace Hack also cover arrows, dots and the like (Hack is the last fallback of the proportional family too);
 /// `ui_tests::every_symbol_in_the_code_has_a_glyph` checks that nothing is left out.
-fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".into());
+    for (name, bytes) in FACES {
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+    }
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "inter".into());
+    proportional.push("Hack".into());
+    fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "plex".into());
+    for (family, face, mono) in WEIGHTS {
+        let mut list = fonts.families[&if mono { FontFamily::Monospace } else { FontFamily::Proportional }].clone();
+        list[0] = face.into();
+        fonts.families.insert(FontFamily::Name(family.into()), list);
+    }
     ctx.set_fonts(fonts);
+}
+
+/// The family that draws weight `w`. Only call it during a frame. A context without Relay's fonts (a test that draws a
+/// panel on its own) gets the regular family: egui panics on a family it does not know.
+pub fn family(ctx: &Context, w: W, mono: bool) -> FontFamily {
+    let base = if mono { FontFamily::Monospace } else { FontFamily::Proportional };
+    let name = match (w, mono) {
+        (W::Regular, _) => return base,
+        (W::Medium, false) => "medium",
+        (W::Semi, false) => "semibold",
+        (W::Bold, false) => "bold",
+        (W::Medium, true) => "mono-medium",
+        (W::Semi | W::Bold, true) => "mono-semibold",
+    };
+    let heavy = FontFamily::Name(name.into());
+    if ctx.fonts(|f| f.definitions().families.contains_key(&heavy)) {
+        heavy
+    } else {
+        base
+    }
+}
+
+/// Real weights for widget text. `RichText::strong` only changes the colour.
+pub trait Weighted {
+    fn medium(self, ui: &Ui) -> Self;
+    fn semi(self, ui: &Ui) -> Self;
+    fn semi_mono(self, ui: &Ui) -> Self;
+}
+
+impl Weighted for RichText {
+    fn medium(self, ui: &Ui) -> Self {
+        self.family(family(ui.ctx(), W::Medium, false))
+    }
+
+    fn semi(self, ui: &Ui) -> Self {
+        self.family(family(ui.ctx(), W::Semi, false))
+    }
+
+    fn semi_mono(self, ui: &Ui) -> Self {
+        self.family(family(ui.ctx(), W::Semi, true))
+    }
 }
 
 fn install(ctx: &Context) {
@@ -284,16 +409,7 @@ pub enum W {
     Bold,
 }
 
-fn font(size: f32, mono: bool) -> FontId {
-    if mono {
-        FontId::monospace(size)
-    } else {
-        FontId::proportional(size)
-    }
-}
-
-/// Draw a single line of text. The bundled egui fonts have one weight, so heavier
-/// weights are approximated by overdrawing with a sub-pixel offset.
+/// Draw a single line of text.
 #[allow(clippy::too_many_arguments)]
 pub fn text(
     p: &Painter,
@@ -308,17 +424,9 @@ pub fn text(
     if size < 3.0 || s.is_empty() {
         return Rect::from_min_size(pos, vec2(0.0, 0.0));
     }
-    let g = p.layout_no_wrap(s.to_string(), font(size, mono), color);
+    let g = p.layout_no_wrap(s.to_string(), FontId::new(size, family(p.ctx(), w, mono)), color);
     let rect = anchor.anchor_size(pos, g.size());
-    p.galley(rect.min, g.clone(), color);
-    let extras: &[f32] = match w {
-        W::Semi => &[0.3],
-        W::Bold => &[0.35, 0.7],
-        _ => &[],
-    };
-    for dx in extras {
-        p.galley(rect.min + vec2(*dx * size / 12.0, 0.0), g.clone(), color);
-    }
+    p.galley(rect.min, g, color);
     rect
 }
 
@@ -343,8 +451,9 @@ pub fn text_tracked(
     }
 }
 
+/// The width of a line, taken at semibold, so that a box sized by it also fits the text when it is drawn heavier.
 pub fn measure(p: &Painter, s: &str, size: f32, mono: bool) -> f32 {
-    p.layout_no_wrap(s.to_string(), font(size, mono), Color32::WHITE)
+    p.layout_no_wrap(s.to_string(), FontId::new(size, family(p.ctx(), W::Semi, mono)), Color32::WHITE)
         .size()
         .x
 }

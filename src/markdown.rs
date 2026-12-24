@@ -3,7 +3,7 @@
 //! The text comes from a model, so links are shown with their address and never opened, and images are not loaded.
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{FontId, RichText, Stroke, Ui};
+use egui::{FontFamily, FontId, RichText, Stroke, Ui};
 
 use crate::theme::*;
 
@@ -228,13 +228,12 @@ pub fn parse(text: &str) -> Vec<Block> {
     out
 }
 
-fn job(spans: &[Span], size: f32, heading: bool, wrap: f32) -> LayoutJob {
+fn job(spans: &[Span], size: f32, heading: bool, wrap: f32, strong: &FontFamily) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap;
     for s in spans {
-        // egui's text has one weight here, so bold is the strong colour and, in running text, an underline-free tint.
-        let font = if s.code { FontId::monospace(size - 0.5) } else { FontId::proportional(size) };
-        let color = if s.link || (s.bold && !heading) { pal().primary } else { pal().ink };
+        let font = if s.code { FontId::monospace(size - 0.5) } else if s.bold || heading { FontId::new(size, strong.clone()) } else { FontId::proportional(size) };
+        let color = if s.link { pal().primary } else { pal().ink };
         job.append(
             &s.text,
             0.0,
@@ -254,7 +253,8 @@ fn job(spans: &[Span], size: f32, heading: bool, wrap: f32) -> LayoutJob {
 
 fn label(ui: &mut Ui, spans: &[Span], size: f32, heading: bool) {
     let wrap = ui.available_width();
-    ui.add(egui::Label::new(job(spans, size, heading, wrap)).wrap());
+    let strong = family(ui.ctx(), W::Semi, false);
+    ui.add(egui::Label::new(job(spans, size, heading, wrap, &strong)).wrap());
 }
 
 /// Narrowest a table column gets; a table with more columns than fit this way scrolls sideways.
@@ -278,8 +278,9 @@ fn column_widths(natural: &[f32], room: f32) -> Vec<f32> {
 /// smallest width and then keeps the columns that narrow, so the widths are worked out here.
 fn table(ui: &mut Ui, n: usize, rows: &[Vec<Vec<Span>>], size: f32) {
     let spacing = egui::vec2(12.0, 4.0);
+    let strong = family(ui.ctx(), W::Semi, false);
     let cell = |r: usize, spans: &[Span], wrap: f32| {
-        let mut j = job(spans, size, r == 0, wrap);
+        let mut j = job(spans, size, r == 0, wrap, &strong);
         if r == 0 {
             j.sections.iter_mut().for_each(|s| s.format.color = pal().muted);
         }

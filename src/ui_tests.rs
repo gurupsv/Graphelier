@@ -388,11 +388,12 @@ fn no_screen_paints_text_over_text() {
             }),
         ));
     }
-    for page in [Page::General, Page::Profiles, Page::Tools, Page::Share, Page::Python, Page::Run, Page::NewWorkflows, Page::Files] {
+    for page in [Page::General, Page::Appearance, Page::Profiles, Page::Tools, Page::Share, Page::Python, Page::Run, Page::NewWorkflows, Page::Files] {
         screens.push((format!("settings {page:?}"), Box::new(move |a| a.open_settings(Some(page)))));
     }
     let mut problems = vec![];
-    for (w, h) in [(1100.0, 640.0), (1440.0, 920.0)] {
+    let sizes = crate::theme::TextSize::ALL.map(|t| ((1100.0 / t.zoom()).floor(), (640.0 / t.zoom()).floor()));
+    for (w, h) in sizes.into_iter().chain([(1440.0, 920.0)]) {
         for (name, set_up) in &screens {
             let mut app = demo();
             set_up(&mut app);
@@ -615,4 +616,32 @@ fn the_library_and_inspector_resize_by_their_edge_and_hide_and_come_back() {
 
     w.click(pos2(screen - 26.0, top + 26.0));
     assert!(!w.app.inspector_open && x_of(&w, "Nothing selected").is_none());
+}
+
+#[test]
+fn heavier_text_has_faces_of_its_own_once_the_fonts_are_in() {
+    use crate::theme::{family, W};
+    use egui::FontFamily;
+    let ctx = egui::Context::default();
+    ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+    assert_eq!(family(&ctx, W::Semi, false), FontFamily::Proportional, "a context without the fonts must not ask for them");
+    crate::theme::install_fonts(&ctx);
+    ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+    for (w, mono, want) in [(W::Medium, false, "medium"), (W::Semi, false, "semibold"), (W::Bold, false, "bold"), (W::Medium, true, "mono-medium"), (W::Bold, true, "mono-semibold")] {
+        assert_eq!(family(&ctx, w, mono), FontFamily::Name(want.into()));
+    }
+    let width = |f| ctx.fonts_mut(|fonts| fonts.layout_no_wrap("Shared instructions".into(), egui::FontId::new(14.0, f), egui::Color32::WHITE)).size().x;
+    assert!(width(family(&ctx, W::Bold, false)) > width(family(&ctx, W::Regular, false)), "bold is a face of its own");
+}
+
+#[test]
+fn a_text_size_scales_the_interface_when_it_is_chosen() {
+    use crate::theme::TextSize;
+    let mut w = Window::new(App::new());
+    assert_eq!(w.ctx.zoom_factor(), 1.0);
+    for size in [TextSize::Large, TextSize::Small, TextSize::Medium] {
+        w.app.config.text_size = size;
+        w.settle();
+        assert_eq!(w.ctx.zoom_factor(), size.zoom());
+    }
 }

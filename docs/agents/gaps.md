@@ -3,9 +3,8 @@
 What is missing on purpose or not yet built. Paths are relative to the repository root. Start at
 [AGENTS.md](../../AGENTS.md). Open work is listed in [PENDING_WORK.md](../../PENDING_WORK.md).
 
-* Icons and fonts are stand-ins (painter-drawn icons, egui bundled fonts with weight approximated by
-  overdraw). The Figma SVGs and Inter / IBM Plex Mono could not be downloaded (network allowlist). To
-  fix: put assets into `assets/`, add `egui_extras` with the `svg` feature, replace `icons::paint`.
+* Icons are stand-ins (painter-drawn). The Figma SVGs could not be downloaded (network allowlist). To
+  fix: put them into `assets/`, add `egui_extras` with the `svg` feature, replace `icons::paint`.
 * Edges are routed automatically; there are no waypoints to drag.
 * Importer: f-string node names, comprehensions, loops over anything but a literal list (or a name assigned one) and
   dynamically built graphs are skipped with a warning; routers beyond if / elif / else (`match`, dict lookups,
