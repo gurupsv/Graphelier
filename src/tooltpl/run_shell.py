@@ -31,7 +31,7 @@ wrapper_positionals = {"timeout": 1, "gtimeout": 1, "flock": 1, "script": 1, "ta
 wrapper_shell_opts = {"env": {"-S", "--split-string"}, "script": {"-c", "--command"}, "flock": {"-c", "--command"}}
 shell_string_wrappers = {"watch"}
 shells = {"bash", "sh", "zsh", "dash", "ksh"}
-cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b|(?i:application\\?[ ]support/relay)\b|\.config/relay\b|\bRELAY_CONFIG_DIR\b)")
+cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b|(?i:application\\?[ ]support/relay)\b|\.config/relay\b|(~\w*|\$\{?HOME\}?[\"']?|/(Users|home)/[^/\s\"']+|/root)/\.relay(?![\w.-])|\.relay/settings\b|\bRELAY_CONFIG_DIR\b)")
 git_state_paths = re.compile(r"\.git(/(config|hooks|info)\b|attributes\b|modules\b)", re.IGNORECASE)
 write_hint = re.compile(r"(>|\btee\b|\bsed\b.*\s-i|\bcp\b|\bmv\b|\bln\b|\btouch\b|\bchmod\b|\binstall\b|\bdd\b|\bmkdir\b|\bgit\s+(-C\s+\S+\s+)?config\b|\b(python3?|perl|ruby|node|php|awk|sh|bash|zsh|dash|ksh)\b)")
 secret_word = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|DSN|DATABASE_URL)", re.I)
@@ -468,7 +468,7 @@ def recursive_search_problem(head, toks, cwd):
                     return why(".git (its config can hold tokens)", "--exclude-dir=.git")
                 dirs[:] = [d for d in dirs if d not in skip_dirs and not matches(d, skip_named) and (hidden or not d.startswith("."))]
                 for f in files:
-                    if is_secret(f) and read(f) and (hidden or not f.startswith(".")):
+                    if (is_secret(f) or is_settings(os.path.join(folder, f))) and read(f) and (hidden or not f.startswith(".")):
                         return why(f"the secrets file {f}", f"--exclude={shlex.quote(f)}")
                 seen += len(files) + 1
                 if seen > 20000:  # a guard rail: a huge tree is not listed to its end
@@ -506,7 +506,7 @@ def check_policy(cmd, depth=0):
             if t.startswith(("--exclude=", "--exclude-dir=", "--glob=!", "!")):
                 continue  # leaving a secrets file out of a search reads nothing
             name = os.path.basename(t.strip("\"'`;&|()<>"))
-            if name and is_secret(name):
+            if name and (is_secret(name) or is_settings(os.path.join(root, os.path.expanduser(t.strip("\"'`;&|()<>"))))):
                 return f"{name} looks like a secrets file (keys or credentials); use its template (for example .env.example) to learn the variable names"
     if cred_paths.search(cmd):
         return "access to credential files (ssh/aws/gh/gpg/netrc/Relay settings/...) is not allowed"

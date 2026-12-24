@@ -13,7 +13,9 @@ project file, never a secret value), `merge`, `$VAR|fallback` model refs, tracin
 ### `src/config.rs`
 
 the per-user settings file `settings.json` (0600, atomic, in `config_dir()`, `RELAY_CONFIG_DIR` overrides; tests have
-none unless they set it, so they never touch the developer's file):
+none unless they set it, so they never touch the developer's file). `config_dir()` is `~/.relay` on every system
+(shared with `venv/`). `migrate_config_dir`, called first in `main`, moves the old application folder's entries there,
+all or nothing, and repoints paths into it; while the old folder alone holds data, `config_dir()` still returns it:
 
 **version 2** = `Config { defs, profiles, active, interpreters, defaults, loop_stop, from_v1 }`. `defs` (`VarDef`: name,
 secret, required, description) is the shared list, kept in the file inside `profiles[0]` (*Default*) next to Default's

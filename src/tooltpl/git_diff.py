@@ -57,7 +57,7 @@ def run():
         command += ["-c", f"{key}.clean=cat", "-c", f"{key}.smudge=cat", "-c", f"{key}.process=cat", "-c", f"{key}.required=false"]
     specs = [relative(resolve(p)) for p in paths] if paths else ["."]
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout.split("\0")
-    left_out = [":(exclude)*.pyc", ":(exclude)**/__pycache__/**"] + [f":(exclude,literal){n}" for n in names if n and (is_secret(n.rsplit("/", 1)[-1]) or in_secret_folder(n))]
+    left_out = [":(exclude)*.pyc", ":(exclude)**/__pycache__/**"] + [f":(exclude,literal){n}" for n in names if n and (is_secret(n.rsplit("/", 1)[-1]) or in_secret_folder(n) or is_settings(os.path.join(root, n)))]
     flags = ["--no-ext-diff", "--no-textconv", "--relative"]
     lines = env_limit("RELAY_GIT_DIFF_LINES", 3000)
 

@@ -312,12 +312,12 @@ The **State & tools** tab has an **Environment** section with two lists:
 
 * **This workflow**: saved in the project file; use it for a base URL or model that belongs to one
   workflow (for example `OPENAI_BASE_URL`).
-* **Global**: stored on this computer in `~/Library/Application Support/Relay/settings.json` (macOS),
-  `$XDG_CONFIG_HOME/relay/settings.json` (Linux) or `%APPDATA%\Relay\settings.json` (Windows), readable only by
+* **Global**: stored on this computer in `~/.relay/settings.json` (every system; on Windows `~` is your user
+  folder), readable only by
   you, and applied to **every run from every tab**. Use it for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...
   The file holds the keys as plain text: do not print or paste it. `relay --show-settings` prints it without
   secret values. The **Fetch a URL** preset reads http and https only and refuses link-local (cloud metadata) addresses, redirects
-  included; a workflow that still has an older copy of it, or of the **Calculator** preset (since removed; it had no limit on number size), is flagged when opened. `run_shell` refuses commands that name Relay's settings folder and `.git` paths (a guard rail, not a sandbox). Committed secrets stay visible to `git grep` / `git log -p`.
+  included; a workflow that still has an older copy of it, or of the **Calculator** preset (since removed; it had no limit on number size), is flagged when opened. `run_shell` refuses commands that name Relay's settings folder and `.git` paths, and the file tools refuse to read, search, diff or write Relay's own `settings.json` (a guard rail, not a sandbox). Committed secrets stay visible to `git grep` / `git log -p`.
 
 The **Settings** tab (the gear at the right end of the tab row, or `Ctrl/Cmd+,`) holds what belongs to this computer: where the
 settings file is (with *Reveal* and *Export without secrets*), the **Profiles** (variables, secrets, Mock / Live, Python per setup), the list of **Python** interpreters (add by path, *Detect*, *Verify*
@@ -353,7 +353,11 @@ real run warns about required variables that are Not set, and the Run log and Hi
 would get and where each value comes from (secrets masked), and *Import a .env file…* fills a profile from one. A workflow's own
 value overrides the profile's, for every variable (`RELAY_PROJECT_DIR` belongs to the workflow, not a profile); the profile overrides the environment Relay was started
 from. The settings file is "version 2": an older file is read as Default's values and rewritten in the new format at the next save, and keys this version does not know
-are kept. Set `RELAY_CONFIG_DIR` to keep the file elsewhere. "Add variable…" offers presets (OpenAI key + base URL, Anthropic, Groq, Gemini, `LLM_MODEL`). Mark a
+are kept. Set `RELAY_CONFIG_DIR` to keep the file elsewhere. `~/.relay` also holds your tool
+library, the run history of unsaved workflows and Relay's Python environment. Earlier versions used
+`~/Library/Application Support/Relay`, `%APPDATA%\Relay` or `~/.config/relay`: that folder is moved into `~/.relay`
+at the first start (not if `~/.relay` already has its own data; if the move fails the old folder stays in use and
+`relay` prints why). "Add variable…" offers presets (OpenAI key + base URL, Anthropic, Groq, Gemini, `LLM_MODEL`). Mark a
 variable **secret** to mask it: secret values are never written to the project file or to exported Python
 (the generated code only reads `os.environ`; the module docstring lists the variable *names*). "Copy
 .env.example" gives you the names for your own `.env`.

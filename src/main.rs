@@ -177,6 +177,10 @@ fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<Stri
 }
 
 fn main() -> eframe::Result {
+    // Before anything reads the settings. On failure the old folder stays in use.
+    if let Err(e) = config::migrate_config_dir() {
+        eprintln!("warning: {e}");
+    }
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "--export") {
         // `relay --export file.py`: print the code Export would write (for checking round trips).

@@ -115,7 +115,7 @@ def run():
                 if time.monotonic() > deadline:
                     stop = late
                     break
-                if is_secret(name) or in_secret_folder(shown(full)):
+                if is_secret(name) or in_secret_folder(shown(full)) or is_settings(full):
                     secret += 1
                     continue
                 try:

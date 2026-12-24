@@ -24,8 +24,7 @@ pub fn default_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty())?;
-    Some(dir_in(Path::new(&home)))
+    Some(dir_in(&crate::config::home_dir()?))
 }
 
 /// The environment's interpreter.

@@ -9,6 +9,16 @@ public_endings = (".example", ".sample", ".template", ".dist", ".defaults", ".pu
 skip_dirs = {".git", ".relay", ".codegraph", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".idea", ".build", "DerivedData", "Pods"}
 
 
+def is_settings(full):
+    """True for Relay's own settings file (it holds API keys), wherever it is kept, and its temporary copies."""
+    full = os.path.realpath(full)
+    if "settings.json" not in os.path.basename(full).lower():
+        return False
+    env = os.environ.get
+    folders = (env("RELAY_CONFIG_DIR"), "~/.relay", "~/Library/Application Support/Relay", os.path.join(env("XDG_CONFIG_HOME") or "~/.config", "relay"), env("APPDATA") and os.path.join(env("APPDATA"), "Relay"))
+    return os.path.dirname(full).lower() in {os.path.realpath(os.path.expanduser(d)).lower() for d in folders if d}
+
+
 def is_secret(name):
     """True for a file name that usually holds credentials. Templates (.env.example) and public keys are fine."""
     name = name.lower()
@@ -45,6 +55,8 @@ def resolve(rel):
         raise ValueError(f"{rel} is outside the project directory")
     if any(part.lower() == ".git" for part in relative(full).split("/")):
         raise ValueError(f"access to .git is not allowed: {rel}")
+    if is_settings(full):
+        raise ValueError(f"{rel} is Relay's settings file (it holds API keys), so it is not read or written here")
     if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))) or in_secret_folder(relative(full)):
         raise ValueError(f"{rel} looks like a secrets file (keys or credentials), so it is not read or written here. Use its template (for example .env.example) to learn the variable names")
     return full

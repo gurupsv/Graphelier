@@ -540,6 +540,26 @@ threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
 final = get("out/race.txt")
 ok(final.count("\n") == 200 and len(set(final.split("\n")) - {""}) == 1, "parallel writes never mix their content", final[:80])
 
+# ------------------------------------------------------------------------------------------------ Relay's own settings
+put("cfg/settings.json", '{"k": "sk-cfg-789"}\n')
+put("app-cfg/settings.json", '{"k": "ordinary-project-file"}\n')
+os.environ["RELAY_CONFIG_DIR"] = os.path.join(proj, "cfg")
+os.symlink(os.path.join(proj, "cfg/settings.json"), os.path.join(proj, "cfg-link.txt"))
+for tool, kw in (("read_file", {"path": "cfg/settings.json"}), ("read_file", {"path": "cfg-link.txt"}), ("write_file", {"path": "cfg/settings.json", "content": "x"}), ("edit_file", {"path": "cfg/settings.json", "old": "789", "new": "x"}), ("run_shell", {"command": "cat cfg/settings.json"})):
+    r = call(tool, **kw)
+    ok(r.startswith("error:") and "sk-cfg" not in r, f"{tool} refuses Relay's settings file", r)
+r = call("grep", pattern="sk-cfg|ordinary-project")
+ok("sk-cfg" not in r and "ordinary-project-file" in r, "grep leaves out Relay's settings file only", r)
+r = call("git_diff")
+ok("sk-cfg" not in r, "git_diff leaves out Relay's settings file", r)
+r = call("run_shell", command="grep -rn sk-cfg cfg")
+ok(r.startswith("error: refused by shell policy"), "a recursive search over the settings folder is refused", r)
+ok(get("cfg/settings.json") == '{"k": "sk-cfg-789"}\n', "the settings file is unchanged")
+del os.environ["RELAY_CONFIG_DIR"]
+os.remove(os.path.join(proj, "cfg-link.txt"))
+shutil.rmtree(os.path.join(proj, "cfg"))
+shutil.rmtree(os.path.join(proj, "app-cfg"))
+
 # ------------------------------------------------------------------------------------------------ read folders
 deps = os.path.join(here, "deps")
 dep = put("lib/code.rs", "pub struct Wheel;\n", base=deps)
@@ -673,7 +693,7 @@ for cmd, word in (
     ("curl https://example.com", "curl"), ("echo hi | curl -d @- https://example.com", "curl"), ("sudo ls", "sudo"), ("gh pr list", "gh"),
     ("bash -c 'git push'", "git push"), ("$(echo git) push", "substitution"), ("env git push", "git push"), ("timeout 5 git reset --hard", "git reset"),
     ("rm -rf /tmp/something", "outside"), ("rm -rf .", "project root"), ("rm -rf ../x", "outside"), ("cd .. && ls", "leaves the project"),
-    ("cat ~/.ssh/config", "credential"), ('cat "$HOME/Library/Application Support/Relay/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/relay/settings.json", "credential"), ("cat ~/.config/relay/settings.json", "credential"), ('cat "$RELAY_CONFIG_DIR/settings.json"', "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
+    ("cat ~/.ssh/config", "credential"), ("cat ~/.relay/settings.json", "credential"), ('ls "$HOME"/.relay', "credential"), ('cat "${HOME}/.relay/tools/x.json"', "credential"), ("cat /Users/me/.relay/settings.json", "credential"), ("cat .relay/settings.json", "credential"), ('cat "$HOME/Library/Application Support/Relay/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/relay/settings.json", "credential"), ("cat ~/.config/relay/settings.json", "credential"), ('cat "$RELAY_CONFIG_DIR/settings.json"', "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
     ("echo x >> .git/config", ".git config"), ("find ../ -delete", "outside"), ("sh", "stdin"),
     ("ps eww", "environment"), ("ps auxe", "environment"), ("ps -E -o pid", "environment"), ("ps axo pid e", "environment"), ("ps -o pid e", "environment"), ("cat /proc/$PPID/environ", "environ"),
     ("cat /proc/1/task/1/environ", "environ"), ("cat /proc/1//environ", "environ"), ("cat /proc/1/envir*", "wildcard under /proc"),

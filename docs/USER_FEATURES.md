@@ -397,7 +397,8 @@ The settings file holds keys as plain text: do not share it; `relay --show-setti
 **Profiles** (Settings > Profiles): per-setup values (a value, *Same as Default*, *From shell*, *Not set*), Mock or Live,
 Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *Runs with* and its tooltip explains what a
 profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
-Relay started from. *Effective environment* and *Import a .env file…* are there too. `RELAY_CONFIG_DIR` moves the file.
+Relay started from. *Effective environment* and *Import a .env file…* are there too. The file is `~/.relay/settings.json` on every system (an older
+settings folder is moved there at first start); `RELAY_CONFIG_DIR` moves it.
 Secret values never reach project files or exported Python.
 **Settings tab** also has: the appearance (theme and text size), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
 the files Relay keeps.
