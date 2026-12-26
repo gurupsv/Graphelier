@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 46  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 47  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -2115,6 +2115,10 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
     """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
     keeping the latest `keep` messages as they are.
 
+    "Past `after`" counts what the model was sent: the tokens the provider reported for the last call (old tool
+    results may have been cleared from it, see `_context_edits`) plus the messages added since. Without a reported
+    number it is an estimate of the whole history.
+
     Each number comes from the node, else LLM_SUMMARIZE_AFTER / LLM_SUMMARIZE_KEEP. No `after` = off, no `keep` =
     LangChain's own default. `model` makes the model; it is called only when summarising is on.
     """
@@ -2137,6 +2141,7 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
     if not after:
         return []
     from langchain.agents.middleware import SummarizationMiddleware
+    from langchain_core.messages.utils import count_tokens_approximately
 
     class _KeepTaskSummarization(SummarizationMiddleware):
         """SummarizationMiddleware that cannot lose the task.
@@ -2160,7 +2165,27 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
                 messages = [m for m in state["messages"] if asked(m)][-1:] + messages
             return {"messages": [clear, *messages]}
 
+        def _should_summarize(self, messages, total_tokens):
+            # the history keeps the full text of cleared tool results: go by what the provider was really sent
+            for i in range(len(messages) - 1, -1, -1):
+                usage = getattr(messages[i], "usage_metadata", None)
+                if usage and usage.get("total_tokens"):
+                    total_tokens = usage["total_tokens"] + count_tokens_approximately(messages[i + 1:])
+                    break
+            return super()._should_summarize(messages, total_tokens)
+
         def _create_summary(self, messages):
+            # the full history can be far larger than what was sent: leave out old tool output until it fits `after`
+            messages = list(messages)
+            size = count_tokens_approximately(messages)
+            for i, m in enumerate(messages):
+                if size <= after:
+                    break
+                if m.type == "tool":
+                    short = m.model_copy(update={"content": "[earlier tool output left out]"})
+                    saved = count_tokens_approximately([m]) - count_tokens_approximately([short])
+                    if saved > 0:
+                        messages[i], size = short, size - saved
             summary = super()._create_summary(messages)
             if not summary.strip() or summary == "Previous conversation was too long to summarize.":
                 raise RuntimeError("summarising gave no summary; unset LLM_SUMMARIZE_AFTER (or the node's setting) to turn it off")

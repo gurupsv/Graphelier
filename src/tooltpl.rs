@@ -132,6 +132,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("read_file", 6, "5235f54f99838b23"),
     ("git_diff", 6, "35945551cb66c3e8"),
     ("git_diff", 7, "9c912ffc90bae961"),
+    ("git_diff", 8, "5970baa89b5567d4"),
     ("run_shell", 11, "2337eaf7dee54def"),
     ("run_shell", 12, "6ab3e2c937ca372d"),
     ("run_shell", 13, "0b5c823081f480e3"),
@@ -293,8 +294,8 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Git diff" => t(
             "git_diff",
-            "Show the uncommitted changes of the project's git repository (what has been changed so far): everything against HEAD, new files included, or only the staged changes with staged=True. The output is capped: for more than a small change call with stat=True first for the list of files, then with paths=[...] for the ones you need. Secrets files are left out of the diff and git never runs hooks. Use it instead of `git diff` in a shell.",
-            "staged: bool = False, paths: list[str] | None = None, stat: bool = False",
+            "Show the uncommitted changes of the project's git repository (what has been changed so far): everything against HEAD, new files included, or only the staged changes with staged=True. The output is capped: for more than a small change call with stat=True first for the list of files, then with paths=[...] for the ones you need. An answer that was cut off says which start_line to call again with (same staged and paths) for the rest, so a large change can be read whole. Secrets files are left out of the diff and git never runs hooks. Use it instead of `git diff` in a shell.",
+            "staged: bool = False, paths: list[str] | None = None, stat: bool = False, start_line: int = 1",
             compose(&[PRELUDE, include_str!("tooltpl/git_diff.py")]),
         ),
         "Edit file" => t(

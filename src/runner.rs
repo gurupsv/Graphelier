@@ -2250,6 +2250,24 @@ for name, module in (("gen", as_mod), ("rt", relay_run)):
             break
         kept.append(",".join(m.content.split("\n\n")[-1] for m in messages if m.type == "human"))
     out[f"{name}_rounds"] = ";".join(kept)
+
+# the size that counts is what the model was sent (old results cleared), not the whole history
+def used(tokens):
+    return AIMessage(content="", tool_calls=[{"name": "read", "args": {}, "id": "u"}], usage_metadata={"input_tokens": tokens, "output_tokens": 0, "total_tokens": tokens})
+for name, module in (("gen", as_mod), ("rt", relay_run)):
+    seen = []
+    class Recording(GenericFakeChatModel):
+        def _generate(self, messages, *args, **kwargs):
+            seen.append(sum(len(str(m.content)) for m in messages))
+            return super()._generate(messages, *args, **kwargs)
+    middleware = module._summarization(lambda: Recording(messages=iter([AIMessage(content="SUMMARY")] * 9)), 1000, 2)[0]
+    history = [HumanMessage(content="THE TASK")] + [m for i in range(8) for m in turn(i)]
+    result = ToolMessage(content="ok", tool_call_id="u")
+    below = middleware.before_model({"messages": history + [used(500), result]}, None) is None
+    above = middleware.before_model({"messages": history + [used(1500), result]}, None) is not None
+    grown = middleware.before_model({"messages": history + [used(500), ToolMessage(content="x" * 25000, tool_call_id="u")]}, None) is not None
+    # 8 results of 25,000 characters are in the history: the summary call must not be handed all of them
+    out[f"{name}_sent"] = [below, above, grown, max(seen) < 20000]
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -2265,6 +2283,10 @@ print(json.dumps(out))
             .unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for name in ["gen_sent", "rt_sent"] {
+            let sent: Vec<_> = v.get(name).map_or(&[][..], Value::arr).iter().map(Value::bool).collect();
+            assert_eq!(sent, [Some(true); 4], "{name}: {v:?}");
+        }
         for name in ["gen_rounds", "rt_rounds"] {
             assert_eq!(v.s(name), "THE TASK,SUMMARY 0;THE TASK,SUMMARY 1;THE TASK,SUMMARY 2;summarising gave no summar", "{name}: {v:?}");
         }

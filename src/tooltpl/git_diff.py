@@ -23,9 +23,10 @@ def run():
         except subprocess.TimeoutExpired:
             raise ValueError("git did not answer within 60 seconds")
 
-    def capped(keep, *args, env=None):
-        """(exit code, the first `keep` characters of git's output, the length of all of it, errors). The rest is only counted:
-        one huge line (a minified or generated file) has few changed lines and must still not be held in memory."""
+    def capped(keep, *args, env=None, skip=0):
+        """(exit code, the first `keep` characters of git's output after its first `skip` lines, the length of all after them,
+        errors). The rest is only counted: one huge line (a minified or generated file) has few changed lines and must still
+        not be held in memory."""
         kept, total = "", 0
         with tempfile.TemporaryFile() as errors:
             proc = subprocess.Popen(command + list(args), cwd=root, env={**safe_env, **(env or {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors)
@@ -35,6 +36,15 @@ def run():
             try:
                 with io.TextIOWrapper(proc.stdout, errors="replace") as out:
                     while chunk := out.read(65536):
+                        if skip:
+                            ends = chunk.count("\n")
+                            if ends < skip:
+                                skip -= ends
+                                continue
+                            at = -1
+                            for _ in range(skip):
+                                at = chunk.index("\n", at + 1)
+                            chunk, skip = chunk[at + 1:], 0
                         total += len(chunk)
                         kept += chunk[:keep - len(kept)]
                 proc.wait()
@@ -94,21 +104,31 @@ def run():
             what = ["diff", "HEAD" if has_head else empty_tree]
         big = [] if stat or paths else huge(what, specs, left_out, env)  # asked for by path: shown, capped like any other
         budget = env_limit("RELAY_GIT_DIFF_CHARS", 8000)
-        code, out, total, errors = capped(budget, *what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, *[f":(exclude,literal){p}" for p in big], env=env)
+        first = max(1, start_line)  # the line of the output this answer starts at: a cut answer is continued from there
+        code, out, total, errors = capped(budget, *what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, *[f":(exclude,literal){p}" for p in big], env=env, skip=first - 1)
         if code != 0:
             return f"error: git diff failed (exit code {code}): {(errors or out).strip()[:500]}"
-        out = out or "(no changes)"
+        out = out or ("(no changes)" if first == 1 else f"(nothing from line {first} on: the diff is shorter)")
         note = ""
         if big:
             note = ("" if out == "(no changes)" else "\n") + f"...[left out: {len(big)} file{'s' if len(big) > 1 else ''} with more than {lines} changed lines: {', '.join(big[:10])}. Call again with paths=[...] for one of them]"
         total = max(total, len(out)) + len(note)
         if total > budget and not stat:
             out += note
-            summary = git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:env_limit("RELAY_GIT_DIFF_SUMMARY_CHARS", 1500)]
+            # the list of changed files comes with the first part only
+            summary = "" if first > 1 else git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:env_limit("RELAY_GIT_DIFF_SUMMARY_CHARS", 1500)]
             keep = max(0, budget - len(summary) - 200)
             cut = out.rfind("\n", 0, keep)
             keep = cut if cut > keep // 2 else keep  # end on a line boundary when one is near
-            return out[:keep] + f"\n...[diff truncated: {total - keep} more characters. Call again with paths=[...] for specific files, or stat=True. Changed files:\n{summary}]"
+            shown = out[:keep].count("\n")  # whole lines in this answer, less the last one when it ends on a line boundary
+            if keep == cut:
+                after = first + shown + 1
+            elif shown:
+                after = first + shown  # the last line is only partly shown: the next answer starts with it
+            else:
+                after = first + 1  # one line longer than a whole answer: its start is all there is to see
+            listed = f" Changed files:\n{summary}" if summary else ""
+            return out[:keep] + f"\n...[diff truncated: {total - keep} more characters. For the rest, call again with the same arguments and start_line={after}; or with paths=[...] for specific files, or stat=True.{listed}]"
         if total > budget:
             return out[:budget] + f"\n...[truncated {total - budget} characters]"
         return out + note

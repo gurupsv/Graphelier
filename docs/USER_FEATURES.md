@@ -316,7 +316,7 @@ conversation history, output key.
 | Request timeout, retries | `LLM_TIMEOUT`, `LLM_MAX_RETRIES` |
 | Reasoning effort (`none` to `max`, provider dependent) | `LLM_REASONING_EFFORT` |
 | Fallback models (tried when a call fails) | `LLM_FALLBACK_MODELS` |
-| Summarise after N tokens, keep last M messages | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` |
+| Summarise after N tokens (what the model was sent, not counting cleared tool results), keep last M messages | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` |
 | Keep last tool results, clear after | `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` (`LLM_CLEAR_TOOL_INPUTS=1` also empties call arguments) |
 
 ## Models and providers
@@ -373,7 +373,7 @@ link-local (cloud metadata) addresses are refused, redirects included. A workflo
 preset is flagged in the notes card when opened: remove the tool and add it again. So is an older copy of the removed
 **Calculator** preset, which had no limit on number size.
 **Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
-project folder, secrets and `.git` refused; Read file takes several files or line ranges in one call with `ranges`; Git diff leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
+project folder, secrets and `.git` refused; Read file takes several files or line ranges in one call with `ranges`; Git diff continues a cut-off answer from `start_line`, so a large change can be read whole, and leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
 lines and names it); **Run shell** (a policy that refuses network, privileged and destructive commands, `.git` paths,
 a recursive search that would read `.git` or secrets files,
 `ps eww` / `ps auxe` / `ps -E` and `/proc/*/environ`; `RELAY_SHELL_*` variables tune it; a command repeated with no file changed is not run again, also when only the names of its temporary files differ; a guard rail, not a sandbox;

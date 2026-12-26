@@ -327,7 +327,10 @@ Start at [AGENTS.md](../../AGENTS.md).
   when it is on. The subclass exists because LangChain's default (summarise the last 4000 tokens, starting at a user
   message) dropped the task without a model call
   once tool results were large: keep all older messages in the summary call, the latest user message verbatim, and an
-  error instead of an empty summary. Test (both features, module and runtime):
+  error instead of an empty summary. Clearing (`_context_edits`) edits only the request, so the state keeps every
+  tool result: "past `after`" is therefore the provider's reported `total_tokens` of the last call plus the messages
+  since (the estimate of the whole history only when nothing was reported), and the summary call replaces the oldest
+  tool output by a placeholder until its input fits `after`. Test (both features, module and runtime):
   `runner::tests::agents_answer_with_fields_and_long_conversations_are_summarised`.
 * `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there
   too = off / LangChain's trigger default): `_context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`,

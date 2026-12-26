@@ -506,6 +506,7 @@ mod tests {
         assert_eq!(
             edges,
             [
+                "Collect diff -> Reviewer",
                 "Count review round -> Developer",
                 "Developer -> Tester",
                 "Finalizer -> End",
@@ -520,8 +521,8 @@ mod tests {
                 "Reviewer -> Review verdict",
                 "Start -> Preflight",
                 "Tester -> Tests clean?",
+                "Tests clean? -> Collect diff",
                 "Tests clean? -> Developer",
-                "Tests clean? -> Reviewer",
             ]
         );
     }

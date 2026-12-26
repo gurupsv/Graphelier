@@ -103,7 +103,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
      be tried offline.
    * AI agent – **Summarise after** N tokens, **keeping the last** M messages: past that size older messages are replaced
      by a summary the agent's own model writes (LangChain `SummarizationMiddleware`, one extra model call each time).
-     0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never. The summary is written from all older messages, the latest user message (the task) is kept word for word, and a summary that comes back empty stops the run.
+     0 reads `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP` (Add variable → *Summarise long conversations*); unset = never. N is compared with what the model was actually sent (the token count the provider reports, plus what was added since), so tool results already cleared do not count; a provider that reports no usage is judged by an estimate of the whole history. The summary is written from all older messages, the latest user message (the task) is kept word for word, the oldest tool output is left out of the summary request if the history would not fit in N, and a summary that comes back empty stops the run.
    * AI agent – "Keep last tool results": once a long tool-using run passes a token limit, older tool results are replaced by a short note before each model call, so the model stops re-reading every file it opened (off by default). A field left at 0 reads `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER` (Add variable → *Clear old tool results*), so one variable turns it on for every agent; a value on the node wins. Only results are cleared unless `LLM_CLEAR_TOOL_INPUTS=1`, which also empties the arguments of those calls (the text of old file edits and commands): smaller requests, but the model can no longer see what it sent.
    * AI agent – with *Keep conversation history*, *keeping at most* N messages (node, else `LLM_HISTORY_MESSAGES`;
      unset keeps all) removes older ones from `state.messages`. It replaces the whole list, so a node that writes the
@@ -178,7 +178,7 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    offers, with a checkbox for each. OAuth sign-in and sampling are not supported.
    **+ Add tool…** also offers ready-made *Project files* tools for coding agents: **List directory** (`list_dir`), **Read file**
    (`read_file`, numbered rows, 300-line windows, several files or ranges in one call with `ranges`), **Search files (grep)** (`grep`, regex with globs and context),
-   **Git diff** (`git_diff`, uncommitted changes including new files; a file whose change has more than `RELAY_GIT_DIFF_LINES`
+   **Git diff** (`git_diff`, uncommitted changes including new files; an answer longer than `RELAY_GIT_DIFF_CHARS` says which `start_line` to call again with for the rest; a file whose change has more than `RELAY_GIT_DIFF_LINES`
    (default 3 000) changed lines is left out and named, so a huge new file is not read whole before the output cap applies;
    ask again with `paths=[...]` for one of them) and **Edit file** (`edit_file`: replace text, replace lines you
    have read, or insert lines; `edits` makes several text replacements in one file in one call, all or none; stale line numbers are refused, CRLF files and permissions are kept, writes are atomic) and **Write file**

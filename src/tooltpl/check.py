@@ -92,7 +92,7 @@ os.symlink(os.path.join(outside, "outside.txt"), os.path.join(proj, "link.txt"))
 ok(sorted(t.name for t in (m.list_dir, m.read_file, m.grep, m.git_diff, m.edit_file, m.write_file, m.run_shell, m.code_explore, m.code_search, m.code_node, m.code_calls, m.code_tests)) == sorted(["edit_file", "git_diff", "grep", "list_dir", "read_file", "write_file", "run_shell", "code_explore", "code_search", "code_node", "code_calls", "code_tests"]), "twelve tools")
 ok(set(m.write_file.args) == {"path", "content", "allow_shrink"}, "write_file arguments", list(m.write_file.args))
 ok(set(m.edit_file.args) >= {"path", "new", "old", "replace_all", "expected_count", "start_line", "end_line", "first_line", "last_line", "insert_after_line", "after_text", "append", "edits"}, "edit_file arguments", list(m.edit_file.args))
-ok(set(m.git_diff.args) == {"staged", "paths", "stat"}, "git_diff arguments", list(m.git_diff.args))
+ok(set(m.git_diff.args) == {"staged", "paths", "stat", "start_line"}, "git_diff arguments", list(m.git_diff.args))
 
 git("init", "-q")
 git("add", "-A")
@@ -268,6 +268,19 @@ ok("outside the project directory" in call("git_diff", paths=["../x"]), "git_dif
 put("src/big_change.txt", "".join(f"changed line {n} " + "z" * 40 + "\n" for n in range(1, 600)))
 r = call("git_diff")
 ok(len(r) <= 8100 and "...[diff truncated:" in r and "Changed files:" in r and "src/big_change.txt" in r, "git_diff output is capped and says what else changed", r[-300:])
+# A cut answer is continued: the parts, put together, are the whole diff
+parts, at = [], 1
+for _ in range(20):
+    part = call("git_diff", paths=["src/big_change.txt"], start_line=at)
+    body, _, note = part.partition("\n...[diff truncated:")
+    parts.append(body)
+    ok(len(part) <= 8100, "git_diff keeps every part under the cap", len(part))
+    if not note:
+        break
+    at = int(note.split("start_line=")[1].split(";")[0])
+whole = "\n".join(parts)
+ok(len(parts) > 2 and all(f"+changed line {n} z" in whole for n in range(1, 600)) and whole.count("+changed line ") == 599, "git_diff parts add up to the whole diff, no line lost or repeated", f"{len(parts)} parts, {whole.count('+changed line ')} lines")
+ok("shorter" in call("git_diff", paths=["src/big_change.txt"], start_line=5000), "git_diff past the end says so")
 os.remove(os.path.join(proj, "src/big_change.txt"))
 
 # A file with a huge change is not fetched whole: it is left out and named (the diff of a new 50 MB log would fill the memory)
@@ -288,6 +301,9 @@ r = call("git_diff", paths=["src/min.js"])
 peak = tracemalloc.get_traced_memory()[1]
 tracemalloc.stop()
 ok("diff truncated: 29" in r and len(r) <= 8100 and peak < 2_000_000, "git_diff holds only the start of a huge one-line change", f"peak {peak}: {r[-200:]}")
+at = int(r.split("start_line=")[1].split(";")[0])
+r = call("git_diff", paths=["src/min.js"], start_line=at)
+ok(r.startswith("+xxx") and int(r.split("start_line=")[1].split(";")[0]) > at, "git_diff moves past a line longer than one answer", r[-300:])
 os.remove(os.path.join(proj, "src/min.js"))
 
 # git never runs programs the repository names: clean filters, textconv drivers, external diff tools

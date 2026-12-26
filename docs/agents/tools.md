@@ -41,7 +41,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   are fine) are refused, output is capped with a hint where to continue, a missing path gets "did you mean" hints, and a
   failure is returned as `error: ...` (an exception would abort the run). `git_diff` includes new files by adding them
   intent-to-add to a **throw-away copy of the index**, leaves secrets out, and neutralises hooks, fsmonitor, external
-  diff, textconv and the repository's own clean/smudge filters. Before the diff it runs `--numstat -z --no-renames` and
+  diff, textconv and the repository's own clean/smudge filters. An answer over `RELAY_GIT_DIFF_CHARS` (fallback 8 000) ends on a line boundary and names the `start_line` for the next call (`capped` skips that many lines without holding them); the list of changed files comes with the first part only, and a line longer than a whole answer is shown cut and then skipped. Before the diff it runs `--numstat -z --no-renames` and
   leaves out files whose change has more than `RELAY_GIT_DIFF_LINES` (fallback 3 000) added plus deleted lines, naming
   them and telling the model to ask again with `paths=[...]` for one (`stat` and explicit `paths` skip that check). The
   diff itself is read in blocks and only its start is kept, so one huge line cannot fill the memory either. `edit_file` has text, line and insert modes, and (revision 6) `edits`: a list of
