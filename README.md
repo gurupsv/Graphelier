@@ -171,11 +171,11 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    `<server>_read_resource` and `<server>_get_prompt`. **List tools** starts or contacts the server and shows what it
    offers, with a checkbox for each. OAuth sign-in and sampling are not supported.
    **+ Add tool…** also offers ready-made *Project files* tools for coding agents: **List directory** (`list_dir`), **Read file**
-   (`read_file`, numbered rows, 300-line windows), **Search files (grep)** (`grep`, regex with globs and context),
+   (`read_file`, numbered rows, 300-line windows, several files or ranges in one call with `ranges`), **Search files (grep)** (`grep`, regex with globs and context),
    **Git diff** (`git_diff`, uncommitted changes including new files; a file whose change has more than `RELAY_GIT_DIFF_LINES`
    (default 3 000) changed lines is left out and named, so a huge new file is not read whole before the output cap applies;
    ask again with `paths=[...]` for one of them) and **Edit file** (`edit_file`: replace text, replace lines you
-   have read, or insert lines; stale line numbers are refused, CRLF files and permissions are kept, writes are atomic) and **Write file**
+   have read, or insert lines; `edits` makes several text replacements in one file in one call, all or none; stale line numbers are refused, CRLF files and permissions are kept, writes are atomic) and **Write file**
    (`write_file`: create a file or replace it completely; replacing a long file with a fragment is refused unless `allow_shrink` is set).
    They work inside the project directory (`RELAY_PROJECT_DIR` from Environment or the shell; by default the folder of the saved `.relay.json`, or of the imported `.py`): paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused,
    and failures come back to the model as `error: …` text. They are adapted from a coding-agent framework and are ordinary tools of
@@ -301,6 +301,8 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
 
 A ready-made preflight → developer → tester → reviewer → finalizer workflow (open it with **Open**). Preflight
 sends invalid requests straight to the finalizer; the tester and the reviewer can send work back to the developer.
+The tester sends it back only for a failure or a fix the source needs: `STATUS: pass_needs_seam` (tests pass, some
+behaviour can't be reached by a test) goes on to the reviewer, who decides whether that gap must be closed.
 Each agent's prompt names the tools it has and which to use for what: `code_explore` to find code, `read_file`, `grep` and
 `git_diff` to read, `edit_file` / `write_file` to change files, and `run_shell` only for builds, tests and `git status`. Keep
 the prompt in step when you change an agent's tools: models otherwise fall back on shell commands. The user messages already
@@ -386,7 +388,7 @@ outside Relay. This is the model-call level; a node's *Retry attempts* in the in
 
 **Looping agents:** tick *Continue its own conversation when a loop comes back* on an agent that a loop sends back (a developer after a failed test): the next visit continues where it left off instead of re-reading the same files. Its conversation is kept in `state.<ident>_conversation`.
 
-**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_GIT_DIFF_LINES` (3000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_LIST_DIR_CHARS` (8000), `RELAY_GREP_HITS` (60), `RELAY_GREP_LINE_CHARS` (200), `RELAY_GREP_TIMEOUT` (30 s), `RELAY_READ_FILE_LINE_CHARS` (2000), `RELAY_READ_FILE_MAX_BYTES` (20000000), `RELAY_GIT_DIFF_SUMMARY_CHARS` (1500), `RELAY_FETCH_URL_CHARS` (4000), `RELAY_CODEGRAPH_MAX_FILES` (Code explore: 5), `RELAY_CODEGRAPH_CHARS` (per tool), and the CodeGraph timeouts `RELAY_CODEGRAPH_TIMEOUT` (query, 120 s) / `RELAY_CODEGRAPH_SYNC_TIMEOUT` (index sync, 120 s) (the fallbacks are the template's; the timeouts are not output budgets, so this is the one place a timeout has a fallback), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
+**Nothing is hardcoded:** every setting that changes how a run behaves is an environment variable (the node's own value, when set, wins). Tool output budgets have fallbacks you can override: `RELAY_READ_FILE_LINES` (300), `RELAY_READ_FILE_MAX_LINES` (400), `RELAY_READ_FILE_CHARS` (19000), `RELAY_GREP_CHARS` (7700), `RELAY_GIT_DIFF_CHARS` (8000), `RELAY_GIT_DIFF_LINES` (3000), `RELAY_LIST_DIR_ENTRIES` (300), `RELAY_LIST_DIR_CHARS` (8000), `RELAY_GREP_HITS` (60), `RELAY_GREP_LINE_CHARS` (200), `RELAY_GREP_TIMEOUT` (30 s), `RELAY_READ_FILE_LINE_CHARS` (2000), `RELAY_READ_FILE_MAX_BYTES` (20000000), `RELAY_READ_FILE_RANGES` (8, entries in one `ranges` call), `RELAY_GIT_DIFF_SUMMARY_CHARS` (1500), `RELAY_FETCH_URL_CHARS` (4000), `RELAY_CODEGRAPH_MAX_FILES` (Code explore: 5), `RELAY_CODEGRAPH_CHARS` (per tool), and the CodeGraph timeouts `RELAY_CODEGRAPH_TIMEOUT` (query, 120 s) / `RELAY_CODEGRAPH_SYNC_TIMEOUT` (index sync, 120 s) (the fallbacks are the template's; the timeouts are not output budgets, so this is the one place a timeout has a fallback), `RELAY_SHELL_HEAD_BYTES` (16000) / `RELAY_SHELL_TAIL_BYTES` (48000).
 
 **Reasoning effort:** `LLM_REASONING_EFFORT` (Add variable → *Reasoning effort*: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`
 or `max`) is passed to every model call as `reasoning_effort=`; an agent or LLM router can set its own in the inspector (*Reasoning

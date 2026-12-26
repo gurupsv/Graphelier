@@ -215,7 +215,54 @@ def number_loop(target, before, after):
     return None
 
 
+def replace_many(text, items, crlf):
+    """`edits` mode: the text replacements of `items`, each made on the result of the one before. (new text, notes), or
+    ValueError naming the entry that failed: the caller then writes nothing."""
+    notes = []
+    for number, item in enumerate(items, 1):
+        try:
+            extra = sorted(set(item) - {"old", "new", "replace_all", "expected_count"})
+            if extra:
+                raise ValueError(f"unknown key {', '.join(extra)}: an entry takes old, new, replace_all, expected_count (line and insert edits go one per call)")
+            want, repl = item.get("old"), item.get("new")
+            if not isinstance(want, str) or not want:
+                raise ValueError("`old` is missing: the exact text to replace")
+            if not isinstance(repl, str):
+                raise ValueError('`new` is missing: the replacement text ("" deletes `old`)')
+            if crlf:
+                want, repl = want.replace("\r\n", "\n"), repl.replace("\r\n", "\n")
+            everywhere = item.get("replace_all") in (True, "true", "True", 1)
+            expected = int(item.get("expected_count") or 0)
+            text, _, _, how = replace_text(text, text.split("\n"), want, repl, everywhere, expected)
+        except ValueError as e:
+            raise ValueError(f"edit {number} of {len(items)}: {e} Nothing was written: send all {len(items)} edits again with this one fixed.") from None
+        if everywhere:
+            notes.append(f"edit {number} {how.split(',')[0]}")
+        elif ";" in how:
+            notes.append(f"edit {number}: {how.split('; ', 1)[1]}")
+    return text, notes
+
+
+def changed_snippets(before, after):
+    """A snippet for each changed region, numbered as the file reads now; regions a few lines apart are shown as one."""
+    old_lines, new_lines = before.split("\n"), after.split("\n")
+    regions = []
+    for tag, _, _, start, end in difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        if regions and start - regions[-1][1] <= 4:
+            regions[-1][1] = end
+        else:
+            regions.append([start, end])
+    shown = "\n  ---\n".join(snippet(after, start + 1, end - start) for start, end in regions[:6])
+    return shown + (f"\n  ...[{len(regions) - 6} more changed places not shown]" if len(regions) > 6 else "")
+
+
 def run():
+    if edits and (old or new or start_line or end_line or insert_after_line >= 0 or append or replace_all or expected_count):
+        return "error: `edits` replaces the other edit arguments: send `path` and `edits` only, with `old` and `new` inside each entry"
+    if not edits and new is None:
+        return "error: `new` is missing: send it with `old`, a line range or an insert position (new=\"\" deletes), or send `edits` for several replacements"
     target = resolve(path)
     if os.path.isdir(target):
         return f"error: {path} is a folder, not a file. It has: {entries(target)}"
@@ -231,12 +278,15 @@ def run():
         # A CRLF file is edited as LF text and written back with CRLF, so the diff is only the change.
         crlf = "\r\n" in before and "\n" not in before.replace("\r\n", "")
         text = before.replace("\r\n", "\n") if crlf else before
-        repl = new.replace("\r\n", "\n") if crlf else new
+        repl = (new or "").replace("\r\n", "\n") if crlf else new or ""
         tl = text.split("\n")
         line_args = bool(start_line or end_line)
         insert_args = insert_after_line >= 0 or append
         ignored = ""
-        if old:
+        if edits:
+            result, notes = replace_many(text, edits, crlf)
+            how = f"{len(edits)} edit{'s' if len(edits) > 1 else ''}" + "".join(f"; {n}" for n in notes)
+        elif old:
             if line_args or insert_args:
                 ignored = " (start_line/end_line/insert_after_line/append were ignored: `old` is set, so this is a text replace)"
             result, first, count, how = replace_text(text, tl, old.replace("\r\n", "\n") if crlf else old, repl, replace_all, expected_count)
@@ -254,4 +304,5 @@ def run():
     warning = ""
     if (broken := parse_error(target, result)) and parse_error(target, text) is None:  # only when the file was fine before
         warning = f"\nWARNING: {os.path.basename(target)} no longer parses ({broken}). Fix it before moving on."
-    return f"Edited {path} ({how}){ignored}. Now reads:\n{snippet(result, first, count)}{warning}"
+    shown = changed_snippets(text, result) if edits else snippet(result, first, count)
+    return f"Edited {path} ({how}){ignored}. Now reads:\n{shown}{warning}"

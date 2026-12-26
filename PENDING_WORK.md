@@ -38,6 +38,13 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   existing projects, settings and previously exported files opening.
 * **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
+### P48. A Run viewer test fails now and then
+* **Why:** `the_run_viewer_asks_langfuse_when_it_is_the_source_and_says_why_it_cannot` has failed in two full
+  `cargo test` runs and passed when run again, so a red run may mean nothing.
+* **What:** find the cause. Likely: it waits 3 s for the error text, too short when the whole suite loads the machine
+  (not confirmed).
+* **Where:** `src/app.rs`, smoke tests.
+
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints

@@ -346,7 +346,7 @@ link-local (cloud metadata) addresses are refused, redirects included. A workflo
 preset is flagged in the notes card when opened: remove the tool and add it again. So is an older copy of the removed
 **Calculator** preset, which had no limit on number size.
 **Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
-project folder, secrets and `.git` refused; Git diff leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
+project folder, secrets and `.git` refused; Read file takes several files or line ranges in one call with `ranges`; Git diff leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
 lines and names it); **Run shell** (a policy that refuses network, privileged and destructive commands, `.git` paths,
 a recursive search that would read `.git` or secrets files,
 `ps eww` / `ps auxe` / `ps -E` and `/proc/*/environ`; `RELAY_SHELL_*` variables tune it; a command repeated with no file changed is not run again, also when only the names of its temporary files differ; a guard rail, not a sandbox;
@@ -358,11 +358,11 @@ read folders outside the project, such as dependency sources. Unset by default; 
 `RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_GIT_DIFF_LINES` 3000,
 `RELAY_LIST_DIR_ENTRIES` 300.
 Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS` 200, `RELAY_GREP_TIMEOUT` 30 (seconds),
-`RELAY_READ_FILE_LINE_CHARS` 2000, `RELAY_READ_FILE_MAX_BYTES` 20000000, `RELAY_GIT_DIFF_SUMMARY_CHARS` 1500,
+`RELAY_READ_FILE_LINE_CHARS` 2000, `RELAY_READ_FILE_MAX_BYTES` 20000000, `RELAY_READ_FILE_RANGES` 8, `RELAY_GIT_DIFF_SUMMARY_CHARS` 1500,
 `RELAY_FETCH_URL_CHARS` 4000, `RELAY_CODEGRAPH_MAX_FILES` 5.
 
 **Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
-source code. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print.
+source code. Edit file can make several text replacements in one file in one call (`edits`); if one fails, none is written. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print.
 
 ## MCP servers
 

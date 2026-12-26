@@ -145,6 +145,9 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_calls", 8, "2d290c2d837d130e"),
     ("code_tests", 7, "b5140adf2dfd6733"),
     ("code_tests", 8, "5127d24e7e64c394"),
+    ("read_file", 7, "e5d0f527c5422bfa"),
+    ("read_file", 8, "dd54129be8f24fb1"),
+    ("edit_file", 6, "e90c9395b30b3141"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -278,8 +281,8 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Read file" => t(
             "read_file",
-            "Read ONE project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
-            "path: str, start_line: int = 1, end_line: int = 0",
+            "Read a project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path). To read several places in ONE call, pass `ranges` instead of start_line / end_line: up to 8 entries, each `path`, `path:start` or `path:start-end`, of one file or several (with `path` given, `start-end` alone means that file). Each comes under a `=== entry ===` heading and they share one size limit; what did not fit is listed so you can ask for it.",
+            "path: str = \"\", start_line: int = 1, end_line: int = 0, ranges: list[str] | None = None",
             compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/read_file.py")]),
         ),
         "Search files (grep)" => t(
@@ -296,8 +299,8 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Edit file" => t(
             "edit_file",
-            "Edit an existing project file, in one of three modes. TEXT mode: replace one exact, unique occurrence of `old` with `new`; `old` must match character for character, indentation included (CRLF files keep their CRLF); when it matches zero or several places the error says where; replace_all=True replaces every occurrence (with expected_count=N it is refused unless there are exactly N). LINE mode, for a block you have read: lines start_line..end_line (1-indexed, inclusive) are replaced by `new`; first_line (and last_line, when end_line > start_line) must repeat the current text of those lines, so a stale line number is refused; an empty `new` deletes the lines. INSERT mode, to add lines: insert_after_line=N puts `new` after line N (0 = before line 1) and after_text must repeat the current text of line N; append=True adds `new` at the end of the file. Never put row numbers or arrows from a file listing into old, new, first_line or after_text. Returns the changed lines as they read now, with a warning when a Python or JSON file stopped parsing. An edit that once more changes only the numbers of the same lines (a renumbered debug print, one value after another) is refused.",
-            "path: str, new: str, old: str = \"\", replace_all: bool = False, expected_count: int = 0, start_line: int = 0, end_line: int = 0, first_line: str = \"\", last_line: str = \"\", insert_after_line: int = -1, after_text: str = \"\", append: bool = False",
+            "Edit an existing project file, in one of four modes. SEVERAL replacements in this one file, in one call: edits=[{\"old\": ..., \"new\": ...}, ...] with `path` and nothing else; each entry is a TEXT edit (it may also set replace_all / expected_count), they are applied in order, and if one fails nothing is written. TEXT mode: replace one exact, unique occurrence of `old` with `new`; `old` must match character for character, indentation included (CRLF files keep their CRLF); when it matches zero or several places the error says where; replace_all=True replaces every occurrence (with expected_count=N it is refused unless there are exactly N). LINE mode, for a block you have read: lines start_line..end_line (1-indexed, inclusive) are replaced by `new`; first_line (and last_line, when end_line > start_line) must repeat the current text of those lines, so a stale line number is refused; an empty `new` deletes the lines. INSERT mode, to add lines: insert_after_line=N puts `new` after line N (0 = before line 1) and after_text must repeat the current text of line N; append=True adds `new` at the end of the file. Never put row numbers or arrows from a file listing into old, new, first_line or after_text. Returns the changed lines as they read now, with a warning when a Python or JSON file stopped parsing. An edit that once more changes only the numbers of the same lines (a renumbered debug print, one value after another) is refused.",
+            "path: str, new: str | None = None, old: str = \"\", replace_all: bool = False, expected_count: int = 0, start_line: int = 0, end_line: int = 0, first_line: str = \"\", last_line: str = \"\", insert_after_line: int = -1, after_text: str = \"\", append: bool = False, edits: list[dict] | None = None",
             compose(&[PRELUDE, FINDER, LOCK, WRITER, include_str!("tooltpl/edit_file.py")]),
         ),
         "Write file" => t(

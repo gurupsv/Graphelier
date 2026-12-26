@@ -44,7 +44,10 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   diff, textconv and the repository's own clean/smudge filters. Before the diff it runs `--numstat -z --no-renames` and
   leaves out files whose change has more than `RELAY_GIT_DIFF_LINES` (fallback 3 000) added plus deleted lines, naming
   them and telling the model to ask again with `paths=[...]` for one (`stat` and explicit `paths` skip that check). The
-  diff itself is read in blocks and only its start is kept, so one huge line cannot fill the memory either. `edit_file` has text, line and insert modes: line and
+  diff itself is read in blocks and only its start is kept, so one huge line cannot fill the memory either. `edit_file` has text, line and insert modes, and (revision 6) `edits`: a list of
+  `{old, new, replace_all?, expected_count?}` text replacements in one file, applied in order and written once, or not
+  at all when one fails; line and insert edits stay one per call, because each shifts the numbers of the next. `new` is
+  optional in the schema for that reason, and a single edit without it is refused (never read as a deletion). Line and
   insert modes make the model quote the current text of the line (`first_line` / `after_text`) so a stale number is
   refused; a wrong indentation of `old` is corrected when exactly one place matches; CRLF files and permission bits are
   kept; writes go through a temp file and rename under a lock on the folder (parallel tool calls); a Python / JSON file
@@ -55,8 +58,11 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   creates folders and refuses to replace a file of 30+ lines with under half as many unless `allow_shrink=true`: the
   framework asked for the same call twice, which needs run state, so this is a flag). Left out on purpose: the
   framework's run-wide state (undo history, "stuck on this file" refusals, write guards, repeat detection),
-  `read_files`, symbol reads, `restore_file`, the cut-off-content check of `write_file`. These tools are a guard rail,
+  symbol reads, `restore_file`, the cut-off-content check of `write_file`. These tools are a guard rail,
   **not a sandbox** (a symlink swapped after the check, a hostile repository config beyond the filters named above).
+  **`read_file` `ranges`** (revision 7; revision 8 also takes `:start-end` and `:start`): up to `RELAY_READ_FILE_RANGES` (fallback 8) entries (`path`, `path:start`,
+  `path:start-end`, or `start-end` of `path`) in one call, so reading several places is not one model call each. They
+  share `RELAY_READ_FILE_CHARS`; a bad entry reports its own error and what did not fit is listed to ask again.
   **`run_shell`** (`run_shell.py`, from the framework's `run_shell`): a shell with a policy, run through
   `Popen(shell=True)` in a new session (the whole process group is killed at the end), stdout and stderr merged, output
   cut to its first 16 kB and last 48 kB with progress / passing-test lines dropped once the head is full, ending with
