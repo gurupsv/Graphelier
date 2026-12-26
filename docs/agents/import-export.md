@@ -99,6 +99,12 @@ layered auto-layout for graphs without coordinates (imported code). A router's t
 Handoff and "asks" links count as edges for a node that no edge reaches. Left to right, the gap after a router is
 widened to hold its longest branch name; a gap also grows with the lines that turn in it.
 
+* `arrange_selection` runs `auto_layout` on a copy holding only the chosen blocks and the edges among them, centres the
+  result where they were, then `clear_shift` moves it as one off any other card (`CLEAR` apart). Other blocks never move.
+* A straight chain of more than `COLUMN` (8) blocks is folded into columns (rows, left to right) of at most that many
+  (`Ranked::chains`: one block per layer, no loop or longer link running past). A fixed length on purpose: no search for
+  an aspect ratio (patent, `docs/AUTO_LAYOUT_DESIGN.md`). `route::plain` runs a line that goes back up through the lane
+  between two cards when it is at least `WIDE_LANE` wide.
 * An edge that skips layers, or loops back, gets a narrow placeholder in each layer it passes: a free lane.
 * Order in a layer: barycentre sweeps plus swaps of neighbours, keeping the fewest crossings. Positions: least squares
   keeping that order (`fit_in_order`), lanes pulled hardest so they run straight.

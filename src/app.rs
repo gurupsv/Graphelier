@@ -123,6 +123,8 @@ pub struct App {
     pub pending_fit: Option<f32>,
     /// The lines of the graph on screen, kept until a card moves.
     pub routes: crate::route::Cache,
+    /// After Auto-layout: the other direction of flow, when the graph would fit larger that way.
+    pub direction_offer: Option<crate::canvas::DirectionOffer>,
     /// Edits since the last import / export.
     pub unsaved: bool,
     /// An action waiting for the "discard changes?" confirmation.
@@ -211,6 +213,7 @@ impl App {
             history: Default::default(),
             pending_fit: None,
             routes: Default::default(),
+            direction_offer: None,
             unsaved: false,
             pending: None,
             quit_confirmed: false,

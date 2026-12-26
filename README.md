@@ -25,6 +25,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    *as soon as the source finishes* or *after all joined sources finish* (parallel branches).
    Lines go round the blocks in their way, also after you move one.
    Zoomed out below 60%, blocks show just their icon and a readable name.
+   **Auto-layout** also suggests the other direction of flow when the graph would fit clearly larger that way. It folds straight runs of more than 8 blocks into columns.
+   With two or more blocks selected it becomes **Arrange selection**, which moves only those.
+   A line returning four or more steps back shows as a **back to X** tag; point at it to see the line.
    Point at a block, or select it, to trace its lines: they are highlighted and the others fade.
    The library and the inspector beside the canvas can be widened or narrowed by dragging their edge (double-click:
    usual width) and hidden with the button in their corner; a button brings each back, and Relay remembers both.
@@ -440,7 +443,7 @@ The analysis of what LangGraph offers and what is built is in
 | Area | Behaviour |
 | --- | --- |
 | **Node library** | Shown on the Graph tab only. Live search (`/` focuses it). Drag a card onto the canvas, or click it to drop a node at the centre of the view. The list scrolls when the window is too short for it; a new search starts at the top. |
-| **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). *Auto-layout* arranges all nodes; the *Top to bottom / Left to right* button turns the flow and arranges again (saved with the workflow, no effect on the code). Nodes show run badges (green = finished, amber = paused); hover a badge to see what the node produced, and how many times it ran in a loop. |
+| **Canvas** | Pan (drag the background, scroll, or the Pan tool), zoom (Ctrl+scroll, pinch, or the zoom box), fit-to-view, 16 px dot grid, snap-to-grid while dragging nodes, minimap (click or drag to move the viewport). *Auto-layout* arranges all nodes (*Arrange selection*, with two or more selected, only those); the *Top to bottom / Left to right* button turns the flow and arranges again (saved with the workflow, no effect on the code). Nodes show run badges (green = finished, amber = paused); hover a badge to see what the node produced, and how many times it ran in a loop. |
 | **Nodes & edges** | Drag nodes. Drag from an output port to another node's input port to connect (the Connect tool lets you drag from anywhere on a node). Click an edge to select it. `Delete` removes the selection. Select several nodes with Shift/Cmd+click or Shift+drag on the background and move or delete them together; copy, cut, paste (also into another tab) and duplicate them; `Ctrl/Cmd+F` finds a node by name. |
 | **Inspector** | Shown on the Graph tab only. Per-kind configuration forms (see above), renaming (the function name follows the display name for nodes made here), connections, last run output, notes. |
 | **State & tools** | Edit state fields and types, tools, workflow name/description, checkpointer, recursion limit; preview generated code. |

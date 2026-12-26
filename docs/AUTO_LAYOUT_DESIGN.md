@@ -1,6 +1,6 @@
 # Better auto-arrange: analysis and proposal
 
-Status: phases 1 to 3 are built, and of phase 4 the simpler card below 60% and tighter fit margins (December 2026). "How it works today" and the measurements describe
+Status: phases 1 to 3 are built, and of phase 4 the simpler card below 60%, tighter fit margins the offer of the better-fitting direction, the folding of long chains, the "back to X" tags and arranging only the selection (December 2026). "How it works today" and the measurements describe
 the code before phase 1.
 
 Phase 3 as built differs from the proposal below: lanes did not help every graph, so auto-layout tries six arrangements

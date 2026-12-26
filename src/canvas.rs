@@ -18,6 +18,48 @@ const MAX_ZOOM: f32 = 2.0;
 /// Below this zoom a card shows only its icon and name, the name no smaller than `SIMPLE_TEXT`, so it stays readable.
 const SIMPLE_BELOW: f32 = 0.6;
 const SIMPLE_TEXT: f32 = 11.0;
+/// Auto-layout suggests the other direction of flow when the graph would fit at least this much larger that way.
+const WORTH_TURNING: f32 = 1.15;
+
+/// That suggestion. It stands only while the cards are where Auto-layout put them.
+pub struct DirectionOffer {
+    positions: Vec<(NodeId, Pos2)>,
+    lr: bool,
+    zoom_here: f32,
+    zoom_there: f32,
+}
+
+fn positions(g: &Graph) -> Vec<(NodeId, Pos2)> {
+    g.nodes.iter().map(|n| (n.id, n.pos)).collect()
+}
+
+fn bounds(g: &Graph) -> Rect {
+    g.nodes.iter().fold(Rect::NOTHING, |bb, n| bb.union(Rect::from_min_size(n.pos, n.kind.size())))
+}
+
+/// The zoom at which `bb` fits the canvas, with room for the title and buttons above, the toolbar below and a little
+/// at the sides.
+fn fit_zoom(bb: Rect, canvas: Rect, max_zoom: f32) -> f32 {
+    let avail = vec2(canvas.width() - 64.0, canvas.height() - 160.0).max(vec2(100.0, 100.0));
+    (avail.x / bb.width()).min(avail.y / bb.height()).clamp(MIN_ZOOM, max_zoom)
+}
+
+/// Lays `g` out the other way to see how large it would fit, then puts it back.
+fn direction_offer(g: &mut Graph, canvas: Rect) -> Option<DirectionOffer> {
+    if g.nodes.is_empty() {
+        return None;
+    }
+    let (positions_here, lr) = (positions(g), g.settings.left_to_right);
+    let zoom_here = fit_zoom(bounds(g), canvas, 1.0);
+    g.settings.left_to_right = !lr;
+    crate::layout::auto_layout(g);
+    let zoom_there = fit_zoom(bounds(g), canvas, 1.0);
+    g.settings.left_to_right = lr;
+    for (n, (_, pos)) in g.nodes.iter_mut().zip(&positions_here) {
+        n.pos = *pos;
+    }
+    (zoom_there >= zoom_here * WORTH_TURNING).then_some(DirectionOffer { positions: positions_here, lr, zoom_here, zoom_there })
+}
 
 /// Rounded elbow connector between an output (top) and an input (bottom) port.
 /// Returns the polyline and the y of the horizontal run.
@@ -98,12 +140,71 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (p - (a + ab * t)).length()
 }
 
+/// A line going back is drawn as a "back to X" tag when at least this many edges lead from X forward to where it
+/// starts: the long ways back are the ones that clutter a drawing.
+const FAR_BACK: usize = 4;
+
+/// Which edges, in the order of `g.edges`, go back to a much earlier block: the target stands before the source in the
+/// direction of flow, and the shortest way from the target round to the source is long.
+fn far_returns(g: &Graph) -> Vec<bool> {
+    let lr = g.settings.left_to_right;
+    let far = |i: usize, e: &crate::model::Edge| {
+        let (Some(from), Some(to)) = (g.node(e.from), g.node(e.to)) else { return false };
+        let before = if lr { to.pos.x + to.kind.size().x <= from.pos.x } else { to.pos.y + to.kind.size().y <= from.pos.y };
+        if !before {
+            return false;
+        }
+        // breadth first from the target, without this edge
+        let mut seen = vec![e.to];
+        let mut front = vec![e.to];
+        for steps in 1.. {
+            let next: Vec<NodeId> = g.edges.iter().enumerate().filter(|&(j, f)| j != i && front.contains(&f.from)).map(|(_, f)| f.to).filter(|id| !seen.contains(id)).collect();
+            if next.contains(&e.from) {
+                return steps >= FAR_BACK;
+            }
+            if next.is_empty() {
+                break;
+            }
+            seen.extend(&next);
+            front = next;
+        }
+        false
+    };
+    g.edges.iter().enumerate().map(|(i, e)| far(i, e)).collect()
+}
+
+/// Where to centre a "back to X" tag: just past the port its line leaves (`port`), to one side or a little further
+/// when that covers a card or another label, and least over other lines.
+fn place_tag(port: Pos2, size: Vec2, lr: bool, cards: &[Rect], taken: &[Rect], others: &[&[Pos2]]) -> Pos2 {
+    let mut best = (u32::MAX, port);
+    for further in 0..4 {
+        for side in [0.0, 1.0, -1.0] {
+            let c = if lr {
+                port + vec2(size.x / 2.0 + 6.0, side * size.y + further as f32 * size.y)
+            } else {
+                port + vec2(side * (size.x / 2.0 - 8.0), size.y / 2.0 + 4.0 + further as f32 * size.y)
+            };
+            let r = Rect::from_center_size(c, size);
+            let lines = others.iter().filter(|o| o.windows(2).any(|l| segment_meets(l[0], l[1], r))).count();
+            let cost = 1000 * cards.iter().filter(|k| k.intersects(r)).count() as u32
+                + 100 * taken.iter().filter(|k| k.intersects(r)).count() as u32
+                + lines as u32;
+            if cost < best.0 {
+                best = (cost, c);
+            }
+        }
+    }
+    best.1
+}
+
 /// An edge as it is drawn, in screen coordinates.
 struct DrawnEdge {
     pts: Vec<Pos2>,
     label: Option<(String, Rect)>,
     cond: bool,
     dashed: bool,
+    /// A far return: its label is the "back to X" tag, and the line shows only when asked for.
+    back: bool,
 }
 
 /// The route and label of every edge, in the order of `g.edges` (an edge with a missing port gets no points).
@@ -114,9 +215,9 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
     let lines = routes.route(&route::cards(g), &route::links(g), g.settings.left_to_right);
     let mut drawn: Vec<DrawnEdge> = vec![];
     let mut names: Vec<Option<String>> = vec![];
-    for (e, line) in g.edges.iter().zip(lines.iter()) {
+    for ((e, line), back) in g.edges.iter().zip(lines.iter()).zip(far_returns(g)) {
         if line.is_empty() {
-            drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false });
+            drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false, back: false });
             names.push(None);
             continue;
         }
@@ -126,21 +227,32 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
         let dashed = e.kind == EdgeKind::Dynamic || routes;
         let corners: Vec<Pos2> = line.iter().map(|&p| to_screen(p)).collect();
         let pts = rounded(&corners, 8.0 * z);
-        names.push(if cond {
+        let mut name = if cond {
             from.and_then(|n| n.rules.get(e.port).map(|rule| branch_label(n, e.port, &rule.name)))
         } else {
             routes.then(|| "goto".to_string())
-        });
-        drawn.push(DrawnEdge { pts, label: None, cond, dashed });
+        };
+        if let Some(to) = g.node(e.to).filter(|_| back) {
+            let tag = format!("back to {}", to.name);
+            name = Some(name.map_or(tag.clone(), |branch| format!("{branch}: {tag}")));
+        }
+        names.push(name);
+        drawn.push(DrawnEdge { pts, label: None, cond, dashed, back });
     }
     // Labels are placed once every line is known, so each can sit on a stretch of its own line.
     let cards: Vec<Rect> = g.nodes.iter().map(|n| Rect::from_min_size(to_screen(n.pos), n.kind.size() * z)).collect();
     let mut taken: Vec<Rect> = vec![];
-    for (i, name) in names.into_iter().enumerate() {
-        let Some(name) = name else { continue };
+    // tags first: they have one place to be, branch names have their whole line
+    let mut order: Vec<(usize, String)> = names.into_iter().enumerate().filter_map(|(i, n)| n.map(|n| (i, n))).collect();
+    order.sort_by_key(|&(i, _)| !drawn[i].back);
+    for (i, name) in order {
         let size = vec2(label_width(&name), 22.0 * z);
-        let others: Vec<&[Pos2]> = drawn.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, d)| d.pts.as_slice()).collect();
-        let rect = Rect::from_center_size(place_label(&drawn[i].pts, size, &cards, &taken, &others, z), size);
+        let others: Vec<&[Pos2]> = drawn.iter().enumerate().filter(|(j, d)| *j != i && !d.back).map(|(_, d)| d.pts.as_slice()).collect();
+        let centre = match drawn[i].pts.first() {
+            Some(&port) if drawn[i].back => place_tag(port, size, g.settings.left_to_right, &cards, &taken, &others),
+            _ => place_label(&drawn[i].pts, size, &cards, &taken, &others, z),
+        };
+        let rect = Rect::from_center_size(centre, size);
         taken.push(rect);
         drawn[i].label = Some((name, rect));
     }
@@ -330,13 +442,8 @@ impl App {
             self.zoom = 1.0;
             return;
         }
-        let mut bb = Rect::NOTHING;
-        for n in &self.graph.nodes {
-            bb = bb.union(Rect::from_min_size(n.pos, n.kind.size()));
-        }
-        // room for the title and buttons above, the toolbar below and a little at the sides
-        let avail = vec2(canvas.width() - 64.0, canvas.height() - 160.0).max(vec2(100.0, 100.0));
-        let z = (avail.x / bb.width()).min(avail.y / bb.height()).clamp(MIN_ZOOM, max_zoom);
+        let bb = bounds(&self.graph);
+        let z = fit_zoom(bb, canvas, max_zoom);
         self.zoom = z;
         let centre = bb.center().to_vec2() * z;
         self.pan = canvas.size() / 2.0 + vec2(0.0, 16.0) - centre;
@@ -426,6 +533,12 @@ impl App {
             self.graph.nodes.iter().rev().find(under).map(|n| n.id)
         });
         let focus = pointed.or_else(|| self.selected_node()).filter(|&id| self.graph.has_lines(id));
+        // pointing at a "back to" tag asks for its line
+        let tagged = ptr.filter(|_| ptr_in && pointed.is_none() && self.connecting.is_none() && self.box_from.is_none()).and_then(|q| {
+            drawn.iter().position(|de| de.back && de.label.as_ref().is_some_and(|l| l.1.contains(q)))
+        });
+        let tracing = focus.is_some() || tagged.is_some();
+        let is_lit = |i: usize, e: &crate::model::Edge| tagged == Some(i) || focus.is_some_and(|f| e.from == f || e.to == f);
         let fade = |c: Color32, faded: bool| if faded { c.gamma_multiply(0.25) } else { c };
         let mut on_top: Vec<Shape> = vec![];
         for (i, de) in drawn.iter().enumerate() {
@@ -433,17 +546,22 @@ impl App {
                 continue;
             }
             let selected = self.sel == Sel::Edge(i);
-            let lit = focus.is_some_and(|f| self.graph.edges[i].from == f || self.graph.edges[i].to == f);
+            let lit = is_lit(i, &self.graph.edges[i]);
             if selected {
                 p.add(Shape::line(de.pts.clone(), Stroke::new(5.0 * z.max(0.6), pal().primary_soft)));
             }
             let col = if selected || de.cond || lit { pal().selected } else { pal().edge };
-            let col = fade(col, focus.is_some() && !lit && !selected);
+            let col = fade(col, tracing && !lit && !selected);
             let stroke = Stroke::new(if lit { 2.5 } else { 1.5 } * z.max(0.7), col);
+            // a far return shows no more than the way to its tag until it is asked for
+            let pts = match &de.label {
+                Some((_, tag)) if de.back && !lit && !selected => vec![de.pts[0], tag.clamp(de.pts[0])],
+                _ => de.pts.clone(),
+            };
             let shapes = if de.dashed {
-                Shape::dashed_line(&de.pts, stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7))
+                Shape::dashed_line(&pts, stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7))
             } else {
-                vec![Shape::line(de.pts.clone(), stroke)]
+                vec![Shape::line(pts, stroke)]
             };
             if lit {
                 on_top.extend(shapes);
@@ -453,10 +571,8 @@ impl App {
         }
         let mut labels: Vec<(String, Rect, bool)> = vec![];
         for (i, de) in drawn.iter_mut().enumerate() {
-            let e = &self.graph.edges[i];
-            if let Some((name, rect)) = de.label.take() {
-                let lit = focus.is_some_and(|f| e.from == f || e.to == f);
-                labels.push((name, rect, focus.is_some() && !lit));
+            if let Some((name, rect)) = de.label.clone() {
+                labels.push((name, rect, tracing && !is_lit(i, &self.graph.edges[i])));
             }
         }
         // "asks" lines (an agent to the agents it may ask) and handoffs (to the nodes its tools can pass the run to):
@@ -473,7 +589,7 @@ impl App {
                 let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * height));
                 let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * height));
                 let lit = focus.is_some_and(|f| a.id == f || b.id == f);
-                let faded = focus.is_some() && !lit;
+                let faded = tracing && !lit;
                 let col = fade(pal().selected, faded);
                 let (width, dash, dot) = if asks { (1.2, 2.0, 3.0) } else { (1.5, 6.0, 3.5) };
                 let stroke = Stroke::new(width * z.max(0.7), col);
@@ -504,9 +620,12 @@ impl App {
                         self.mark_dirty(now);
                     }
                     _ => {
-                        let hit = drawn.iter().position(|de| {
-                            de.pts.windows(2).any(|s| dist_to_segment(q, s[0], s[1]) < 6.0)
-                        });
+                        let on_tag = |de: &DrawnEdge| de.back && de.label.as_ref().is_some_and(|l| l.1.contains(q));
+                        // a far return that is not shown cannot be hit, only its tag
+                        let on_line = |(i, de): (usize, &DrawnEdge)| {
+                            (!de.back || self.sel == Sel::Edge(i)) && de.pts.windows(2).any(|s| dist_to_segment(q, s[0], s[1]) < 6.0)
+                        };
+                        let hit = drawn.iter().position(on_tag).or_else(|| drawn.iter().enumerate().position(on_line));
                         self.sel = hit.map_or(Sel::None, Sel::Edge);
                     }
                 }
@@ -719,6 +838,14 @@ impl App {
         self.mark_dirty(now);
     }
 
+    /// Lays the selected blocks out among themselves; the other blocks and the view stay put. One undo step.
+    pub fn arrange_selected(&mut self, now: f64) {
+        let ids = self.selection();
+        crate::layout::arrange_selection(&mut self.graph, &ids);
+        self.node_drag = None;
+        self.mark_dirty(now);
+    }
+
     fn finish_connection(&mut self, cn: Connecting, q: Pos2, r: Rect, now: f64, also: bool) {
         if !r.contains(q) {
             return;
@@ -749,6 +876,35 @@ impl App {
         }
     }
 
+    /// The suggestion to flow the other way, under the layout buttons, its right edge at `corner`.
+    fn direction_offer_ui(&mut self, ui: &mut Ui, p: &Painter, corner: Pos2, now: f64) {
+        let Some(o) = &self.direction_offer else { return };
+        if o.lr != self.graph.settings.left_to_right || o.positions != positions(&self.graph) {
+            self.direction_offer = None;
+            return;
+        }
+        let way = if o.lr { "top to bottom" } else { "left to right" };
+        let label = format!("Try {way}: fits at {:.0}% instead of {:.0}%", o.zoom_there * 100.0, o.zoom_here * 100.0);
+        let close = Rect::from_min_size(pos2(corner.x - 27.0, corner.y), vec2(27.0, 27.0));
+        let w = measure(p, &label, 11.0, false) + 24.0;
+        let offer = Rect::from_min_size(pos2(close.left() - 4.0 - w, corner.y), vec2(w, 27.0));
+        let take = button(ui, offer, "direction_offer");
+        p.rect_filled(offer, cr(6.0), if take.hovered() { pal().surface } else { pal().primary_soft });
+        p.rect_stroke(offer, cr(6.0), Stroke::new(1.0, pal().primary), StrokeKind::Inside);
+        text(p, offer.center(), Align2::CENTER_CENTER, &label, 11.0, W::Medium, false, pal().primary);
+        let dismiss = button(ui, close, "direction_offer_close");
+        p.rect_filled(close, cr(6.0), if dismiss.hovered() { pal().surface } else { pal().panel });
+        p.rect_stroke(close, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+        text(p, close.center(), Align2::CENTER_CENTER, "×", 14.0, W::Medium, false, pal().muted);
+        if take.on_hover_text("Lays the graph out that way (Undo puts it back)").clicked() {
+            self.graph.settings.left_to_right = !self.graph.settings.left_to_right;
+            self.auto_arrange(now);
+            self.direction_offer = None;
+        } else if dismiss.on_hover_text("Keep this direction").clicked() {
+            self.direction_offer = None;
+        }
+    }
+
     fn canvas_overlays(&mut self, ui: &mut Ui, p: &Painter, r: Rect, now: f64) {
         // Title block
         // a hidden library leaves its "show" button in this corner: the title moves aside for it
@@ -771,14 +927,27 @@ impl App {
             self.graph.settings.left_to_right = !lr;
             self.auto_arrange(now);
         }
-        let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - 92.0, pill.top()), vec2(92.0, 27.0));
+        // with two or more blocks selected it arranges those only
+        let part = self.selection().len() > 1;
+        let width = if part { 116.0 } else { 92.0 };
+        let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - width, pill.top()), vec2(width, 27.0));
         let resp = button(ui, arrange, "auto_layout");
         p.rect_filled(arrange, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
         p.rect_stroke(arrange, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
-        text(p, arrange.center(), Align2::CENTER_CENTER, "Auto-layout", 11.0, W::Medium, false, pal().muted);
-        if resp.on_hover_text("Arrange all nodes (Undo puts them back)").clicked() {
-            self.auto_arrange(now);
+        let (label, tip) = match part {
+            true => ("Arrange selection", "Arrange the selected nodes only (Undo puts them back)"),
+            false => ("Auto-layout", "Arrange all nodes (Undo puts them back)"),
+        };
+        text(p, arrange.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, pal().muted);
+        if resp.on_hover_text(tip).clicked() {
+            if part {
+                self.arrange_selected(now);
+            } else {
+                self.auto_arrange(now);
+                self.direction_offer = direction_offer(&mut self.graph, r);
+            }
         }
+        self.direction_offer_ui(ui, p, pos2(pill.right(), pill.bottom() + 8.0), now);
 
         // Tool palette
         let tools = Rect::from_min_size(pos2(r.left() + 20.0, r.bottom() - 58.0), vec2(181.0, 40.0));
@@ -936,6 +1105,56 @@ fn card(p: &Painter, rect: Rect, radius: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_other_direction_is_offered_only_when_it_fits_clearly_larger() {
+        let mut g = Graph::default();
+        for i in 0..8 {
+            g.push_node(Kind::Agent, format!("a{i}"), format!("a{i}"), vec![]);
+        }
+        for i in 1..8 {
+            let (a, b) = (g.nodes[i - 1].id, g.nodes[i].id);
+            g.connect(a, 0, b, 0);
+        }
+        crate::layout::auto_layout(&mut g);
+        let before = positions(&g);
+        // a chain running down a wide, low canvas is better sideways; on a tall, narrow one it is not
+        let wide = Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 500.0));
+        let offer = direction_offer(&mut g, wide).expect("an offer");
+        assert!(offer.zoom_there > offer.zoom_here);
+        assert!(positions(&g) == before && !g.settings.left_to_right, "trying it changed nothing");
+        assert!(direction_offer(&mut g, Rect::from_min_size(Pos2::ZERO, vec2(500.0, 2000.0))).is_none());
+    }
+
+    #[test]
+    fn only_returns_to_much_earlier_blocks_become_tags() {
+        let mut g = Graph::default();
+        let ids: Vec<NodeId> = (0..6).map(|i| g.push_node(Kind::Agent, format!("a{i}"), format!("a{i}"), vec![])).collect();
+        let edge = |from, to| crate::model::Edge { from, port: 0, to, to_port: 0, kind: EdgeKind::Static };
+        for w in ids.windows(2) {
+            g.edges.push(edge(w[0], w[1]));
+        }
+        g.edges.push(edge(ids[4], ids[0])); // four edges back
+        g.edges.push(edge(ids[5], ids[3])); // two
+        for lr in [false, true] {
+            g.settings.left_to_right = lr;
+            crate::layout::auto_layout(&mut g);
+            assert_eq!(far_returns(&g), [false, false, false, false, false, true, false], "lr {lr}");
+            let drawn = plan_edges(&g, &mut Default::default(), Pos2::ZERO, 1.0, &|s| s.len() as f32 * 6.3 + 14.0);
+            assert_eq!(drawn[5].label.as_ref().map(|l| l.0.as_str()), Some("back to a0"));
+            let (port, tag) = (drawn[5].pts[0], drawn[5].label.as_ref().unwrap().1);
+            assert!((tag.clamp(port) - port).length() < 30.0, "lr {lr}: the tag is by the port its line leaves");
+            assert!(drawn[6].label.is_none());
+        }
+        // folding a chain sends lines back up the screen, but they go forward
+        let mut chain = Graph::default();
+        let ids: Vec<NodeId> = (0..20).map(|i| chain.push_node(Kind::Agent, format!("a{i}"), format!("a{i}"), vec![])).collect();
+        for w in ids.windows(2) {
+            chain.edges.push(edge(w[0], w[1]));
+        }
+        crate::layout::auto_layout(&mut chain);
+        assert!(far_returns(&chain).iter().all(|b| !b));
+    }
 
     #[test]
     fn a_long_name_is_cut_to_the_room_it_has() {

@@ -15,6 +15,8 @@ use egui::{pos2, Pos2, Rect};
 use crate::model::{Graph, NodeId};
 
 /// Distance a routed line keeps from a card, and the straight stretch it leaves a port with.
+/// Room between two cards that a line going back up takes rather than passing right of both.
+const WIDE_LANE: f32 = 100.0;
 const MARGIN: f32 = 14.0;
 /// Extra cost of a turn, of crossing a line and, per unit of length, of running along an unrelated line.
 const BEND: f32 = 30.0;
@@ -102,6 +104,14 @@ pub fn route(cards: &[Rect], links: &[Option<Link>], lr: bool) -> Vec<Vec<Pos2>>
 fn plain(cards: &[Rect], link: &Link, nth: &mut usize) -> Vec<Pos2> {
     let (a, b) = (link.a, link.b);
     if b.y < a.y - 4.0 {
+        // With a wide lane between the two cards (the next column of a folded chain) the line runs up that lane.
+        let side = |p: Pos2| cards.iter().find(|c| c.expand(1.0).contains(p));
+        if let (Some(from), Some(to)) = (side(a), side(b)) {
+            if to.left() - from.right() >= WIDE_LANE {
+                let x = (from.right() + to.left()) / 2.0;
+                return vec![a, pos2(a.x, a.y + 20.0), pos2(x, a.y + 20.0), pos2(x, b.y - 20.0), pos2(b.x, b.y - 20.0), b];
+            }
+        }
         // A loop leaves downwards, runs up past the right of both cards and enters from above. The n-th one takes
         // its own heights, clear of the middle of the gap where forward lines run.
         let d = [20.0, 14.0, 36.0, 42.0][*nth % 4];

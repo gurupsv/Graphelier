@@ -309,6 +309,74 @@ fn the_canvas_buttons_arrange_the_graph_and_turn_it_sideways() {
 }
 
 #[test]
+fn auto_layout_offers_the_direction_that_fits_larger() {
+    let mut app = App::new();
+    app.open_graph(crate::docs::blank_graph(), "Chain".into(), false);
+    let mut last = app.graph.nodes[0].id;
+    for i in 0..8 {
+        let id = app.graph.add_node(Kind::Agent, pos2(0.0, 100.0 * i as f32));
+        app.graph.connect(last, 0, id, 0);
+        last = id;
+    }
+    let end = app.graph.nodes[1].id;
+    app.graph.connect(last, 0, end, 0);
+    // a long chain running sideways in a window that is not that wide
+    app.graph.settings.left_to_right = true;
+    let mut w = Window::new(app);
+    w.settle();
+    w.click(w.at("Auto-layout"));
+    assert!(w.app.graph.settings.left_to_right, "only offered");
+    let offer = w.painted.iter().find(|p| p.text.starts_with("Try top to bottom")).expect("the offer").shown.center();
+    w.click(offer);
+    assert!(!w.app.graph.settings.left_to_right);
+    assert!(w.app.direction_offer.is_none() && !w.shows("Try left to right"));
+}
+
+#[test]
+fn arrange_selection_leaves_the_other_blocks_alone() {
+    let mut app = App::new();
+    app.open_graph(crate::docs::blank_graph(), "Part".into(), false);
+    let a = app.graph.add_node(Kind::Agent, pos2(500.0, 300.0));
+    let b = app.graph.add_node(Kind::Tool, pos2(520.0, 320.0));
+    app.graph.connect(a, 0, b, 0);
+    let mut w = Window::new(app);
+    w.settle();
+    let at = |w: &Window, id| w.app.graph.node(id).unwrap().pos;
+    let ends = [w.app.graph.nodes[0].id, w.app.graph.nodes[1].id];
+    let before = ends.map(|id| at(&w, id));
+    w.app.set_selection(vec![a, b]);
+    w.settle();
+    assert!(!w.shows("Auto-layout"));
+    w.click(w.at("Arrange selection"));
+    assert_eq!(ends.map(|id| at(&w, id)), before);
+    assert!(at(&w, a).y < at(&w, b).y && w.app.unsaved);
+    assert_eq!(w.app.selection(), [a, b], "still selected");
+    w.app.set_selection(vec![]);
+    w.settle();
+    assert!(w.shows("Auto-layout"));
+}
+
+#[test]
+fn clicking_a_back_to_tag_selects_its_edge() {
+    let mut app = App::new();
+    app.open_graph(crate::docs::blank_graph(), "Loop".into(), false);
+    let mut ids = vec![app.graph.nodes[0].id];
+    for _ in 0..5 {
+        let id = app.graph.add_node(Kind::Agent, pos2(0.0, 0.0));
+        app.graph.connect(*ids.last().unwrap(), 0, id, 0);
+        ids.push(id);
+    }
+    app.graph.edges.push(crate::model::Edge { from: ids[5], port: 0, to: ids[1], to_port: 0, kind: crate::model::EdgeKind::Static });
+    let first = app.graph.node(ids[1]).unwrap().name.clone();
+    crate::layout::auto_layout(&mut app.graph);
+    app.pending_fit = Some(1.0);
+    let mut w = Window::new(app);
+    w.settle();
+    w.click(w.at(&format!("back to {first}")));
+    assert_eq!(w.app.sel, Sel::Edge(w.app.graph.edges.len() - 1));
+}
+
+#[test]
 fn dragging_a_tab_reorders_the_tabs() {
     let mut app = App::new();
     app.workflow_name = "First".into();

@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use egui::{pos2, Pos2};
+use egui::{pos2, vec2, Pos2, Rect, Vec2};
 
 use crate::model::{Graph, Kind, NodeId};
 
@@ -34,6 +34,12 @@ const LANE_GAP: f32 = 16.0;
 /// Room a gap between layers needs for each line that turns in it, beside what its ends take.
 const TRACK: f32 = 8.0;
 const TRACK_ENDS: f32 = 40.0;
+
+/// A straight chain of more blocks than this is folded into columns (rows, left to right) of at most this many. A fixed
+/// length on purpose: the shape of the whole drawing is never searched for.
+const COLUMN: usize = 8;
+/// The room between those columns, where the line from the foot of one runs up to the head of the next.
+const FOLD_GAP: f32 = 120.0;
 
 /// Lays the graph out in the direction its settings say. Left to right is the same algorithm with the two axes swapped:
 /// "width" runs down a layer and "height" along the flow.
@@ -187,6 +193,53 @@ pub fn auto_layout(g: &mut Graph) {
     }
 }
 
+/// The room kept between a re-arranged selection and the blocks that were left alone.
+const CLEAR: f32 = 32.0;
+
+/// Lays out the blocks in `ids` among themselves, by the links between them, around the middle of where they were.
+/// No other block moves: where the result would cover one, it goes to the nearest place that is clear.
+pub fn arrange_selection(g: &mut Graph, ids: &[NodeId]) {
+    let chosen = |id: NodeId| ids.contains(&id);
+    let mut part = g.clone_for_run();
+    part.nodes.retain(|n| chosen(n.id));
+    part.edges.retain(|e| chosen(e.from) && chosen(e.to));
+    if part.nodes.len() < 2 {
+        return;
+    }
+    let card = |n: &crate::model::Node| Rect::from_min_size(n.pos, n.kind.size());
+    let bounds = |nodes: &[crate::model::Node]| nodes.iter().fold(Rect::NOTHING, |bb, n| bb.union(card(n)));
+    let before = bounds(&part.nodes).center();
+    auto_layout(&mut part);
+    let back = before - bounds(&part.nodes).center();
+    let cards: Vec<Rect> = part.nodes.iter().map(|n| card(n).translate(back)).collect();
+    let others: Vec<Rect> = g.nodes.iter().filter(|n| !chosen(n.id)).map(|n| card(n).expand(CLEAR)).collect();
+    let shift = back + clear_shift(&cards, &others);
+    for n in &part.nodes {
+        if let Some(node) = g.node_mut(n.id) {
+            node.pos = (n.pos + shift).round();
+        }
+    }
+}
+
+/// The shortest way to move `cards`, as one, so that none of them touches any of `others`. The places tried put the
+/// group just past one side of one of them; past the outermost one is always clear.
+fn clear_shift(cards: &[Rect], others: &[Rect]) -> Vec2 {
+    let clear = |d: Vec2| cards.iter().all(|c| others.iter().all(|o| !o.intersects(c.translate(d))));
+    if clear(Vec2::ZERO) {
+        return Vec2::ZERO;
+    }
+    let bb = cards.iter().fold(Rect::NOTHING, |bb, c| bb.union(*c));
+    let (mut dx, mut dy) = (vec![0.0], vec![0.0]);
+    for o in others {
+        // a pixel more, so that touching sides do not count and rounding cannot bring them together
+        dx.extend([o.right() - bb.left() + 1.0, o.left() - bb.right() - 1.0]);
+        dy.extend([o.bottom() - bb.top() + 1.0, o.top() - bb.bottom() - 1.0]);
+    }
+    let mut shifts: Vec<Vec2> = dx.iter().flat_map(|&x| dy.iter().map(move |&y| vec2(x, y))).collect();
+    shifts.sort_by(|a, b| a.length_sq().total_cmp(&b.length_sq()));
+    shifts.into_iter().find(|&d| clear(d)).unwrap_or(Vec2::ZERO)
+}
+
 /// What the routed lines of `g` cost the eye: crossings above all, then turns, then length.
 fn untidiness(g: &Graph) -> u32 {
     let lines = crate::route::route(&crate::route::cards(g), &crate::route::links(g), g.settings.left_to_right);
@@ -290,6 +343,28 @@ impl Ranked {
         cy[li] = y;
     }
 
+    // ---- fold long chains ----
+    let mut cx = cx;
+    for (first, len) in self.chains() {
+        let per = len.div_ceil(len.div_ceil(COLUMN));
+        let columns = len.div_ceil(per);
+        let nodes: Vec<usize> = (first..first + len).map(|li| layers[li].iter().copied().find(|&v| !lane(v)).unwrap_or(0)).collect();
+        let step = nodes.iter().map(|&v| w[v]).fold(0.0, f32::max) + FOLD_GAP;
+        let (old, axis) = (cy.clone(), cx[nodes[0]]);
+        let mut foot = old[first];
+        for (k, &v) in nodes.iter().enumerate() {
+            let column = k / per;
+            cy[first + k] = old[first] + old[first + k] - old[first + column * per];
+            foot = foot.max(cy[first + k]);
+            cx[v] = axis + (column as f32 - (columns - 1) as f32 / 2.0) * step;
+        }
+        // what comes after the chain moves up to its longest column
+        let saved = old[first + len - 1] - foot;
+        for y in &mut cy[first + len..] {
+            *y -= saved;
+        }
+    }
+
     // ---- centre horizontally and write back ----
     let min_x = (0..n).map(|i| cx[i] - w[i] / 2.0).fold(f32::INFINITY, f32::min);
     let max_x = (0..n).map(|i| cx[i] + w[i] / 2.0).fold(f32::NEG_INFINITY, f32::max);
@@ -299,6 +374,36 @@ impl Ranked {
         g.nodes[i].pos = if lr { pos2(along, across) } else { pos2(across, along) };
     }
 }
+
+    /// The straight chains longer than `COLUMN`, as (first layer, number of layers): one block per layer, each joined to
+    /// the next by the only link either has on that side, and no loop or longer link running past.
+    fn chains(&self) -> Vec<(usize, usize)> {
+        let n = self.layer.len();
+        let links: Vec<(usize, usize)> = self.out.iter().enumerate().flat_map(|(a, outs)| outs.iter().map(move |&b| (a, b))).collect();
+        let joined = |upper: usize| {
+            let ([a], [b]) = (&self.layers[upper][..], &self.layers[upper + 1][..]) else { return false };
+            let (a, b) = (*a, *b);
+            let passes = |&(u, v): &(usize, usize)| {
+                let (lo, hi) = (self.layer[u].min(self.layer[v]), self.layer[u].max(self.layer[v]));
+                let looped = self.back.contains(&(u, v));
+                (looped && lo <= upper + 1 && hi >= upper) || (!looped && lo <= upper && hi > upper && (u, v) != (a, b))
+            };
+            a < n && b < n && links.contains(&(a, b)) && !links.iter().any(passes)
+        };
+        let mut chains = vec![];
+        let mut first = 0;
+        for li in 0..self.layers.len() {
+            if li + 1 < self.layers.len() && joined(li) {
+                continue;
+            }
+            let len = li + 1 - first;
+            if len > COLUMN {
+                chains.push((first, len));
+            }
+            first = li + 1;
+        }
+        chains
+    }
 }
 
 /// The graph cut into layers, placeholders included. `up` and `down` hold the neighbours one layer away, each with
@@ -518,6 +623,62 @@ mod tests {
         let ys: Vec<f32> = g.nodes.iter().map(|n| n.pos.y).collect();
         assert!(ys.windows(2).all(|w| w[0] < w[1]));
         assert!(!rects_overlap(&g));
+    }
+
+    #[test]
+    fn a_long_chain_is_folded_into_columns_and_what_follows_stays_below() {
+        for lr in [false, true] {
+            let mut kinds = vec![Kind::Agent; 17];
+            kinds[0] = Kind::Start;
+            let mut g = chain(&kinds);
+            g.settings.left_to_right = lr;
+            // the chain ends in a fork, which is not part of it
+            let last = g.nodes[16].id;
+            for name in ["x", "y"] {
+                let id = g.push_node(Kind::Agent, name.into(), name.into(), vec![]);
+                g.edges.push(crate::model::Edge { from: last, port: 0, to: id, to_port: 0, kind: EdgeKind::Static });
+            }
+            auto_layout(&mut g);
+            assert!(!rects_overlap(&g));
+            let along = |i: usize| if lr { g.nodes[i].pos.x } else { g.nodes[i].pos.y };
+            let across = |i: usize| if lr { g.nodes[i].pos.y + g.nodes[i].kind.size().y / 2.0 } else { g.nodes[i].pos.x + g.nodes[i].kind.size().x / 2.0 };
+            // 17 blocks: columns of six, six and five
+            let columns: HashSet<i32> = (0..17).map(|i| across(i).round() as i32).collect();
+            assert_eq!(columns.len(), 3, "lr {lr}: {columns:?}");
+            assert!(across(6) > across(5) && (along(6) - along(0)).abs() < 40.0, "lr {lr}: the next column starts at the top");
+            let foot = (0..17).map(along).fold(0.0, f32::max);
+            assert!((17..19).all(|i| along(i) > foot && along(i) - foot < 500.0), "lr {lr}: no hole where the chain was");
+        }
+        // eight in a row stay in a row
+        let mut g = chain(&[Kind::Agent; 8]);
+        auto_layout(&mut g);
+        assert!(g.nodes.iter().all(|n| (n.pos.x + n.kind.size().x / 2.0 - g.nodes[0].pos.x - g.nodes[0].kind.size().x / 2.0).abs() <= 1.0));
+    }
+
+    #[test]
+    fn arranging_a_selection_moves_only_it_and_keeps_it_off_the_other_blocks() {
+        let mut g = chain(&[Kind::Agent, Kind::Tool, Kind::Agent, Kind::Tool, Kind::Agent, Kind::Tool]);
+        auto_layout(&mut g);
+        let ids: Vec<NodeId> = g.nodes.iter().map(|n| n.id).collect();
+        let chosen = [ids[2], ids[3], ids[4]];
+        // the three in a heap, on top of one that is not selected
+        let heap = g.nodes[0].pos + vec2(600.0, 0.0);
+        g.nodes[5].pos = heap;
+        for (i, &id) in chosen.iter().enumerate() {
+            g.node_mut(id).unwrap().pos = heap + vec2(i as f32 * 10.0, 30.0 - i as f32 * 20.0);
+        }
+        let others = |g: &Graph| g.nodes.iter().filter(|n| !chosen.contains(&n.id)).map(|n| n.pos).collect::<Vec<_>>();
+        let before = others(&g);
+        arrange_selection(&mut g, &chosen);
+        assert_eq!(others(&g), before);
+        assert!(!rects_overlap(&g));
+        let y = |id| g.node(id).unwrap().pos.y;
+        assert!(y(chosen[0]) < y(chosen[1]) && y(chosen[1]) < y(chosen[2]));
+
+        // one block alone stays where it is
+        let at = g.nodes[2].pos;
+        arrange_selection(&mut g, &[ids[2]]);
+        assert_eq!(g.nodes[2].pos, at);
     }
 
     #[test]

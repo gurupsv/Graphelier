@@ -238,6 +238,20 @@ handoff below the agent that hands off.
 **Auto-layout.** Keeps room for edges that skip levels or loop back, and arranges the blocks so that lines cross and
 turn as little as it can find. It moves every block, so blocks you placed by hand are rearranged.
 
+When the graph would fit at least 15% larger flowing the other way, *Auto-layout* suggests it (*Try left to right*);
+nothing changes until you click it.
+
+**Arrange selection.** With two or more blocks selected, the *Auto-layout* button reads *Arrange selection*. It lays
+those blocks out by the connections between them, about where they were, and leaves every other block and the view
+alone. Where the result would cover another block, it goes to the nearest clear place. Undo puts it back. Click the
+background to clear the selection and arrange everything again.
+
+A straight run of more than 8 blocks is folded into columns (rows, left to right) of at most 8. A run with a loop or
+a skipping edge beside it is not folded.
+
+**Back to X.** A line that returns to a block four or more steps back is shown as a *back to X* tag where it leaves.
+Point at the tag or a block to see the line; click the tag to select it.
+
 **Lines.** Edges go round the blocks in their way, also after you drag a block, and unrelated edges do not lie on top
 of each other where there is room.
 
