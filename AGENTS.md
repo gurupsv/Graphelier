@@ -5,7 +5,7 @@ LangGraph (Python) workflows. It implements the Figma design *Relay · Agentic W
 `u1BasMlWhDbQQ427a1qaA5`, node `2:2`, frame 1440×920) and can import and export LangGraph code.
 
 This file holds what every change needs. The detail is in `docs/agents/`: **read the matching file before you change an
-area** (see "Where the detail is"). `README.md` is the user-facing description.
+area** (see "Where the detail is"). `README.md` introduces the product; the user guides are in `docs/guide/` and `docs/reference/`.
 
 ## Quick facts
 
@@ -18,7 +18,7 @@ area** (see "Where the detail is"). `README.md` is the user-facing description.
 | Test | `cargo test` (headless UI smoke tests; real Python runs when `langgraph` is installed, otherwise skipped silently) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `relay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--check-tools`, `--update-tools` |
-| Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (README, "Production builds") |
+| Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
 | CI | none: run the checks below yourself |
 
 ## Definition of done
@@ -28,7 +28,8 @@ area** (see "Where the detail is"). `README.md` is the user-facing description.
   `cargo build`). It cannot load `fixtures/workflow_object.py`, which targets a custom framework: pass the other files
   explicitly.
 * Code generation or `tools/relay_run.py` changed: `python tools/check_authoring.py` exits 0.
-* Behaviour changed: update `README.md`, and the file under `docs/agents/` that describes it. A user-visible feature
+* Behaviour changed: update the page under `docs/guide/` or `docs/reference/`, and the file under `docs/agents/` that
+  describes it. Change `README.md` only when the product summary, quick start, comparison or status changes: keep it short. A user-visible feature
   also gets its entry in `docs/USER_FEATURES.md` (the source for user documentation).
 
 ## Pending work
@@ -67,7 +68,7 @@ Configuration comes from the environment, never from hardcoded defaults. For eve
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
 3. Only tool output budgets may have a fallback (`env_limit`).
 4. The generator and `tools/relay_run.py` follow the same rule with the same error text, with a test for both.
-5. Make it findable: `env::PRESETS`, an inspector hint, the schema description, a README line.
+5. Make it findable: `env::PRESETS`, an inspector hint, the schema description, a row in `docs/reference/environment.md`.
 
 Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 
@@ -101,7 +102,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | Anything on screen (egui 0.38 gotchas, layout constants) | [docs/agents/ui.md](docs/agents/ui.md) |
 | What is missing or deliberately left out | [docs/agents/gaps.md](docs/agents/gaps.md) |
 
-Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Relay), the design notes in `docs/*_DESIGN.md` and
+Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/building.md` (user guides), `docs/USER_FEATURES.md` (features from the user's side), `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Relay), the design notes in `docs/*_DESIGN.md` and
 `docs/EXPORT_RUNNER_PLAN.md`.
 
 ## File map
@@ -212,5 +213,5 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
 ## Working agreements
 
 * Do not commit `target/`, `*.relay.py` or archives.
-* Keep commit messages and README up to date when behaviour changes. Update this file when you change module
+* Keep commit messages and the user guides up to date when behaviour changes. Update this file when you change module
   responsibilities, invariants or commands; keep it short and put detail in `docs/agents/`.

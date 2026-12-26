@@ -1,0 +1,167 @@
+# Projects, export and CI
+
+How a workflow is stored, and how to run it without Relay.
+
+- [The project folder](#the-project-folder)
+- [Editing files outside Relay](#editing-files-outside-relay)
+- [Running without Relay](#running-without-relay)
+- [Human input in unattended runs](#human-input-in-unattended-runs)
+- [Checkpoints that survive a restart](#checkpoints-that-survive-a-restart)
+- [Exporting Python](#exporting-python)
+- [GitHub Actions](#github-actions)
+- [Serving with LangGraph Server](#serving-with-langgraph-server)
+- [Command line](#command-line)
+
+> [!IMPORTANT]
+> A workflow contains Python code, and running it executes that code. Treat a project you did not write like any other
+> code you download: read it first.
+
+## The project folder
+
+**Save** (`Ctrl/Cmd+S`) writes the workflow into its folder as plain files that work well in git.
+
+| Path | What it is |
+| --- | --- |
+| `relay.workflow.json` | The workflow: settings, state, tools, nodes and edges. Nodes are addressed by name. |
+| `relay.layout.json` | Block positions only. |
+| `prompts/`, `nodes/`, `tools/` | Prompts, notes and Python code, one file each. |
+| `runner/relay_run.py` | A single-file runner that needs no Relay. |
+| `runner/requirements.txt` | The Python packages the workflow needs. Written only when missing. |
+| `README.md`, `.env.example`, `.gitignore` | Written once for a new folder, then yours. `.env.example` holds names only. |
+
+Older single `.relay.json` files still open and save as before.
+
+**Export > Save and update runner** replaces the runner with the one your version of Relay carries.
+
+## Editing files outside Relay
+
+Edit any of these files in your own editor. Relay notices within a second and reloads them. If the tab has unsaved
+changes, it asks:
+
+- **Review changes…** shows the differences side by side, your tab on the left and the disk on the right. Changes only one
+  side made are already taken; where both changed the same place, you choose. Press **Apply**. Nothing is written until you
+  save.
+- **Reload from disk** takes everything from the disk.
+- **Keep my changes** keeps your version.
+
+## Running without Relay
+
+In the project folder:
+
+```bash
+pip install -r runner/requirements.txt
+```
+
+```bash
+python runner/relay_run.py run relay.workflow.json --mock
+```
+
+Drop `--mock` to call real models. Every variable the workflow needs comes from the environment.
+
+| Command | What it does |
+| --- | --- |
+| `run` | Runs the workflow. The final state is printed as JSON; the log goes to stderr. |
+| `validate` | Checks the definition. |
+| `graph` | Prints the graph as a Mermaid diagram. |
+
+Useful options of `run`:
+
+| Option | What it does |
+| --- | --- |
+| `--set KEY=VALUE` | Sets one state key (repeatable). |
+| `--input JSON`, `--input-file FILE` | Sets the initial state. |
+| `--output FILE` | Writes the final state to a file. |
+| `--events FILE` | Writes every event as a JSON line. |
+| `--timeout SECONDS` | Stops with exit code 4 after this long. |
+| `--human ANSWERS` | Answers Human input blocks (next section). |
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Finished |
+| `1` | The workflow failed |
+| `2` | Bad definition or usage |
+| `3` | A human answer is needed |
+| `4` | Timeout |
+
+These runs log 600 characters of each text unless `RELAY_EVENT_CHARS` says otherwise (0 = everything).
+
+## Human input in unattended runs
+
+A Human input block, or a tool marked *ask first*, stops the run with exit code 3 unless you answer in advance:
+
+- `--human file:answers.json` reads answers from a file, by node name: `{"<node name>": "yes"}`.
+- `--human default` gives empty answers and rejects tool calls.
+
+## Checkpoints that survive a restart
+
+Set `CHECKPOINT_URL` to finish a stopped run later, from another process.
+
+| Value | Needs |
+| --- | --- |
+| `sqlite:PATH`, or a path ending in `.db` | `langgraph-checkpoint-sqlite` (listed in the project's `requirements.txt`; install it yourself for an exported `.py`) |
+| `postgresql://...` | `pip install langgraph-checkpoint-postgres "psycopg[binary]"` |
+| `memory`, or unset | Nothing. Checkpoints stay in memory. |
+
+A Postgres address holds a password, so mark the variable secret. **Postgres support has not been tested yet.**
+
+The run prints its thread id, a new one each time unless you pass `--thread-id`. To continue:
+
+```bash
+python runner/relay_run.py run relay.workflow.json --thread-id ID --resume --human file:answers.json
+```
+
+An exported Python module reads the same variable and takes a thread id as its second argument. Runs started in Relay
+ignore it.
+
+## Exporting Python
+
+For a workflow built in Relay, **Export** offers:
+
+- **Runner project (folder)** or **Save and update runner**: the project folder above.
+- **Python module (.py)**: a LangGraph module that does not depend on Relay.
+
+Exporting a workflow you imported from Python works differently: see
+[Importing and exporting Python](import-export.md#exporting-an-imported-graph).
+
+## GitHub Actions
+
+The New dialog, or *Export > Add GitHub Actions workflow*, writes `.github/workflows/<name>.yml` at the repository root.
+An existing file is never overwritten.
+
+- The `smoke` job validates and runs the workflow with the mock model and no secrets, so it is safe on pull requests.
+- The `run` job is started by hand. It receives the repository secrets and variables the workflow names, and the text you
+  type, passed as an environment variable.
+
+## Serving with LangGraph Server
+
+> [!CAUTION]
+> This path has not been tested yet, neither `langgraph dev` nor `langgraph build`. A built image may also leave out
+> `relay.workflow.json`, which sits outside `runner/`.
+
+*Export > Add langgraph.json* adds the file LangGraph's own server reads. It needs Python 3.11 or newer.
+
+```bash
+pip install -U "langgraph-cli[inmem]"
+```
+
+Copy `.env.example` to `.env`, then run this in the project folder:
+
+```bash
+langgraph dev
+```
+
+The server brings its own persistence.
+
+## Command line
+
+| Command | What it does |
+| --- | --- |
+| `relay FILE` | Opens a `.py` or `.relay.json` file. |
+| `relay --dump file.py` | Prints what the importer understood. |
+| `relay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.relay.json` or a project folder. |
+| `relay --export-project file.relay.json DIR` | Turns a single-file workflow into a project folder. |
+| `relay --validate-project DIR` | Checks a project folder. |
+| `relay --check-tools`, `relay --update-tools` | Finds or updates outdated tools: see [Tool library](tools.md#tool-library). |
+| `relay --show-settings` | Prints the settings without secret values. |
+
+From source, put `cargo run --release --` in place of `relay`.

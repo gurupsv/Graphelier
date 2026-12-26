@@ -21,7 +21,7 @@ python -m venv .venv && .venv/bin/pip install langgraph
 
 **Decision (21 Dec 2026, plan item 4.4): pause, step, breakpoints and retry are IDE-only debugging tools; the runtime
 will not get them.** `relay_run.py` is for CI/CD and unattended runs, investigated through its log, `--events`,
-`--output`, the step summary and Langfuse traces (README, "Debugging in Relay, running in CI"; the project README's
+`--output`, the step summary and Langfuse traces (`docs/guide/running.md`, "Relay or the runner"; the project README's
 "Investigating a run" in `ci::readme`). Do not add a control protocol to it.
 `tools/relay_run.py`'s `run` command (what CI runs) **ignores pause / step / breakpoints by design**: it calls
 `build_app(d, ignore_breakpoints=True)` and warns on stderr when a node has pause before / after (nobody is there to

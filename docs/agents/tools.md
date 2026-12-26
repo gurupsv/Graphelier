@@ -33,7 +33,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   `relay_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
   and process trees are ended with `taskkill` (not tried on Windows).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
-  `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from a coding-agent framework's
+  `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from the author's own coding-agent framework's
   repository-sandboxed tool set. Unlike the built-ins they are **ordinary workflow tools** (copied into `Graph.tools`,
   editable, exported with the workflow; `Graph::add_tool_preset` numbers a name that is taken), so each one is a
   standalone function body with no framework imports: everything resolves inside `RELAY_PROJECT_DIR` (else the current
@@ -77,7 +77,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   `show` do not name `.git` and still run); `write_reason` refuses commands that change files (heuristic; only a `.log`
   redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted environment
   (`child_env`), never keys. Git history is not filtered (a committed secret file still shows through `git grep` /
-  `git log -p`); documented in README, not blocked. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
+  `git log -p`); documented in `docs/guide/tools.md`, not blocked. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
   `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is
   not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the
   same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in

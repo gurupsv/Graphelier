@@ -1,0 +1,117 @@
+# Environment variables
+
+Every variable Relay, its runner and its exported code read. How to set them is described in
+[Settings, profiles and Python](../guide/settings.md).
+
+**The rule:** a value set on the node wins, then the variable, then the provider's or LangGraph's own default. A field left at
+0 or unticked reads the variable. Where this page gives a default, it is Relay's.
+
+*Add variable…* in **State & tools > Environment** offers most of these as presets, such as *Fallback models*, *Summarise long
+conversations* and *Durable checkpoints*.
+
+## Models and agents
+
+These apply to every agent. LLM routers use the same request options.
+
+| Variable | What it sets |
+| --- | --- |
+| `LLM_MODEL` | The model of every agent and LLM router that has none of its own (`provider:model`). |
+| `LLM_FALLBACK_MODELS` | Models to try when a call fails, comma separated. |
+| `LLM_REASONING_EFFORT` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, passed as `reasoning_effort=`. |
+| `LLM_MAX_TOKENS` | Longest answer. |
+| `LLM_TOP_P`, `LLM_SEED` | Sampling options. Not every provider accepts them. |
+| `LLM_TIMEOUT`, `LLM_MAX_RETRIES` | Seconds per request, and retries of a model call. A node's *Retry attempts* re-runs the whole node instead. |
+| `LLM_TOOL_CHOICE` | `auto`, `required`, `none` or a tool name. |
+| `LLM_PARALLEL_TOOL_CALLS` | `1` or `0`. |
+| `LLM_MODEL_ARGS` | A JSON object passed to the provider's chat model, such as `{"presence_penalty": 1}`. |
+| `LLM_ROUTER_TEMPERATURE` | Temperature of LLM routers. |
+| `LLM_SHARED_PROMPT_FILE` | File with [shared instructions](../guide/building-workflows.md#shared-instructions). |
+
+## Limits and long conversations
+
+| Variable | What it sets |
+| --- | --- |
+| `LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS` | Model and tool calls per agent run. |
+| `LLM_HISTORY_MESSAGES` | Most messages kept in `state.messages`. |
+| `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` | Summarise past this many tokens, keeping the last messages. |
+| `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` | Tool results to keep, and the token limit after which older ones are cleared. |
+| `LLM_CLEAR_TOOL_INPUTS` | `1` also empties the arguments of cleared calls. |
+
+## Guardrails
+
+| Variable | What it sets |
+| --- | --- |
+| `LLM_PII_TYPES` | Kinds of personal data, comma separated: `email`, `credit_card`, `ip`, `mac_address`, `url`. |
+| `LLM_PII_STRATEGY` | `redact` (when unset), `mask`, `hash` or `block`. |
+| `LLM_BLOCK_PATTERN` | A regular expression that stops the run. |
+
+## Storage and tracing
+
+| Variable | What it sets |
+| --- | --- |
+| `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Relay. Postgres is untested. |
+| `CACHE_URL` | Where cached node results are kept: `sqlite:cache.db` (needs `langgraph-checkpoint-sqlite`) or `redis://…` (needs `redis`; untested). Unset: in memory. |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on Langfuse tracing. |
+| `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). |
+| `LANGFUSE_FLUSH_INTERVAL` | Read by Langfuse itself: `1` uploads faster. |
+| `RELAY_LANGFUSE` | `0` turns Langfuse off. |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing. |
+
+## Relay and its runner
+
+| Variable | What it sets |
+| --- | --- |
+| `RELAY_PROJECT_DIR` | The folder the project tools work in. Default: the workflow's folder. |
+| `RELAY_CONFIG_DIR` | Where Relay keeps its settings. Default: `~/.relay`. |
+| `RELAY_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Relay. |
+| `RELAY_STREAM_TOKENS` | `0` turns live text off. Set it before starting Relay. |
+| `RELAY_CHECKPOINTS` | `0` turns Pause and Retry off. |
+| `RELAY_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Relay, use the *Use Responses API* option. |
+| `RELAY_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
+| `RELAY_MCP_TIMEOUT` | Seconds an MCP server may take. |
+
+## File and search tools
+
+Limits of the ready-made tools. They keep one tool call from filling the model's context.
+
+| Variable | Default | What it limits |
+| --- | --- | --- |
+| `RELAY_READ_ROOTS` | none | More folders `read_file` and `grep` may read |
+| `RELAY_READ_FILE_LINES` | 300 | Lines per read |
+| `RELAY_READ_FILE_MAX_LINES` | 400 | Most lines an agent can ask for |
+| `RELAY_READ_FILE_CHARS` | 19000 | Characters per read |
+| `RELAY_READ_FILE_LINE_CHARS` | 2000 | Characters per line |
+| `RELAY_READ_FILE_MAX_BYTES` | 20000000 | File size |
+| `RELAY_READ_FILE_RANGES` | 8 | Entries in one `ranges` call |
+| `RELAY_LIST_DIR_ENTRIES` | 300 | Entries listed |
+| `RELAY_LIST_DIR_CHARS` | 8000 | Characters listed |
+| `RELAY_GREP_HITS` | 60 | Matches |
+| `RELAY_GREP_CHARS` | 7700 | Characters of all matches |
+| `RELAY_GREP_LINE_CHARS` | 200 | Characters per match |
+| `RELAY_GREP_TIMEOUT` | 30 | Seconds |
+| `RELAY_GIT_DIFF_CHARS` | 8000 | Characters per answer |
+| `RELAY_GIT_DIFF_LINES` | 3000 | Changed lines in one file before it is left out |
+| `RELAY_GIT_DIFF_SUMMARY_CHARS` | 1500 | Characters of the summary |
+| `RELAY_FETCH_URL_CHARS` | 4000 | Characters fetched |
+
+## Shell and edit tools
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `RELAY_SHELL_TIMEOUT` | 180 | Seconds a command may run |
+| `RELAY_SHELL_MAX_TIMEOUT` | 900 | Longest time an agent can ask for |
+| `RELAY_SHELL_HEAD_BYTES`, `RELAY_SHELL_TAIL_BYTES` | 16000, 48000 | How much of the start and end of a long output is kept |
+| `RELAY_SHELL_KEEP_ENV` | none | Variables the command may see |
+| `RELAY_SHELL_DENY_EXTRA` | none | More regular expressions to refuse, comma separated |
+| `RELAY_SHELL_POLICY` | on | `off` turns the policy off |
+| `RELAY_SHELL_REPEAT` | 3 | Same-output runs before a "stop repeating" note; 0 = off |
+| `RELAY_EDIT_REPEAT` | 3 | Edits in a row that change only the numbers of the same lines before `edit_file` refuses the next; 0 = off |
+
+## Code graph tools
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `RELAY_CODEGRAPH_MAX_FILES` | 5 | Files returned by Code explore |
+| `RELAY_CODEGRAPH_CHARS` | per tool | Characters per answer |
+| `RELAY_CODEGRAPH_TIMEOUT` | 60 | Seconds per query |
+| `RELAY_CODEGRAPH_SYNC_TIMEOUT` | 120 (600 for the first index) | Seconds per index update |

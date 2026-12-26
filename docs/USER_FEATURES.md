@@ -1,7 +1,7 @@
 # Feature reference (source for user documentation)
 
-The raw material for Relay's user documentation: one entry per feature, written from the user's side. `README.md` is
-the current user-facing description and `docs/agents/` explains the code; this file collects what a documentation
+The raw material for Relay's user documentation: one entry per feature, written from the user's side. `docs/guide/`
+and `docs/reference/` are the current user guides and `docs/agents/` explains the code; this file collects what a documentation
 writer needs for each feature.
 
 Each entry has: **What it is for**, **How to use**, **Settings** (node setting, then environment variable, then the
@@ -10,7 +10,7 @@ default), **Limits**, and **Verified** (what has been tried, so the docs do not 
 Add or update an entry when a user-visible feature changes.
 
 **Two kinds of entry.** *Part 1* (newest features) records what was verified. *Part 2* (everything else) is condensed
-from `README.md`; its features have not been re-tried one by one, so check behaviour in the app before writing
+from an earlier `README.md`; its features have not been re-tried one by one, so check behaviour in the app before writing
 step-by-step instructions from it.
 
 # Part 1: newest features
@@ -206,9 +206,12 @@ folder beside the settings file; your changes to them are never written over.
 **For.** Working on several workflows at once.
 **Use.** `Ctrl/Cmd+N` or **+** opens the New dialog (name and folder, or **Without a folder**). **Open** puts a file or
 project folder in a new tab, or switches to it if it is open. `Ctrl/Cmd+W` or **×** closes; `Ctrl+Tab` /
-`Ctrl+Shift+Tab` cycle. Graph, selection, zoom, unsaved state and run are per tab; a run continues while you work
+`Ctrl+Shift+Tab` cycle. The window's title names the workflow in front. Graph, selection, zoom, unsaved state and run are per tab; a run continues while you work
 elsewhere. An example, `workflows/dev_pipeline.relay.json`, shows a preflight, developer, tester, reviewer and finalizer
 loop.
+
+**Version.** *State & tools > Workflow > Version* gives the workflow a version of your choice (`1.2.0`), saved with it and
+shown in the top bar; empty shows nothing. Relay does not raise it for you, and runs and exported code do not use it.
 
 ## Canvas, node library and inspector
 
@@ -309,7 +312,7 @@ conversation history, output key.
 
 | Option | Variable |
 | --- | --- |
-| Model calls / tool calls per run | `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS` |
+| Model calls / tool calls per run (an agent is told when few model calls are left) | `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS` |
 | Answer tokens, top_p, seed | `LLM_MAX_TOKENS`, `LLM_TOP_P`, `LLM_SEED` |
 | Tool choice, parallel tool calls | `LLM_TOOL_CHOICE`, `LLM_PARALLEL_TOOL_CALLS` |
 | Provider arguments (a JSON object) | `LLM_MODEL_ARGS` |

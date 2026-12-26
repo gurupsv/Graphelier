@@ -2,8 +2,8 @@
 //! dropdown: `list_dir`, `read_file`, `grep`, `git_diff`, `edit_file`, `write_file` (`LABELS`) and the CodeGraph tools `code_explore`,
 //! `code_search`, `code_node`, `code_calls`, `code_tests` (`CODE_LABELS`).
 //!
-//! They are distilled from the tool set of a coding-agent framework (a repository-sandboxed
-//! `build_tools`) into plain `ToolDef`s: each one is a single Python function body with no imports of
+//! They are distilled from the tool set of a coding-agent framework by Relay's own author (a repository-sandboxed
+//! `build_tools`), so the MIT License covers them too. Each one is a plain `ToolDef`: a single Python function body with no imports of
 //! its own framework, so the exported workflow stays standalone and the user can edit the code in
 //! State & tools. What was kept: the sandbox (everything resolves inside `RELAY_PROJECT_DIR`, `.git` and
 //! secrets files are refused), output caps with a hint on how to continue, "did you mean" hints for

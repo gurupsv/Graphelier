@@ -28,7 +28,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Router that asks a model | LLM classifies the input and picks a route | Decision block mode "By asking a model" | **Done** |
 | `init_chat_model("provider:model")` | One entry point for Anthropic, OpenAI, Groq, … | Model field with suggestions; any `provider:model` string | **Done** |
 | `create_agent(model, tools=…)` | Tool-calling agent loop (the successor of `create_react_agent`) | AI agent block: model, system prompt, user message, temperature, tools, history | **Done** |
-| `@tool` functions | Python the model may call | Tools list (blank / time / fetch URL, project file, shell and code-graph templates), per-agent checkboxes; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model | **Done** (no artifacts / content blocks) |
+| `@tool` functions | Python the model may call | Tools list (blank / time / fetch URL, project file, shell and code-graph templates), per-agent checkboxes; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model | **Done** (no content blocks) |
 | Prompt templating | Insert state into prompts | `{state.key}` placeholders (resolved by a small generated helper) | **Done** |
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
@@ -43,18 +43,18 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `RELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
 | Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (Relay runs, the project runner, and an exported module whose workflow declares the key) | **Done** |
-| Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see README) |
+| Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see [the import guide](guide/import-export.md)) |
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
-| Subgraphs (a compiled graph as a node) | Reuse and nest workflows | "Subgraph" block running another project folder, with key mapping; embedded in exported Python, loaded by the runtime; compiled subgraphs recognised on import | **Done** (no drill-down view of a subgraph's own steps in the run log; checkpoints of a subgraph are not separately namespaced) |
+| Subgraphs (a compiled graph as a node) | Reuse and nest workflows | "Subgraph" block running another project folder, with key mapping; embedded in exported Python, loaded by the runtime; compiled subgraphs recognised on import | **Done** (the run log shows its steps; checkpoints of a subgraph are not separately namespaced) |
 | Custom stream events (`get_stream_writer`) | A node publishes its own progress | `event · …` lines in the Run tab; printed by the runtime | **Done** |
-| `response_format` / structured output | Typed model replies | "Answer with fields" on the agent (str, int, float, bool, list[str]); the output key holds a dict | **Yes** (flat fields only) |
+| `response_format` / structured output | Typed model replies | "Answer with fields" on the agent (text, numbers, yes/no, lists, choices, nested objects); the output key holds a dict | **Yes** |
 | Agent middleware (`create_agent(middleware=…)`) | Summarisation, guardrails, call limits, human approval of tool calls, model fallback | Summarisation, model fallback, approval of tool calls ("ask first"), model and tool call limits, and clearing of old tool results (node → `LLM_*` variable → off) | **Partial** (guardrails for personal data and a blocked pattern; no custom middleware) |
 | `BaseStore` (long-term memory) | Cross-thread memory | Store setting + read/write blocks | **Not yet** |
 | Durable checkpointers (SQLite / Postgres) | Resume after a restart | `CHECKPOINT_URL` in the Environment table; the runtime resumes with `--thread-id` / `--resume` | **Done** (in-app runs never write checkpoints to disk) |
 | `input_schema` / output schema / `context_schema` | Narrow what a node sees; runtime context | State tab sections | **Not yet** |
-| `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | *Model* and *Tool node* blocks | **Done** (placed by hand; no one-click expansion of an agent) |
-| MCP servers as tools | Tools from external servers | MCP servers (stdio / streamable HTTP) in State & tools, enabled per agent; `langchain-mcp-adapters` | **Done** (tools only: no MCP resources, prompts or sampling; no server-side OAuth flow) |
+| `ToolNode` + `tools_condition` (explicit ReAct loop) | Show the agent↔tools loop as nodes | *Model* and *Tool node* blocks | **Done** (placed by hand, or with *Expand into a loop* on an AI agent) |
+| MCP servers as tools | Tools from external servers | MCP servers (stdio / streamable HTTP) in State & tools, enabled per agent; `langchain-mcp-adapters` | **Done** (resources and prompts as tools; no sampling, no OAuth flow) |
 | Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Hand-offs on the agent; a supervisor can be wired as LLM router → agents → back; no templates | **Partial** |
 | Agent as a tool (sub-agents) | An agent calls another agent and gets only its result | "Agents it may ask" on the agent: `ask_<agent>(task)` tools | **Done** (no approval inside a sub-agent) |
 | `max_concurrency` | Cap how many parallel branches run at once | Workflow setting | **Not yet** |
@@ -99,8 +99,7 @@ Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FE
 ## 3. Suggested next steps (in order of value)
 
 Open work is listed in [PENDING_WORK.md](../PENDING_WORK.md). By value: project templates (supervisor, RAG, reflection
-loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / context schemas; time travel over saved runs;
-auto-layout and left-to-right orientation.
+loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / context schemas; time travel over saved runs.
 
 ## 4. Known limits of the current implementation
 
@@ -110,7 +109,7 @@ auto-layout and left-to-right orientation.
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
 * Imported graphs: settings (checkpointer, recursion limit) are not applied, because Relay keeps the
   original `compile()` call; new nodes added to an imported graph are generated with their imports.
-* Guardrails cover model inputs and replies only, not state, logs, traces, router calls or tool arguments.
+* Guardrails do not cover state keys, LangSmith traces or what the user's own code prints.
 * A drawn agent loop (Model / Tool node) has fewer options than an AI agent.
 * Undo / redo covers the graph only and is not saved with the project; saving an imported graph as
   `.relay.json` stores the structure only.

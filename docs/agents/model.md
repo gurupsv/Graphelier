@@ -207,7 +207,7 @@ Start at [AGENTS.md](../../AGENTS.md).
      `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern:
      `clearing_settings_come_from_the_environment_unless_the_node_sets_them`).
   5. *Make it discoverable:* an `env::PRESETS` entry (Add variable), a hint in the inspector naming the variable ("0 =
-     LLM_…"), the schema `description`, a README line.
+     LLM_…"), the schema `description`, a row in `docs/reference/environment.md`.
 * Model fields (`cfg.model`, `cfg.router_model`) are `provider:model`, `$VAR`, `$VAR|fallback`, or empty = use
   `Settings.default_model` (default `$LLM_MODEL|anthropic:claude-sonnet-5-5`). Always go through
   `Graph::model_of` / `Graph::resolved(node)` before generating code; nodegen turns `$VAR` into

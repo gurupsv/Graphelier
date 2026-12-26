@@ -127,6 +127,13 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   checked. Verify one area at a time and add what was verified.
 * **Where:** `docs/USER_FEATURES.md`, `docs/agents/`.
 
+### P52. "Exports byte-identically" is not true for every import
+* **Why:** `AGENTS.md` (Hard rules) and `docs/USER_FEATURES.md` say an untouched import exports byte for byte. Of the 17
+  samples in `fixtures/`, 10 do. `chained.py` and `function_builder.py` get their wiring rewritten, three get the graph
+  appended as `relay_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
+* **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
+* **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
+
 ## 5. Feature backlog
 
 Larger items, not started unless said.

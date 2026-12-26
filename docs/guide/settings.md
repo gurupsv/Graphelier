@@ -1,0 +1,98 @@
+# Settings, profiles and Python
+
+What belongs to your computer rather than to one workflow. Open **Settings** with the gear at the right end of the tab row,
+or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../reference/environment.md).
+
+- [Environment variables](#environment-variables)
+- [Profiles](#profiles)
+- [What a workflow needs in production](#what-a-workflow-needs-in-production)
+- [Python](#python)
+- [Appearance and other settings](#appearance-and-other-settings)
+- [Where Relay keeps its files](#where-relay-keeps-its-files)
+
+## Environment variables
+
+**State & tools > Environment** has two lists:
+
+- **This workflow** is saved in the project. Use it for a base URL or model that belongs to one workflow.
+- **Global** is stored on this computer and applies to every run from every tab. Use it for API keys.
+
+*Add variable…* offers presets for OpenAI, Anthropic, Groq, Gemini, `LLM_MODEL` and more.
+
+Mark a variable **secret** to mask it. Secret values are never written to the project or to exported Python, which only
+read `os.environ`. *Copy .env.example* gives you the names for your own `.env`.
+
+Relay does not choose settings for you: anything that needs a value is a variable you set, and unset means the provider's or
+LangGraph's own default. Only the output limits of the ready-made tools, and the CodeGraph timeouts, have defaults of their
+own.
+
+## Profiles
+
+A profile (**Settings > Profiles**) is a set of values for local runs, for example one per provider or environment. Each
+tab runs with the profile chosen under *Runs with*, next to **Mock | Live**.
+
+*Default* holds the shared list of variables and its own values. Every other profile gives each one:
+
+- a value of its own;
+- *Same as Default*, a link;
+- *From shell*;
+- or *Not set*, which is where a new variable starts, so nothing is inherited by accident.
+
+*Fill from Default* links the plain variables in one click (secrets one at a time). *Copy of…* starts a profile from a
+snapshot of another. *Share with all profiles* moves a profile's own variable to the shared list. *Import a .env file…* fills
+a profile from a file. A profile also sets Mock or Live, the Responses API and a Python.
+
+**Which value wins:** the workflow's own value, then the profile's, then the environment Relay was started from. *Effective
+environment* shows the result and where each value comes from, with secrets masked. `RELAY_PROJECT_DIR` belongs to the
+workflow, not to a profile.
+
+A real run warns about required variables that are not set. The Run log and History name the profile.
+
+## What a workflow needs in production
+
+**Variables this workflow uses** (State & tools, below Environment) lists the variables you declared plus the keys and model
+names its agents imply. Give a declared one a description, or mark it *optional*.
+
+*Check against profile* shows for each variable whether the profile provides it, only the workflow has a default, or
+production must set it. Buttons copy `.env.example`, `requirements.txt` and the `env:` block of a CI job.
+
+## Python
+
+Runs use a Python on your computer, version 3.10 or newer, with `langgraph` and `langchain` installed.
+
+**Which one is used.** By default a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`.
+The Run tab's "Python" line says which one and why. **Settings > Python** changes it, and *Python (this tab)* under Run
+options overrides it for one tab. Add interpreters by path or with *Detect*; *Verify* reads the version and whether LangGraph
+and LangChain are installed. Relay installs nothing into them.
+
+**Relay's own environment.** *Create environment and use it* makes a virtual environment in `~/.relay/venv`, installs what the
+open workflow needs and selects it. Press it again to add what another workflow needs. The output is kept in
+`~/.relay/venv-install.log`.
+
+> [!WARNING]
+> Installing a package runs its code. Read the list first for a project you did not write.
+
+## Appearance and other settings
+
+- **Theme:** *Auto* (follows the system), *Light* or *Dark*.
+- **Text size:** *Small*, *Medium* or *Large*. The whole interface scales.
+- **New workflows:** default model, recursion limit and checkpointer.
+- **Run:** the limit for *Auto-stop on repeats*.
+- **Files:** the files Relay keeps for you.
+
+## Where Relay keeps its files
+
+Settings, the tool library, the history of unsaved workflows and Relay's Python environment live in `~/.relay` on every
+system (on Windows `~` is your user folder). `RELAY_CONFIG_DIR` moves the settings elsewhere.
+
+> [!WARNING]
+> `~/.relay/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
+> `relay --show-settings`, or *Export without secrets* on the settings page.
+
+The shell tool refuses commands that name this folder, and the file tools refuse to touch Relay's `settings.json`. This is a
+guard rail, not a sandbox.
+
+Earlier versions used `~/Library/Application Support/Relay`, `%APPDATA%\Relay` or `~/.config/relay`. That folder is moved into
+`~/.relay` at the first start, unless `~/.relay` already has its own data. If the move fails, the old folder stays in use and
+`relay` prints why. Older settings files are rewritten in the current format at the next save; keys this version does not
+know are kept.
