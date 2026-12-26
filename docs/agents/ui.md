@@ -20,9 +20,17 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 * The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
   `App::pending_fit = Some(max_zoom)` requests a one-shot fit-to-view on the next canvas frame
   (used after import).
-* Edges: `elbow` for downward connections, `back_edge` + `rounded` for edges that point up (loops go
-  out of the bottom, around the right side, into the target's top). Dynamic edges use
-  `Shape::dashed_line`.
+* Edges: `route.rs` gives the corner points (world coordinates, cached in `App::routes` until a card or edge
+  changes) and `canvas::rounded` draws them. A line keeps the plain shape (one step between the ports, or a loop
+  round the right side with its own height per loop) when that hits no card; otherwise it takes the cheapest
+  orthogonal path round the cards (A* over lines from the card edges). Unrelated lines left on one track are moved
+  apart; lines from one port or into one port may share a trunk. `canvas::elbow` is now only the line being dragged
+  from a port. "asks" and handoff lines are straight and not routed. Dynamic edges use `Shape::dashed_line`.
+* Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px and cut
+  with an ellipsis. Run badges and ports stay. Fit-to-view leaves 160 px of height and 64 px of width for the overlays.
+* `canvas::plan_edges` routes every edge first, then `place_label` puts each label on its own line, clear of cards,
+  other labels and other lines where a spot exists. Labels are painted after the cards. A hovered block (else the one
+  selected block) has its lines drawn on top and the rest faded (`Graph::has_lines` skips a block with none).
 * The inspector rules section is drawn in a clipped child `Ui` and scrolled by `App::insp_scroll`.
   `MAX_RULES` (inspector.rs) is 8.
 * Scrolling a painted panel with egui's `ScrollArea` (the node library, `library.rs`, is the example):

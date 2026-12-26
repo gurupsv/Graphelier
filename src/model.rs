@@ -1302,6 +1302,14 @@ impl Graph {
         self.edges.retain(|e| e.from != id && e.to != id);
     }
 
+    /// Whether any line on the canvas starts or ends at `id`: an edge, a handoff or an "asks" line.
+    pub fn has_lines(&self, id: NodeId) -> bool {
+        let Some(node) = self.node(id) else { return false };
+        let names = |n: &Node, ident: &str| n.cfg.handoffs.iter().chain(&n.cfg.subagents).any(|s| s.trim() == ident);
+        self.edges.iter().any(|e| e.from == id || e.to == id)
+            || self.nodes.iter().any(|o| o.id != id && (names(o, &node.ident) || names(node, &o.ident)))
+    }
+
     /// Connect an output port to an input port. Each output port has at most one edge.
     pub fn connect(&mut self, from: NodeId, port: usize, to: NodeId, to_port: usize) -> bool {
         self.connect_with(from, port, to, to_port, false)

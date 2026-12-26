@@ -229,7 +229,20 @@ inspector to resize it (double-click the edge for the usual width); the button i
 problems (unconnected outputs, unreachable nodes, bad or duplicate names, missing model or output key, unknown tools).
 **Shortcuts.** `Ctrl/Cmd+,` Settings, `N` new tab, `W` close, `O` open, `S` save (`Shift+S` save as), `Enter` run,
 `Z` undo (`Shift+Z` or `Ctrl+Y` redo); `C` copy, `X` cut, `V` paste, `D` duplicate, `A` select all, `F` find node; `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
+**Tracing lines.** Point at a block, or select it: its lines (also handoff and *asks* lines) are highlighted and the
+others fade. *Auto-layout* keeps a router's branches in the order of its ports and puts an agent reached only by a
+handoff below the agent that hands off.
+
+**Zoomed out.** Below 60% a block shows its icon and name only, in text that stays readable.
+
+**Auto-layout.** Keeps room for edges that skip levels or loop back, and arranges the blocks so that lines cross and
+turn as little as it can find. It moves every block, so blocks you placed by hand are rearranged.
+
+**Lines.** Edges go round the blocks in their way, also after you drag a block, and unrelated edges do not lie on top
+of each other where there is room.
+
 **Limits.** Start, End and nodes of an imported file cannot be copied. Edges are routed automatically (no waypoints).
+Handoff and *asks* lines are straight and can pass behind a block.
 
 ## Block types
 

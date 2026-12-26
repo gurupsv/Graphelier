@@ -117,6 +117,7 @@ Other documents: `docs/USER_FEATURES.md` (features from the user's side), `docs/
 | `pysrc.rs` | Python tokenizer and tolerant expression parser |
 | `importer.rs` | LangGraph code -> graph |
 | `layout.rs` | auto-layout |
+| `route.rs` | edge routing around cards |
 | `export.rs` | graph -> LangGraph Python (new module or patch) |
 | `runtime.rs` | embeds the standalone runtime |
 | `project.rs` | single-file `*.relay.json` (legacy) |
@@ -190,6 +191,7 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
   `runreport`, `runturn`.
 * Settings and tools: `settings_tab`, `profiles`, `toolpage`, `toolparams` -> `config`, `toollib`, `tooltpl`,
   `toolpkg`, `toolsync`.
+* Drawing: `canvas` -> `route` -> `model` (node ids only).
 * UI: `main` -> `app` -> the panels -> `model`, `theme`, `icons`, `ui_kit`.
 
 `build_production.sh` is bash 3.2 compatible, cross builds with `cargo-zigbuild` / `cargo-xwin`, and strips through

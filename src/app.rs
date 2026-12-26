@@ -121,6 +121,8 @@ pub struct App {
     pub history: crate::undo::History,
     /// Zoom limit for a one-shot fit-to-view on the next canvas frame (set after an import).
     pub pending_fit: Option<f32>,
+    /// The lines of the graph on screen, kept until a card moves.
+    pub routes: crate::route::Cache,
     /// Edits since the last import / export.
     pub unsaved: bool,
     /// An action waiting for the "discard changes?" confirmation.
@@ -208,6 +210,7 @@ impl App {
             last_edit: None,
             history: Default::default(),
             pending_fit: None,
+            routes: Default::default(),
             unsaved: false,
             pending: None,
             quit_confirmed: false,

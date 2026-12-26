@@ -8,12 +8,16 @@ use egui::{
 use crate::app::{button, App, Connecting, NodeDrag, Sel, Tab, Tool, GRID};
 use crate::icons::{self, Icon};
 use crate::library::{draw_tile, snap_pos};
-use crate::model::{EdgeKind, Kind, Node, NodeId};
+use crate::model::{EdgeKind, Graph, Kind, Node, NodeId};
+use crate::route::{self, segment_meets};
 use crate::runview::NodeRun;
 use crate::theme::*;
 
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 2.0;
+/// Below this zoom a card shows only its icon and name, the name no smaller than `SIMPLE_TEXT`, so it stays readable.
+const SIMPLE_BELOW: f32 = 0.6;
+const SIMPLE_TEXT: f32 = 11.0;
 
 /// Rounded elbow connector between an output (top) and an input (bottom) port.
 /// Returns the polyline and the y of the horizontal run.
@@ -84,23 +88,6 @@ fn rounded(pts: &[Pos2], r: f32) -> Vec<Pos2> {
     out
 }
 
-/// Connector for an edge that points back up the graph (a loop): leave the output port downwards,
-/// run around the right-hand side of both nodes and enter the target from above.
-/// Returns the polyline and the midpoint of the vertical run (for the label).
-fn back_edge(a: Pos2, b: Pos2, right: f32, z: f32) -> (Vec<Pos2>, Pos2) {
-    let d = 22.0 * z;
-    let raw = [
-        a,
-        pos2(a.x, a.y + d),
-        pos2(right, a.y + d),
-        pos2(right, b.y - d),
-        pos2(b.x, b.y - d),
-        b,
-    ];
-    let mid = pos2(right, (a.y + d + b.y - d) / 2.0);
-    (rounded(&raw, 9.0 * z), mid)
-}
-
 fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let len2 = ab.length_sq();
@@ -109,6 +96,85 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     }
     let t = (((p - a).dot(ab)) / len2).clamp(0.0, 1.0);
     (p - (a + ab * t)).length()
+}
+
+/// An edge as it is drawn, in screen coordinates.
+struct DrawnEdge {
+    pts: Vec<Pos2>,
+    label: Option<(String, Rect)>,
+    cond: bool,
+    dashed: bool,
+}
+
+/// The route and label of every edge, in the order of `g.edges` (an edge with a missing port gets no points).
+/// `label_width` is the width of a label's box on screen.
+fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_width: &dyn Fn(&str) -> f32) -> Vec<DrawnEdge> {
+    let to_screen = |w: Pos2| pos2(origin.x + w.x * z, origin.y + w.y * z);
+    // Lines are routed in world coordinates, so panning and zooming neither move them nor cost a new search.
+    let lines = routes.route(&route::cards(g), &route::links(g), g.settings.left_to_right);
+    let mut drawn: Vec<DrawnEdge> = vec![];
+    let mut names: Vec<Option<String>> = vec![];
+    for (e, line) in g.edges.iter().zip(lines.iter()) {
+        if line.is_empty() {
+            drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false });
+            names.push(None);
+            continue;
+        }
+        let from = g.node(e.from);
+        let cond = from.is_some_and(|n| n.kind == Kind::Conditional);
+        let routes = from.is_some_and(Node::code_routes);
+        let dashed = e.kind == EdgeKind::Dynamic || routes;
+        let corners: Vec<Pos2> = line.iter().map(|&p| to_screen(p)).collect();
+        let pts = rounded(&corners, 8.0 * z);
+        names.push(if cond {
+            from.and_then(|n| n.rules.get(e.port).map(|rule| branch_label(n, e.port, &rule.name)))
+        } else {
+            routes.then(|| "goto".to_string())
+        });
+        drawn.push(DrawnEdge { pts, label: None, cond, dashed });
+    }
+    // Labels are placed once every line is known, so each can sit on a stretch of its own line.
+    let cards: Vec<Rect> = g.nodes.iter().map(|n| Rect::from_min_size(to_screen(n.pos), n.kind.size() * z)).collect();
+    let mut taken: Vec<Rect> = vec![];
+    for (i, name) in names.into_iter().enumerate() {
+        let Some(name) = name else { continue };
+        let size = vec2(label_width(&name), 22.0 * z);
+        let others: Vec<&[Pos2]> = drawn.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, d)| d.pts.as_slice()).collect();
+        let rect = Rect::from_center_size(place_label(&drawn[i].pts, size, &cards, &taken, &others, z), size);
+        taken.push(rect);
+        drawn[i].label = Some((name, rect));
+    }
+    drawn
+}
+
+/// Where to centre a label of `size` on the line `pts`: the spot nearest the line's end that covers no card, no other
+/// label and no other line, or else the spot that covers least (in that order of importance).
+fn place_label(pts: &[Pos2], size: Vec2, cards: &[Rect], taken: &[Rect], others: &[&[Pos2]], z: f32) -> Pos2 {
+    let mut best = (u32::MAX, pts.last().copied().unwrap_or(Pos2::ZERO));
+    let step = (4.0 * z).max(1.0);
+    // distance walked back from the end of the line
+    let (mut walked, mut next) = (0.0, size.y / 2.0 + 4.0 * z);
+    for s in pts.windows(2).rev() {
+        let (end, start) = (s[1], s[0]);
+        let len = (start - end).length();
+        while next <= walked + len {
+            let c = end + (start - end) * ((next - walked) / len.max(f32::EPSILON));
+            let r = Rect::from_center_size(c, size);
+            let covered = |other: &&[Pos2]| other.windows(2).any(|l| segment_meets(l[0], l[1], r));
+            let cost = 1000 * cards.iter().filter(|k| k.intersects(r)).count() as u32
+                + 100 * taken.iter().filter(|k| k.intersects(r)).count() as u32
+                + others.iter().filter(|o| covered(o)).count() as u32;
+            if cost < best.0 {
+                best = (cost, c);
+            }
+            if cost == 0 {
+                return c;
+            }
+            next += step;
+        }
+        walked += len;
+    }
+    best.1
 }
 
 /// A branch's label, saying when its nodes run once per item or per task.
@@ -128,6 +194,36 @@ fn draw_port(p: &Painter, c: Pos2, z: f32, color: Color32, hot: bool) {
         p.circle_filled(c, r + 4.0, pal().primary_soft);
     }
     p.circle(c, r, pal().panel, Stroke::new(1.5 * z.max(0.6), color));
+}
+
+/// The inside of a card when zoomed out: the icon (when there is room) and the name alone, larger than the zoom
+/// would make it.
+fn draw_simple_face(p: &Painter, n: &Node, rect: Rect) {
+    let size = SIMPLE_TEXT.min(rect.height() * 0.7);
+    let mut x = rect.left() + 4.0;
+    if rect.width() >= 70.0 {
+        let side = (rect.height() * 0.6).min(24.0);
+        let tile = Rect::from_min_size(pos2(x + 2.0, rect.center().y - side / 2.0), vec2(side, side));
+        draw_tile(p, n.kind, tile, side * 0.22, side * 0.6);
+        x = tile.right() + 5.0;
+    }
+    let name = shorten(&n.name, rect.right() - 4.0 - x, &|s| measure(p, s, size, false));
+    text(p, pos2(x, rect.center().y), Align2::LEFT_CENTER, &name, size, W::Semi, false, pal().ink);
+}
+
+/// `name`, cut short with an ellipsis until `width_of` says it fits in `room`.
+fn shorten(name: &str, room: f32, width_of: &dyn Fn(&str) -> f32) -> String {
+    if width_of(name) <= room {
+        return name.to_string();
+    }
+    let mut cut: Vec<char> = name.chars().collect();
+    while cut.pop().is_some() {
+        let short = format!("{}…", cut.iter().collect::<String>().trim_end());
+        if width_of(&short) <= room {
+            return short;
+        }
+    }
+    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -163,19 +259,23 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
     };
     p.rect_stroke(rect, rr, stroke, StrokeKind::Inside);
 
-    let h = rect.height() / z;
-    let tile = Rect::from_min_size(rect.min + vec2(13.0, (h - 32.0) / 2.0) * z, vec2(32.0, 32.0) * z);
-    draw_tile(p, n.kind, tile, 7.0 * z, 18.0 * z);
-
     let cy = rect.center().y;
-    let y_top = cy - 17.25 * z;
-    let clip = Rect::from_min_max(
-        pos2(rect.left() + 50.0 * z, rect.top()),
-        pos2(rect.right() - 10.0 * z, rect.bottom()),
-    );
-    let tp = p.with_clip_rect(clip.intersect(p.clip_rect()));
-    text(&tp, pos2(rect.left() + 55.0 * z, y_top + 9.0 * z), Align2::LEFT_CENTER, &n.name, 13.0 * z, W::Semi, false, pal().ink);
-    text(&tp, pos2(rect.left() + 55.0 * z, y_top + 26.75 * z), Align2::LEFT_CENTER, &n.ident, 10.5 * z, W::Medium, true, pal().muted);
+    if z < SIMPLE_BELOW {
+        draw_simple_face(p, n, rect);
+    } else {
+        let h = rect.height() / z;
+        let tile = Rect::from_min_size(rect.min + vec2(13.0, (h - 32.0) / 2.0) * z, vec2(32.0, 32.0) * z);
+        draw_tile(p, n.kind, tile, 7.0 * z, 18.0 * z);
+
+        let y_top = cy - 17.25 * z;
+        let clip = Rect::from_min_max(
+            pos2(rect.left() + 50.0 * z, rect.top()),
+            pos2(rect.right() - 10.0 * z, rect.bottom()),
+        );
+        let tp = p.with_clip_rect(clip.intersect(p.clip_rect()));
+        text(&tp, pos2(rect.left() + 55.0 * z, y_top + 9.0 * z), Align2::LEFT_CENTER, &n.name, 13.0 * z, W::Semi, false, pal().ink);
+        text(&tp, pos2(rect.left() + 55.0 * z, y_top + 26.75 * z), Align2::LEFT_CENTER, &n.ident, 10.5 * z, W::Medium, true, pal().muted);
+    }
     if let Some(st) = run {
         let (col, ring) = match st {
             NodeRun::Running => (pal().primary, pal().primary_soft),
@@ -234,11 +334,12 @@ impl App {
         for n in &self.graph.nodes {
             bb = bb.union(Rect::from_min_size(n.pos, n.kind.size()));
         }
-        let avail = vec2(canvas.width() - 120.0, canvas.height() - 200.0).max(vec2(100.0, 100.0));
+        // room for the title and buttons above, the toolbar below and a little at the sides
+        let avail = vec2(canvas.width() - 64.0, canvas.height() - 160.0).max(vec2(100.0, 100.0));
         let z = (avail.x / bb.width()).min(avail.y / bb.height()).clamp(MIN_ZOOM, max_zoom);
         self.zoom = z;
         let centre = bb.center().to_vec2() * z;
-        self.pan = canvas.size() / 2.0 + vec2(0.0, 20.0) - centre;
+        self.pan = canvas.size() / 2.0 + vec2(0.0, 16.0) - centre;
     }
 
     pub fn canvas_ui(&mut self, ui: &mut Ui, r: Rect) {
@@ -317,103 +418,76 @@ impl App {
         }
 
         // Edges
-        struct DrawnEdge {
-            pts: Vec<Pos2>,
-            label: Option<(String, Pos2)>,
-            cond: bool,
-            dashed: bool,
-        }
         let lr = self.graph.settings.left_to_right;
-        let mut drawn: Vec<DrawnEdge> = vec![];
-        let mut loops = 0.0_f32;
-        for e in &self.graph.edges {
-            let (Some(a), Some(b)) = (self.graph.out_port(e.from, e.port), self.graph.in_port(e.to, e.to_port)) else {
-                drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false });
-                continue;
-            };
-            let (a, b) = (to_screen(a), to_screen(b));
-            let from = self.graph.node(e.from);
-            let cond = from.is_some_and(|n| n.kind == Kind::Conditional);
-            let routes = from.is_some_and(Node::code_routes);
-            let dashed = e.kind == EdgeKind::Dynamic || routes;
-            let backward = if lr { b.x < a.x - 4.0 * z } else { b.y < a.y - 4.0 * z };
-            let (pts, label_at) = if backward {
-                // a loop runs around the far side of both cards: their right, or their bottom when flowing sideways
-                let far = |id: NodeId| {
-                    self.graph.node(id).map_or(0.0, |n| {
-                        let end = n.pos + n.kind.size();
-                        if lr { origin.y + end.y * z } else { origin.x + end.x * z }
-                    })
-                };
-                let far = far(e.from).max(far(e.to)) + (34.0 + loops) * z;
-                loops += 14.0;
-                if lr {
-                    let (pts, mid) = back_edge(swap(a), swap(b), far, z);
-                    (pts.into_iter().map(swap).collect(), swap(mid))
-                } else {
-                    back_edge(a, b, far, z)
-                }
-            } else {
-                forward_edge(a, b, z, lr)
-            };
-            let label = if cond {
-                from.and_then(|n| n.rules.get(e.port).map(|rule| (branch_label(n, e.port, &rule.name), label_at)))
-            } else {
-                routes.then(|| ("goto".to_string(), label_at))
-            };
-            drawn.push(DrawnEdge { pts, label, cond, dashed });
-        }
+        let mut drawn = plan_edges(&self.graph, &mut self.routes, origin, z, &|name| measure(&p, name, 10.5 * z, true) + 14.0 * z);
+        // The hovered block, else the one selected block: its lines are drawn over everything and the rest fade.
+        let pointed = ptr.filter(|_| ptr_in && self.connecting.is_none() && self.box_from.is_none()).and_then(|q| {
+            let under = |n: &&Node| Rect::from_min_size(to_screen(n.pos), n.kind.size() * z).contains(q);
+            self.graph.nodes.iter().rev().find(under).map(|n| n.id)
+        });
+        let focus = pointed.or_else(|| self.selected_node()).filter(|&id| self.graph.has_lines(id));
+        let fade = |c: Color32, faded: bool| if faded { c.gamma_multiply(0.25) } else { c };
+        let mut on_top: Vec<Shape> = vec![];
         for (i, de) in drawn.iter().enumerate() {
             if de.pts.len() < 2 {
                 continue;
             }
             let selected = self.sel == Sel::Edge(i);
+            let lit = focus.is_some_and(|f| self.graph.edges[i].from == f || self.graph.edges[i].to == f);
             if selected {
                 p.add(Shape::line(de.pts.clone(), Stroke::new(5.0 * z.max(0.6), pal().primary_soft)));
             }
-            let col = if selected || de.cond { pal().selected } else { pal().edge };
-            let stroke = Stroke::new(1.5 * z.max(0.7), col);
-            if de.dashed {
-                p.extend(Shape::dashed_line(&de.pts, stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7)));
+            let col = if selected || de.cond || lit { pal().selected } else { pal().edge };
+            let col = fade(col, focus.is_some() && !lit && !selected);
+            let stroke = Stroke::new(if lit { 2.5 } else { 1.5 } * z.max(0.7), col);
+            let shapes = if de.dashed {
+                Shape::dashed_line(&de.pts, stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7))
             } else {
-                p.add(Shape::line(de.pts.clone(), stroke));
+                vec![Shape::line(de.pts.clone(), stroke)]
+            };
+            if lit {
+                on_top.extend(shapes);
+            } else {
+                p.extend(shapes);
             }
         }
-        // "asks" lines: an agent to the agents it may ask (display only)
+        let mut labels: Vec<(String, Rect, bool)> = vec![];
+        for (i, de) in drawn.iter_mut().enumerate() {
+            let e = &self.graph.edges[i];
+            if let Some((name, rect)) = de.label.take() {
+                let lit = focus.is_some_and(|f| e.from == f || e.to == f);
+                labels.push((name, rect, focus.is_some() && !lit));
+            }
+        }
+        // "asks" lines (an agent to the agents it may ask) and handoffs (to the nodes its tools can pass the run to):
+        // both come from the agent's settings, not from edges, and are display only
         for a in self.graph.nodes.iter().filter(|n| n.kind == Kind::Agent && !self.graph.is_imported(n.id)) {
-            for s in &a.cfg.subagents {
-                let Some(b) = self.graph.nodes.iter().find(|b| b.id != a.id && b.kind == Kind::Agent && b.ident == s.trim()) else { continue };
+            let asked = a.cfg.subagents.iter().map(|s| (s, true));
+            for (name, asks) in asked.chain(a.cfg.handoffs.iter().map(|s| (s, false))) {
+                let found = self.graph.nodes.iter().find(|b| b.id != a.id && b.ident == name.trim() && (!asks || b.kind == Kind::Agent));
+                let Some(b) = found else { continue };
                 let (sa, sb) = (a.kind.size(), b.kind.size());
                 // side to side, from whichever sides face each other
                 let right = a.pos.x + sa.x * 0.5 <= b.pos.x + sb.x * 0.5;
-                let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * 0.5));
-                let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * 0.5));
-                let stroke = Stroke::new(1.2 * z.max(0.7), pal().selected);
-                p.extend(Shape::dashed_line(&[from, to], stroke, 2.0 * z.max(0.7), 4.0 * z.max(0.7)));
-                p.circle_filled(to, 3.0 * z.max(0.7), pal().selected);
-            }
-        }
-        // handoffs: an agent to the nodes its tools can pass the run to (from its settings, not edges)
-        for a in self.graph.nodes.iter().filter(|n| n.kind == Kind::Agent && !self.graph.is_imported(n.id)) {
-            for h in &a.cfg.handoffs {
-                let Some(b) = self.graph.nodes.iter().find(|b| b.id != a.id && b.ident == h.trim()) else { continue };
-                let (sa, sb) = (a.kind.size(), b.kind.size());
-                let right = a.pos.x + sa.x * 0.5 <= b.pos.x + sb.x * 0.5;
-                let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * 0.7));
-                let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * 0.7));
-                let stroke = Stroke::new(1.5 * z.max(0.7), pal().selected);
-                p.extend(Shape::dashed_line(&[from, to], stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7)));
-                p.circle_filled(to, 3.5 * z.max(0.7), pal().selected);
-                drawn.push(DrawnEdge { pts: vec![], label: Some(("hands off".into(), from + (to - from) * 0.5)), cond: false, dashed: true });
-            }
-        }
-        for de in &drawn {
-            if let Some((name, c)) = &de.label {
-                let tw = measure(&p, name, 10.5 * z, true) + 14.0 * z;
-                let rect = Rect::from_center_size(*c, vec2(tw, 22.0 * z));
-                p.rect_filled(rect, cr(5.0 * z), pal().panel);
-                p.rect_stroke(rect, cr(5.0 * z), Stroke::new(1.0, pal().label_border), StrokeKind::Inside);
-                text(&p, rect.center(), Align2::CENTER_CENTER, name, 10.5 * z, W::Medium, true, pal().primary);
+                let height = if asks { 0.5 } else { 0.7 };
+                let from = to_screen(pos2(a.pos.x + if right { sa.x } else { 0.0 }, a.pos.y + sa.y * height));
+                let to = to_screen(pos2(b.pos.x + if right { 0.0 } else { sb.x }, b.pos.y + sb.y * height));
+                let lit = focus.is_some_and(|f| a.id == f || b.id == f);
+                let faded = focus.is_some() && !lit;
+                let col = fade(pal().selected, faded);
+                let (width, dash, dot) = if asks { (1.2, 2.0, 3.0) } else { (1.5, 6.0, 3.5) };
+                let stroke = Stroke::new(width * z.max(0.7), col);
+                let mut shapes = Shape::dashed_line(&[from, to], stroke, dash * z.max(0.7), 4.0 * z.max(0.7));
+                shapes.push(Shape::circle_filled(to, dot * z.max(0.7), col));
+                if lit {
+                    on_top.extend(shapes);
+                } else {
+                    p.extend(shapes);
+                }
+                if !asks {
+                    let size = vec2(measure(&p, "hands off", 10.5 * z, true) + 14.0 * z, 22.0 * z);
+                    labels.push(("hands off".into(), Rect::from_center_size(from + (to - from) * 0.5, size), faded));
+                }
             }
         }
 
@@ -537,6 +611,15 @@ impl App {
             if resp.drag_stopped() {
                 self.node_drag = None;
             }
+        }
+
+        // Highlighted lines, then all labels: above the cards, so a label is never hidden
+        p.extend(on_top);
+        labels.sort_by_key(|l| !l.2); // faded ones first
+        for (name, rect, faded) in &labels {
+            p.rect_filled(*rect, cr(5.0 * z), pal().panel);
+            p.rect_stroke(*rect, cr(5.0 * z), Stroke::new(1.0, fade(pal().label_border, *faded)), StrokeKind::Inside);
+            text(&p, rect.center(), Align2::CENTER_CENTER, name, 10.5 * z, W::Medium, true, fade(pal().primary, *faded));
         }
 
         // Ports (above nodes)
@@ -848,4 +931,50 @@ fn card(p: &Painter, rect: Rect, radius: f32) {
     );
     p.rect_filled(rect, cr(radius), pal().panel);
     p.rect_stroke(rect, cr(radius), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_is_cut_to_the_room_it_has() {
+        let width = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(shorten("Planner", 100.0, &width), "Planner");
+        assert_eq!(shorten("Research assistant", 100.0, &width), "Research…");
+        assert_eq!(shorten("Planner", 5.0, &width), "");
+    }
+
+    #[test]
+    fn a_label_moves_back_past_cards_labels_and_other_lines() {
+        let line = [pos2(100.0, 0.0), pos2(100.0, 400.0)];
+        let size = vec2(60.0, 22.0);
+        assert_eq!(place_label(&line, size, &[], &[], &[], 1.0), pos2(100.0, 385.0));
+        let card = Rect::from_min_max(pos2(0.0, 300.0), pos2(200.0, 400.0));
+        let at = place_label(&line, size, &[card], &[], &[], 1.0);
+        assert!(!card.intersects(Rect::from_center_size(at, size)) && at.y > 270.0, "{at:?}");
+        let taken = Rect::from_center_size(pos2(100.0, 385.0), size);
+        let at = place_label(&line, size, &[], &[taken], &[], 1.0);
+        assert!(!taken.intersects(Rect::from_center_size(at, size)), "{at:?}");
+        let crossing = [pos2(0.0, 380.0), pos2(300.0, 380.0)];
+        let at = place_label(&line, size, &[], &[], &[&crossing], 1.0);
+        assert!(!segment_meets(crossing[0], crossing[1], Rect::from_center_size(at, size)), "{at:?}");
+    }
+
+    #[test]
+    fn labels_of_laid_out_workflows_cover_no_card_and_no_label() {
+        for src in [include_str!("../fixtures/literal_router.py"), include_str!("../fixtures/react_agent.py"), include_str!("../fixtures/map_reduce.py"), include_str!("../fixtures/workflow_object.py")] {
+            for lr in [false, true] {
+                let mut g = crate::importer::import_python(src, None).unwrap().graph;
+                g.settings.left_to_right = lr;
+                crate::layout::auto_layout(&mut g);
+                let cards: Vec<Rect> = g.nodes.iter().map(|n| Rect::from_min_size(n.pos, n.kind.size())).collect();
+                let labels: Vec<(String, Rect)> = plan_edges(&g, &mut Default::default(), Pos2::ZERO, 1.0, &|s| s.len() as f32 * 6.3 + 14.0).into_iter().filter_map(|d| d.label).collect();
+                for (i, (name, r)) in labels.iter().enumerate() {
+                    assert!(cards.iter().all(|c| !c.intersects(*r)), "{name} is on a card (lr {lr})");
+                    assert!(labels[..i].iter().all(|o| !o.1.intersects(*r)), "{name} is on a label (lr {lr})");
+                }
+            }
+        }
+    }
 }

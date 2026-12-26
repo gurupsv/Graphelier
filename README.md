@@ -23,6 +23,9 @@ the file is already open), `Ctrl/Cmd+W` or **×** closes a tab (asks to save whe
    **Human input**, **Conditional** (a decision), **Merge**, **End**.
 3. Drag from a block's output port to another block's input to set the flow. Click an edge to choose
    *as soon as the source finishes* or *after all joined sources finish* (parallel branches).
+   Lines go round the blocks in their way, also after you move one.
+   Zoomed out below 60%, blocks show just their icon and a readable name.
+   Point at a block, or select it, to trace its lines: they are highlighted and the others fade.
    The library and the inspector beside the canvas can be widened or narrowed by dragging their edge (double-click:
    usual width) and hidden with the button in their corner; a button brings each back, and Relay remembers both.
 4. Select a block to configure it in the inspector:

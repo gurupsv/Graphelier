@@ -36,6 +36,7 @@ mod layout;
 mod library;
 mod merge;
 mod model;
+mod route;
 mod nodegen;
 mod project;
 mod projectdir;

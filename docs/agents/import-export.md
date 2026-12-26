@@ -95,7 +95,18 @@ LangGraph builder code -> Graph (+ Provenance for patching); importer tests
 
 ### `src/layout.rs`
 
-layered auto-layout for graphs without coordinates (imported code)
+layered auto-layout for graphs without coordinates (imported code). A router's targets are visited and ordered by port.
+Handoff and "asks" links count as edges for a node that no edge reaches. Left to right, the gap after a router is
+widened to hold its longest branch name; a gap also grows with the lines that turn in it.
+
+* An edge that skips layers, or loops back, gets a narrow placeholder in each layer it passes: a free lane.
+* Order in a layer: barycentre sweeps plus swaps of neighbours, keeping the fewest crossings. Positions: least squares
+  keeping that order (`fit_in_order`), lanes pulled hardest so they run straight.
+* Lanes help some graphs and hurt others, so `auto_layout` tries six arrangements (lanes for skipping edges or not;
+  loop lanes anywhere, at the far end, or none), routes each with `route::route` and keeps the one with the tidiest
+  lines (crossings, then turns, then length). It therefore costs six routings: about 55 ms for 100 nodes in a release
+  build, ten times that in a debug build.
+* The tidiness test (`laid_out_workflows_stay_tidy`) has ceilings; change them only with a reason.
 
 ### `src/export.rs`
 
