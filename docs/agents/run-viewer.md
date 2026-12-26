@@ -60,8 +60,10 @@ reads `/api/public/v2/observations`: root observations (`isRootObservation`) are
 are one trace, input and output are JSON text to decode, and graph nodes are `CHAIN` observations.
 While the source is read the header shows a spinner; a newly picked run replaces the old report with *Loading the run…*
 (`fetching` in `rundash_ui`), a refresh of the same run keeps it on screen.
-Page order (`view::page`): head, outcome + token + cache cards in thirds, four figures, the run flow across the page (a
-lane per agent), timeline, recent activity, footer.
+Page order (`view::page`): head, outcome + token + cache cards in thirds, four figures, the run flow (a lane per agent)
+on two thirds with the context size (input tokens of each call in `RunReport::calls`) on the last third, timeline,
+recent activity, footer. Both bar charts go through `call_bars`, which groups calls when there are more than fit: the
+cache chart shows a group's average, the context chart its largest prompt.
 Tests: fake HTTP server in `langfuse::tests`, `app::smoke_tests::the_run_viewer_reads_langfuse_from_the_profile_picked_there`, `app::smoke_tests::the_run_viewer_asks_langfuse_*`.
 
 **Planned (phase C):** custom providers configured only in the per-user settings file (never from a workflow, which must

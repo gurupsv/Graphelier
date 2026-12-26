@@ -77,9 +77,10 @@ pub fn page_height(rep: &RunReport, f: &Filters) -> f32 {
     TOP + HEAD_H + ROW1_H + GAP + KPI_H + GAP + flow_height(rep) + GAP + (TL_HEAD + TL_COLS + TL_ROW * rows + TL_TOTAL) + GAP + (ACT_HEAD + ACT_ROW * act + 8.0) + GAP + FOOT_H + 24.0
 }
 
-/// The flow card grows with its lanes (one per agent); a run with fewer than two keeps room for two.
+/// The run flow and context size cards grow with the flow's lanes (one per agent); a run with fewer than three keeps
+/// room for three, so the chart beside it stays readable.
 fn flow_height(rep: &RunReport) -> f32 {
-    FLOW_HEAD + FLOW_LANE * rep.agents().len().max(2) as f32 + 24.0
+    FLOW_HEAD + FLOW_LANE * rep.agents().len().max(3) as f32 + 24.0
 }
 
 // ---- small drawing helpers --------------------------------------------------------------------
@@ -212,7 +213,11 @@ pub fn page(ui: &mut Ui, pal: &Palette, rep: &RunReport, f: &mut Filters) -> Opt
     kpis(&p, pal, col(y, KPI_H), rep);
     y += KPI_H + GAP;
     let flow_h = flow_height(rep);
-    flow(&p, pal, col(y, flow_h), rep);
+    // Two thirds and one third, on the columns of the cards above.
+    let row = col(y, flow_h);
+    let split = row.left() + 2.0 * third + GAP;
+    flow(&p, pal, Rect::from_min_max(row.min, pos2(split, row.bottom())), rep);
+    context_card(&p, pal, Rect::from_min_max(pos2(split + GAP, row.top()), row.max), rep);
     y += flow_h + GAP;
     let rows = visible_passes(rep, f).len().max(1) as f32;
     let tl_h = TL_HEAD + TL_COLS + TL_ROW * rows + TL_TOTAL;
@@ -338,7 +343,7 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
         text(p, plot.center(), Align2::CENTER_CENTER, "No passes yet", 13.0, W::Regular, false, pal.faint);
         return;
     }
-    let lane_w = 160.0;
+    let lane_w = (plot.width() * 0.3).min(160.0);
     let row_h = FLOW_LANE;
     let top = plot.top() + (plot.height() - row_h * agents.len() as f32) / 2.0;
     let clip = p.with_clip_rect(plot);
@@ -397,23 +402,65 @@ fn cache_card(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
         text(p, plot.center(), Align2::CENTER_CENTER, "No model calls with cache figures", 13.0, W::Regular, false, pal.faint);
         return;
     }
+    call_bars(p, pal, plot, ["100%", "50%", "0%"], pal.bars, rep.calls.len(), |calls| {
+        let (c, i) = rep.calls[calls].iter().fold((0u64, 0u64), |acc, x| (acc.0 + x.cached, acc.1 + x.input));
+        if i > 0 { c as f32 / i as f32 } else { 0.0 }
+    });
+}
+
+/// How large the prompt of each model call was: it shows a context that keeps growing, and where it was cut back.
+fn context_card(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
+    card(p, pal, r);
+    card_title(p, pal, r, "Context size", "Input tokens of each model call.");
+    let plot = Rect::from_min_max(pos2(r.left() + 24.0, r.top() + FLOW_HEAD), pos2(r.right() - 24.0, r.bottom() - 24.0));
+    p.rect_filled(plot, cr(10.0), pal.inset);
+    let peak = rep.calls.iter().map(|c| c.input).max().unwrap_or(0);
+    if peak == 0 {
+        text(p, plot.center(), Align2::CENTER_CENTER, &fit(p, "No model calls with token figures", 13.0, plot.width() - 16.0), 13.0, W::Regular, false, pal.faint);
+        return;
+    }
+    // Left out where the card is too narrow to hold it beside the title.
+    let largest = format!("Peak {}", tok(peak));
+    if measure(p, "Context size", 20.0, false) + measure(p, &largest, 11.5, false) + 26.0 + 60.0 <= r.width() {
+        chip(p, r.right() - 24.0, r.top() + 34.0, &largest, 11.5, pal.muted, pal.inset, pal.border);
+    }
+    let top = axis_top(peak);
+    call_bars(p, pal, plot, [&axis_label(top), &axis_label(top / 2), "0"], pal.accent, rep.calls.len(), |calls| {
+        // the largest of the group, so a spike is not averaged away
+        rep.calls[calls].iter().map(|c| c.input).max().unwrap_or(0) as f32 / top as f32
+    });
+}
+
+/// The end of an axis that holds `max`: the next 1, 2, 4, 6 or 8 times a power of ten, so its half is a short number too.
+fn axis_top(max: u64) -> u64 {
+    let mut unit = 10u64;
+    while unit.saturating_mul(10) < max {
+        unit = unit.saturating_mul(10);
+    }
+    [1, 2, 4, 6, 8, 10].iter().map(|m| unit.saturating_mul(*m)).find(|t| *t >= max).unwrap_or(u64::MAX)
+}
+
+/// `40000` -> `40k`: a token count without the needless decimal.
+fn axis_label(n: u64) -> String {
+    tok(n).replace(".0", "")
+}
+
+/// A bar per model call, oldest first, or one per group of calls when they would be thinner than 2 px. `value` gives the
+/// height (0 to 1) for a range of calls; `axis` names the top, the middle and the bottom line.
+fn call_bars(p: &Painter, pal: &Palette, plot: Rect, axis: [&str; 3], color: Color32, n: usize, value: impl Fn(std::ops::Range<usize>) -> f32) {
     let bars = Rect::from_min_max(pos2(plot.left() + 50.0, plot.top() + 16.0), pos2(plot.right() - 14.0, plot.bottom() - 34.0));
-    for (frac, name) in [(0.0, "100%"), (0.5, "50%"), (1.0, "0%")] {
+    for (frac, name) in [0.0, 0.5, 1.0].into_iter().zip(axis) {
         let y = bars.top() + frac * bars.height();
         text(p, pos2(plot.left() + 12.0, y), Align2::LEFT_CENTER, name, 11.0, W::Regular, false, pal.muted);
         p.line_segment([pos2(bars.left(), y), pos2(bars.right(), y)], Stroke::new(1.0, if frac == 1.0 { pal.border } else { pal.border.gamma_multiply(0.5) }));
     }
-    // One bar per call, or one per group of calls when they would be thinner than 2 px.
-    let n = rep.calls.len();
     let slots = n.min((bars.width() / 3.0).max(1.0) as usize);
     let slot_w = bars.width() / slots as f32;
     for s in 0..slots {
-        let (a, b) = (s * n / slots, ((s + 1) * n / slots).max(s * n / slots + 1).min(n));
-        let (c, i) = rep.calls[a..b].iter().fold((0u64, 0u64), |acc, x| (acc.0 + x.cached, acc.1 + x.input));
-        let frac = if i > 0 { (c as f32 / i as f32).clamp(0.0, 1.0) } else { 0.0 };
-        let h = (frac * bars.height()).max(if c > 0 { 1.0 } else { 0.0 });
+        let frac = value(s * n / slots..(s + 1) * n / slots).clamp(0.0, 1.0);
+        let h = (frac * bars.height()).max(if frac > 0.0 { 1.0 } else { 0.0 });
         let x = bars.left() + s as f32 * slot_w;
-        p.rect_filled(Rect::from_min_max(pos2(x + slot_w * 0.15, bars.bottom() - h), pos2(x + slot_w * 0.85, bars.bottom())), 0.0, pal.bars);
+        p.rect_filled(Rect::from_min_max(pos2(x + slot_w * 0.15, bars.bottom() - h), pos2(x + slot_w * 0.85, bars.bottom())), 0.0, color);
     }
     text(p, pos2(bars.left(), plot.bottom() - 14.0), Align2::LEFT_CENTER, "Oldest call", 11.5, W::Regular, false, pal.muted);
     text(p, pos2(bars.right(), plot.bottom() - 14.0), Align2::RIGHT_CENTER, "Newest call", 11.5, W::Regular, false, pal.muted);
@@ -583,5 +630,66 @@ mod tests {
         assert_eq!(group(189_336), "189,336");
         assert_eq!(group(5_545), "5,545");
         assert_eq!(group(12), "12");
+    }
+
+    #[test]
+    fn the_context_axis_ends_at_a_round_number_that_holds_the_largest_prompt() {
+        for (max, top) in [(1, 10), (10, 10), (11, 20), (1000, 1000), (1001, 2000), (33_000, 40_000), (40_001, 60_000), (61_000, 80_000), (99_000, 100_000), (1_200_000, 2_000_000)] {
+            assert_eq!(axis_top(max), top, "{max}");
+        }
+        assert!(axis_top(u64::MAX) >= u64::MAX / 2, "no overflow");
+        assert_eq!([axis_label(40_000), axis_label(500), axis_label(1_000_000), axis_label(2_500)], ["40k", "500", "1M", "2.5k"]);
+    }
+
+    /// The shapes of the page for `rep` in a column `width` wide.
+    fn drawn(rep: &RunReport, width: f32) -> Vec<egui::Shape> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 3000.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            page(ui, &Palette::dark(), rep, &mut Filters::default());
+        });
+        out.textures_delta.clear();
+        out.shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    /// The smallest card around the text `title`.
+    fn card_of(shapes: &[egui::Shape], title: &str) -> Rect {
+        let at = shapes.iter().find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == title => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        let at = at.unwrap_or_else(|| panic!("{title} is not drawn"));
+        let cards = shapes.iter().filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.fill == Palette::dark().card && r.rect.contains(at) => Some(r.rect),
+            _ => None,
+        });
+        cards.min_by(|a, b| a.area().total_cmp(&b.area())).unwrap_or_else(|| panic!("{title} is not on a card"))
+    }
+
+    #[test]
+    fn the_context_size_card_stands_right_of_the_run_flow_at_a_third_of_the_page() {
+        use super::super::report::CallSample;
+        let mut rep = RunReport::blank("local", "x");
+        // More calls than there is room for bars, with one spike among small prompts.
+        rep.calls = (0..2000).map(|i| CallSample { input: if i == 1001 { 38_000 } else { 1_000 }, cached: 0 }).collect();
+        for width in [700.0, 1000.0, 1440.0] {
+            let shapes = drawn(&rep, width);
+            let (flow, context, cache) = (card_of(&shapes, "Run flow"), card_of(&shapes, "Context size"), card_of(&shapes, "Cache hit history"));
+            assert_eq!((flow.top(), flow.bottom()), (context.top(), context.bottom()));
+            assert!((context.left() - flow.right() - GAP).abs() < 0.1, "{flow:?} {context:?}");
+            assert!((context.left() - cache.left()).abs() < 0.1 && (context.right() - cache.right()).abs() < 0.1, "on the column of the card above");
+            assert!((flow.width() - 2.0 * context.width() - GAP).abs() < 0.1);
+            let bars: Vec<Rect> = shapes.iter().filter_map(|s| match s { egui::Shape::Rect(r) if r.fill == Palette::dark().accent => Some(r.rect), _ => None }).collect();
+            assert!(!bars.is_empty() && bars.iter().all(|b| context.contains_rect(*b)), "the bars stay in the card");
+            let tall = bars.iter().filter(|b| b.height() > 0.5 * bars.iter().map(|b| b.height()).fold(0.0, f32::max)).count();
+            assert_eq!(tall, 1, "the spike is kept, not averaged away");
+        }
+        let texts = |rep: &RunReport| -> Vec<String> { drawn(rep, 1440.0).iter().filter_map(|s| match s { egui::Shape::Text(t) => Some(t.galley.text().to_string()), _ => None }).collect() };
+        let t = texts(&rep);
+        for want in ["Peak 38.0k", "40k", "20k"] {
+            assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
+        }
+        rep.calls.clear();
+        assert!(texts(&rep).iter().any(|x| x == "No model calls with token figures"));
     }
 }

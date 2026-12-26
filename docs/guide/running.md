@@ -118,6 +118,9 @@ close the tab. It must use the same Mock or Live mode. All steps' states are kep
 The chart button at the right of the tab row (`Ctrl/Cmd+Shift+R`) opens an overview of one run, current or saved. *Open
 activity* shows every step: passes, model calls, tool calls, waits and errors, with everything recorded about each.
 
+Beside the run flow, *Context size* shows the input tokens of each model call, oldest first, with the largest as *Peak*.
+Bars that keep rising mean an agent's prompt grows with every call.
+
 | Keys | Action |
 | --- | --- |
 | `Up` / `Down` | Move between steps |

@@ -474,7 +474,8 @@ nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off)
 
 ## Run viewer, history, timeline, compare
 
-**Viewer** (`Ctrl/Cmd+Shift+R`): an overview of one run; *Open activity* lists every step with details, filters and
+**Viewer** (`Ctrl/Cmd+Shift+R`): an overview of one run, with charts of the cache hits and the context size (input tokens) of each
+model call; *Open activity* lists every step with details, filters and
 search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut); its *Profile* list chooses
 which profile's address and keys are used (the tab's profile until you pick one; runs are not affected). Works with
 Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched.
