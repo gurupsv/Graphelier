@@ -638,6 +638,9 @@ pub struct Settings {
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
     /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
     pub left_to_right: bool,
+    /// The workflow's own version, as its author writes it (e.g. "1.2.0"), shown in the top bar. Saved as `version` in the
+    /// settings; absent = none. Not the format version at the top of the file.
+    pub version: String,
     /// State key the Run tab's chat writes the request into (saved as `chat_input`; empty = `runreport::input_key`).
     pub chat_input: String,
     /// State key the chat shows as the final output (saved as `chat_output`; empty = `runreport::final_output`).
@@ -661,6 +664,7 @@ impl Default for Settings {
             default_model: DEFAULT_MODEL_SPEC.into(),
             package_tools: false,
             left_to_right: false,
+            version: String::new(),
             chat_input: String::new(),
             chat_output: String::new(),
             chat_memory: String::new(),

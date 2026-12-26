@@ -248,7 +248,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Relay · Support ops")
+        .with_title("Relay") // the first frame adds the workflow's name (`app::sync_title`)
         .with_inner_size([1440.0, 920.0])
         .with_min_inner_size([1100.0, 640.0]);
     // Without this eframe shows its own icon. The appearance is not known yet: the first frame corrects it.

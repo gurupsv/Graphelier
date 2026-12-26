@@ -60,6 +60,7 @@ impl App {
         changed |= kit::field(ui, "Name", &mut self.workflow_name, false);
         changed |= kit::field(ui, "Workspace", &mut self.workspace, false);
         let s = &mut self.graph.settings;
+        changed |= kit::field(ui, "Version (for example 1.2.0; shown in the top bar)", &mut s.version, false);
         changed |= kit::area(ui, "Description (written to the module docstring)", &mut s.description, 2, false);
         ui.add_space(4.0);
         kit::label(ui, "Default model");

@@ -881,6 +881,26 @@ impl App {
         if self.history.observe(&self.graph, now, self.last_edit, busy) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
+        // Last, so that a tab switched, opened or renamed in this frame is named at once.
+        sync_title(ui.ctx(), &self.workflow_name);
+    }
+}
+
+/// The window's title: the workflow in front, then the app, e.g. "Dev pipeline · Relay".
+fn window_title(workflow: &str) -> String {
+    match workflow.trim() {
+        "" => "Relay".to_string(),
+        name => format!("{name} · Relay"),
+    }
+}
+
+/// Sends the title only when it changed: every command to the window asks for another frame.
+fn sync_title(ctx: &egui::Context, workflow: &str) {
+    let id = Id::unique("window_title_shown");
+    let title = window_title(workflow);
+    if ctx.data(|d| d.get_temp::<String>(id)).as_ref() != Some(&title) {
+        ctx.data_mut(|d| d.insert_temp(id, title.clone()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 }
 
@@ -1615,6 +1635,22 @@ mod smoke_tests {
         assert!(sent.contains(&Close), "{sent:?}");
         let (sent, _) = window_frame(&mut app, &ctx, true, vec![]);
         assert!(!sent.contains(&CancelClose), "the confirmed close goes through");
+    }
+
+    #[test]
+    fn the_window_title_names_the_workflow_in_front() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        let titles = |app: &mut App| -> Vec<String> {
+            let sent = window_frame(app, &ctx, false, vec![]).0;
+            sent.into_iter().filter_map(|c| if let egui::ViewportCommand::Title(t) = c { Some(t) } else { None }).collect()
+        };
+        assert_eq!(titles(&mut app), ["Untitled workflow · Relay"]);
+        assert!(titles(&mut app).is_empty(), "an unchanged title is not sent again");
+        app.workflow_name = "Dev pipeline".into();
+        assert_eq!(titles(&mut app), ["Dev pipeline · Relay"], "a rename is followed");
+        app.workflow_name = "  ".into();
+        assert_eq!(titles(&mut app), ["Relay"], "no name, no separator");
     }
 
     #[test]

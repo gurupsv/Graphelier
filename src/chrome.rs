@@ -6,6 +6,16 @@ use crate::app::{border_line, button, App, Tab};
 use crate::icons::{self, Icon};
 use crate::theme::*;
 
+/// What the version chip says: the workflow's version with a "v" before a number ("1.2.0" -> "v1.2.0"), shortened when it
+/// is too long for the bar. `None` (no chip) when the workflow has no version.
+fn version_label(version: &str) -> Option<String> {
+    const MAX: usize = 16;
+    let v = version.trim();
+    let first = v.chars().next()?;
+    let label = if first.is_ascii_digit() { format!("v{v}") } else { v.to_string() };
+    Some(if label.chars().count() > MAX { label.chars().take(MAX - 1).chain(['…']).collect() } else { label })
+}
+
 impl App {
     pub fn topbar_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
@@ -25,11 +35,13 @@ impl App {
         text(&p, pos2(r.left() + 151.0, cy), Align2::LEFT_CENTER, "Workspaces", 13.0, W::Medium, false, pal().muted);
         icons::paint(&p, Icon::Breadcrumb, pos2(r.left() + 246.5, cy), 13.0, pal().faint);
         let ws = text(&p, pos2(r.left() + 265.0, cy), Align2::LEFT_CENTER, &self.workspace.clone(), 13.0, W::Semi, false, pal().ink);
-        let vw = measure(&p, "v0.8", 10.0, true) + 14.0;
-        let chip = Rect::from_min_size(pos2(ws.right() + 12.0, cy - 11.0), vec2(vw, 22.0));
-        p.rect_filled(chip, cr(5.0), pal().surface);
-        p.rect_stroke(chip, cr(5.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
-        text(&p, chip.center(), Align2::CENTER_CENTER, "v0.8", 10.0, W::Medium, true, pal().muted);
+        if let Some(version) = version_label(&self.graph.settings.version) {
+            let vw = measure(&p, &version, 10.0, true) + 14.0;
+            let chip = Rect::from_min_size(pos2(ws.right() + 12.0, cy - 11.0), vec2(vw, 22.0));
+            p.rect_filled(chip, cr(5.0), pal().surface);
+            p.rect_stroke(chip, cr(5.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
+            text(&p, chip.center(), Align2::CENTER_CENTER, &version, 10.0, W::Medium, true, pal().muted);
+        }
 
         // Actions (right aligned): New · Open · Save · Export. Run / Stop live in the tab row: they belong to every tab.
         let exp = Rect::from_min_size(pos2(r.right() - 22.0 - 87.0, cy - 17.0), vec2(87.0, 34.0));
@@ -579,5 +591,19 @@ impl App {
         } else if let Some((from, to)) = moved {
             self.move_doc(from, to);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_label;
+
+    #[test]
+    fn the_version_chip_shows_the_workflows_own_version() {
+        assert_eq!(version_label("1.2.0").as_deref(), Some("v1.2.0"));
+        assert_eq!(version_label(" v2 ").as_deref(), Some("v2"), "no second v");
+        assert_eq!(version_label("beta").as_deref(), Some("beta"));
+        assert_eq!(version_label("  "), None, "no version, no chip");
+        assert_eq!(version_label("2026.12.26-nightly").as_deref(), Some("v2026.12.26-nig…"));
     }
 }

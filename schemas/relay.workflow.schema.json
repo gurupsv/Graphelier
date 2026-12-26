@@ -22,6 +22,7 @@
         "description": { "$ref": "#/$defs/text" },
         "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the relay_tools package instead of being written into the code. Default (absent): embed." },
         "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
+        "version": { "type": "string", "description": "The workflow's own version, such as 1.2.0, shown in Relay's top bar. Not the format version at the top of this file. Default (absent): none." },
         "chat_input": { "type": "string", "description": "State key the Run tab's chat writes the request into. Default (absent): a key no node writes." },
         "chat_output": { "type": "string", "description": "State key the Run tab's chat shows as the final output. Default (absent): the last text a node wrote." },
         "chat_memory": { "type": "string", "description": "What the Run tab's chat remembers between messages: off, or the state key that receives the earlier requests and answers. Default (absent): messages when the request goes there, else off." },

@@ -126,6 +126,9 @@ Start at [AGENTS.md](../../AGENTS.md).
     * Checks: "a timeout does not apply to a human input node", "only a Python step can have async code".
     * Test: `runner::tests::async_python_steps_run_and_slow_nodes_time_out`, which also checks the process exits
       promptly.
+* **Workflow version** (`Settings::version`, saved as `settings.version` only when set): the author's own label, shown by
+  `chrome.rs` (`version_label`). It changes nothing in the code or a run, and is not the format `version` at the top of
+  the file, which says how to read it.
 * **Shared instructions** (`Settings::shared_prompt_file` / `shared_prompt`, `NodeCfg::shared_prompt`, default on;
   design: `docs/SHARED_PROMPT_DESIGN.md`): agents, asked agents and Model nodes wrap their system prompt in
   `_with_shared` / `_system_messages` (`nodegen::SHARED_PROMPT_HELPER`, the same text in `relay_run.py`): the node's own, then the file
