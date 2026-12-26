@@ -294,7 +294,9 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `relay_run.py`):
   `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit),
   per agent run; the model limit ends the agent with LangChain's "run limit (n/n)" message, the tool limit refuses
-  further calls. Test (limits and request
+  further calls. On the last `max(3, limit // 10)` calls `_CallLimitWarning` appends a note to that request only
+  (never to the state), so the agent answers before it is cut off
+  (`runtime::tests::an_agent_near_its_model_call_limit_is_told_so`). Test (limits and request
   options, module and runtime): `runner::tests::call_limits_and_request_options_come_from_the_node_or_the_environment`.
 * **Model fallback** (`NodeCfg::fallback_models`, model refs; none = `LLM_FALLBACK_MODELS`, comma separated; unset =
   off):

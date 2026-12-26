@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 47  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 48  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -1001,8 +1001,32 @@ def _context_edits(keep=0, trigger=0):
 
 def _call_limits(model: int = 0, tools: int = 0) -> list:
     """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
-    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls."""
-    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls.
+    Before the model limit is reached the agent is told how many calls are left, so it can still give its answer."""
+    from langchain.agents.middleware import AgentMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
+    from langchain_core.messages import HumanMessage
+
+    class _CallLimitWarning(AgentMiddleware):
+        def __init__(self, limit):
+            super().__init__()
+            self.limit = limit
+
+        def _warned(self, request):
+            used = request.state.get("run_model_call_count", 0)
+            left = self.limit - used
+            if not used or left > max(3, self.limit // 10):
+                return request
+            # sent with this call only, after everything else: the history and the prompt cache stay as they are
+            note = (f"[Call limit] {left} model call(s) left in this run, this one included. Stop exploring: finish only what "
+                    "is essential and give your final answer now in the required format, saying what you did not do. "
+                    "If the limit is reached first, your work is not reported.")
+            return request.override(messages=[*request.messages, HumanMessage(note)])
+
+        def wrap_model_call(self, request, handler):
+            return handler(self._warned(request))
+
+        async def awrap_model_call(self, request, handler):
+            return await handler(self._warned(request))
 
     def count(name, own):
         if own:
@@ -1025,6 +1049,7 @@ def _call_limits(model: int = 0, tools: int = 0) -> list:
     model = count("LLM_MAX_MODEL_CALLS", model)
     if model:
         limits.append(ModelCallLimitMiddleware(run_limit=model, exit_behavior="end"))
+        limits.append(_CallLimitWarning(model))
     return limits
 
 

@@ -382,6 +382,46 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_near_its_model_call_limit_is_told_so() {
+        let Some(python) = python() else { return };
+        let script = format!(
+            r#"import asyncio, os
+{}
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
+
+@tool
+def ping() -> str:
+    """ping"""
+    return "pong"
+
+seen = []
+class Model(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+    def _generate(self, messages, *args, **kwargs):
+        seen.append(str(messages[-1].content))
+        return super()._generate(messages, *args, **kwargs)
+
+for limit, use_async in ((6, False), (40, True)):
+    seen.clear()
+    calls = iter([AIMessage("", tool_calls=[{{"name": "ping", "args": {{}}, "id": f"c{{i}}"}}]) for i in range(limit + 2)])
+    agent = create_agent(Model(messages=calls), tools=[ping], middleware=_call_limits(limit, 0))
+    start = {{"messages": [("user", "go")]}}
+    config = {{"recursion_limit": 500}}
+    result = asyncio.run(agent.ainvoke(start, config)) if use_async else agent.invoke(start, config)
+    print(limit, [i + 1 for i, c in enumerate(seen) if c.startswith("[Call limit]")], sum("[Call limit]" in str(m.content) for m in result["messages"]))
+"#,
+            crate::nodegen::CALL_LIMITS_HELPER
+        );
+        let o = Command::new(python).args(["-c", &script]).output().unwrap();
+        // warned on the last calls only (3, or a tenth of the limit), and the warning is never stored
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "6 [4, 5, 6] 0\n40 [37, 38, 39, 40] 0\n", "{}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    #[test]
     fn the_runtime_clears_tool_results_with_the_same_class_as_generated_code() {
         let indented: String = crate::nodegen::CHUNKED_CLEAR_HELPER
             .lines()
