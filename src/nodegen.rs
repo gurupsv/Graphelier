@@ -1022,7 +1022,10 @@ pub const STREAM_RETRY_HELPER: &str = r#"def _stream_retry() -> list:
     def wait(request, error, tried):
         """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
         name = type(error).__name__
-        if name not in ("APIError", "RemoteProtocolError", "ReadError") and getattr(error, "status_code", None) != 200:
+        kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
+        dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
+        named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
+        if not (dropped or name in named or getattr(error, "status_code", None) == 200):
             return None
         retries = getattr(request.model, "max_retries", None)
         if retries is None:

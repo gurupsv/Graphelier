@@ -406,6 +406,19 @@ def ping() -> str:
 
 class APIError(Exception):
     pass
+class APIConnectionError(APIError):
+    pass
+class APITimeoutError(APIConnectionError):
+    pass
+# as langchain-openai renames them
+class OpenAIConnectionError(APIConnectionError):
+    pass
+class OpenAIStreamServerError(APIError):
+    pass
+class OpenAITimeoutError(APITimeoutError):
+    pass
+class OpenAIContextOverflowError(APIError):
+    pass
 
 fail, sent = [], []
 class Model(GenericFakeChatModel):
@@ -417,6 +430,19 @@ class Model(GenericFakeChatModel):
         if len(sent) in fail:
             raise (ValueError if fail[0] < 0 else APIError)("fetch failed")
         return super()._generate(messages, *args, **kwargs)
+
+request = type("Request", (), {{"model": Model(messages=iter([]))}})()
+def tries(error):
+    count = []
+    def handler(_):
+        count.append(1)
+        raise error("x")
+    try:
+        _stream_retry()[0].wrap_model_call(request, handler)
+    except Exception:
+        return len(count)
+print([tries(e) for e in (OpenAIConnectionError, OpenAIStreamServerError, OpenAITimeoutError, OpenAIContextOverflowError)])
+waited.clear()
 
 for failing, use_async in (([2, 3], False), ([2, 3], True), ([2, 3, 4], False), ([-1, 1], False)):
     fail[:], sent[:], waited[:] = failing, [], []
@@ -433,7 +459,7 @@ for failing, use_async in (([2, 3], False), ([2, 3], True), ([2, 3, 4], False), 
         );
         let o = Command::new(python).args(["-c", &script]).output().unwrap();
         // the same conversation is sent again (no step is repeated); it gives up after the model's retries; other errors pass
-        let want = "done [1, 3, 3, 3] [5, 20]\ndone [1, 3, 3, 3] [5, 20]\nAPIError [1, 3, 3, 3] [5, 20]\nValueError [1] []\n";
+        let want = "[3, 3, 1, 1]\ndone [1, 3, 3, 3] [5, 20]\ndone [1, 3, 3, 3] [5, 20]\nAPIError [1, 3, 3, 3] [5, 20]\nValueError [1] []\n";
         assert_eq!(String::from_utf8_lossy(&o.stdout), want, "{}", String::from_utf8_lossy(&o.stderr));
     }
 

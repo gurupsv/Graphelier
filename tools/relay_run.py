@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 49  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 50  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -1012,7 +1012,10 @@ def _stream_retry() -> list:
     def wait(request, error, tried):
         """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
         name = type(error).__name__
-        if name not in ("APIError", "RemoteProtocolError", "ReadError") and getattr(error, "status_code", None) != 200:
+        kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
+        dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
+        named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
+        if not (dropped or name in named or getattr(error, "status_code", None) == 200):
             return None
         retries = getattr(request.model, "max_retries", None)
         if retries is None:

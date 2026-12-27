@@ -291,8 +291,9 @@ Start at [AGENTS.md](../../AGENTS.md).
   _context_edits(..) + _call_limits(..)`, then `+ _tool_approval(..)` for an agent with "ask first" tools. All but the approval are written for
   every generated agent; those with a setting return `[]` when it is off.
 * **Mid-answer retry** (`_stream_retry()`, `nodegen::STREAM_RETRY_HELPER`, same text in `relay_run.py`): the client
-  library only retries before the answer starts, so an error sent in the stream (`APIError`, status 200) or a dropped
-  connection is retried here, the call alone, with the conversation kept. The count is the model's `max_retries` (node,
+  library only retries before the answer starts, so an error sent in the stream (`APIError`, status 200, and
+  langchain-openai's `OpenAIStreamServerError` / `OpenAIResponsesServerError`) or a dropped connection (any subclass of
+  `APIConnectionError` except a timeout) is retried here, the call alone, with the conversation kept. The count is the model's `max_retries` (node,
   else `LLM_MAX_RETRIES`, else the client's own); waits of 5, 20, then 60 s. Agents only
   (`runtime::tests::an_agent_retries_a_model_call_that_failed_mid_answer`).
 * **Tool settings** (`NodeCfg::tool_choice`, `parallel_tool_calls`; `nodegen::TOOL_SETTINGS_HELPER`, same text in
