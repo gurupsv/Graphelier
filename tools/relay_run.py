@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 48  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 49  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -999,6 +999,54 @@ def _context_edits(keep=0, trigger=0):
     return [ContextEditingMiddleware(edits=[edit])]
 
 
+def _stream_retry() -> list:
+    """Retries an agent's model call that failed after the answer had started (an error sent in the stream, a dropped
+    connection). The provider's client library only retries before that, so one such error would end the run; here only
+    the call is sent again and the conversation is kept. As many retries as the model has (the node's, else
+    LLM_MAX_RETRIES, else the provider's own), waiting 5, 20, then 60 seconds."""
+    import asyncio
+    import time
+
+    from langchain.agents.middleware import AgentMiddleware
+
+    def wait(request, error, tried):
+        """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
+        name = type(error).__name__
+        if name not in ("APIError", "RemoteProtocolError", "ReadError") and getattr(error, "status_code", None) != 200:
+            return None
+        retries = getattr(request.model, "max_retries", None)
+        if retries is None:
+            retries = getattr(getattr(request.model, "root_client", None), "max_retries", 0)
+        return min(5 * 4**tried, 60) if tried < retries else None
+
+    class _StreamRetry(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            tried = 0
+            while True:
+                try:
+                    return handler(request)
+                except Exception as error:
+                    seconds = wait(request, error, tried)
+                    if seconds is None:
+                        raise
+                    time.sleep(seconds)
+                    tried += 1
+
+        async def awrap_model_call(self, request, handler):
+            tried = 0
+            while True:
+                try:
+                    return await handler(request)
+                except Exception as error:
+                    seconds = wait(request, error, tried)
+                    if seconds is None:
+                        raise
+                    await asyncio.sleep(seconds)
+                    tried += 1
+
+    return [_StreamRetry()]
+
+
 def _call_limits(model: int = 0, tools: int = 0) -> list:
     """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
     LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls.
@@ -1430,6 +1478,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
                 + _summarization(make, c["summarize_after"], c["summarize_keep"])
                 + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"], own_options(c)), [m.strip() for m in c["fallback_models"] if m.strip()])
+                + _stream_retry()
                 + _context_edits(c["keep_tool_results"], c["clear_after"])
                 + _call_limits(c["max_model_calls"], c["max_tool_calls"])
                 + (_tool_options(c["tool_choice"].strip(), c["parallel_tool_calls"]) if agent_tools else [])

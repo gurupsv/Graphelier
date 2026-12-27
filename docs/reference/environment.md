@@ -20,7 +20,7 @@ These apply to every agent. LLM routers use the same request options.
 | `LLM_REASONING_EFFORT` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, passed as `reasoning_effort=`. |
 | `LLM_MAX_TOKENS` | Longest answer. |
 | `LLM_TOP_P`, `LLM_SEED` | Sampling options. Not every provider accepts them. |
-| `LLM_TIMEOUT`, `LLM_MAX_RETRIES` | Seconds per request, and retries of a model call. A node's *Retry attempts* re-runs the whole node instead. |
+| `LLM_TIMEOUT`, `LLM_MAX_RETRIES` | Seconds per request, and retries of a model call. An agent also retries, this many times, a call that fails after the answer started (waits of 5, 20, then 60 s). A node's *Retry attempts* re-runs the whole node instead. |
 | `LLM_TOOL_CHOICE` | `auto`, `required`, `none` or a tool name. |
 | `LLM_PARALLEL_TOOL_CALLS` | `1` or `0`. |
 | `LLM_MODEL_ARGS` | A JSON object passed to the provider's chat model, such as `{"presence_penalty": 1}`. |

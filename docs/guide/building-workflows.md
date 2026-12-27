@@ -152,6 +152,9 @@ once, so you can try the step offline.
   retries, `top_p` and seed. `LLM_MAX_MODEL_CALLS` ends the agent's run after that many calls, and on the last
   calls before it (three, or a tenth of the limit) the agent is told to give its answer; `LLM_MAX_TOOL_CALLS`
   refuses further tool calls (LangChain `ModelCallLimitMiddleware` and `ToolCallLimitMiddleware`).
+- **Errors in the middle of an answer:** an agent sends a model call again when it fails after the answer started (a
+  server error in the stream, a dropped connection), and keeps its conversation. It tries as often as the retries
+  setting says, else the provider's default, waiting 5, 20, then 60 seconds. Each failure shows in the run log.
 - **Fallback models:** when a call fails (an outage, or a rate limit after its retries), the same call goes to each
   listed model in turn. Use `provider:model` or `$VARIABLE` (LangChain `ModelFallbackMiddleware`). In mock runs a model whose name contains `unavailable`
   fails, so you can try this offline.

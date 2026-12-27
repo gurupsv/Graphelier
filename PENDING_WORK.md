@@ -45,6 +45,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   (not confirmed).
 * **Where:** `src/app.rs`, smoke tests.
 
+### P50. Retry mid-answer errors outside agents
+* **Why:** `_stream_retry` covers agents only. An LLM step, a router, a drawn loop's Model node and the summarising call
+  still fail on one error sent mid-stream, unless the node has *Retry attempts*.
+* **What:** send those calls through the same retry.
+* **Where:** `src/nodegen.rs` (`STREAM_RETRY_HELPER`, `MODEL_STEP_HELPER`) and `tools/relay_run.py`.
+
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints

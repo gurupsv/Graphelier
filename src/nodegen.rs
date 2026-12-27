@@ -470,7 +470,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let approval = if ask.is_empty() { String::new() } else { format!(" + _tool_approval({ask})") };
             let guards = guardrails_call(c);
             let middleware = format!(
-                "        middleware={guards}\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _context_edits({}, {})\n        + _call_limits({}, {}){options}{approval},\n",
+                "        middleware={guards}\n        + _summarization(lambda: {}, {}, {})\n        + _model_fallback(lambda name: {}, [{}])\n        + _stream_retry()\n        + _context_edits({}, {})\n        + _call_limits({}, {}){options}{approval},\n",
                 node_model_call(&model_expr(&c.model), c),
                 c.summarize_after,
                 c.summarize_keep,
@@ -1006,6 +1006,56 @@ pub const CHUNKED_CLEAR_HELPER: &str = "class _ChunkedClearToolUses(ClearToolUse
 
 /// Context editing of an agent; the node's numbers win, 0 = from the environment (design rule: no built-in values).
 const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: int = 0) -> list:\n    \"\"\"Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens.\n\n    Each number comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER. No `keep` = off,\n    no `trigger` = LangChain's own default. LLM_CLEAR_TOOL_INPUTS=1 also empties the arguments of the\n    cleared calls.\n    \"\"\"\n\n    def setting(name, own):\n        if own:\n            return own\n        value = os.environ.get(name, \"\").strip()\n        if not value:\n            return 0\n        try:\n            number = int(value)\n        except ValueError:\n            raise ValueError(f\"{name} must be a whole number, got {value!r}\") from None\n        if number < 0:\n            raise ValueError(f\"{name} must not be negative, got {value!r}\")\n        return number\n\n    keep = setting(\"LLM_KEEP_TOOL_RESULTS\", keep)\n    if not keep:\n        return []\n    trigger = setting(\"LLM_CLEAR_AFTER\", trigger)\n    inputs = os.environ.get(\"LLM_CLEAR_TOOL_INPUTS\", \"\").strip()\n    if inputs.lower() not in (\"\", \"0\", \"false\", \"no\", \"1\", \"true\", \"yes\"):\n        raise ValueError(f\"LLM_CLEAR_TOOL_INPUTS must be 1 or 0, got {inputs!r}\")\n    edit = _ChunkedClearToolUses(keep=keep, clear_tool_inputs=inputs.lower() in (\"1\", \"true\", \"yes\"), placeholder=CLEARED_PLACEHOLDER, **({\"trigger\": trigger} if trigger else {}))\n    return [ContextEditingMiddleware(edits=[edit])]\n";
+
+/// Retry of a model call that failed mid-answer, inside an agent (after the model fallback list, so the same model is tried
+/// again first). Same text in `tools/relay_run.py`.
+pub const STREAM_RETRY_HELPER: &str = r#"def _stream_retry() -> list:
+    """Retries an agent's model call that failed after the answer had started (an error sent in the stream, a dropped
+    connection). The provider's client library only retries before that, so one such error would end the run; here only
+    the call is sent again and the conversation is kept. As many retries as the model has (the node's, else
+    LLM_MAX_RETRIES, else the provider's own), waiting 5, 20, then 60 seconds."""
+    import asyncio
+    import time
+
+    from langchain.agents.middleware import AgentMiddleware
+
+    def wait(request, error, tried):
+        """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
+        name = type(error).__name__
+        if name not in ("APIError", "RemoteProtocolError", "ReadError") and getattr(error, "status_code", None) != 200:
+            return None
+        retries = getattr(request.model, "max_retries", None)
+        if retries is None:
+            retries = getattr(getattr(request.model, "root_client", None), "max_retries", 0)
+        return min(5 * 4**tried, 60) if tried < retries else None
+
+    class _StreamRetry(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            tried = 0
+            while True:
+                try:
+                    return handler(request)
+                except Exception as error:
+                    seconds = wait(request, error, tried)
+                    if seconds is None:
+                        raise
+                    time.sleep(seconds)
+                    tried += 1
+
+        async def awrap_model_call(self, request, handler):
+            tried = 0
+            while True:
+                try:
+                    return await handler(request)
+                except Exception as error:
+                    seconds = wait(request, error, tried)
+                    if seconds is None:
+                        raise
+                    await asyncio.sleep(seconds)
+                    tried += 1
+
+    return [_StreamRetry()]
+"#;
 
 /// Limits on the model and tool calls of one agent run (`LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS`). Same text in `tools/relay_run.py`.
 pub const CALL_LIMITS_HELPER: &str = r#"def _call_limits(model: int = 0, tools: int = 0) -> list:
@@ -1996,6 +2046,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(MODEL_FALLBACK_HELPER);
         out.push_str("\n\n");
     }
+    if code.contains("_stream_retry(") && !existing.contains("def _stream_retry(") {
+        out.push_str(STREAM_RETRY_HELPER);
+        out.push_str("\n\n");
+    }
     if code.contains("_call_limits(") && !existing.contains("def _call_limits(") {
         out.push_str(CALL_LIMITS_HELPER);
         out.push_str("\n\n");
@@ -2094,7 +2148,7 @@ mod tests {
         g.node_mut(id).unwrap().cfg.tools = vec!["lookup".into()];
         let off = node_def(g.node(id).unwrap(), "State");
         assert!(off.contains("tools=[lookup],\n        middleware=_guardrails([], \"\", \"\")\n        + _summarization(lambda: init_chat_model("), "{off}");
-        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _context_edits(0, 0)\n        + _call_limits(0, 0) + _tool_options(\"\", None),\n"), "{off}");
+        assert!(off.contains(", 0, 0)\n        + _model_fallback(lambda name: init_chat_model(name, **_llm_options()), [])\n        + _stream_retry()\n        + _context_edits(0, 0)\n        + _call_limits(0, 0) + _tool_options(\"\", None),\n"), "{off}");
         assert!(!off.contains("_tool_approval"), "{off}");
         {
             let c = &mut g.node_mut(id).unwrap().cfg;

@@ -363,6 +363,7 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/relay_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_FALLBACK_HELPER), "tools/relay_run.py _model_fallback drifted from nodegen::MODEL_FALLBACK_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_APPROVAL_HELPER), "tools/relay_run.py _tool_approval drifted from nodegen::TOOL_APPROVAL_HELPER");
+        assert!(RELAY_RUN_PY.contains(crate::nodegen::STREAM_RETRY_HELPER), "tools/relay_run.py _stream_retry drifted from nodegen::STREAM_RETRY_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CALL_LIMITS_HELPER), "tools/relay_run.py _call_limits drifted from nodegen::CALL_LIMITS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::LLM_OPTIONS_HELPER), "tools/relay_run.py _llm_options drifted from nodegen::LLM_OPTIONS_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::STATE_HELPER), "tools/relay_run.py _state drifted from nodegen::STATE_HELPER");
@@ -379,6 +380,61 @@ mod tests {
         assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
         assert!(RELAY_RUN_PY.contains(crate::nodegen::ENV_TEMPERATURE_HELPER), "tools/relay_run.py _env_temperature drifted from nodegen::ENV_TEMPERATURE_HELPER");
         assert!(RELAY_RUN_PY.contains(&format!("ROUTER_TEMPERATURE_VAR = \"{}\"", crate::nodegen::ROUTER_TEMPERATURE_VAR)));
+    }
+
+    #[test]
+    fn an_agent_retries_a_model_call_that_failed_mid_answer() {
+        let Some(python) = python() else { return };
+        let script = format!(
+            r#"import asyncio, os, time
+{}
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
+
+waited = []
+time.sleep = waited.append
+async def no_wait(seconds):
+    waited.append(seconds)
+asyncio.sleep = no_wait
+
+@tool
+def ping() -> str:
+    """ping"""
+    return "pong"
+
+class APIError(Exception):
+    pass
+
+fail, sent = [], []
+class Model(GenericFakeChatModel):
+    max_retries: int = 2
+    def bind_tools(self, tools, **kwargs):
+        return self
+    def _generate(self, messages, *args, **kwargs):
+        sent.append(len(messages))
+        if len(sent) in fail:
+            raise (ValueError if fail[0] < 0 else APIError)("fetch failed")
+        return super()._generate(messages, *args, **kwargs)
+
+for failing, use_async in (([2, 3], False), ([2, 3], True), ([2, 3, 4], False), ([-1, 1], False)):
+    fail[:], sent[:], waited[:] = failing, [], []
+    replies = iter([AIMessage("", tool_calls=[{{"name": "ping", "args": {{}}, "id": "c1"}}]), AIMessage("done")])
+    agent = create_agent(Model(messages=replies), tools=[ping], middleware=_stream_retry())
+    start = {{"messages": [("user", "go")]}}
+    try:
+        result = asyncio.run(agent.ainvoke(start)) if use_async else agent.invoke(start)
+        print(result["messages"][-1].content, sent, waited)
+    except Exception as error:
+        print(type(error).__name__, sent, waited)
+"#,
+            crate::nodegen::STREAM_RETRY_HELPER
+        );
+        let o = Command::new(python).args(["-c", &script]).output().unwrap();
+        // the same conversation is sent again (no step is repeated); it gives up after the model's retries; other errors pass
+        let want = "done [1, 3, 3, 3] [5, 20]\ndone [1, 3, 3, 3] [5, 20]\nAPIError [1, 3, 3, 3] [5, 20]\nValueError [1] []\n";
+        assert_eq!(String::from_utf8_lossy(&o.stdout), want, "{}", String::from_utf8_lossy(&o.stderr));
     }
 
     #[test]
