@@ -19,7 +19,7 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
   `unsaved`, ...) so every panel works on "the current workflow". Other documents are parked in `App::docs`
   as `Doc`; `switch_to` swaps them (`capture` / `install`). The slot `docs[active]` is a placeholder: never
   read it. When adding a per-workflow field, add it to `Doc`, `Doc::new`, `capture` and `install`; global UI
-  state (tool, snap, search, inspector_open, toast, modals) stays on `App`.
+  state (tool, search, inspector_open, toast, modals) stays on `App`.
 * Always open graphs through `App::open_graph(graph, name, reuse_pristine)`, never by assigning
   `self.graph`. `is_pristine()` (the startup sample or an untouched blank) is replaced instead of keeping a
   useless tab. There is always at least one tab (`close_doc` on the last one leaves a blank workflow).

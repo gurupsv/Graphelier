@@ -10,12 +10,14 @@
 //!
 //! Lanes help some graphs and hurt others, so steps 3 to 5 are done in a few ways, the lines of each are routed, and
 //! the arrangement with the tidiest lines (few crossings, then few turns, then short) is kept.
+//!
+//! Every card ends with its centre on the canvas grid. `align` puts cards that stand elsewhere on it.
 
 use std::collections::{HashMap, HashSet};
 
 use egui::{pos2, vec2, Pos2, Rect, Vec2};
 
-use crate::model::{Graph, Kind, NodeId};
+use crate::model::{snapped, Graph, Kind, NodeId, GRID, HALF_GRID};
 
 const H_GAP: f32 = 56.0;
 const V_GAP: f32 = 56.0;
@@ -213,11 +215,88 @@ pub fn arrange_selection(g: &mut Graph, ids: &[NodeId]) {
     let back = before - bounds(&part.nodes).center();
     let cards: Vec<Rect> = part.nodes.iter().map(|n| card(n).translate(back)).collect();
     let others: Vec<Rect> = g.nodes.iter().filter(|n| !chosen(n.id)).map(|n| card(n).expand(CLEAR)).collect();
+    // by whole grid steps, so that the cards stay on the grid; `CLEAR` leaves room for the rounding
     let shift = back + clear_shift(&cards, &others);
+    let shift = vec2(snapped(shift.x, GRID), snapped(shift.y, GRID));
     for n in &part.nodes {
         if let Some(node) = g.node_mut(n.id) {
-            node.pos = (n.pos + shift).round();
+            node.pos = n.pos + shift;
         }
+    }
+}
+
+/// Whether the centres of the cards in `ids` are on the grid.
+pub fn aligned(g: &Graph, ids: &[NodeId]) -> bool {
+    g.nodes.iter().filter(|n| ids.contains(&n.id)).all(|n| (n.kind.on_grid(n.pos) - n.pos).length() < 0.01)
+}
+
+/// Moves the cards in `ids` to the nearest place on the grid, keeping the arrangement. Ports that are joined and
+/// nearly in line come exactly in line. A card that would newly cover another goes to the nearest place that is free.
+pub fn align(g: &mut Graph, ids: &[NodeId]) {
+    let lr = g.settings.left_to_right;
+    let across = |p: Pos2| if lr { p.y } else { p.x };
+    let card = |n: &crate::model::Node, corner: Pos2| Rect::from_min_size(corner, n.kind.size());
+    let chosen: Vec<usize> = (0..g.nodes.len()).filter(|&i| ids.contains(&g.nodes[i].id)).collect();
+    let centres: Vec<Pos2> = g.nodes.iter().map(|n| card(n, n.pos).center()).collect();
+
+    // ---- lines that are nearly straight: their cards are moved across the flow as one ----
+    // Each card has a group and how far it is to stand from the group's line, a whole number of grid steps.
+    let mut group: Vec<(usize, f32)> = (0..g.nodes.len()).map(|i| (i, 0.0)).collect();
+    let mut nearly: Vec<(f32, usize, usize, f32)> = vec![];
+    for e in &g.edges {
+        let at = |id| chosen.iter().copied().find(|&i| g.nodes[i].id == id);
+        let (Some(a), Some(b)) = (at(e.from), at(e.to)) else { continue };
+        let (Some(out), Some(into)) = (g.out_port(e.from, e.port), g.in_port(e.to, e.to_port)) else { continue };
+        // where the centre of `b` stands from that of `a` when the line is straight
+        let apart = (across(out) - across(centres[a])) - (across(into) - across(centres[b]));
+        let bend = (across(into) - across(out)).abs();
+        if a != b && bend <= HALF_GRID && (apart - snapped(apart, GRID)).abs() < 0.01 {
+            nearly.push((bend, a, b, apart));
+        }
+    }
+    nearly.sort_by(|x, y| x.0.total_cmp(&y.0));
+    for (_, a, b, apart) in nearly {
+        let ((ga, from_a), (gb, from_b)) = (group[a], group[b]);
+        if ga == gb {
+            continue;
+        }
+        let by = from_a + apart - from_b;
+        let joined: Vec<(usize, f32)> =
+            chosen.iter().filter_map(|&i| if group[i].0 == ga { Some((i, group[i].1)) } else { (group[i].0 == gb).then(|| (i, group[i].1 + by)) }).collect();
+        // a long row of small steps is a slant, not a line that is nearly straight
+        let lines = || joined.iter().map(|&(i, from)| across(centres[i]) - from);
+        if lines().fold(f32::MIN, f32::max) - lines().fold(f32::MAX, f32::min) <= HALF_GRID {
+            for (i, from) in joined {
+                group[i] = (ga, from);
+            }
+        }
+    }
+
+    // ---- the nearest places ----
+    let before: Vec<Rect> = g.nodes.iter().map(|n| card(n, n.pos)).collect();
+    let mut after = before.clone();
+    for &i in &chosen {
+        let line: Vec<f32> = chosen.iter().filter(|&&j| group[j].0 == group[i].0).map(|&j| across(centres[j]) - group[j].1).collect();
+        let to = snapped(line.iter().sum::<f32>() / line.len() as f32, GRID) + group[i].1;
+        let c = centres[i];
+        let c = if lr { pos2(snapped(c.x, GRID), to) } else { pos2(to, snapped(c.y, GRID)) };
+        after[i] = Rect::from_center_size(c, before[i].size());
+    }
+
+    // ---- cards that now cover one they did not cover ----
+    let mut steps: Vec<Vec2> = (-20..=20).flat_map(|x| (-20..=20).map(move |y| vec2(x as f32, y as f32) * GRID)).collect();
+    // the nearest first and, of two as near, the one along the flow: it keeps a line straight
+    steps.sort_by(|a, b| a.length_sq().total_cmp(&b.length_sq()).then(across(a.to_pos2()).abs().total_cmp(&across(b.to_pos2()).abs())));
+    let mut settled: Vec<usize> = (0..g.nodes.len()).filter(|i| !chosen.contains(i)).collect();
+    for &i in &chosen {
+        let free = |r: Rect| settled.iter().all(|&j| !r.intersects(after[j]) || before[i].intersects(before[j]));
+        if let Some(by) = steps.iter().find(|&&by| free(after[i].translate(by))) {
+            after[i] = after[i].translate(*by);
+        }
+        settled.push(i);
+    }
+    for i in chosen {
+        g.nodes[i].pos = after[i].min;
     }
 }
 
@@ -370,7 +449,7 @@ impl Ranked {
     let max_x = (0..n).map(|i| cx[i] + w[i] / 2.0).fold(f32::NEG_INFINITY, f32::max);
     let shift = centre - (min_x + max_x) / 2.0;
     for i in 0..n {
-        let (across, along) = ((cx[i] + shift - w[i] / 2.0).round(), (cy[layer[i]] - h[i] / 2.0).round());
+        let (across, along) = (snapped(cx[i] + shift, GRID) - w[i] / 2.0, snapped(cy[layer[i]], GRID) - h[i] / 2.0);
         g.nodes[i].pos = if lr { pos2(along, across) } else { pos2(across, along) };
     }
 }
@@ -671,6 +750,7 @@ mod tests {
         let before = others(&g);
         arrange_selection(&mut g, &chosen);
         assert_eq!(others(&g), before);
+        assert!(aligned(&g, &chosen));
         assert!(!rects_overlap(&g));
         let y = |id| g.node(id).unwrap().pos.y;
         assert!(y(chosen[0]) < y(chosen[1]) && y(chosen[1]) < y(chosen[2]));
@@ -679,6 +759,98 @@ mod tests {
         let at = g.nodes[2].pos;
         arrange_selection(&mut g, &[ids[2]]);
         assert_eq!(g.nodes[2].pos, at);
+    }
+
+    fn all(g: &Graph) -> Vec<NodeId> {
+        g.nodes.iter().map(|n| n.id).collect()
+    }
+
+    /// How far each edge is from being a straight line.
+    fn bends(g: &Graph) -> Vec<f32> {
+        let bend = |e: &crate::model::Edge| {
+            let d = g.in_port(e.to, e.to_port).unwrap() - g.out_port(e.from, e.port).unwrap();
+            if g.settings.left_to_right { d.y.abs() } else { d.x.abs() }
+        };
+        g.edges.iter().map(bend).collect()
+    }
+
+    #[test]
+    fn aligning_straightens_what_was_built_with_corners_on_the_grid() {
+        for lr in [false, true] {
+            let mut g = chain(&[Kind::Start, Kind::Agent, Kind::Conditional, Kind::Merge, Kind::Tool, Kind::End]);
+            g.settings.left_to_right = lr;
+            let rule = |n: &str| crate::model::Rule { name: n.into(), expr: None };
+            g.nodes[2].rules = vec![rule("a")];
+            g.edges.remove(2);
+            g.edges.remove(2); // the merge has two ports, neither in its middle: it stands alone
+            for (i, n) in g.nodes.iter_mut().enumerate() {
+                // as near in line as whole steps of the corner allow
+                let middle = if lr { n.kind.size().y } else { n.kind.size().x } / 2.0;
+                let (along, across) = (i as f32 * 320.0, snapped(200.0 - middle, GRID));
+                n.pos = if lr { pos2(along, across) } else { pos2(across, along) };
+            }
+            let before: Vec<Pos2> = g.nodes.iter().map(|n| n.pos).collect();
+            assert!(bends(&g).iter().any(|b| *b > 0.5) && !aligned(&g, &all(&g)));
+            let ids = all(&g);
+            align(&mut g, &ids);
+            assert!(aligned(&g, &ids));
+            assert_eq!(bends(&g), [0.0; 3], "lr {lr}");
+            assert!(g.nodes.iter().zip(&before).all(|(n, b)| (n.pos - *b).length() <= GRID * 1.5), "nothing went far");
+            let once: Vec<Pos2> = g.nodes.iter().map(|n| n.pos).collect();
+            align(&mut g, &ids);
+            assert_eq!(once, g.nodes.iter().map(|n| n.pos).collect::<Vec<_>>(), "twice is once");
+        }
+    }
+
+    #[test]
+    fn a_card_nearly_under_a_branch_comes_straight_under_its_port() {
+        let mut g = Graph::default();
+        let rule = |n: &str| crate::model::Rule { name: n.into(), expr: None };
+        let r = g.push_node(Kind::Conditional, "r".into(), "r".into(), vec![rule("a"), rule("b")]);
+        let a = g.push_node(Kind::Agent, "a".into(), "a".into(), vec![]);
+        g.connect(r, 1, a, 0);
+        g.node_mut(r).unwrap().pos = pos2(3.0, 0.0);
+        let port = g.out_port(r, 1).unwrap().x;
+        g.node_mut(a).unwrap().pos = pos2(port - 109.0 + 7.0, 203.0);
+        align(&mut g, &[r, a]);
+        assert_eq!(bends(&g), [0.0]);
+        assert!(aligned(&g, &[r, a]));
+    }
+
+    #[test]
+    fn aligning_a_slant_does_not_flatten_it() {
+        let mut g = chain(&[Kind::Agent; 8]);
+        for (i, n) in g.nodes.iter_mut().enumerate() {
+            n.pos = pos2(i as f32 * 7.0, i as f32 * 150.0);
+        }
+        let before: Vec<Pos2> = g.nodes.iter().map(|n| n.pos).collect();
+        let ids = all(&g);
+        align(&mut g, &ids);
+        assert!(g.nodes.iter().zip(before).all(|(n, b)| (n.pos.x - b.x).abs() <= HALF_GRID * 1.5));
+    }
+
+    #[test]
+    fn aligning_covers_no_card_and_moves_only_the_chosen() {
+        // cards a pixel or two apart, packed so that rounding alone would push some onto each other
+        let mut g = Graph::default();
+        for i in 0..16 {
+            let id = g.push_node(Kind::Agent, format!("a{i}"), format!("a{i}"), vec![]);
+            g.node_mut(id).unwrap().pos = pos2((i % 4) as f32 * 220.0, (i / 4) as f32 * 76.0);
+        }
+        assert!(!rects_overlap(&g));
+        let still = g.nodes[5].id;
+        let ids: Vec<NodeId> = all(&g).into_iter().filter(|&id| id != still).collect();
+        let at = g.nodes[5].pos;
+        align(&mut g, &ids);
+        assert!(!rects_overlap(&g) && aligned(&g, &ids));
+        assert_eq!(g.nodes[5].pos, at);
+        // cards that lay on each other already are left so
+        let mut g = chain(&[Kind::Agent, Kind::Tool]);
+        g.nodes[1].pos = pos2(30.0, 30.0);
+        let ids = all(&g);
+        align(&mut g, &ids);
+        assert!((g.nodes[1].pos - pos2(30.0, 30.0)).length() < GRID && aligned(&g, &ids));
+        align(&mut Graph::default(), &[]);
     }
 
     #[test]
@@ -787,6 +959,7 @@ mod tests {
                 g.settings.left_to_right = lr;
                 auto_layout(&mut g);
                 assert!(!rects_overlap(&g));
+                assert!(aligned(&g, &all(&g)));
                 let lines = crate::route::route(&crate::route::cards(&g), &crate::route::links(&g), lr);
                 turns += lines.iter().map(|l| l.len().saturating_sub(2)).sum::<usize>();
                 for (i, line) in lines.iter().enumerate() {
@@ -803,6 +976,6 @@ mod tests {
             }
         }
         // ceilings, so that a change cannot quietly tangle the lines more
-        assert!(crossings <= 24 && turns <= 215, "{crossings} crossings, {turns} turns");
+        assert!(crossings <= 24 && turns <= 222, "{crossings} crossings, {turns} turns");
     }
 }

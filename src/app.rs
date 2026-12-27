@@ -16,7 +16,6 @@ pub const TABS_H: f32 = 54.0;
 pub const STATUS_H: f32 = 34.0;
 pub const LIBRARY_W: f32 = 248.0;
 pub const INSPECTOR_W: f32 = 306.0;
-pub const GRID: f32 = 16.0;
 /// What the canvas keeps when the panels beside it are wide.
 const CANVAS_MIN_W: f32 = 360.0;
 
@@ -94,7 +93,6 @@ pub struct App {
     /// Canvas pan in screen pixels, relative to the canvas top-left.
     pub pan: Vec2,
     pub zoom: f32,
-    pub snap: bool,
     pub search: String,
     pub inspector_open: bool,
     pub library_open: bool,
@@ -193,7 +191,6 @@ impl App {
             tool: Tool::Select,
             pan: Vec2::ZERO,
             zoom: 1.0,
-            snap: true,
             search: String::new(),
             inspector_open: panels.inspector,
             library_open: panels.library,

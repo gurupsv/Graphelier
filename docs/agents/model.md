@@ -164,7 +164,8 @@ Start at [AGENTS.md](../../AGENTS.md).
   `transfer_to_*` tool the prompt names. Tests:
   `runner::tests::command_routing_and_an_agent_handoff_run_in_the_module_and_the_runtime`,
   fixture `command_authoring.py`.
-* `port_offsets(n, width)`: horizontal port positions; spacing is 72 px, tightened for many ports.
+* `port_offsets(n, width)`: port positions from the middle of the card; spacing is about 72 px, tightened for many
+  ports and rounded to the grid, or to the half grid when that is too tight (see `ui.md`, Grid).
 
 ## Authoring model (graphs built in Relay)
 

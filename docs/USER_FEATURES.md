@@ -249,6 +249,13 @@ those blocks out by the connections between them, about where they were, and lea
 alone. Where the result would cover another block, it goes to the nearest clear place. Undo puts it back. Click the
 background to clear the selection and arrange everything again.
 
+**Align to grid.** Puts the middle of every block on the 16 px grid and keeps the arrangement and the view; with two or
+more blocks selected, only those move. Lines that were nearly straight become straight, and no block is put on top of
+another. Undo puts them back. The button is greyed out when there is nothing to move, and reads *Align* on a narrow
+canvas. *Auto-layout* and *Arrange selection* always end on the grid. Lines run on the grid or halfway between its dots;
+*asks* and handoff lines are slanted and do not. *Snap on / off* in the status bar says whether blocks you drag, add or
+paste land on the grid; Relay remembers it.
+
 A straight run of more than 8 blocks is folded into columns (rows, left to right) of at most 8. A run with a loop or
 a skipping edge beside it is not folded.
 

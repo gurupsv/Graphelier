@@ -4,6 +4,8 @@
 //! keeps the plain shape (one step between the ports, or a loop round the far side) when that hits no card, and is
 //! otherwise the cheapest path on a grid of lines taken from the card edges (A*, penalising length, bends, crossings
 //! and running along an unrelated line). Unrelated lines that still lie on each other are then moved apart.
+//!
+//! Lines run on the half grid, all but the stretches that end at a port that is off it.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -12,7 +14,7 @@ use std::rc::Rc;
 
 use egui::{pos2, Pos2, Rect};
 
-use crate::model::{Graph, NodeId};
+use crate::model::{snapped, Graph, NodeId, HALF_GRID};
 
 /// Distance a routed line keeps from a card, and the straight stretch it leaves a port with.
 /// Room between two cards that a line going back up takes rather than passing right of both.
@@ -85,6 +87,11 @@ pub fn segment_meets(a: Pos2, b: Pos2, r: Rect) -> bool {
     t0 <= t1
 }
 
+/// `v` on the half grid, where lines run.
+fn half(v: f32) -> f32 {
+    snapped(v, HALF_GRID)
+}
+
 fn swap(p: Pos2) -> Pos2 {
     pos2(p.y, p.x)
 }
@@ -108,27 +115,31 @@ fn plain(cards: &[Rect], link: &Link, nth: &mut usize) -> Vec<Pos2> {
         let side = |p: Pos2| cards.iter().find(|c| c.expand(1.0).contains(p));
         if let (Some(from), Some(to)) = (side(a), side(b)) {
             if to.left() - from.right() >= WIDE_LANE {
-                let x = (from.right() + to.left()) / 2.0;
-                return vec![a, pos2(a.x, a.y + 20.0), pos2(x, a.y + 20.0), pos2(x, b.y - 20.0), pos2(b.x, b.y - 20.0), b];
+                let x = half((from.right() + to.left()) / 2.0);
+                let (down, up) = (half(a.y + 20.0), half(b.y - 20.0));
+                return vec![a, pos2(a.x, down), pos2(x, down), pos2(x, up), pos2(b.x, up), b];
             }
         }
         // A loop leaves downwards, runs up past the right of both cards and enters from above. The n-th one takes
         // its own heights, clear of the middle of the gap where forward lines run.
-        let d = [20.0, 14.0, 36.0, 42.0][*nth % 4];
+        let d = [24.0, 16.0, 40.0, 48.0][*nth % 4];
         let right = cards
             .iter()
             .filter(|c| c.expand(1.0).contains(a) || c.expand(1.0).contains(b))
             .map(|c| c.right())
             .fold(a.x.max(b.x), f32::max)
             + 34.0
-            + 14.0 * *nth as f32;
+            + 16.0 * *nth as f32;
         *nth += 1;
-        return vec![a, pos2(a.x, a.y + d), pos2(right, a.y + d), pos2(right, b.y - d), pos2(b.x, b.y - d), b];
+        let (right, down, up) = (half(right), half(a.y + d), half(b.y - d));
+        return vec![a, pos2(a.x, down), pos2(right, down), pos2(right, up), pos2(b.x, up), b];
     }
     if (b.x - a.x).abs() < 0.5 {
         return vec![a, b];
     }
     let mid = a.y + (b.y - a.y) * 0.5;
+    // between ports that are very close there may be no room for the rounding
+    let mid = Some(half(mid)).filter(|m| *m > a.y + 4.0 && *m < b.y - 4.0).unwrap_or(mid);
     vec![a, pos2(a.x, mid), pos2(b.x, mid), b]
 }
 
@@ -158,7 +169,8 @@ fn route_down(cards: &[Rect], links: &[Option<Link>]) -> Vec<Vec<Pos2>> {
     if !blocked.is_empty() {
         // short ones first: they have the fewest ways round
         blocked.sort_by_key(|&i| links[i].map_or(0, |l| (l.b - l.a).length() as u32));
-        let grid = Grid::new(cards, links);
+        let grid = Grid::new(cards, links, true);
+        let mut fine = None;
         let mut done: Vec<bool> = (0..lines.len()).map(|i| !blocked.contains(&i)).collect();
         for &i in &blocked {
             let Some(link) = links[i] else { continue };
@@ -167,7 +179,9 @@ fn route_down(cards: &[Rect], links: &[Option<Link>]) -> Vec<Vec<Pos2>> {
                 .flat_map(|j| lines[j].windows(2).map(|s| (s[0], s[1])))
                 .collect();
             // with no way round (cards on top of each other) the plain shape stays
-            if let Some(found) = grid.path(&link, &others) {
+            // where the half grid has no way through a narrow gap, one off it may
+            let found = grid.path(&link, &others).or_else(|| fine.get_or_insert_with(|| Grid::new(cards, links, false)).path(&link, &others));
+            if let Some(found) = found {
                 lines[i] = found;
             }
             done[i] = true;
@@ -185,6 +199,8 @@ struct Grid<'a> {
     ys: Vec<f32>,
     /// How many cards each step passes through.
     walls: Steps<u16>,
+    /// The lines are on the half grid.
+    halves: bool,
 }
 
 #[derive(Clone)]
@@ -217,16 +233,17 @@ fn index(v: &[f32], value: f32) -> usize {
 }
 
 impl<'a> Grid<'a> {
-    fn new(cards: &'a [Rect], links: &[Option<Link>]) -> Self {
-        let mut xs: Vec<f32> = cards.iter().flat_map(|c| [c.left() - MARGIN, c.right() + MARGIN]).collect();
-        let mut ys: Vec<f32> = cards.iter().flat_map(|c| [c.top() - MARGIN, c.bottom() + MARGIN]).collect();
+    fn new(cards: &'a [Rect], links: &[Option<Link>], halves: bool) -> Self {
+        let half = |v: f32| if halves { half(v) } else { v };
+        let mut xs: Vec<f32> = cards.iter().flat_map(|c| [half(c.left() - MARGIN), half(c.right() + MARGIN)]).collect();
+        let mut ys: Vec<f32> = cards.iter().flat_map(|c| [half(c.top() - MARGIN), half(c.bottom() + MARGIN)]).collect();
         for l in links.iter().flatten() {
             xs.extend([l.a.x, l.b.x]);
-            ys.extend([l.a.y + MARGIN, l.b.y - MARGIN]);
+            ys.extend([half(l.a.y + MARGIN), half(l.b.y - MARGIN)]);
         }
         let (xs, ys) = (sorted(xs), sorted(ys));
         let empty = vec![0; xs.len() * ys.len()];
-        let mut grid = Grid { cards, xs, ys, walls: Steps { flat: empty.clone(), upright: empty } };
+        let mut grid = Grid { cards, xs, ys, walls: Steps { flat: empty.clone(), upright: empty }, halves };
         let mut walls = grid.walls.clone();
         for card in cards {
             grid.wall(&mut walls, *card, |n| *n += 1);
@@ -235,9 +252,15 @@ impl<'a> Grid<'a> {
         grid
     }
 
+    /// A card and the room kept around it. That is a little less than the distance of the lines taken from its edges,
+    /// which rounding can bring half a step nearer.
+    fn kept(&self, card: Rect) -> Rect {
+        card.expand(MARGIN - if self.halves { 1.0 + HALF_GRID / 2.0 } else { 2.0 })
+    }
+
     /// Apply `change` to every step that passes through the card and the room kept around it.
     fn wall(&self, steps: &mut Steps<u16>, card: Rect, change: impl Fn(&mut u16)) {
-        let w = card.expand(MARGIN - 2.0);
+        let w = self.kept(card);
         let nx = self.xs.len();
         for y in within(&self.ys, w.top(), w.bottom()) {
             for x in reaching(&self.xs, w.left(), w.right()) {
@@ -281,13 +304,14 @@ impl<'a> Grid<'a> {
     /// The cheapest way from `link.a` to `link.b` round the cards; `others` are the unrelated lines already placed.
     fn path(&self, link: &Link, others: &[(Pos2, Pos2)]) -> Option<Vec<Pos2>> {
         let (nx, ny) = (self.xs.len(), self.ys.len());
-        let start = (index(&self.xs, link.a.x), index(&self.ys, link.a.y + MARGIN));
-        let goal = (index(&self.xs, link.b.x), index(&self.ys, link.b.y - MARGIN));
+        let half = |v: f32| if self.halves { half(v) } else { v };
+        let start = (index(&self.xs, link.a.x), index(&self.ys, half(link.a.y + MARGIN)));
+        let goal = (index(&self.xs, link.b.x), index(&self.ys, half(link.b.y - MARGIN)));
         let at = |x: usize, y: usize| pos2(self.xs[x], self.ys[y]);
         // A card the line starts or ends inside (cards overlapping) cannot be kept clear of.
         let mut walls = std::borrow::Cow::Borrowed(&self.walls);
         for card in self.cards {
-            let w = card.expand(MARGIN - 2.0);
+            let w = self.kept(*card);
             if w.contains(at(start.0, start.1)) || w.contains(at(goal.0, goal.1)) {
                 self.wall(walls.to_mut(), *card, |n| *n -= 1);
             }
@@ -471,7 +495,11 @@ mod tests {
     fn a_line_with_nothing_in_its_way_keeps_the_plain_shape() {
         let cards = [card(0.0, 0.0), card(300.0, 200.0)];
         let lines = route(&cards, &[link((1, &cards[0]), (2, &cards[1]))], false);
-        assert_eq!(lines[0], [pos2(100.0, 64.0), pos2(100.0, 132.0), pos2(400.0, 132.0), pos2(400.0, 200.0)]);
+        assert_eq!(lines[0], [pos2(100.0, 64.0), pos2(100.0, 136.0), pos2(400.0, 136.0), pos2(400.0, 200.0)]);
+        // the run is on the half grid, except in a gap that is too small for it
+        let close = [card(0.0, 0.0), card(300.0, 71.0)];
+        let line = &route(&close, &[link((1, &close[0]), (2, &close[1]))], false)[0];
+        assert!(line[1].y > 64.0 && line[1].y < 71.0, "{line:?}");
     }
 
     #[test]
@@ -518,6 +546,11 @@ mod tests {
                 let (cards, links) = (cards(&g), links(&g));
                 let lines = route(&cards, &links, lr);
                 let mut crossed = 0;
+                // with the cards on the grid, so is every stretch of every line
+                let on = |s: &[Pos2]| if s[0].x == s[1].x { s[0].x == half(s[0].x) } else { s[0].y == s[1].y && s[0].y == half(s[0].y) };
+                for (i, line) in lines.iter().enumerate() {
+                    assert!(line.windows(2).all(on), "fixture {n} lr {lr}: edge {i} is off the grid: {line:?}");
+                }
                 for (i, line) in lines.iter().enumerate() {
                     assert!(clear(line, &cards), "fixture {n} lr {lr}: edge {i} is behind a card: {line:?}");
                     for (j, other) in lines.iter().enumerate().take(i) {

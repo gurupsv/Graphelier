@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use egui::{pos2, vec2, Id, Key, Pos2, Rect, Ui, Vec2};
 
 use crate::app::{App, Sel};
-use crate::library::snap_pos;
 use crate::model::{Edge, EdgeKind, Kind, Node, NodeId, ToolDef};
 
 /// What was copied: the nodes, the edges between them and the tools and MCP servers their agents use.
@@ -182,6 +181,10 @@ impl App {
     fn insert(&mut self, clip: &Clip, at: Option<Pos2>, now: f64) {
         let bounds = clip.nodes.iter().fold(Rect::NOTHING, |r, n| r.union(Rect::from_min_size(n.pos, n.kind.size())));
         let mut shift = at.map_or(vec2(STEP, STEP), |c| c - bounds.center());
+        // one shift for the whole group, so that it keeps its shape
+        if let Some(n) = clip.nodes.first() {
+            shift = self.place(n.kind, n.pos + shift) - n.pos;
+        }
         // never exactly on top of a node: a paste would look like nothing happened
         let covers = |g: &crate::model::Graph, shift: Vec2| clip.nodes.iter().any(|n| g.nodes.iter().any(|m| (m.pos - (n.pos + shift)).length() < 8.0));
         for _ in 0..64 {
@@ -190,7 +193,6 @@ impl App {
             }
             shift += vec2(STEP, STEP);
         }
-        let snap = self.snap;
         let mut ids: Vec<(NodeId, NodeId)> = vec![];
         let mut idents: Vec<(String, String)> = vec![];
         for n in &clip.nodes {
@@ -203,7 +205,7 @@ impl App {
             let base = self.graph.base_dir.clone();
             if let Some(m) = self.graph.node_mut(id) {
                 m.cfg = n.cfg.clone();
-                m.pos = snap_pos(n.pos + shift, snap);
+                m.pos = n.pos + shift;
                 let sub = m.cfg.subgraph.trim().to_string();
                 if !sub.is_empty() && clip.base_dir != base {
                     m.cfg.subgraph = crate::model::relative_to(base.as_deref(), &crate::model::subgraph_dir(clip.base_dir.as_deref(), &sub));
@@ -297,6 +299,22 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_group_keeps_its_shape_and_its_first_block_lands_on_the_grid() {
+        for snap in [true, false] {
+            let (mut app, a, b) = app();
+            app.config.snap = snap;
+            app.graph.node_mut(b).unwrap().pos = pos2(107.0, 325.0);
+            app.set_selection(vec![a, b]);
+            app.copy_selection(0.0);
+            app.paste(Some(pos2(503.0, 501.0)), 0.0);
+            let new = app.selection();
+            let at = |id| app.graph.node(id).unwrap().pos;
+            assert_eq!(at(new[1]) - at(new[0]), vec2(7.0, 125.0));
+            assert_eq!(crate::layout::aligned(&app.graph, &new[..1]), snap);
+        }
+    }
+
+    #[test]
     fn a_paste_into_another_tab_brings_the_tools_along() {
         let (mut app, a, _) = app();
         app.set_selection(vec![a]);
@@ -307,7 +325,7 @@ mod tests {
         assert_eq!(app.graph.nodes.len(), 3);
         assert_eq!(app.graph.tools.iter().filter(|t| t.name == "look").count(), 1);
         let n = app.graph.node(app.selection()[0]).unwrap();
-        assert!((Rect::from_min_size(n.pos, n.kind.size()).center() - pos2(500.0, 500.0)).length() <= crate::app::GRID);
+        assert!((Rect::from_min_size(n.pos, n.kind.size()).center() - pos2(500.0, 500.0)).length() <= crate::model::GRID);
     }
 
     #[test]

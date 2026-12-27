@@ -357,11 +357,15 @@ impl App {
         match self.tab {
             // Grid and snap belong to the canvas only.
             Tab::Graph => {
-                let snap_label = if self.snap { "Snap on" } else { "Snap off" };
+                let snap_label = if self.config.snap { "Snap on" } else { "Snap off" };
                 let snap_r = text(&p, pos2(kb.left() - 8.0 - 9.0, cy), Align2::RIGHT_CENTER, snap_label, 11.0, W::Medium, true, pal().muted);
                 let resp = button(ui, snap_r.expand2(vec2(4.0, 6.0)), "snap");
-                if resp.on_hover_text("Toggle snap-to-grid").clicked() {
-                    self.snap = !self.snap;
+                if resp.on_hover_text("Put blocks on the grid when they are dragged, added or pasted").clicked() {
+                    self.config.snap = !self.config.snap;
+                    if let Err(e) = crate::config::save(&self.config) {
+                        let now = ui.input(|i| i.time);
+                        self.show_toast(format!("Couldn't remember the snap setting: {e}"), now);
+                    }
                 }
                 text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, pal().muted);
             }

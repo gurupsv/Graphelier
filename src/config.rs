@@ -28,7 +28,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 18] = ["panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 19] = ["snap", "panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +174,8 @@ pub struct Config {
     pub text_size: TextSize,
     /// The node library and the inspector of the Graph tab: shown or hidden, and how wide.
     pub panels: Panels,
+    /// Blocks land on the canvas grid when dragged, added or pasted (the switch in the status bar).
+    pub snap: bool,
     /// The settings came from the old flat format with variables in it: the Profiles page tells so until it is
     /// dismissed (kept in the file as `migrated`).
     pub from_v1: bool,
@@ -181,7 +183,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), from_v1: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false }
     }
 }
 
@@ -616,6 +618,7 @@ impl Config {
         c.appearance = Appearance::from_key(&v.s("appearance"));
         c.text_size = TextSize::from_key(&v.s("text_size"));
         c.panels = v.get("panels").map_or_else(Panels::default, Panels::from_json);
+        c.snap = !matches!(v.get("snap"), Some(Value::Bool(false)));
         c.loop_stop = v.get("loop_stop").and_then(Value::num).map(|n| n.clamp(0.0, 1000.0) as u32);
         if version < 2 {
             // The flat format of earlier versions: its variables and choices are Default's.
@@ -804,6 +807,9 @@ impl Config {
         }
         if self.panels != Panels::default() {
             items.push(("panels", self.panels.to_json()));
+        }
+        if !self.snap {
+            items.push(("snap", Value::Bool(false)));
         }
         if self.from_v1 {
             items.push(("migrated", Value::Bool(true)));
@@ -1043,6 +1049,15 @@ mod tests {
         let odd = json::parse(r#"{"version": 2, "panels": {"library_w": 5, "inspector_w": 100000}}"#).expect("json");
         let p = Config::from_json(&odd).panels;
         assert_eq!((p.library, p.inspector, p.library_w, p.inspector_w), (true, true, 200.0, 640.0));
+    }
+
+    #[test]
+    fn switching_snap_off_is_saved_and_anything_else_means_on() {
+        assert!(Config::default().snap && Config::default().to_json().get("snap").is_none(), "the usual choice is not written");
+        let off = Config { snap: false, ..Config::default() };
+        assert!(!Config::from_json(&off.to_json()).snap);
+        let odd = json::parse(r#"{"version": 2, "snap": "maybe"}"#).expect("json");
+        assert!(Config::from_json(&odd).snap);
     }
 
     #[test]

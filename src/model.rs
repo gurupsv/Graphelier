@@ -66,7 +66,15 @@ impl Kind {
         }
     }
 
-    /// Node card size on the canvas at 100% zoom.
+    /// `corner` (top left) moved so that the centre of the card is on the grid. The centre, because that is where the
+    /// lines leave, whatever the size of the card and the direction of flow.
+    pub fn on_grid(self, corner: Pos2) -> Pos2 {
+        let half = self.size() / 2.0;
+        let c = corner + half;
+        pos2(snapped(c.x, GRID), snapped(c.y, GRID)) - half
+    }
+
+    /// Node card size on the canvas at 100% zoom (even numbers, so a card on the grid has a whole-numbered corner).
     pub fn size(self) -> Vec2 {
         match self {
             Kind::Start | Kind::End => vec2(150.0, 54.0),
@@ -1166,17 +1174,34 @@ pub fn slug_ident(name: &str) -> String {
     s
 }
 
-/// Horizontal offsets (from the card centre) for `n` ports on a card `width` wide. Spacing is
-/// 72 px but tightens so that many branches still fit inside the card.
+/// The canvas grid: card centres sit on it.
+pub const GRID: f32 = 16.0;
+/// Lines and ports sit on this one, as parallel lines are closer together than `GRID`.
+pub const HALF_GRID: f32 = GRID / 2.0;
+
+/// `v` moved to the nearest multiple of `step`.
+pub fn snapped(v: f32, step: f32) -> f32 {
+    (v / step).round() * step
+}
+
+/// Horizontal offsets (from the card centre) for `n` ports on a card `width` wide. Spacing is about
+/// 72 px but tightens so that many branches still fit inside the card. They are on the grid, so that a card can
+/// stand straight under a port; on the half grid where that would bring two ports too close to grab one; and where
+/// they stand when even that puts two on one spot.
 pub fn port_offsets(n: usize, width: f32) -> Vec<f32> {
     let step = if n > 1 {
         72.0_f32.min((width - 28.0) / (n as f32 - 1.0))
     } else {
         0.0
     };
-    (0..n)
-        .map(|i| (i as f32 - (n as f32 - 1.0) / 2.0) * step)
-        .collect()
+    let even: Vec<f32> = (0..n).map(|i| (i as f32 - (n as f32 - 1.0) / 2.0) * step).collect();
+    for (grid, room) in [(GRID, 24.0), (HALF_GRID, HALF_GRID)] {
+        let on: Vec<f32> = even.iter().map(|&v| snapped(v, grid)).collect();
+        if on.windows(2).all(|w| w[1] - w[0] >= room) {
+            return on;
+        }
+    }
+    even
 }
 
 impl Graph {
@@ -3228,8 +3253,17 @@ mod tests {
     #[test]
     fn port_offsets_are_centred() {
         assert_eq!(port_offsets(1, 220.0), vec![0.0]);
-        assert_eq!(port_offsets(2, 220.0), vec![-36.0, 36.0]);
-        assert_eq!(port_offsets(3, 220.0), vec![-72.0, 0.0, 72.0]);
+        assert_eq!(port_offsets(2, 220.0), vec![-32.0, 32.0]);
+        assert_eq!(port_offsets(3, 220.0), vec![-80.0, 0.0, 80.0]);
+        assert_eq!(port_offsets(3, 70.0), vec![-24.0, 0.0, 24.0], "too close together on the whole grid");
+        // on the grid or the half grid, apart and inside the card, down to the one case that has no room
+        for width in [220.0, 218.0, 74.0, 70.0] {
+            for n in 1..=8 {
+                let o = port_offsets(n, width);
+                assert!(o.windows(2).all(|w| w[1] > w[0]) && o.iter().all(|x| x.abs() < width / 2.0 - 8.0), "{n} on {width}: {o:?}");
+                assert!((n == 8 && width < 100.0) || o.iter().all(|&x| x == snapped(x, HALF_GRID)), "{n} on {width}: {o:?}");
+            }
+        }
         // many branches tighten so they stay inside the card
         let o = port_offsets(8, 220.0);
         assert!(o.iter().all(|x| x.abs() <= 110.0 - 14.0 + 0.01));

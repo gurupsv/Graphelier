@@ -6,7 +6,7 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 ## UI conventions and egui 0.38 gotchas
 
 * Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `DOCTABS_H=38`, `LIBRARY_W=248`,
-  `INSPECTOR_W=306`, `GRID=16`. Regions are positioned from the Figma coordinates; keep pixel values
+  `INSPECTOR_W=306`. Regions are positioned from the Figma coordinates; keep pixel values
   from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
 * **Headings and lines**: section headings come from `ui_kit::section` (or `ui_kit::heading` for a folding section):
   14 pt, `ink`, sentence case. Lines between sections and panels use `pal().divider`; boxes and fields use
@@ -26,6 +26,13 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   orthogonal path round the cards (A* over lines from the card edges). Unrelated lines left on one track are moved
   apart; lines from one port or into one port may share a trunk. `canvas::elbow` is now only the line being dragged
   from a port. "asks" and handoff lines are straight and not routed. Dynamic edges use `Shape::dashed_line`.
+* Grid (`model.rs`: `GRID` 16, `HALF_GRID` 8): a card is on the grid when its **centre** is, as the ports are in the
+  middle of its sides; `Kind::on_grid` moves a corner accordingly. Place new or moved cards through `App::place`, which
+  respects `Config::snap`; a group moves by one shift, so it keeps its shape. `layout.rs` always ends on the grid. Ports
+  (`port_offsets`) and lines (`route.rs`) are on the half grid whatever the switch says; only 8 branches left to right
+  have no room for it, and a line through a gap too narrow for the half grid is searched again off it.
+* *Align to grid* is `layout::align` (all nodes, or the selection when it has two or more). Cards joined by a nearly
+  straight line are rounded as one, or rounding would push them 16 px apart.
 * With two or more nodes selected, the *Auto-layout* button is *Arrange selection* (`arrange_selected`): no refit and
   no direction offer.
 * Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px and cut

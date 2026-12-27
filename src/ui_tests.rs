@@ -333,6 +333,64 @@ fn auto_layout_offers_the_direction_that_fits_larger() {
 }
 
 #[test]
+fn a_dragged_block_lands_on_the_grid_and_takes_its_group_along() {
+    let (mut w, a, b) = two_agents();
+    let at = |w: &Window, id| w.app.graph.node(id).unwrap().pos;
+    let on_screen = |w: &Window, id| w.app.canvas_rect.min + w.app.pan + (at(w, id).to_vec2() + vec2(109.0, 37.0)) * w.app.zoom;
+    w.app.graph.node_mut(a).unwrap().pos = pos2(101.0, 203.0); // off the grid
+    w.app.set_selection(vec![a, b]);
+    w.settle();
+    let apart = at(&w, b) - at(&w, a);
+    let from = on_screen(&w, a);
+    w.drag(from, from + vec2(45.0, 60.0), Modifiers::NONE);
+    assert!(crate::layout::aligned(&w.app.graph, &[a]), "{:?}", at(&w, a));
+    assert!((at(&w, a) - pos2(101.0, 203.0)).length() > 40.0);
+    assert_eq!(at(&w, b) - at(&w, a), apart);
+    // switched off in the status bar, a block goes where it is dropped
+    w.click(w.at("Snap on"));
+    assert!(!w.app.config.snap && w.shows("Snap off"));
+    let (from, start) = (on_screen(&w, a), at(&w, a));
+    w.drag(from, from + vec2(0.0, 53.0), Modifiers::NONE);
+    assert!(!crate::layout::aligned(&w.app.graph, &[a]) && at(&w, a) != start);
+}
+
+#[test]
+fn align_to_grid_moves_all_blocks_or_the_selected_ones_and_can_be_undone() {
+    let mut app = App::new();
+    app.open_graph(crate::docs::blank_graph(), "Grid".into(), false);
+    let a = app.graph.add_node(Kind::Agent, pos2(301.0, 303.0));
+    let b = app.graph.add_node(Kind::Tool, pos2(305.0, 501.0));
+    let c = app.graph.add_node(Kind::Agent, pos2(603.0, 503.0));
+    app.graph.connect(a, 0, b, 0);
+    let mut w = Window::new(app);
+    w.settle();
+    let all: Vec<NodeId> = w.app.graph.nodes.iter().map(|n| n.id).collect();
+    let places = |w: &Window| w.app.graph.nodes.iter().map(|n| n.pos).collect::<Vec<_>>();
+    let before = places(&w);
+    w.app.set_selection(vec![a, b]);
+    w.settle();
+    w.click(w.at("Align to grid"));
+    assert!(crate::layout::aligned(&w.app.graph, &[a, b]) && w.app.unsaved);
+    assert_eq!(w.app.graph.node(c).unwrap().pos, pos2(603.0, 503.0), "not selected");
+    w.app.set_selection(vec![]);
+    for _ in 0..10 {
+        w.settle(); // the edit becomes an undo step
+    }
+    let part = places(&w);
+    let (pan, zoom) = (w.app.pan, w.app.zoom);
+    w.click(w.at("Align to grid"));
+    assert!(crate::layout::aligned(&w.app.graph, &all));
+    assert_eq!((w.app.pan, w.app.zoom), (pan, zoom), "the view stays");
+    let done = places(&w);
+    w.click(w.at("Align to grid"));
+    assert_eq!(places(&w), done, "nothing left to do");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(places(&w), part);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(places(&w), before);
+}
+
+#[test]
 fn arrange_selection_leaves_the_other_blocks_alone() {
     let mut app = App::new();
     app.open_graph(crate::docs::blank_graph(), "Part".into(), false);

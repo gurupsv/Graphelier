@@ -5,10 +5,10 @@ use egui::{
     StrokeKind, Ui, Vec2,
 };
 
-use crate::app::{button, App, Connecting, NodeDrag, Sel, Tab, Tool, GRID};
+use crate::app::{button, App, Connecting, NodeDrag, Sel, Tab, Tool};
 use crate::icons::{self, Icon};
-use crate::library::{draw_tile, snap_pos};
-use crate::model::{EdgeKind, Graph, Kind, Node, NodeId};
+use crate::library::draw_tile;
+use crate::model::{EdgeKind, Graph, Kind, Node, NodeId, GRID};
 use crate::route::{self, segment_meets};
 use crate::runview::NodeRun;
 use crate::theme::*;
@@ -615,7 +615,7 @@ impl App {
                     Tool::AddNode => {
                         let w = self.screen_to_world(r, q);
                         let size = Kind::Agent.size();
-                        let id = self.graph.add_node(Kind::Agent, snap_pos(pos2(w.x, w.y) - size / 2.0, self.snap));
+                        let id = self.graph.add_node(Kind::Agent, self.place(Kind::Agent, pos2(w.x, w.y) - size / 2.0));
                         self.sel = Sel::Node(id);
                         self.mark_dirty(now);
                     }
@@ -713,12 +713,10 @@ impl App {
                     self.pan += resp.drag_delta();
                 } else if let Some(d) = self.node_drag.as_mut().filter(|d| d.id == *id) {
                     d.acc += resp.drag_delta() / z;
-                    let acc = if self.snap {
-                        vec2((d.acc.x / GRID).round() * GRID, (d.acc.y / GRID).round() * GRID)
-                    } else {
-                        d.acc
-                    };
-                    let moves: Vec<(NodeId, Pos2)> = std::iter::once((d.id, d.start)).chain(d.others.iter().copied()).map(|(id, from)| (id, from + acc)).collect();
+                    // the dragged card lands on the grid; the others move with it and keep their distance to it
+                    let to = d.start + d.acc;
+                    let by = if self.config.snap { n.kind.on_grid(to) } else { to } - d.start;
+                    let moves: Vec<(NodeId, Pos2)> = std::iter::once((d.id, d.start)).chain(d.others.iter().copied()).map(|(id, from)| (id, from + by)).collect();
                     for (id, pos) in moves {
                         if let Some(node) = self.graph.node_mut(id) {
                             node.pos = pos;
@@ -846,6 +844,25 @@ impl App {
         self.mark_dirty(now);
     }
 
+    /// Moves every block, or with two or more selected only those, to the nearest place on the grid; the arrangement
+    /// and the view stay. One undo step.
+    pub fn align_to_grid(&mut self, now: f64) {
+        let ids = self.to_align();
+        crate::layout::align(&mut self.graph, &ids);
+        self.node_drag = None;
+        self.mark_dirty(now);
+    }
+
+    /// The blocks *Align to grid* is about.
+    fn to_align(&self) -> Vec<NodeId> {
+        let chosen = self.selection();
+        if chosen.len() > 1 {
+            chosen
+        } else {
+            self.graph.nodes.iter().map(|n| n.id).collect()
+        }
+    }
+
     fn finish_connection(&mut self, cn: Connecting, q: Pos2, r: Rect, now: f64, also: bool) {
         if !r.contains(q) {
             return;
@@ -946,6 +963,22 @@ impl App {
                 self.auto_arrange(now);
                 self.direction_offer = direction_offer(&mut self.graph, r);
             }
+        }
+        // greyed out when there is nothing to move; a short name where the canvas is narrow
+        let (label, width) = if r.width() < 680.0 { ("Align", 48.0) } else { ("Align to grid", 92.0) };
+        let align = Rect::from_min_size(pos2(arrange.left() - 8.0 - width, pill.top()), vec2(width, 27.0));
+        let off = !crate::layout::aligned(&self.graph, &self.to_align());
+        let resp = button(ui, align, "align_to_grid");
+        p.rect_filled(align, cr(6.0), if off && resp.hovered() { pal().surface } else { pal().panel });
+        p.rect_stroke(align, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+        text(p, align.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if off { pal().muted } else { pal().faint });
+        let tip = match (off, part) {
+            (false, _) => "Already on the grid",
+            (true, true) => "Move the selected nodes to the nearest place on the grid (Undo puts them back)",
+            (true, false) => "Move all nodes to the nearest place on the grid (Undo puts them back)",
+        };
+        if resp.on_hover_text(tip).clicked() && off {
+            self.align_to_grid(now);
         }
         self.direction_offer_ui(ui, p, pos2(pill.right(), pill.bottom() + 8.0), now);
 

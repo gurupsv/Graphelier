@@ -2,9 +2,9 @@
 
 use egui::{pos2, vec2, Align2, CursorIcon, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
-use crate::app::{border_line, button, App, Sel, GRID};
+use crate::app::{border_line, button, App, Sel};
 use crate::icons::{self, Icon};
-use crate::model::Kind;
+use crate::model::{Kind, GRID};
 use crate::theme::*;
 
 const SECTIONS: [(&str, &[Kind]); 3] = [
@@ -156,7 +156,7 @@ impl App {
                             if canvas.contains(pos) {
                                 let world = (pos - canvas.min - self.pan) / self.zoom;
                                 let top_left = pos2(world.x, world.y) - kind.size() / 2.0;
-                                let id = self.graph.add_node(kind, snap_pos(top_left, self.snap));
+                                let id = self.graph.add_node(kind, self.place(kind, top_left));
                                 self.sel = Sel::Node(id);
                                 self.mark_dirty(now);
                             }
@@ -205,18 +205,19 @@ impl App {
             let c = (canvas.center() - canvas.min - self.pan) / self.zoom;
             let k = (self.graph.nodes.len() % 6) as f32 * GRID;
             let top_left = pos2(c.x, c.y) - kind.size() / 2.0 + vec2(k, k);
-            let id = self.graph.add_node(kind, snap_pos(top_left, self.snap));
+            let id = self.graph.add_node(kind, self.place(kind, top_left));
             self.sel = Sel::Node(id);
             self.mark_dirty(now);
         }
     }
-}
 
-pub fn snap_pos(p: egui::Pos2, snap: bool) -> egui::Pos2 {
-    if snap {
-        pos2((p.x / GRID).round() * GRID, (p.y / GRID).round() * GRID)
-    } else {
-        p
+    /// Where a card dropped with its corner at `corner` goes: onto the grid, unless snapping is off.
+    pub(crate) fn place(&self, kind: Kind, corner: egui::Pos2) -> egui::Pos2 {
+        if self.config.snap {
+            kind.on_grid(corner)
+        } else {
+            corner
+        }
     }
 }
 

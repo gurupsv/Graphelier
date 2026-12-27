@@ -52,7 +52,8 @@ ask.
 all joined sources finish*.
 
 **Moving around.** Drag the background, scroll, or use the Pan tool to pan. Zoom with Ctrl+scroll, pinch or the zoom
-box. There is a fit-to-view button and a minimap you can click or drag. Blocks snap to a 16 px grid. Zoomed out below
+box. There is a fit-to-view button and a minimap you can click or drag. Blocks you drag, add or paste land with
+their middle on a 16 px grid; click **Snap on** in the status bar to switch that off. Zoomed out below
 60%, blocks show just their icon and a readable name.
 
 **Selecting several blocks.** Use Shift/Cmd+click, or Shift+drag on the background. You can move, delete, copy, cut,
@@ -68,6 +69,8 @@ Dashed lines are decided at run time (*goto* and *hands off*).
 - **Top to bottom / Left to right** turns the flow and arranges again. It is saved with the workflow and does not
   affect the code. Auto-layout suggests the other direction when the graph would fit clearly larger that way.
 - With two or more blocks selected, the button becomes **Arrange selection** and moves only those.
+- **Align to grid** keeps your arrangement and moves each block (or only the selected ones) to the nearest place on the
+  grid. Lines that were nearly straight become straight. It is greyed out when everything is on the grid.
 
 **Panels.** Drag the edge of the library or inspector to resize it (double-click for the usual width). The button in its
 corner hides it. Relay remembers both.
