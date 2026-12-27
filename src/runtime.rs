@@ -504,6 +504,79 @@ for limit, use_async in ((6, False), (40, True)):
     }
 
     #[test]
+    fn an_agent_that_only_looks_things_up_is_told_to_act() {
+        let Some(python) = python() else { return };
+        let script = format!(
+            r#"import asyncio, os
+{}
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
+
+@tool
+def grep() -> str:
+    """search"""
+    return "hit"
+
+@tool
+def run_shell() -> str:
+    """run"""
+    return "ok"
+
+seen = []
+class Model(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+    def _generate(self, messages, *args, **kwargs):
+        seen.append(str(messages[-1].content))
+        return super()._generate(messages, *args, **kwargs)
+
+def go(turns, use_async=False, limit=0):
+    seen.clear()
+    calls = [AIMessage("", tool_calls=[{{"name": n, "args": {{}}, "id": f"c{{i}}{{j}}"}} for j, n in enumerate(names)]) for i, names in enumerate(turns)]
+    agent = create_agent(Model(messages=iter([*calls, AIMessage("done")])), tools=[grep, run_shell], middleware=_call_limits(limit, 0))
+    # an earlier round's lookups are not counted: the new message starts afresh
+    old = [m for k in range(3) for m in (AIMessage("", tool_calls=[{{"name": "grep", "args": {{}}, "id": f"o{{k}}"}}]), {{"role": "tool", "content": "x", "tool_call_id": f"o{{k}}"}})]
+    start = {{"messages": [*old, ("user", "go")]}}
+    result = asyncio.run(agent.ainvoke(start)) if use_async else agent.invoke(start)
+    print([i + 1 for i, c in enumerate(seen) if c.startswith("[Only looking]")], sum("[Only looking]" in str(m.content) for m in result["messages"]))
+
+look, act = ["grep"], ["grep", "run_shell"]
+go([look] * 5)
+os.environ["LLM_MAX_LOOKUPS"] = "3"
+go([look] * 5)
+go([look] * 5, True)
+go([look, look, act, look, look, look, look, act])
+go([look] * 5, limit=20)
+os.environ["LLM_MAX_LOOKUPS"] = "many"
+try:
+    _call_limits()
+except ValueError as error:
+    print(error)
+"#,
+            crate::nodegen::CALL_LIMITS_HELPER
+        );
+        let o = Command::new(python).args(["-c", &script]).env_remove("LLM_MAX_LOOKUPS").env_remove("LLM_MAX_MODEL_CALLS").output().unwrap();
+        // off when unset; told with every call from the limit on until it acts; the note is never stored
+        let want = "[] 0\n[4, 5, 6] 0\n[4, 5, 6] 0\n[7, 8] 0\n[4, 5, 6] 0\nLLM_MAX_LOOKUPS must be a whole number, got 'many'\n";
+        assert_eq!(String::from_utf8_lossy(&o.stdout), want, "{}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    /// The names the streak counts are the templates that only read: a new one must be added, a renamed one changed.
+    #[test]
+    fn the_lookup_tools_are_the_templates_that_only_read() {
+        let line = crate::nodegen::CALL_LIMITS_HELPER.lines().find(|l| l.trim_start().starts_with("looks = {")).unwrap();
+        let mut names: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        let writes = ["edit_file", "write_file", "run_shell"];
+        let labels = crate::tooltpl::LABELS.iter().chain(&crate::tooltpl::CODE_LABELS);
+        let mut want: Vec<String> = labels.filter_map(|l| crate::tooltpl::template(l)).map(|t| t.name).filter(|n| !writes.contains(&n.as_str())).collect();
+        names.sort();
+        want.sort();
+        assert_eq!(names, want);
+    }
+
+    #[test]
     fn the_runtime_clears_tool_results_with_the_same_class_as_generated_code() {
         let indented: String = crate::nodegen::CHUNKED_CLEAR_HELPER
             .lines()

@@ -45,7 +45,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   leaves out files whose change has more than `RELAY_GIT_DIFF_LINES` (fallback 3 000) added plus deleted lines, naming
   them and telling the model to ask again with `paths=[...]` for one (`stat` and explicit `paths` skip that check). The
   diff itself is read in blocks and only its start is kept, so one huge line cannot fill the memory either. `edit_file` has text, line and insert modes, and (revision 6) `edits`: a list of
-  `{old, new, replace_all?, expected_count?}` text replacements in one file, applied in order and written once, or not
+  `{old, new, replace_all?, expected_count?}` text replacements, applied in order and written once per file, or not
   at all when one fails; line and insert edits stay one per call, because each shifts the numbers of the next. `new` is
   optional in the schema for that reason, and a single edit without it is refused (never read as a deletion). Line and
   insert modes make the model quote the current text of the line (`first_line` / `after_text`) so a stale number is
@@ -57,9 +57,18 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   revision 4). Revision 7 adds `marker_loop`: one debug marker at the start of a printed text written with yet another
   number is refused across other edits too, since taking the print out reset the first count. `run_shell` revision 14
   adds `stuck_note`: a line naming one failure (file and line, or a test) that shows in `RELAY_SHELL_SAME_FAILURE` (4)
-  runs with files changed in between gets a note to stop and trace the value. `edit_file` revision 8 takes `old_text` / `old_string`
+  runs with files changed in between gets a note to stop and trace the value. Revision 16 is about tests that hang:
+  `test_run` tells a run of selected tests from a whole suite (`test_commands`, one row per tool), and `RELAY_SHELL_TEST_TIMEOUT` (unset = off)
+  caps the first whatever the model asks for, since it asked for 900 s and got them. `stop` ends a command that ran out of time: `family`
+  finds descendants in other process groups (`swift test` starts `xctest` in one, which `killpg` misses), and the filters of a pipe end a
+  moment later so `| tail` still prints, with the shell held so that the next command does not start. `hang_note` tells the model to look
+  for what the test waits on; it also names a run stopped by its own `timeout N`, which behind a pipe looks like success. `edit_file` revision 8 takes `old_text` / `old_string`
   and `new_text` / `new_string` in an `edits` entry (`plain_keys`: models know them from other tools; a key given twice is
-  refused) (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
+  refused). Revision 9 lets an entry name its `path` (or `file_path`; without one it takes the `path` beside `edits`, which is why
+  `path` is optional in the schema): `edit_files` groups the entries by resolved file and runs `edit_one` for each, one folder lock at a
+  time. All or nothing holds per file, not per call: a failed file is left whole and named first, so the model resends only its
+  edits (a call-wide rollback would cost every argument again). With more files each answer shows fewer changed places
+  (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
   creates folders and refuses to replace a file of 30+ lines with under half as many unless `allow_shrink=true`: the
   framework asked for the same call twice, which needs run state, so this is a flag). Left out on purpose: the
   framework's run-wide state (undo history, "stuck on this file" refusals, write guards, repeat detection),
@@ -82,7 +91,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   `show` do not name `.git` and still run); `write_reason` refuses commands that change files (heuristic; only a `.log`
   redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted environment
   (`child_env`), never keys. Git history is not filtered (a committed secret file still shows through `git grep` /
-  `git log -p`); documented in `docs/guide/tools.md`, not blocked. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
+  `git log -p`); documented in `docs/guide/tools.md`, not blocked. Configured by `RELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_TEST_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
   `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is
   not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the
   same command with the same output `RELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in

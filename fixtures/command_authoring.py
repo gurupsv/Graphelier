@@ -268,31 +268,57 @@ def _stream_retry() -> list:
 def _call_limits(model: int = 0, tools: int = 0) -> list:
     """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
     LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls.
-    Before the model limit is reached the agent is told how many calls are left, so it can still give its answer."""
+    Before the model limit is reached the agent is told how many calls are left, so it can still give its answer.
+    LLM_MAX_LOOKUPS (unset = off): after this many model calls in a row that only read or searched, the agent is told
+    to test an idea or answer, with every call until it does."""
     from langchain.agents.middleware import AgentMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
     from langchain_core.messages import HumanMessage
 
-    class _CallLimitWarning(AgentMiddleware):
+    # Relay's tools that only look; any other tool may change or run something, so it ends a streak
+    looks = {"list_dir", "read_file", "grep", "git_diff", "code_explore", "code_search", "code_node", "code_calls", "code_tests"}
+
+    class _Warning(AgentMiddleware):
         def __init__(self, limit):
             super().__init__()
             self.limit = limit
 
         def _warned(self, request):
-            used = request.state.get("run_model_call_count", 0)
-            left = self.limit - used
-            if not used or left > max(3, self.limit // 10):
-                return request
+            note = self._note(request)
             # sent with this call only, after everything else: the history and the prompt cache stay as they are
-            note = (f"[Call limit] {left} model call(s) left in this run, this one included. Stop exploring: finish only what "
-                    "is essential and give your final answer now in the required format, saying what you did not do. "
-                    "If the limit is reached first, your work is not reported.")
-            return request.override(messages=[*request.messages, HumanMessage(note)])
+            return request.override(messages=[*request.messages, HumanMessage(note)]) if note else request
 
         def wrap_model_call(self, request, handler):
             return handler(self._warned(request))
 
         async def awrap_model_call(self, request, handler):
             return await handler(self._warned(request))
+
+    class _LookupWarning(_Warning):
+        def _note(self, request):
+            streak = 0
+            for message in reversed(request.messages):
+                if message.type == "tool":
+                    continue
+                calls = getattr(message, "tool_calls", None)
+                if not calls or any(call["name"] not in looks for call in calls):
+                    break
+                streak += 1
+            if streak < self.limit:
+                return ""
+            return (f"[Only looking] Your last {streak} model calls only read or searched: nothing was changed or run. Stop "
+                    "collecting. If you have an idea of the cause, test it now with one edit or one command. If you cannot "
+                    "test it, or already have what you need, give your final answer now in the required format, saying what "
+                    "is still unproven.")
+
+    class _CallLimitWarning(_Warning):
+        def _note(self, request):
+            used = request.state.get("run_model_call_count", 0)
+            left = self.limit - used
+            if not used or left > max(3, self.limit // 10):
+                return ""
+            return (f"[Call limit] {left} model call(s) left in this run, this one included. Stop exploring: finish only what "
+                    "is essential and give your final answer now in the required format, saying what you did not do. "
+                    "If the limit is reached first, your work is not reported.")
 
     def count(name, own):
         if own:
@@ -312,6 +338,9 @@ def _call_limits(model: int = 0, tools: int = 0) -> list:
     tools = count("LLM_MAX_TOOL_CALLS", tools)
     if tools:
         limits.append(ToolCallLimitMiddleware(run_limit=tools))
+    lookups = count("LLM_MAX_LOOKUPS", 0)
+    if lookups:
+        limits.append(_LookupWarning(lookups))
     model = count("LLM_MAX_MODEL_CALLS", model)
     if model:
         limits.append(ModelCallLimitMiddleware(run_limit=model, exit_behavior="end"))

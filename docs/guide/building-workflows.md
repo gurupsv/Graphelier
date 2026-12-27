@@ -155,6 +155,9 @@ once, so you can try the step offline.
   retries, `top_p` and seed. `LLM_MAX_MODEL_CALLS` ends the agent's run after that many calls, and on the last
   calls before it (three, or a tenth of the limit) the agent is told to give its answer; `LLM_MAX_TOOL_CALLS`
   refuses further tool calls (LangChain `ModelCallLimitMiddleware` and `ToolCallLimitMiddleware`).
+- **Agents that only keep reading:** with `LLM_MAX_LOOKUPS=25`, an agent whose last 25 model calls only read or searched
+  is told to test an idea or give its answer. The note goes with every call until it does; nothing is refused. Only
+  Relay's own reading tools count, so a call to a tool of your own starts the count again. Off when unset.
 - **Errors in the middle of an answer:** an agent sends a model call again when it fails after the answer started (a
   server error in the stream, a dropped connection), and keeps its conversation. It tries as often as the retries
   setting says, else the provider's default, waiting 5, 20, then 60 seconds. Each failure shows in the run log.
@@ -360,6 +363,12 @@ Use `Cmd` on macOS and `Ctrl` elsewhere.
 - The tester sends work back only for a failure or a fix the source needs. `STATUS: pass_needs_seam` (tests pass, but some
   behaviour can't be reached by a test) goes on to the reviewer, who decides whether that gap must be closed.
 - The reviewer can send work back to the developer.
+- When a change relies on something outside the repository (an operating system, framework, library, database, browser,
+  device or service), the developer tries it in a small experiment and reports it under `OUTSIDE BEHAVIOUR` as `CHECKED` or
+  `NOT CHECKED`. The tester runs a missing experiment itself, and the reviewer sends the change back when the proof is
+  missing and could be had. What can't be tried on this computer is listed in the final verdict.
+- Neither loop runs on until the step limit: the tester and the reviewer can each send work back three times. A loop that is
+  still not done then goes to the finalizer with a note, and the final verdict lists what is still open.
 
 Each agent's prompt names its tools and what to use them for: `code_explore` to find code; `read_file`, `grep` and
 `git_diff` to read; `edit_file` and `write_file` to change files; `run_shell` only for builds, tests and `git status`.

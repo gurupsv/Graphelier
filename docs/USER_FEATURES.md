@@ -320,6 +320,7 @@ conversation history, output key.
 | Option | Variable |
 | --- | --- |
 | Model calls / tool calls per run (an agent is told when few model calls are left) | `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS` |
+| Model calls in a row that only read or search, before the agent is told to test an idea or answer (no node setting) | `LLM_MAX_LOOKUPS` |
 | Answer tokens, top_p, seed | `LLM_MAX_TOKENS`, `LLM_TOP_P`, `LLM_SEED` |
 | Tool choice, parallel tool calls | `LLM_TOOL_CHOICE`, `LLM_PARALLEL_TOOL_CALLS` |
 | Provider arguments (a JSON object) | `LLM_MODEL_ARGS` |
@@ -399,7 +400,7 @@ Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS`
 `RELAY_FETCH_URL_CHARS` 4000, `RELAY_SHELL_LINE_CHARS` 1500, `RELAY_CODEGRAPH_MAX_FILES` 5.
 
 **Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
-source code. Edit file can make several text replacements in one file in one call (`edits`); if one fails, none is written. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`RELAY_SHELL_SAME_FAILURE`, 4).
+source code. Edit file can make several text replacements, in one file or in several, in one call (`edits`); a file gets all of its edits or none, a file that fails does not hold back the others, and the answer says which edits to send again. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`RELAY_SHELL_SAME_FAILURE`, 4). `RELAY_SHELL_TEST_TIMEOUT` (seconds, unset = off) limits a run of selected tests however long the agent asks for: tests that hang are stopped, with every process they started, and the agent is told to find what they wait for. Dev pipeline sets it to 120, and `RELAY_SHELL_MAX_TIMEOUT` to 300 for every other command.
 
 ## MCP servers
 

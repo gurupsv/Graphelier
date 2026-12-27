@@ -108,6 +108,13 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   choice, parallel tool calls, provider arguments and multi-route / task routers against a real provider.
 * **Where:** `CACHE_HELPER`, `tool_def`, `ASK_ROUTE_HELPER` in `src/nodegen.rs`.
 
+### P53. Import can take a method for a node's function
+* **Why:** the importer finds a node's function by its name alone and takes the first `def` with that name, so a method or
+  an inner function of the same name higher up in the file wins: the node gets the wrong kind, code and description. It
+  also hits Relay's own exports, whose helpers have inner functions such as `count`, `setting` and `wait`.
+* **What:** prefer a module-level `def`; use a method only for `self.name` or `obj.name`. Add a fixture and a test.
+* **Where:** `find_def` and `collect_defs` in `src/importer.rs`.
+
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.

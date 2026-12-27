@@ -44,7 +44,7 @@ included. A workflow that still has an older copy of it, or of the removed **Cal
 | Read file | `read_file` | Numbered lines in 300-line windows. `ranges` reads several files or ranges in one call. |
 | Search files (grep) | `grep` | Regular expressions, with globs and context. |
 | Git diff | `git_diff` | Uncommitted changes, including new files. A long answer says which `start_line` to continue from. A file with more than `RELAY_GIT_DIFF_LINES` changed lines is left out and named; ask for it with `paths=[...]`. |
-| Edit file | `edit_file` | Replaces text or lines, or inserts lines. `edits` makes several text replacements in one file, all or none. Stale line numbers are refused. Writes are atomic; CRLF and permissions are kept. |
+| Edit file | `edit_file` | Replaces text or lines, or inserts lines. `edits` makes several text replacements in one or more files in one call; a file gets all of its edits or none, and a file that fails does not hold back the others. Stale line numbers are refused. Writes are atomic; CRLF and permissions are kept. |
 | Write file | `write_file` | Creates or fully replaces a file. Replacing a long file with a fragment is refused unless `allow_shrink` is set. |
 
 **Where they work.** Inside the project directory: `RELAY_PROJECT_DIR`, or by default the folder of the saved workflow or
@@ -64,6 +64,10 @@ secrets files stay refused.
 ## Run shell and its policy
 
 **Run shell** (`run_shell`) runs a command in the project directory.
+
+**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks (`RELAY_SHELL_TIMEOUT`,
+`RELAY_SHELL_MAX_TIMEOUT`). Set `RELAY_SHELL_TEST_TIMEOUT` to limit a run of selected tests however long the agent asks
+for: such a run normally takes seconds, so one that takes minutes hangs. Leave room for compiling.
 
 > [!WARNING]
 > The policy is a guard rail for a model that makes mistakes. It is not a sandbox.

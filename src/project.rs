@@ -511,9 +511,11 @@ mod tests {
                 "Collect diff -> Reviewer",
                 "Collect diff for tester -> Tester",
                 "Count review round -> Developer",
+                "Count test round -> Developer",
                 "Developer -> Collect diff for tester",
                 "Finalizer -> End",
                 "Mark rejected -> Finalizer",
+                "Mark tests unresolved -> Finalizer",
                 "Mark unresolved -> Finalizer",
                 "Preflight -> Request valid?",
                 "Request valid? -> Developer",
@@ -525,9 +527,27 @@ mod tests {
                 "Start -> Preflight",
                 "Tester -> Tests clean?",
                 "Tests clean? -> Collect diff",
-                "Tests clean? -> Developer",
+                "Tests clean? -> Count test round",
+                "Tests clean? -> Mark tests unresolved",
             ]
         );
+    }
+
+    /// A tester and a developer that disagree once ran until the step limit, which ends a run with an error instead of a
+    /// verdict. Both loops now count their rounds and stop after three, as the review loop already did.
+    #[test]
+    fn the_dev_pipeline_stops_the_test_loop_after_three_rounds() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        let g = &l.graph;
+        assert!(g.state_fields.iter().any(|s| s.0 == "test_round"), "the round counter is in the state");
+        let clean = g.node(6).expect("tests clean");
+        let exprs: Vec<&str> = clean.rules.iter().map(|r| r.expr.as_deref().unwrap_or("default")).collect();
+        assert_eq!(exprs, ["status(state.test_report) in (\"pass\", \"pass_needs_seam\")", "state.test_round >= 3", "default"], "pass, then out of rounds, then back to the developer");
+        let counts = g.node(16).expect("count test round");
+        assert_eq!(counts.kind, Kind::UpdateState);
+        assert_eq!(counts.cfg.updates[0], ("test_round".to_string(), "state.test_round + 1".to_string()));
+        // the step limit covers the worst case of both capped loops (about 97 steps), so a stuck run still gets a verdict
+        assert!(g.settings.recursion_limit >= 100, "{}", g.settings.recursion_limit);
     }
 
     /// What an agent has already seen is not sent again: every token in its conversation is paid for on each later call.
@@ -541,6 +561,60 @@ mod tests {
         assert!(!node("collect_diff_for_tester").cfg.code.contains("The whole change"));
         // the reviewer starts afresh each round and needs all of it
         assert!(!node("reviewer").cfg.resume && node("collect_diff").cfg.code.contains("The whole change"));
+    }
+
+    /// A test that waited for itself once held a run for 15 minutes, because the agent had asked for that long.
+    #[test]
+    fn the_dev_pipeline_limits_how_long_tests_may_hang() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        let var = |name: &str| l.graph.env.iter().find(|v| v.name == name).map(|v| (v.value.as_str(), v.optional));
+        assert_eq!(var("RELAY_SHELL_TEST_TIMEOUT"), Some(("120", true)));
+        assert_eq!(var("RELAY_SHELL_MAX_TIMEOUT"), Some(("300", true)));
+    }
+
+    /// A tester once made 66 model calls in a row that only searched, repeating the same sentence, until its call limit.
+    #[test]
+    fn the_dev_pipeline_stops_agents_that_only_keep_reading() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        let var = l.graph.env.iter().find(|v| v.name == "LLM_MAX_LOOKUPS").expect("the limit is set");
+        assert_eq!((var.value.as_str(), var.optional), ("25", true));
+        // with 20 kept results the developer read more than half of its lines twice
+        let developer = l.graph.nodes.iter().find(|n| n.ident == "developer").expect("the node");
+        assert_eq!(developer.cfg.keep_tool_results, 30);
+    }
+
+    /// Both agents that write tests get one passing before they write the rest: a run once spent half an hour on 17 tests
+    /// written at once on a setup that could not show the change they asserted.
+    #[test]
+    fn the_dev_pipeline_writes_one_test_before_the_others() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        for ident in ["developer", "tester"] {
+            let n = l.graph.nodes.iter().find(|n| n.ident == ident).expect("the node");
+            let p = &n.cfg.system_prompt;
+            assert!(p.contains("Write ONE") && p.contains("test first") && p.contains("Only then add the others"), "{ident}");
+            assert!(p.contains("This starts again with every new test file and every new fixture"), "{ident}");
+        }
+    }
+
+    /// A run was once approved with a fix that still showed the user the old result: it relied on how the operating system
+    /// answers a call, the developer doubted that and wrote tests around it, and nobody had to say it was unchecked. Each
+    /// step now reports such behaviour under one heading, in words that fit any platform and project.
+    #[test]
+    fn the_dev_pipeline_asks_for_proof_of_behaviour_outside_the_repository() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        for ident in ["developer", "tester", "reviewer", "finalizer"] {
+            let p = &l.graph.nodes.iter().find(|n| n.ident == ident).expect("the node").cfg.system_prompt;
+            assert!(p.contains("OUTSIDE BEHAVIOUR") && p.contains("NOT CHECKED"), "{ident}");
+            if ident != "finalizer" {
+                assert!(p.contains("an operating system, runtime, framework, library, database, browser, device or service"), "{ident}");
+            }
+            for name in ["macOS", "Windows", "Linux", "Swift", "Xcode"] {
+                assert!(!p.contains(name), "{ident}: the prompt names {name}, so it no longer fits every project");
+            }
+        }
+        // the rule that files unconfirmed findings as minor must not cancel the missing proof
+        let reviewer = l.graph.nodes.iter().find(|n| n.ident == "reviewer").expect("the node");
+        assert!(reviewer.cfg.system_prompt.contains("The one exception is outside behaviour without proof"));
     }
 
     /// How a tool works is told by the tool's own description, which the model gets with every call, so that adding or

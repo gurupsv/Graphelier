@@ -9,6 +9,8 @@ import time
 # Everything here is configured from the environment (the workflow's Environment table), nothing is baked in:
 #   RELAY_SHELL_TIMEOUT (default 180 s), RELAY_SHELL_MAX_TIMEOUT (900 s), RELAY_SHELL_POLICY=off, RELAY_SHELL_DENY_EXTRA (comma separated regexes
 #   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
+#   RELAY_SHELL_TEST_TIMEOUT (off): the most seconds a run of selected tests may take, whatever the model asks for: a few
+#   tests that take minutes hang. A whole suite keeps the limits above.
 #   RELAY_SHELL_HEAD_BYTES (16000) / RELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
 #   RELAY_SHELL_LINE_CHARS (1500): a longer line keeps its start and its end (a compiler prints its whole command in one).
 #   RELAY_SHELL_REPEAT (3): the same command run this many times with no file changed, and the next one is not run; 0 = off.
@@ -649,6 +651,72 @@ def short_line(line):
     return f"{body[:first]} ...[{len(body) - first - last} characters of this line left out]... {body[len(body) - last:]}{text[len(body):]}".encode("utf-8")
 
 
+# (a test command, what in it selects some of the tests); matched against one simple command without its wrappers
+cargo_values = r"(?:-p|--package|-F|--features|--target|--target-dir|--profile|-j|--jobs|--manifest-path|--color|--message-format|--exclude)"
+test_commands = [(re.compile(a), re.compile(b)) for a, b in (
+    (r"swift test\b", r"\s(?:--filter|--specifier|-s)\b"),
+    (r"xcodebuild\b.*\stest(?:-without-building)?\b", r"\s-only-testing"),
+    (r"cargo (?:\+\S+ )?(?:test|t|nextest run)\b", rf"\s--test\b|\s(?:test|t|run)(?:\s+{cargo_values}\s+\S+|\s+(?!{cargo_values}\s)-\S+)*\s+[^-\s]"),
+    (r"(?:python[\d.]* -m |uv run |poetry run )*pytest\b", r"\s-k\b|\.py\b|::"),
+    (r"go test\b", r"\s-(?:test\.)?run\b"),
+    (r"(?:(?:npx|bunx|bundle exec) )?(?:jest|vitest|mocha|rspec)\b|(?:npm|pnpm|yarn|bun)(?: run)? test\b", r"\s(?:-t|-g|-e|--grep|--testNamePattern|--testPathPatterns?)\b|[._/](?:test|spec)s?[._/]\S"),
+    (r"(?:gradlew?|mvnw?|dotnet)\b.*\stest\b", r"\s--tests\b|\s-Dtest=|\s--filter\b"),
+)]
+
+
+def test_run(cmd):
+    """"some" when the command runs selected tests, "all" when it runs a whole suite, else None."""
+    found = None
+    for seg in split_segments(cmd):
+        toks, _ = strip_wrappers(tokens(seg), 1)
+        while toks and toks[0] in keywords:
+            toks, _ = strip_wrappers(toks[1:], 1)
+        if not toks:
+            continue
+        line = " ".join([os.path.basename(toks[0])] + toks[1:])
+        for runs, selects in test_commands:
+            if runs.match(line):
+                if not selects.search(line):
+                    return "all"
+                found = "some"
+    return found
+
+
+def own_timeout(cmd):
+    """The seconds of a `timeout N` the command itself starts with or contains, or None."""
+    m = re.search(r"\bg?timeout\s+(?:-\S+\s+)*(\d+(?:\.\d+)?)([smh]?)\s", cmd)
+    return float(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]] if m else None
+
+
+def hang_note(tests, limit):
+    """What to do about a test run that was stopped: the usual answer, the same run with more time, costs that time again."""
+    if tests == "some":
+        return ("\n[note: selected tests that do not finish within " + f"{limit:g}" + " seconds are most likely hanging, not slow: something is awaited that never comes (a task that waits for itself, "
+                "a lock, an expectation nobody fulfils) or a loop never ends. More time will not help, so do not run this again as it is. Read the test and the code it waits on, "
+                "find what should end the wait, fix that, then run ONE of these tests. Only if the output shows that it was still compiling: run the build on its own first.]")
+    return ("\n[note: the test run did not finish. Do not run it again with more time. If this suite finished before your change, the change probably made a test hang or run far too much work: "
+            "run the test files that touch the changed code one at a time, look at how long each takes, and fix the cause.]")
+
+
+# what stands at the end of a pipe and holds back lines until its input ends
+filters = {"grep", "egrep", "fgrep", "rg", "head", "tail", "sed", "awk", "gawk", "sort", "uniq", "cut", "tr", "tee", "cat", "wc"}
+
+
+def family(leader):
+    """{pid: program name} of a running command: its process group and every descendant, since some test runners start the
+    tests in a group of their own (`swift test` does), where a signal to the command's group does not reach them."""
+    try:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,comm="], capture_output=True, text=True, errors="replace", timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rows = [(int(r[0]), int(r[1]), int(r[2]), os.path.basename(r[3].strip()).lstrip("-")) for r in (line.split(None, 3) for line in listing.splitlines()) if len(r) == 4 and r[0].isdigit()]
+    found, size = {pid: name for pid, _, group, name in rows if pid == leader or group == leader}, -1
+    while len(found) != size:
+        size = len(found)
+        found.update((pid, name) for pid, parent, _, name in rows if parent in found)
+    return found
+
+
 def execute(cmd, limit):
     """(why it ended early or "", exit code, output with the middle dropped when long). Memory stays bounded: a runaway `yes` must not fill RAM."""
     proc = subprocess.Popen(cmd, shell=True, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(), start_new_session=(os.name == "posix"))
@@ -711,6 +779,28 @@ def execute(cmd, limit):
         except (ProcessLookupError, PermissionError):
             pass
 
+    def stop():
+        """Ends a command that ran out of time. The programs go first and the filters they pipe into a moment later, so that
+        `| grep ...` still prints what it had: without it a hang often shows no output at all. The shell is held meanwhile,
+        or it would start the next command of the line."""
+        members = family(proc.pid) if os.name == "posix" else {}
+
+        def send(names, sig):
+            for pid, name in members.items():
+                if names(name):
+                    try:
+                        os.kill(pid, sig)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+
+        if any(name in filters for name in members.values()):
+            send(lambda name: name in shells, signal.SIGSTOP)
+            send(lambda name: name not in shells and name not in filters, signal.SIGKILL)
+            time.sleep(1)
+        kill()
+        if members:
+            send(lambda name: True, signal.SIGKILL)
+
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
     deadline = time.monotonic() + limit
@@ -723,6 +813,7 @@ def execute(cmd, limit):
             except subprocess.TimeoutExpired:
                 if time.monotonic() > deadline:
                     ended = f"timed out after {limit:g} seconds"
+                    stop()
                     break
     finally:
         kill()  # also what the command left running in the background (it would hold the pipe open)
@@ -859,6 +950,9 @@ def run():
     if escaped_quote(cmd):
         return "error: not run: the command has a backslash before a double quote outside quotes (\\\"). The shell passes that as a literal quote character and splits the arguments (`grep -E \\\"a|b\\\"` becomes several words). Write plain quotes: `grep -E \"a|b\"` or `grep -E 'a|b'`."
     limit = max(1, min(timeout or seconds("RELAY_SHELL_TIMEOUT", 180), seconds("RELAY_SHELL_MAX_TIMEOUT", 900)))
+    tests = test_run(cmd)
+    if tests == "some" and (most := seconds("RELAY_SHELL_TEST_TIMEOUT", 0)):
+        limit = max(1, min(limit, most))
     seen = sys.__dict__.setdefault("_relay_shell_history", {})  # per process: the same command again and again is a loop
     again = seconds("RELAY_SHELL_REPEAT", 3)
     key = (root, scratch_names(cmd), limit)
@@ -873,7 +967,9 @@ def run():
             "add `error:` to the pattern or use `2>&1 | tail -n 80`: no result line usually means the build failed."
             f"\nThe end of the last result:\n{last['out'][-1500:]}\n[exit code {last['code']}]"
         )
+    started = time.monotonic()
     ended, code, out = execute(cmd, limit)
+    took = time.monotonic() - started
     text = f"{ended}. Partial output:\n{out.strip() or '(none)'}" if ended else out.strip() or "(no output)"
     if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
@@ -894,6 +990,12 @@ def run():
         text += f"\n[note: the last {streak} commands returned exactly this output and no file has changed. Another way of asking will not change it: change a file, look at something else, or finish with what you have.]"
     if again and n >= again:
         text += f"\n[note: this command has now run {n} times with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
+    if tests:
+        own = own_timeout(cmd)
+        if ended:
+            text += hang_note(tests, limit)
+        elif own and took >= own:  # stopped by its own `timeout N`: behind a pipe that ends with exit code 0 and no word
+            text += f"\n[note: stopped by its own `timeout` after {own:g} seconds.]" + hang_note(tests, own)
     tool = better_tool(cmd)
     if not tool:  # a search may print old failure lines from a file
         text += stuck_note(out, state)

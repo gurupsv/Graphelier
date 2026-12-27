@@ -32,6 +32,7 @@ These apply to every agent. LLM routers use the same request options.
 | Variable | What it sets |
 | --- | --- |
 | `LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS` | Model and tool calls per agent run. |
+| `LLM_MAX_LOOKUPS` | Model calls in a row that only read or search (Relay's file and code graph tools) before the agent is told to test an idea or answer. Unset: off. It never stops the agent. |
 | `LLM_HISTORY_MESSAGES` | Most messages kept in `state.messages`. |
 | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` | Summarise past this many tokens, keeping the last messages. |
 | `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` | Tool results to keep, and the token limit after which older ones are cleared. |
@@ -100,6 +101,7 @@ Limits of the ready-made tools. They keep one tool call from filling the model's
 | --- | --- | --- |
 | `RELAY_SHELL_TIMEOUT` | 180 | Seconds a command may run |
 | `RELAY_SHELL_MAX_TIMEOUT` | 900 | Longest time an agent can ask for |
+| `RELAY_SHELL_TEST_TIMEOUT` | none | Longest time a run of selected tests may take (`swift test --filter …`, `pytest tests/test_a.py`, `cargo test name`), whatever the agent asks for. Whole suites and builds keep the limits above |
 | `RELAY_SHELL_HEAD_BYTES`, `RELAY_SHELL_TAIL_BYTES` | 16000, 48000 | How much of the start and end of a long output is kept |
 | `RELAY_SHELL_LINE_CHARS` | 1500 | Longest line of command output; a longer one keeps its start and its end |
 | `RELAY_SHELL_KEEP_ENV` | none | Variables the command may see |

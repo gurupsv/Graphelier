@@ -242,12 +242,12 @@ def number_loop(target, before, after):
     return None
 
 
-# names other editing tools use for the same two keys: a model that knows those tools writes them by habit
-edit_keys = {"old_text": "old", "old_string": "old", "new_text": "new", "new_string": "new"}
+# names other editing tools use for the same keys: a model that knows those tools writes them by habit
+edit_keys = {"old_text": "old", "old_string": "old", "new_text": "new", "new_string": "new", "file_path": "path"}
 
 
 def plain_keys(item):
-    """An `edits` entry with `old` and `new` under their own names. A key given twice stays as it is, so it is refused."""
+    """An `edits` entry with its keys under their own names. A key given twice stays as it is, so it is refused."""
     entry = dict(item)
     for other, key in edit_keys.items():
         if other in entry and key not in entry:
@@ -255,16 +255,15 @@ def plain_keys(item):
     return entry
 
 
-def replace_many(text, items, crlf):
-    """`edits` mode: the text replacements of `items`, each made on the result of the one before. (new text, notes), or
-    ValueError naming the entry that failed: the caller then writes nothing."""
+def replace_many(text, items, crlf, total):
+    """`edits` mode, one file: the text replacements of `items` [(number in the call, entry)], each made on the result of
+    the one before. (new text, notes), or ValueError naming the entry that failed: the caller then does not write the file."""
     notes = []
-    for number, item in enumerate(items, 1):
+    for number, item in items:
         try:
-            item = plain_keys(item)
-            extra = sorted(set(item) - {"old", "new", "replace_all", "expected_count"})
+            extra = sorted(set(item) - {"path", "old", "new", "replace_all", "expected_count"})
             if extra:
-                raise ValueError(f"unknown key {', '.join(extra)}: an entry takes old, new, replace_all, expected_count (line and insert edits go one per call)")
+                raise ValueError(f"unknown key {', '.join(extra)}: an entry takes path, old, new, replace_all, expected_count (line and insert edits go one per call)")
             want, repl = item.get("old"), item.get("new")
             if not isinstance(want, str) or not want:
                 raise ValueError("`old` is missing: the exact text to replace")
@@ -276,7 +275,11 @@ def replace_many(text, items, crlf):
             expected = int(item.get("expected_count") or 0)
             text, _, _, how = replace_text(text, text.split("\n"), want, repl, everywhere, expected)
         except ValueError as e:
-            raise ValueError(f"edit {number} of {len(items)}: {e} Nothing was written: send all {len(items)} edits again with this one fixed.") from None
+            if len(items) == total:
+                again = f"Nothing was written: send all {total} edits again with this one fixed."
+            else:
+                again = f"Nothing was written to this file: send its {len(items)} edit{'s' if len(items) > 1 else ''} again with this one fixed."
+            raise ValueError(f"edit {number} of {total}: {e} {again}") from None
         if everywhere:
             notes.append(f"edit {number} {how.split(',')[0]}")
         elif ";" in how:
@@ -284,8 +287,8 @@ def replace_many(text, items, crlf):
     return text, notes
 
 
-def changed_snippets(before, after):
-    """A snippet for each changed region, numbered as the file reads now; regions a few lines apart are shown as one."""
+def changed_snippets(before, after, most):
+    """A snippet for each changed region (at most `most`), numbered as the file reads now; regions a few lines apart are shown as one."""
     old_lines, new_lines = before.split("\n"), after.split("\n")
     regions = []
     for tag, _, _, start, end in difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes():
@@ -295,15 +298,12 @@ def changed_snippets(before, after):
             regions[-1][1] = end
         else:
             regions.append([start, end])
-    shown = "\n  ---\n".join(snippet(after, start + 1, end - start) for start, end in regions[:6])
-    return shown + (f"\n  ...[{len(regions) - 6} more changed places not shown]" if len(regions) > 6 else "")
+    shown = "\n  ---\n".join(snippet(after, start + 1, end - start) for start, end in regions[:most])
+    return shown + (f"\n  ...[{len(regions) - most} more changed places not shown]" if len(regions) > most else "")
 
 
-def run():
-    if edits and (old or new or start_line or end_line or insert_after_line >= 0 or append or replace_all or expected_count):
-        return "error: `edits` replaces the other edit arguments: send `path` and `edits` only, with `old` and `new` inside each entry"
-    if not edits and new is None:
-        return "error: `new` is missing: send it with `old`, a line range or an insert position (new=\"\" deletes), or send `edits` for several replacements"
+def edit_one(path, items=None, most=6):
+    """Edit one file: the `edits` entries `items`, or without them the single edit the other arguments describe."""
     target = resolve(path)
     if os.path.isdir(target):
         return f"error: {path} is a folder, not a file. It has: {entries(target)}"
@@ -324,9 +324,9 @@ def run():
         line_args = bool(start_line or end_line)
         insert_args = insert_after_line >= 0 or append
         ignored = ""
-        if edits:
-            result, notes = replace_many(text, edits, crlf)
-            how = f"{len(edits)} edit{'s' if len(edits) > 1 else ''}" + "".join(f"; {n}" for n in notes)
+        if items:
+            result, notes = replace_many(text, items, crlf, len(edits))
+            how = f"{len(items)} edit{'s' if len(items) > 1 else ''}" + "".join(f"; {n}" for n in notes)
         elif old:
             if line_args or insert_args:
                 ignored = " (start_line/end_line/insert_after_line/append were ignored: `old` is set, so this is a text replace)"
@@ -345,5 +345,52 @@ def run():
     warning = ""
     if (broken := parse_error(target, result)) and parse_error(target, text) is None:  # only when the file was fine before
         warning = f"\nWARNING: {os.path.basename(target)} no longer parses ({broken}). Fix it before moving on."
-    shown = changed_snippets(text, result) if edits else snippet(result, first, count)
+    shown = changed_snippets(text, result, most) if items else snippet(result, first, count)
     return f"Edited {path} ({how}){ignored}. Now reads:\n{shown}{warning}"
+
+
+def edit_files():
+    """`edits` mode: the entries grouped by file. Each file is written once with all of its edits, or left as it was when one
+    of them fails; a file that fails does not hold back the others, so only its own edits have to be sent again."""
+    files = {}
+    for number, item in enumerate(edits, 1):
+        item = plain_keys(item)
+        name = item.get("path") or path
+        if not isinstance(name, str) or not name.strip():
+            return f"error: edit {number} of {len(edits)}: `path` is missing: give it in the entry, or once beside `edits` for every entry without one. Nothing was written."
+        try:
+            key = resolve(name)
+        except ValueError:  # reported with the other results of the call, by edit_one
+            key = name
+        files.setdefault(key, (name, []))[1].append((number, item))
+    if len(files) == 1:
+        [(name, items)] = files.values()
+        return edit_one(name, items)
+    answers, failed = [], []
+    for name, items in files.values():
+        try:
+            answer = edit_one(name, items, max(2, 12 // len(files)))
+        except Exception as e:  # the files before this one are written: the model has to hear that too
+            answer = f"error: {getattr(e, 'strerror', None) or e}"
+        if answer.startswith("error:"):
+            failed.append(name)
+        answers.append(f"=== {name} ===\n{answer}")
+    if len(failed) == len(files):
+        head = f"error: none of the {len(files)} files was edited."
+    elif failed:
+        head = f"error: NOT edited: {', '.join(failed)}. The other {len(files) - len(failed)} of {len(files)} files are done: send only the edits of the failed file{'s' if len(failed) > 1 else ''} again."
+    else:
+        head = f"{len(files)} files done."
+    return "\n\n".join([head] + answers)
+
+
+def run():
+    if edits:
+        if old or new or start_line or end_line or insert_after_line >= 0 or append or replace_all or expected_count:
+            return "error: `edits` replaces the other edit arguments: send `edits` only (and `path`), with `path`, `old` and `new` inside each entry"
+        return edit_files()
+    if not path.strip():
+        return "error: `path` is missing: the project file to edit"
+    if new is None:
+        return "error: `new` is missing: send it with `old`, a line range or an insert position (new=\"\" deletes), or send `edits` for several replacements"
+    return edit_one(path)

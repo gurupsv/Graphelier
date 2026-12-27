@@ -38,7 +38,7 @@ pub fn looks_secret(name: &str) -> bool {
 }
 
 /// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 26] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 27] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
@@ -58,8 +58,9 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 26] = [
     ("Tool choice and parallel tool calls", &[("LLM_TOOL_CHOICE", false), ("LLM_PARALLEL_TOOL_CALLS", false)]),
     ("Provider arguments of the chat model (JSON)", &[("LLM_MODEL_ARGS", false)]),
     ("Output length, top_p and seed", &[("LLM_MAX_TOKENS", false), ("LLM_TOP_P", false), ("LLM_SEED", false)]),
-    ("Limit model and tool calls per run", &[("LLM_MAX_MODEL_CALLS", false), ("LLM_MAX_TOOL_CALLS", false)]),
+    ("Limit model and tool calls per run, and calls in a row that only look", &[("LLM_MAX_MODEL_CALLS", false), ("LLM_MAX_TOOL_CALLS", false), ("LLM_MAX_LOOKUPS", false)]),
     ("CodeGraph limits (output, timeouts)", &[("RELAY_CODEGRAPH_CHARS", false), ("RELAY_CODEGRAPH_MAX_FILES", false), ("RELAY_CODEGRAPH_TIMEOUT", false), ("RELAY_CODEGRAPH_SYNC_TIMEOUT", false)]),
+    ("Time limits of run_shell (seconds; the last one is for runs of selected tests)", &[("RELAY_SHELL_TIMEOUT", false), ("RELAY_SHELL_MAX_TIMEOUT", false), ("RELAY_SHELL_TEST_TIMEOUT", false)]),
     ("Repeat guards of edit_file and run_shell (0 = off)", &[("RELAY_EDIT_REPEAT", false), ("RELAY_SHELL_REPEAT", false), ("RELAY_SHELL_SAME_FAILURE", false)]),
     ("Tool output limits", &[("RELAY_READ_FILE_LINE_CHARS", false), ("RELAY_READ_FILE_MAX_BYTES", false), ("RELAY_READ_FILE_RANGES", false), ("RELAY_LIST_DIR_CHARS", false), ("RELAY_GREP_HITS", false), ("RELAY_GREP_LINE_CHARS", false), ("RELAY_GREP_TIMEOUT", false), ("RELAY_GIT_DIFF_SUMMARY_CHARS", false), ("RELAY_FETCH_URL_CHARS", false), ("RELAY_SHELL_LINE_CHARS", false)]),
     ("MCP server timeout (seconds)", &[("RELAY_MCP_TIMEOUT", false)]),

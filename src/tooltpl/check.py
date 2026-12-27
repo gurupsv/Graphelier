@@ -7,10 +7,12 @@ printed together; the exit code is 1 when there is any.
 """
 import json
 import os
+import re
 import shutil
 import stat as stat_module
 import subprocess
 import sys
+import tempfile
 import threading
 
 here = sys.argv[1]
@@ -384,6 +386,34 @@ ok("`new` is missing" in call("edit_file", path="edit/many.txt", old="two") and 
 put("edit/many_crlf.txt", "a\r\nb\r\nc\r\n")
 call("edit_file", path="edit/many_crlf.txt", edits=[{"old": "a\r\nb", "new": "A\r\nB"}, {"old": "c", "new": "C"}])
 ok(get("edit/many_crlf.txt") == "A\r\nB\r\nC\r\n", "edits keep CRLF")
+
+# ---- `edits` over several files
+put("multi/a.py", "def load(x):\n    return x\n")
+put("multi/b.py", "from a import load\nload(1)\n")
+put("multi/c.txt", "one\r\ntwo\r\n")
+r = call("edit_file", edits=[{"path": "multi/a.py", "old": "load(x)", "new": "load(x, y)"}, {"path": "multi/b.py", "old": "load(1)", "new": "load(1, 2)"}, {"path": "./multi/a.py", "old": "return x", "new": "return x + y"}, {"file_path": "multi/c.txt", "old": "two", "new": "TWO"}])
+ok(r.startswith("3 files done.\n\n=== multi/a.py ===\nEdited multi/a.py (2 edits)") and "=== multi/b.py ===\nEdited multi/b.py (1 edit)" in r and "    2→load(1, 2)" in r, "edit several files in one call", r)
+ok(get("multi/a.py") == "def load(x, y):\n    return x + y\n" and get("multi/b.py") == "from a import load\nload(1, 2)\n" and get("multi/c.txt") == "one\r\nTWO\r\n", "every file has its edits, CRLF kept")
+r = call("edit_file", path="multi/a.py", edits=[{"old": "x + y", "new": "x * y"}, {"path": "multi/b.py", "old": "load(1, 2)", "new": "load(3, 4)"}])
+ok(r.startswith("2 files done.") and "x * y" in get("multi/a.py") and "load(3, 4)" in get("multi/b.py"), "an entry without path takes the path beside edits", r)
+r = call("edit_file", edits=[{"path": "multi/a.py", "old": "x * y", "new": "x - y"}, {"path": "multi/b.py", "old": "load(3, 4)", "new": "load(5, 6)"}, {"path": "multi/b.py", "old": "no such text", "new": "x"}, {"path": "multi/none.py", "old": "a", "new": "b"}])
+ok(r.startswith("error: NOT edited: multi/b.py, multi/none.py. The other 1 of 3 files are done"), "a failed file is named first", r)
+ok("edit 3 of 4" in r and "Nothing was written to this file: send its 2 edits again" in r and "file not found: multi/none.py" in r, "the answer says what to send again", r)
+ok("x - y" in get("multi/a.py") and "load(3, 4)" in get("multi/b.py"), "the other file is edited and the failed one is left whole")
+was = get("multi/a.py")
+r = call("edit_file", edits=[{"path": "multi/a.py", "old": "x - y", "new": "x"}, {"old": "a", "new": "b"}])
+ok("edit 2 of 2: `path` is missing" in r and get("multi/a.py") == was, "an entry without any path: nothing is written", r)
+r = call("edit_file", edits=[{"path": "../outside.txt", "old": "a", "new": "b"}, {"path": ".env", "old": "sk", "new": "x"}])
+ok(r.startswith("error: none of the 2 files was edited") and "outside the project" in r and "secrets file" in r and "sk-secret-123" not in r, "edits over several files keep the path rules", r)
+r = call("edit_file", edits=[{"path": "multi/a.py", "old": "return x - y", "new": "return (x - y"}, {"path": "multi/c.txt", "old": "one", "new": "ONE"}])
+ok(r.startswith("2 files done.") and "WARNING: a.py no longer parses" in r, "a file that stopped parsing is named", r)
+ok("`path` is missing" in call("edit_file", old="a", new="b"), "a single edit needs a path")
+if hasattr(os, "geteuid") and os.geteuid() != 0:
+    put("multi/shut/d.txt", "d\n")
+    os.chmod(os.path.join(proj, "multi/shut"), 0o555)
+    r = call("edit_file", edits=[{"path": "multi/c.txt", "old": "ONE", "new": "1"}, {"path": "multi/shut/d.txt", "old": "d", "new": "D"}, {"path": "multi/b.py", "old": "load(3, 4)", "new": "load(7, 8)"}])
+    os.chmod(os.path.join(proj, "multi/shut"), 0o755)
+    ok("NOT edited: multi/shut/d.txt" in r and "Permission denied" in r and proj not in r and get("multi/c.txt").startswith("1\r\n") and "load(7, 8)" in get("multi/b.py"), "a file that cannot be written does not stop the others", r)
 
 r = call("edit_file", path="edit/e1.py", old="return a + b", new="return a + b + 0")
 ok(r.startswith("Edited edit/e1.py (lines 2-2). Now reads:\n") and "    2→    return a + b + 0" in r and get("edit/e1.py") == PY.replace("a + b", "a + b + 0"), "edit text", r)
@@ -912,6 +942,43 @@ os.environ["RELAY_SHELL_MAX_TIMEOUT"] = "1"
 ok(call("run_shell", command="sleep 30", timeout=500).startswith("timed out after 1 seconds"), "RELAY_SHELL_MAX_TIMEOUT caps what the model asks for")
 for k in ("RELAY_SHELL_TIMEOUT", "RELAY_SHELL_MAX_TIMEOUT"):
     os.environ.pop(k)
+
+# ---- test runs that hang: stand-ins for the real tools, which start the "tests" in a process group of their own
+if os.name == "posix":
+    from concurrent.futures import ThreadPoolExecutor
+
+    fakes = tempfile.mkdtemp(prefix="relay-fake-tools-")
+    for name in ("swift", "cargo", "pytest", "go", "npx", "xcodebuild"):
+        with open(os.path.join(fakes, name), "w") as f:
+            f.write(f"#!{sys.executable}\nimport subprocess, sys\nprint('Test Case one started')\np = subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\nprint('child', p.pid, flush=True)\np.wait()\n")
+        os.chmod(f.name, 0o755)
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = fakes + os.pathsep + old_path
+    os.environ["RELAY_SHELL_TEST_TIMEOUT"] = "1"
+    selected = ["swift test --filter Icon", "for i in 1 2; do timeout 50 swift test --filter Icon; done", "cd src && swift test --filter=Icon", "cargo test --release -p relay icon", "cargo test -- icon", "cargo test --test ui",
+                "pytest tests/test_a.py", "pytest -k icon", "go test ./... -run TestIcon", "npx vitest src/a.test.ts", "xcodebuild -scheme App test -only-testing:AppTests/Icon"]
+    whole = ["swift test", "cargo test", "cargo test --release -p relay", "cargo test -- --nocapture", "pytest -q", "go test ./...", "npx jest", "swift test --filter Icon && swift test"]
+    others = ["swift build", "cargo build --release", "cd src && swift run test"]
+    with ThreadPoolExecutor(6) as pool:
+        got = dict(zip(selected + whole + others, pool.map(lambda c: call("run_shell", command=c, timeout=2), selected + whole + others)))
+    ok(all(got[c].startswith("timed out after 1 seconds") and "run ONE of these tests" in got[c] for c in selected), "RELAY_SHELL_TEST_TIMEOUT limits a run of selected tests", {c: got[c][:60] for c in selected})
+    ok(all(got[c].startswith("timed out after 2 seconds") and "the test run did not finish" in got[c] for c in whole), "a whole suite keeps the limit asked for", {c: got[c][:60] for c in whole})
+    ok(all(got[c].startswith("timed out after 2 seconds") and "[note" not in got[c] for c in others), "other commands are left alone", {c: got[c][:60] for c in others})
+    r = call("run_shell", command="swift test --filter Icon 2>&1 | grep -E 'Case|child' | tail -n 5; echo NEXT", timeout=50)
+    ok("Test Case one started" in r and "NEXT" not in r, "a pipe still shows what it had, and the next command is not started", r)
+    child = int(re.search(r"child (\d+)", r)[1])
+    time_module.sleep(0.3)
+    ok(subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()[:1] in ("", "Z"), "tests in a process group of their own are stopped too", child)
+    os.environ.pop("RELAY_SHELL_TEST_TIMEOUT")
+    ok(call("run_shell", command="swift test --filter Icon", timeout=2).startswith("timed out after 2 seconds"), "without the variable there is no extra limit")
+    with open(os.path.join(fakes, "timeout"), "w") as f:  # not every system has one
+        f.write(f"#!{sys.executable}\nimport subprocess, sys\ntry:\n    subprocess.run(sys.argv[2:], timeout=float(sys.argv[1]))\nexcept subprocess.TimeoutExpired:\n    sys.exit(124)\n")
+    os.chmod(f.name, 0o755)
+    r = call("run_shell", command="timeout 1 swift test --filter Icon 2>&1 | tail -n 5", timeout=20)
+    ok("stopped by its own `timeout` after 1 seconds" in r and r.endswith("[exit code 0]"), "a run stopped by its own timeout is named, though the pipe ends with 0", r)
+    os.environ["PATH"] = old_path
+    shutil.rmtree(fakes)
+
 t0 = time_module.monotonic()
 r = call("run_shell", command="sleep 30 > /dev/null 2>&1 & echo started", timeout=20)
 ok(r.startswith("started") and time_module.monotonic() - t0 < 10, "a background process does not keep the call waiting", r)
