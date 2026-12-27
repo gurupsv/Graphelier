@@ -10,9 +10,13 @@ import time
 #   RELAY_SHELL_TIMEOUT (default 180 s), RELAY_SHELL_MAX_TIMEOUT (900 s), RELAY_SHELL_POLICY=off, RELAY_SHELL_DENY_EXTRA (comma separated regexes
 #   matched against the whole command), RELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
 #   RELAY_SHELL_HEAD_BYTES (16000) / RELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
+#   RELAY_SHELL_LINE_CHARS (1500): a longer line keeps its start and its end (a compiler prints its whole command in one).
 #   RELAY_SHELL_REPEAT (3): the same command run this many times with no file changed, and the next one is not run; 0 = off.
 #   The same command: also when only the names of the temporary files it writes differ, if the output stayed the same.
+#   RELAY_SHELL_SAME_FAILURE (4): a failure that comes back in this many runs, with files changed in between, gets a note
+#   to stop trying variations and trace the value to the line that builds it; 0 = off.
 head_bytes, tail_bytes = env_limit("RELAY_SHELL_HEAD_BYTES", 16000), env_limit("RELAY_SHELL_TAIL_BYTES", 48000)
+line_chars = env_limit("RELAY_SHELL_LINE_CHARS", 1500)
 git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
 git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
 git_bad_opts = ("-c", "--config-env", "--exec-path")
@@ -300,6 +304,9 @@ def cd_problem(target):
         return "`cd` without a directory goes to $HOME, outside the project"
     if target == "-" or "$" in target or "`" in target or target.startswith(("+", "~")):
         return f"`cd {target}` goes to a directory that cannot be checked"
+    full = os.path.realpath(target)
+    if os.path.isabs(target) and inside(full):  # the project's own path written out: judged like the relative one
+        target = os.path.relpath(full, root)
     kind = path_problem(target)
     if kind == "outside":
         return f"`cd {target}` leaves the project; later paths would no longer be checked against it. Use a project-relative subdirectory (`cd src && ...`) or pass the path to the command instead"
@@ -629,6 +636,19 @@ def child_env():
     return env
 
 
+def short_line(line):
+    """A line of output (bytes) with the middle left out when it is very long."""
+    if len(line) <= line_chars:
+        return line
+    text = line.decode("utf-8", "replace")
+    body = text.rstrip("\r\n")
+    if len(body) <= line_chars:
+        return line
+    last = line_chars // 3
+    first = line_chars - last
+    return f"{body[:first]} ...[{len(body) - first - last} characters of this line left out]... {body[len(body) - last:]}{text[len(body):]}".encode("utf-8")
+
+
 def execute(cmd, limit):
     """(why it ended early or "", exit code, output with the middle dropped when long). Memory stays bounded: a runaway `yes` must not fill RAM."""
     proc = subprocess.Popen(cmd, shell=True, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(), start_new_session=(os.name == "posix"))
@@ -644,15 +664,19 @@ def execute(cmd, limit):
             if len(tail) > 2 * tail_bytes:
                 del tail[:-tail_bytes]
 
+    def keep_line(line):
+        kept = short_line(line)
+        skipped[1] += len(line) - len(kept)  # said in the line itself, so not part of the dropped middle
+        keep(kept)
+
     def feed(block):
-        if len(head) < head_bytes:
-            return keep(block)
+        full = len(head) >= head_bytes
         for line in block.splitlines(keepends=True):
-            if noise.match(line.decode("utf-8", "replace")):  # progress lines must not push the failures out of the tail
+            if full and noise.match(line.decode("utf-8", "replace")):  # progress lines must not push the failures out of the tail
                 skipped[0] += 1
                 skipped[1] += len(line)
             else:
-                keep(line)
+                keep_line(line)
 
     def pump():
         try:
@@ -668,7 +692,7 @@ def execute(cmd, limit):
                     del pend[:cut]
                     feed(block)
                 elif len(pend) > 65536:
-                    keep(bytes(pend))
+                    keep_line(bytes(pend))
                     pend.clear()
             if pend:
                 block = bytes(pend)
@@ -794,6 +818,34 @@ def scratch_names(cmd):
     return cmd
 
 
+# a line that names one failure: a place in a file or a test. Summaries ("error: Build failed") name none and would
+# make different errors look alike.
+failure_line = re.compile(r"(?:\.\w+:\d+(?::\d+)?:.*\b(?:error|failure)\b)|^\s*FAILED \S+::|^\s*--- FAIL: |\bpanicked at \S+:\d+|^\s*test \S+ \.\.\. FAILED", re.IGNORECASE)
+
+
+def stuck_note(out, state):
+    """A note when one failure has come back again and again although files changed in between: each try was a new one, so
+    the repeat guards see nothing, yet none of the edits reached the cause."""
+    limit = int(seconds("RELAY_SHELL_SAME_FAILURE", 4))
+    if not limit or state is None:  # not a git repository: edits cannot be told apart from reruns
+        return ""
+    seen = sys.__dict__.setdefault("_relay_shell_failures", {})
+    stuck = None
+    for line in dict.fromkeys(line.strip() for line in out.splitlines() if failure_line.search(line)):
+        key = (root, re.sub(r"\d+(?:\.\d+)?", "#", line)[:400])  # line numbers and times move with every edit
+        count, before = seen.get(key, (0, None))
+        if before == state:
+            continue
+        seen[key] = (count + 1, state)
+        if (count + 1) % limit == 0 and stuck is None:
+            stuck = (count + 1, line)
+    if not stuck:
+        return ""
+    return (f"\n[note: this failure has now come back in {stuck[0]} runs with files changed in between: {stuck[1][:300]}\n"
+            "Your edits are not reaching its cause. Stop trying variations. Read the whole function that produces the wrong result, "
+            "not only the lines you have been changing, then follow the wrong value back to the line that builds it and fix that line.]")
+
+
 def run():
     cmd = command.strip()
     if not cmd:
@@ -826,7 +878,7 @@ def run():
     if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
     n = last["n"] + 1 if last and last["out"] == text else 1
-    state = workspace() if again else None
+    state = workspace() if again or seconds("RELAY_SHELL_SAME_FAILURE", 4) else None
     shape = (code, re.sub(r"\d+", "#", text))  # the result up to times and counts
     seen.pop(key, None)
     seen[key] = {"cmd": cmd, "out": text, "code": code, "n": n, "runs": last["runs"] + 1 if unchanged else 1,
@@ -843,6 +895,8 @@ def run():
     if again and n >= again:
         text += f"\n[note: this command has now run {n} times with the same output. Running it again changes nothing: change the command, fix what it checks, or finish with what you have.]"
     tool = better_tool(cmd)
+    if not tool:  # a search may print old failure lines from a file
+        text += stuck_note(out, state)
     if tool:
         text += f"\n[note: this command only reads. If you have {tool.split(' ')[0]}, use it instead of run_shell: {tool}. Every character of shell output stays in the conversation.]"
     return f"{text}\n[exit code {code}]"

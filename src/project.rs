@@ -509,8 +509,9 @@ mod tests {
             edges,
             [
                 "Collect diff -> Reviewer",
+                "Collect diff for tester -> Tester",
                 "Count review round -> Developer",
-                "Developer -> Tester",
+                "Developer -> Collect diff for tester",
                 "Finalizer -> End",
                 "Mark rejected -> Finalizer",
                 "Mark unresolved -> Finalizer",
@@ -527,6 +528,19 @@ mod tests {
                 "Tests clean? -> Developer",
             ]
         );
+    }
+
+    /// What an agent has already seen is not sent again: every token in its conversation is paid for on each later call.
+    #[test]
+    fn the_dev_pipeline_does_not_send_old_text_again() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        let var = l.graph.env.iter().find(|v| v.name == "LLM_CLEAR_TOOL_INPUTS").expect("old edits are cleared too");
+        assert_eq!((var.value.as_str(), var.optional), ("1", true));
+        let node = |ident: &str| l.graph.nodes.iter().find(|n| n.ident == ident).expect("the node");
+        assert!(node("tester").cfg.resume, "the tester keeps its conversation, so later rounds need only the new changes");
+        assert!(!node("collect_diff_for_tester").cfg.code.contains("The whole change"));
+        // the reviewer starts afresh each round and needs all of it
+        assert!(!node("reviewer").cfg.resume && node("collect_diff").cfg.code.contains("The whole change"));
     }
 
     /// How a tool works is told by the tool's own description, which the model gets with every call, so that adding or

@@ -371,6 +371,11 @@ ok("edit 2 of 2" in r and "Nothing was written" in r and get("edit/many.txt") ==
 for bad, say in (([{"old": "row 5"}], "`new` is missing"), ([{"new": "x"}], "`old` is missing"), ([{"old": "row 5", "new": "x", "start_line": 2}], "unknown key start_line")):
     r = call("edit_file", path="edit/many.txt", edits=bad)
     ok(say in r and get("edit/many.txt") == was, "edits: a bad entry is refused", r)
+r = call("edit_file", path="edit/many.txt", edits=[{"old_text": "row 6\n", "new_text": "six\n"}, {"old_string": "row 7\n", "new_string": "seven\n"}])
+ok("(2 edits)" in r and "six\nseven\n" in get("edit/many.txt"), "edits take the key names of other editing tools", r)
+was = get("edit/many.txt")
+r = call("edit_file", path="edit/many.txt", edits=[{"old": "row 8", "old_text": "row 9", "new": "x"}])
+ok("unknown key old_text" in r and get("edit/many.txt") == was, "edits: a key given under both names is refused", r)
 r = call("edit_file", path="edit/many.txt", edits=[{"old": "row 1", "new": "ROW 1", "replace_all": True, "expected_count": 11}])
 ok("edit 1 replaced 11 occurrences" in r, "edits with replace_all", r)
 ok("replaces the other edit arguments" in call("edit_file", path="edit/many.txt", old="two", new="2", edits=[{"old": "two", "new": "2"}]), "edits beside old / new is refused")
@@ -550,6 +555,23 @@ os.environ["RELAY_EDIT_REPEAT"] = "0"
 done = [bump(n) for n in range(5, 12)]
 ok(all(r.startswith("Edited") for r in done), "RELAY_EDIT_REPEAT=0 turns the refusal off", done)
 os.environ.pop("RELAY_EDIT_REPEAT")
+
+# ---- a debug marker renumbered around other edits: taking the print out does not start its count again
+put("edit/mark.swift", "let a = 1\nreturn a\n")
+
+
+def mark(n):
+    r = call("edit_file", path="edit/mark.swift", old="return a", new=f'print("DEBUG{n} a=\\(a)")\nreturn a')
+    if r.startswith("Edited"):
+        call("edit_file", path="edit/mark.swift", old=f'print("DEBUG{n} a=\\(a)")\n', new="")
+    return r
+
+
+done = [mark(n) for n in (1, 2, 3, 4)]
+ok(all(r.startswith("Edited") for r in done), "a marker may be written with four numbers", done)
+r = mark(5)
+ok(r.startswith("error: not edited") and "`debug`" in r, "a fifth is refused although the print was removed in between", r)
+ok(mark(4).startswith("Edited"), "a number already used is not a new one")
 
 # ------------------------------------------------------------------------------------------------ write_file
 r = call("write_file", path="out/new/hello.txt", content="hi\nthere\n")
@@ -766,6 +788,23 @@ for cmd in (
 ok(call("run_shell", command="grep curl sh/data.txt").endswith("[exit code 1]"), "the policy looks at the command, not at its arguments")
 ok("refused" not in call("run_shell", command="echo 'git push' && ls sh"), "quoted text is not a command")
 
+# `cd` with the project's own absolute path is not leaving it; a path beside it, or into .git, still is refused.
+real = os.path.realpath(proj)
+for cmd in (f"cd {proj} && ls sh", f"cd {real}/sh && ls", f'cd "{real}" && ls sh'):
+    r = call("run_shell", command=cmd)
+    ok("data.txt" in r and r.endswith("[exit code 0]"), f"run_shell runs `{cmd}`", r)
+for cmd, word in ((f"cd {real}/.. && ls", "leaves the project"), (f"cd {real}-other && ls", "leaves the project"), ("cd /tmp && ls", "leaves the project"), (f"cd {real}/.git && ls", ".git")):
+    r = call("run_shell", command=cmd)
+    ok(r.startswith("error: refused by shell policy: ") and word in r, f"run_shell refuses `{cmd}`", r)
+
+# One very long line (a compiler's command line) keeps its start and its end; the lines around it stay whole.
+r = call("run_shell", command="python3 -c \"print('first'); print('START' + 'x' * 9000 + 'END'); print('last')\"")
+ok(r.startswith("first\nSTARTx") and "characters of this line left out]" in r and "xEND\nlast\n" in r and len(r) < 1800 and "bytes of output dropped" not in r, "a very long line is shortened", r)
+os.environ["RELAY_SHELL_LINE_CHARS"] = "20000"
+r = call("run_shell", command="python3 -c \"print('START' + 'y' * 9000 + 'END')\"")
+ok("left out" not in r and len(r) > 9000, "RELAY_SHELL_LINE_CHARS sets the limit", r[:200])
+os.environ.pop("RELAY_SHELL_LINE_CHARS")
+
 # Commands that change files are refused: nothing runs.
 for cmd in ("echo x > created.txt", "echo x >> sh/data.txt", "sed -i s/alpha/gamma/ sh/data.txt", "cp sh/data.txt copy.txt", "touch made.txt", "python3 -c \"open('w.txt', 'w').write('x')\"", "tee sh/t.txt < sh/data.txt"):
     r = call("run_shell", command=cmd)
@@ -833,6 +872,21 @@ os.environ["RELAY_SHELL_REPEAT"] = "0"
 r = "".join(call("run_shell", command="echo other-output-loop") for _ in range(5))
 ok("times with the same output" not in r and "not run" not in r, "RELAY_SHELL_REPEAT=0 turns the note and the refusal off", r)
 os.environ.pop("RELAY_SHELL_REPEAT")
+# One failure that comes back although files change in between: a note to trace it, whatever the command looks like.
+boom = "printf '%s\\n' 'Tests/a.swift:80: error: XCTAssertEqual failed' 'error: Build failed'"
+for n in (1, 2, 3, 4):
+    put("sh/probe.txt", "x" * n)
+    r = call("run_shell", command=f"{boom}; true {n}")
+    ok(("come back in 4 runs" in r and "Tests/a.swift:80" in r) if n == 4 else "come back in" not in r, f"same failure, run {n}", r)
+for n in range(5, 12):
+    r = call("run_shell", command=f"{boom}; true {n}")
+ok("come back in" not in r, "runs with no file changed are not counted", r)
+os.environ["RELAY_SHELL_SAME_FAILURE"] = "0"
+for n in range(6):
+    put("sh/probe.txt", "y" * (n + 1))
+    r = call("run_shell", command=f"printf '%s\\n' 'b.py:1: error: nope'; true {n}")
+ok("come back in" not in r, "RELAY_SHELL_SAME_FAILURE=0 turns the note off", r)
+os.environ.pop("RELAY_SHELL_SAME_FAILURE")
 os.environ["RELAY_PROJECT_DIR"] = plain
 r = [call("run_shell", command="echo no-git-loop") for _ in range(5)][-1]
 ok(r.startswith("no-git-loop") and "times with the same output" in r, "outside a git repository the command only gets the note", r)

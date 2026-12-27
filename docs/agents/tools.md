@@ -54,7 +54,12 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   that stops parsing gets a warning; an edit that changes only numbers, on the same lines, is applied
   `RELAY_EDIT_REPEAT` (3, 0 = off) times and then refused until another edit of the file lands (counts in
   `sys.__dict__`, per process: a renumbered debug print before every rerun is a loop the shell guard cannot see,
-  revision 4) (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
+  revision 4). Revision 7 adds `marker_loop`: one debug marker at the start of a printed text written with yet another
+  number is refused across other edits too, since taking the print out reset the first count. `run_shell` revision 14
+  adds `stuck_note`: a line naming one failure (file and line, or a test) that shows in `RELAY_SHELL_SAME_FAILURE` (4)
+  runs with files changed in between gets a note to stop and trace the value. `edit_file` revision 8 takes `old_text` / `old_string`
+  and `new_text` / `new_string` in an `edits` entry (`plain_keys`: models know them from other tools; a key given twice is
+  refused) (`writer.py`: lock, atomic write and parse check, shared with `write_file`, which
   creates folders and refuses to replace a file of 30+ lines with under half as many unless `allow_shrink=true`: the
   framework asked for the same call twice, which needs run state, so this is a flag). Left out on purpose: the
   framework's run-wide state (undo history, "stuck on this file" refusals, write guards, repeat detection),
@@ -91,7 +96,9 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   (`better_tool`: `git diff`, `git show` without `rev:path`, `cat` / `head` / `tail` / `sed -n` of a file, a shell
   `grep` / `rg`, `ls` / `find`; only the first command of each pipeline counts) still runs and gets a note naming the
   dedicated tool (revision 3), unless a path it names is one that tool refuses (`out_of_reach`: an existing path outside
-  the project, and for `read_file` / `grep` also outside the read folders). **Read folders** (`readroots.py`, in
+  the project, and for `read_file` / `grep` also outside the read folders). Revision 15: a line longer than
+  `RELAY_SHELL_LINE_CHARS` (1500) keeps its start and its end (`short_line`: a compiler prints its whole command in one
+  line), and `cd` with the project's own absolute path is judged like the relative one. **Read folders** (`readroots.py`, in
   `read_file`, `grep` and `run_shell`): `RELAY_READ_ROOTS` (`os.pathsep` separated, absolute or `~`; unset = none) lets
   `read_file` and `grep` read outside the project, under the same secrets and `.git` rules; a link never leads from the
   project into them or out of them, and paths there are reported absolute or `~`. `list_dir` and the writing tools

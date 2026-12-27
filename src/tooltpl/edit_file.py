@@ -193,6 +193,33 @@ def snippet(result, first, count):
     return shown + (f"\n  [the file now has {total} lines]" if hi >= total - 12 else "")
 
 
+# an output call whose text starts with a numbered marker: print("DEBUG14 ..."), log.info(f"TRACE_3 ...")
+marker_line = re.compile(r"""^\s*(?:[\w.]*(?:print|println!|printf|log|debug|info|warn|trace|puts|echo)\w*!?)\s*\(?\s*[fr]?["'][\W_]*([A-Za-z]+)[_-]?(\d+)\b""", re.IGNORECASE)
+
+
+def marker_loop(target, before, after):
+    """A refusal when one debug marker of a file is written with yet another number. Unlike the count of number-only edits,
+    other edits do not reset it: taking the print out and putting it back renumbered is the same loop."""
+    raw = os.environ.get("RELAY_EDIT_REPEAT", "").strip()
+    limit = int(raw) if raw.isdecimal() else 3
+    seen = sys.__dict__.setdefault("_relay_edit_markers", {})
+    old = set(before.split("\n"))
+    new = {(m[1].lower(), m[2]) for m in (marker_line.match(line) for line in after.split("\n") if line not in old) if m}
+    fresh = {}
+    for word, number in sorted(new):
+        numbers, edits = seen.get((target, word), (set(), 0))
+        if number not in numbers:
+            fresh.setdefault(word, set()).add(number)
+        if limit and word in fresh and edits > limit:
+            return (f"error: not edited: this file has had the debug marker `{word}` written with a new number {edits} times. "
+                    "Renumbering a print will not tell you anything new, also not after removing it. Read the whole function "
+                    "that produces the wrong result and follow the wrong value back to the line that builds it.")
+    for word, numbers in fresh.items():
+        had, edits = seen.get((target, word), (set(), 0))
+        seen[(target, word)] = (had | numbers, edits + 1)  # one edit counts once, however many numbered prints it adds
+    return None
+
+
 def number_loop(target, before, after):
     """A refusal when this edit is one more in a row that changes only the numbers of the same lines, else None. That is
     the shape of a loop (a debug marker or a value bumped before every rerun): each one changes the file, so nothing else
@@ -215,12 +242,26 @@ def number_loop(target, before, after):
     return None
 
 
+# names other editing tools use for the same two keys: a model that knows those tools writes them by habit
+edit_keys = {"old_text": "old", "old_string": "old", "new_text": "new", "new_string": "new"}
+
+
+def plain_keys(item):
+    """An `edits` entry with `old` and `new` under their own names. A key given twice stays as it is, so it is refused."""
+    entry = dict(item)
+    for other, key in edit_keys.items():
+        if other in entry and key not in entry:
+            entry[key] = entry.pop(other)
+    return entry
+
+
 def replace_many(text, items, crlf):
     """`edits` mode: the text replacements of `items`, each made on the result of the one before. (new text, notes), or
     ValueError naming the entry that failed: the caller then writes nothing."""
     notes = []
     for number, item in enumerate(items, 1):
         try:
+            item = plain_keys(item)
             extra = sorted(set(item) - {"old", "new", "replace_all", "expected_count"})
             if extra:
                 raise ValueError(f"unknown key {', '.join(extra)}: an entry takes old, new, replace_all, expected_count (line and insert edits go one per call)")
@@ -298,7 +339,7 @@ def run():
             return "error: nothing to do. Send `old` (replace that text), start_line/end_line (replace lines you have read) or insert_after_line / append=true (add lines), together with `new`."
         if result == text:
             return f"No change made to {path}: the result is the text the file already has."
-        if refused := number_loop(target, text, result):
+        if refused := number_loop(target, text, result) or marker_loop(target, text, result):
             return refused
         write_atomic(target, (result.replace("\n", "\r\n") if crlf else result).encode("utf-8"))
     warning = ""

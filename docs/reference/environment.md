@@ -101,11 +101,13 @@ Limits of the ready-made tools. They keep one tool call from filling the model's
 | `RELAY_SHELL_TIMEOUT` | 180 | Seconds a command may run |
 | `RELAY_SHELL_MAX_TIMEOUT` | 900 | Longest time an agent can ask for |
 | `RELAY_SHELL_HEAD_BYTES`, `RELAY_SHELL_TAIL_BYTES` | 16000, 48000 | How much of the start and end of a long output is kept |
+| `RELAY_SHELL_LINE_CHARS` | 1500 | Longest line of command output; a longer one keeps its start and its end |
 | `RELAY_SHELL_KEEP_ENV` | none | Variables the command may see |
 | `RELAY_SHELL_DENY_EXTRA` | none | More regular expressions to refuse, comma separated |
 | `RELAY_SHELL_POLICY` | on | `off` turns the policy off |
 | `RELAY_SHELL_REPEAT` | 3 | Same-output runs before a "stop repeating" note; 0 = off |
-| `RELAY_EDIT_REPEAT` | 3 | Edits in a row that change only the numbers of the same lines before `edit_file` refuses the next; 0 = off |
+| `RELAY_EDIT_REPEAT` | 3 | Edits in a row that change only the numbers of the same lines before `edit_file` refuses the next. A debug marker (`print("DEBUG14 …")`) written with more than one number beyond this is refused too, even when the print was removed in between; 0 = off |
+| `RELAY_SHELL_SAME_FAILURE` | 4 | Runs, with files changed in between, that show the same failing line before `run_shell` tells the agent to trace it to its cause; 0 = off. Git repositories only |
 
 ## Code graph tools
 

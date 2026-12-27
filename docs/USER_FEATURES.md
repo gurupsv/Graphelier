@@ -396,10 +396,10 @@ read folders outside the project, such as dependency sources. Unset by default; 
 `RELAY_LIST_DIR_ENTRIES` 300.
 Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS` 200, `RELAY_GREP_TIMEOUT` 30 (seconds),
 `RELAY_READ_FILE_LINE_CHARS` 2000, `RELAY_READ_FILE_MAX_BYTES` 20000000, `RELAY_READ_FILE_RANGES` 8, `RELAY_GIT_DIFF_SUMMARY_CHARS` 1500,
-`RELAY_FETCH_URL_CHARS` 4000, `RELAY_CODEGRAPH_MAX_FILES` 5.
+`RELAY_FETCH_URL_CHARS` 4000, `RELAY_SHELL_LINE_CHARS` 1500, `RELAY_CODEGRAPH_MAX_FILES` 5.
 
 **Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
-source code. Edit file can make several text replacements in one file in one call (`edits`); if one fails, none is written. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print.
+source code. Edit file can make several text replacements in one file in one call (`edits`); if one fails, none is written. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`RELAY_SHELL_SAME_FAILURE`, 4).
 
 ## MCP servers
 
