@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 52  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 53  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -999,41 +999,50 @@ def _context_edits(keep=0, trigger=0):
     return [ContextEditingMiddleware(edits=[edit])]
 
 
-def _stream_retry() -> list:
-    """Retries an agent's model call that failed after the answer had started (an error sent in the stream, a dropped
-    connection). The provider's client library only retries before that, so one such error would end the run; here only
-    the call is sent again and the conversation is kept. As many retries as the model has (the node's, else
-    LLM_MAX_RETRIES, else the provider's own), waiting 5, 20, then 60 seconds."""
-    import asyncio
+def _retry_wait(model, error, tried):
+    """Seconds before a model call that failed after the answer had started (an error sent in the stream, a dropped
+    connection) is sent again, or None when the error is not one to retry or no retry is left. The provider's client
+    library only retries before that. As many retries as the model has (the node's, else LLM_MAX_RETRIES, else the
+    provider's own), waiting 5, 20, then 60 seconds."""
+    name = type(error).__name__
+    kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
+    dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
+    named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
+    if not (dropped or name in named or getattr(error, "status_code", None) == 200):
+        return None
+    retries = getattr(model, "max_retries", None)
+    if retries is None:
+        retries = getattr(getattr(model, "root_client", None), "max_retries", 0)
+    return min(5 * 4**tried, 60) if tried < retries else None
+
+
+def _retried(model, call):
+    """`call()`, a call of `model` made outside an agent, sent again as `_retry_wait` says. A `model` that wraps others and
+    has no retries of its own (fallbacks, a changing tool choice) is not retried here: each of its models is."""
     import time
+
+    tried = 0
+    while True:
+        try:
+            return call()
+        except Exception as error:
+            seconds = _retry_wait(model, error, tried)
+            if seconds is None:
+                raise
+        time.sleep(seconds)
+        tried += 1
+
+
+def _stream_retry() -> list:
+    """The retry of `_retry_wait` for an agent's model calls: only the call is sent again and the conversation is kept,
+    where one such error would end the run."""
+    import asyncio
 
     from langchain.agents.middleware import AgentMiddleware
 
-    def wait(request, error, tried):
-        """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
-        name = type(error).__name__
-        kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
-        dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
-        named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
-        if not (dropped or name in named or getattr(error, "status_code", None) == 200):
-            return None
-        retries = getattr(request.model, "max_retries", None)
-        if retries is None:
-            retries = getattr(getattr(request.model, "root_client", None), "max_retries", 0)
-        return min(5 * 4**tried, 60) if tried < retries else None
-
     class _StreamRetry(AgentMiddleware):
         def wrap_model_call(self, request, handler):
-            tried = 0
-            while True:
-                try:
-                    return handler(request)
-                except Exception as error:
-                    seconds = wait(request, error, tried)
-                    if seconds is None:
-                        raise
-                    time.sleep(seconds)
-                    tried += 1
+            return _retried(request.model, lambda: handler(request))
 
         async def awrap_model_call(self, request, handler):
             tried = 0
@@ -1041,11 +1050,11 @@ def _stream_retry() -> list:
                 try:
                     return await handler(request)
                 except Exception as error:
-                    seconds = wait(request, error, tried)
+                    seconds = _retry_wait(request.model, error, tried)
                     if seconds is None:
                         raise
-                    await asyncio.sleep(seconds)
-                    tried += 1
+                await asyncio.sleep(seconds)
+                tried += 1
 
     return [_StreamRetry()]
 
@@ -1182,7 +1191,7 @@ def _bind_tools(model, tools, choice: str = "", parallel=None):
     from langchain_core.runnables import RunnableLambda
 
     free = model.bind_tools(tools, **options)
-    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+    return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 
 
 def _llm_options(reasoning: str = "", **own) -> dict:
@@ -2019,7 +2028,14 @@ def _with_model_fallbacks(llm, make, models=()):
     """`llm`, and when a call to it fails the same call goes to each of these models in turn: the node's own, else
     LLM_FALLBACK_MODELS (comma separated). `make(name)` builds one like `llm`."""
     names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
-    return llm.with_fallbacks([make(name) for name in names]) if names else llm
+    if not names:
+        return llm
+    from langchain_core.runnables import RunnableLambda
+
+    def again(model):  # the same model is tried again before the next one takes over
+        return RunnableLambda(lambda messages: _retried(model, lambda: model.invoke(messages)))
+
+    return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
 def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
@@ -2043,7 +2059,8 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         reply = AIMessage(f"Model call limit reached: {used} of {limit} calls in this turn.")
     else:
         asked = [*([SystemMessage(system)] if system else []), *history]
-        reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+        sent = _guard(asked, guards)
+        reply = _guard([_retried(llm, lambda: llm.invoke(sent))], guards)[0]
     added = [*cleared, *history, reply] if cleared else [*new, reply]
     if getattr(reply, "tool_calls", None):
         return {"messages": added}
@@ -2383,7 +2400,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
     text = (instruction or default).replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
     if not structured and not send:
-        reply = _text(llm.invoke(prompt).content)
+        reply = _text(_retried(llm, lambda: llm.invoke(prompt)).content)
         return _routes(reply, routes, router) if several else _route(reply, routes, router)
     one = {"type": "string", "enum": names}
     if send:
@@ -2395,7 +2412,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
         title, fields = "choose_route", {"route": one}
     fields["reason"] = {"type": "string", "description": "One sentence: why."}
     schema = {"title": title, "description": "The route to take.", "type": "object", "properties": fields, "required": list(fields)}
-    answer = llm.with_structured_output(schema).invoke(prompt)
+    answer = _retried(llm, lambda: llm.with_structured_output(schema).invoke(prompt))
     answer = answer if isinstance(answer, dict) else {}
     if send:
         state, key, nodes = send

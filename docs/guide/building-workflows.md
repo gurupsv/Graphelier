@@ -161,6 +161,7 @@ once, so you can try the step offline.
 - **Errors in the middle of an answer:** an agent sends a model call again when it fails after the answer started (a
   server error in the stream, a dropped connection), and keeps its conversation. It tries as often as the retries
   setting says, else the provider's default, waiting 5, 20, then 60 seconds. Each failure shows in the run log.
+  Model nodes and LLM routers do the same.
 - **Fallback models:** when a call fails (an outage, or a rate limit after its retries), the same call goes to each
   listed model in turn. Use `provider:model` or `$VARIABLE` (LangChain `ModelFallbackMiddleware`). In mock runs a model whose name contains `unavailable`
   fails, so you can try this offline.

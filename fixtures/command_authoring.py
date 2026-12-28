@@ -214,57 +214,6 @@ def _model_fallback(make, models=()) -> list:
     return [ModelFallbackMiddleware(*[make(name) for name in names])]
 
 
-def _stream_retry() -> list:
-    """Retries an agent's model call that failed after the answer had started (an error sent in the stream, a dropped
-    connection). The provider's client library only retries before that, so one such error would end the run; here only
-    the call is sent again and the conversation is kept. As many retries as the model has (the node's, else
-    LLM_MAX_RETRIES, else the provider's own), waiting 5, 20, then 60 seconds."""
-    import asyncio
-    import time
-
-    from langchain.agents.middleware import AgentMiddleware
-
-    def wait(request, error, tried):
-        """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
-        name = type(error).__name__
-        kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
-        dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
-        named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
-        if not (dropped or name in named or getattr(error, "status_code", None) == 200):
-            return None
-        retries = getattr(request.model, "max_retries", None)
-        if retries is None:
-            retries = getattr(getattr(request.model, "root_client", None), "max_retries", 0)
-        return min(5 * 4**tried, 60) if tried < retries else None
-
-    class _StreamRetry(AgentMiddleware):
-        def wrap_model_call(self, request, handler):
-            tried = 0
-            while True:
-                try:
-                    return handler(request)
-                except Exception as error:
-                    seconds = wait(request, error, tried)
-                    if seconds is None:
-                        raise
-                    time.sleep(seconds)
-                    tried += 1
-
-        async def awrap_model_call(self, request, handler):
-            tried = 0
-            while True:
-                try:
-                    return await handler(request)
-                except Exception as error:
-                    seconds = wait(request, error, tried)
-                    if seconds is None:
-                        raise
-                    await asyncio.sleep(seconds)
-                    tried += 1
-
-    return [_StreamRetry()]
-
-
 def _call_limits(model: int = 0, tools: int = 0) -> list:
     """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
     LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls.
@@ -527,7 +476,7 @@ def _bind_tools(model, tools, choice: str = "", parallel=None):
     from langchain_core.runnables import RunnableLambda
 
     free = model.bind_tools(tools, **options)
-    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+    return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 
 
 def _llm_options(reasoning: str = "", **own) -> dict:
@@ -581,6 +530,66 @@ def _text(content) -> str:
     if isinstance(content, list):
         return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
     return str(content)
+
+
+def _retry_wait(model, error, tried):
+    """Seconds before a model call that failed after the answer had started (an error sent in the stream, a dropped
+    connection) is sent again, or None when the error is not one to retry or no retry is left. The provider's client
+    library only retries before that. As many retries as the model has (the node's, else LLM_MAX_RETRIES, else the
+    provider's own), waiting 5, 20, then 60 seconds."""
+    name = type(error).__name__
+    kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
+    dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
+    named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
+    if not (dropped or name in named or getattr(error, "status_code", None) == 200):
+        return None
+    retries = getattr(model, "max_retries", None)
+    if retries is None:
+        retries = getattr(getattr(model, "root_client", None), "max_retries", 0)
+    return min(5 * 4**tried, 60) if tried < retries else None
+
+
+def _retried(model, call):
+    """`call()`, a call of `model` made outside an agent, sent again as `_retry_wait` says. A `model` that wraps others and
+    has no retries of its own (fallbacks, a changing tool choice) is not retried here: each of its models is."""
+    import time
+
+    tried = 0
+    while True:
+        try:
+            return call()
+        except Exception as error:
+            seconds = _retry_wait(model, error, tried)
+            if seconds is None:
+                raise
+        time.sleep(seconds)
+        tried += 1
+
+
+def _stream_retry() -> list:
+    """The retry of `_retry_wait` for an agent's model calls: only the call is sent again and the conversation is kept,
+    where one such error would end the run."""
+    import asyncio
+
+    from langchain.agents.middleware import AgentMiddleware
+
+    class _StreamRetry(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            return _retried(request.model, lambda: handler(request))
+
+        async def awrap_model_call(self, request, handler):
+            tried = 0
+            while True:
+                try:
+                    return await handler(request)
+                except Exception as error:
+                    seconds = _retry_wait(request.model, error, tried)
+                    if seconds is None:
+                        raise
+                await asyncio.sleep(seconds)
+                tried += 1
+
+    return [_StreamRetry()]
 
 
 class State(TypedDict, total=False):

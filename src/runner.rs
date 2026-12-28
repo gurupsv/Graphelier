@@ -658,6 +658,163 @@ for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An error sent in the middle of an answer, outside agents: a Model node (alone, with a fallback model, with a forced
+    /// tool choice) and an LLM router (text and structured) send just that call again, as an agent does, in the generated
+    /// module and the runtime. Other errors, and a model without retries, fail at once.
+    #[test]
+    fn model_nodes_and_routers_retry_a_call_that_failed_mid_answer() {
+        use crate::model::{Kind, Rule};
+        let Some(py) = python() else { return };
+        let mut g = crate::model::Graph::default();
+        let at = |x: f32| egui::pos2(x, 0.0);
+        let (start, end) = (g.add_node(Kind::Start, at(0.0)), g.add_node(Kind::End, at(900.0)));
+        let (think, gate, act, pick) = (g.add_node(Kind::Model, at(100.0)), g.add_node(Kind::Conditional, at(200.0)), g.add_node(Kind::ToolNode, at(300.0)), g.add_node(Kind::Conditional, at(400.0)));
+        g.tools.push(crate::model::ToolDef { name: "lookup".into(), description: "Look a word up".into(), params: "word: str".into(), returns: "str".into(), code: "return \"found \" + word".into(), ..Default::default() });
+        for (id, ident) in [(think, "think"), (act, "act"), (gate, "gate"), (pick, "pick")] {
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.into();
+            n.name = ident.into();
+            if n.kind.takes_tools() {
+                n.cfg.tools = vec!["lookup".into()];
+            }
+        }
+        let c = &mut g.node_mut(think).unwrap().cfg;
+        (c.model, c.prompt, c.output_key) = ("openai:main".into(), "go".into(), "reply".into());
+        g.node_mut(gate).unwrap().rules[0].expr = Some("state.messages[-1].tool_calls".into());
+        let note = g.add_node(Kind::UpdateState, at(350.0)); // a router cannot lead straight to another one
+        let n = g.node_mut(note).unwrap();
+        n.ident = "note".into();
+        n.cfg.updates = vec![("noted".into(), "\"yes\"".into())];
+        let n = g.node_mut(pick).unwrap();
+        n.cfg.llm_router = true;
+        n.cfg.router_model = "openai:router".into();
+        n.rules = [("billing", Some("invoices")), ("tech", None)].iter().map(|(name, d)| Rule { name: (*name).into(), expr: d.map(str::to_string) }).collect();
+        for (from, port, to) in [(start, 0, think), (think, 0, gate), (gate, 0, act), (act, 0, think), (gate, 1, note), (note, 0, pick)] {
+            assert!(g.connect(from, port, to, 0));
+        }
+        for (i, name) in ["billing", "tech"].iter().enumerate() {
+            let u = g.add_node(Kind::UpdateState, at(500.0 + i as f32 * 200.0));
+            let n = g.node_mut(u).unwrap();
+            n.ident = format!("to_{name}");
+            n.cfg.updates = vec![("picked".into(), format!("\"{name}\""))];
+            assert!(g.connect(pick, i, u, 0) && g.connect(u, 0, end, 0));
+        }
+        let dir = std::env::temp_dir().join(format!("relay-test-retry-outside-agents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for structured in [false, true] {
+            g.node_mut(pick).unwrap().cfg.router_structured = structured;
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            let tag = if structured { "structured" } else { "text" };
+            for (path, text) in crate::projectdir::to_files(&g, "Retry", "").unwrap() {
+                let p = dir.join(tag).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            let code = crate::export::langgraph_python(&g, "Retry");
+            assert_eq!(code.matches("def _retried(").count(), 1, "{code}");
+            std::fs::write(dir.join(format!("retry_{tag}.py")), code).unwrap();
+        }
+        let script = r##"
+import importlib, os, sys, time
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import langchain.chat_models as chat_models
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+waited = []
+time.sleep = lambda s: waited.append(s)
+
+class APIError(Exception):
+    pass
+
+fail, calls = {}, []
+class Fake(BaseChatModel):
+    name_: str
+    max_retries: int = 2
+    @property
+    def _llm_type(self):
+        return "fake"
+    def bind_tools(self, tools, **kwargs):
+        names = [t["title"] if isinstance(t, dict) else t.name for t in tools]
+        return self.bind(tools=names, choice=kwargs.get("tool_choice"))  # wrapped, as the real ones are
+    def _generate(self, messages, stop=None, run_manager=None, tools=(), choice=None, **kwargs):
+        calls.append(self.name_)
+        left, error = fail.get(self.name_, (0, None))
+        if left:
+            fail[self.name_] = (left - 1, error)
+            raise error("fetch failed")
+        if self.name_ == "summary":
+            msg = AIMessage(content="SUMMARY")
+        elif self.name_ == "router":
+            msg = AIMessage(content="", tool_calls=[{"name": tools[0], "args": {"route": "billing", "reason": "r"}, "id": "r"}]) if tools else AIMessage(content="billing")
+        elif messages[-1].type == "tool":
+            msg = AIMessage(content=self.name_ + ": " + messages[-1].content)
+        else:
+            msg = AIMessage(content="", tool_calls=[{"name": "lookup", "args": {"word": "x"}, "id": "c1", "type": "tool_call"}])
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+chat_models.init_chat_model = lambda model, **k: Fake(name_=model.split(":")[-1], **{a: v for a, v in k.items() if a == "max_retries"})
+import relay_run
+runtime = lambda tag: relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], tag)), ignore_breakpoints=True)
+def module(tag):
+    sys.modules.pop("retry_" + tag, None)  # the models are made once per module
+    return importlib.import_module("retry_" + tag).app
+
+for label, tag, env, failing in (
+    ("node", "text", {}, {"main": (2, APIError)}),
+    ("gives up", "text", {}, {"main": (9, APIError)}),
+    ("no retries", "text", {"LLM_MAX_RETRIES": "0"}, {"main": (1, APIError)}),
+    ("other error", "text", {}, {"main": (1, ValueError)}),
+    ("fallback", "text", {"LLM_FALLBACK_MODELS": "openai:backup"}, {"main": (3, APIError), "backup": (1, APIError)}),
+    ("all fail", "text", {"LLM_FALLBACK_MODELS": "openai:backup"}, {"main": (9, APIError), "backup": (9, APIError)}),
+    ("forced tool", "text", {"LLM_TOOL_CHOICE": "required"}, {"main": (2, APIError)}),
+    ("router", "text", {}, {"router": (2, APIError)}),
+    ("router tool", "structured", {}, {"router": (1, APIError)}),
+):
+    os.environ.update(env)
+    for make in (module, runtime):
+        fail.clear(); fail.update(failing); calls.clear(); waited.clear()
+        try:
+            final = make(tag).invoke({})
+            got = f"{final['reply']}, {final['picked']}"
+        except Exception as e:
+            got = type(e).__name__ if str(e) == "fetch failed" else repr(e)
+        print(f"{label}: {got} | {' '.join(calls)} | {waited}")
+    for name in env:
+        del os.environ[name]
+
+# summarising: LangChain itself makes three attempts at this call (its waits vary), so nothing is added around it
+fail.clear()
+fail.update(summary=(2, APIError))
+calls.clear()
+print("summary:", relay_run._summarization(lambda: Fake(name_="summary"), 10, 2)[0]._create_summary([HumanMessage("x")]), len(calls))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let mut cmd = Command::new(&py);
+        cmd.arg("-c").arg(script).arg(&dir).arg(&tools).stdin(Stdio::null());
+        for name in ["CHECKPOINT_URL", "LLM_FALLBACK_MODELS", "LLM_MAX_RETRIES", "LLM_TOOL_CHOICE", "LLM_MAX_MODEL_CALLS", "LLM_PII_TYPES", "LLM_BLOCK_PATTERN", "LLM_MODEL_ARGS", "LLM_SUMMARIZE_AFTER"] {
+            cmd.env_remove(name);
+        }
+        let run = cmd.output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let want = [
+            "node: main: found x, billing | main main main main router | [5, 20]",
+            "gives up: APIError | main main main | [5, 20]",
+            "no retries: APIError | main | []",
+            "other error: ValueError | main | []",
+            // the same model is tried again before the next one takes over; in the next turn `main` works
+            "fallback: main: found x, billing | main main main backup backup main router | [5, 20, 5]",
+            "all fail: APIError | main main main backup backup backup | [5, 20, 5, 20]",
+            "forced tool: main: found x, billing | main main main main router | [5, 20]",
+            "router: main: found x, billing | main main router router router | [5, 20]",
+            "router tool: main: found x, billing | main main router router | [5]",
+        ];
+        let want: String = want.iter().map(|l| format!("{l}\n{l}\n")).chain(["summary: SUMMARY 3\n".to_string()]).collect();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), want, "{}", String::from_utf8_lossy(&run.stderr));
+    }
+
     /// An agent expanded into a loop: approval (reject, then approve) and the call limits of the Model step and the
     /// Tool node, a tool that reads the state, fallback models and the offline mock model, module and runtime.
     #[test]

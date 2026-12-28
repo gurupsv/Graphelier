@@ -1007,43 +1007,53 @@ pub const CHUNKED_CLEAR_HELPER: &str = "class _ChunkedClearToolUses(ClearToolUse
 /// Context editing of an agent; the node's numbers win, 0 = from the environment (design rule: no built-in values).
 const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: int = 0) -> list:\n    \"\"\"Clearing of old tool results: keep the latest `keep` once the conversation passes `trigger` tokens.\n\n    Each number comes from the node, else LLM_KEEP_TOOL_RESULTS / LLM_CLEAR_AFTER. No `keep` = off,\n    no `trigger` = LangChain's own default. LLM_CLEAR_TOOL_INPUTS=1 also empties the arguments of the\n    cleared calls.\n    \"\"\"\n\n    def setting(name, own):\n        if own:\n            return own\n        value = os.environ.get(name, \"\").strip()\n        if not value:\n            return 0\n        try:\n            number = int(value)\n        except ValueError:\n            raise ValueError(f\"{name} must be a whole number, got {value!r}\") from None\n        if number < 0:\n            raise ValueError(f\"{name} must not be negative, got {value!r}\")\n        return number\n\n    keep = setting(\"LLM_KEEP_TOOL_RESULTS\", keep)\n    if not keep:\n        return []\n    trigger = setting(\"LLM_CLEAR_AFTER\", trigger)\n    inputs = os.environ.get(\"LLM_CLEAR_TOOL_INPUTS\", \"\").strip()\n    if inputs.lower() not in (\"\", \"0\", \"false\", \"no\", \"1\", \"true\", \"yes\"):\n        raise ValueError(f\"LLM_CLEAR_TOOL_INPUTS must be 1 or 0, got {inputs!r}\")\n    edit = _ChunkedClearToolUses(keep=keep, clear_tool_inputs=inputs.lower() in (\"1\", \"true\", \"yes\"), placeholder=CLEARED_PLACEHOLDER, **({\"trigger\": trigger} if trigger else {}))\n    return [ContextEditingMiddleware(edits=[edit])]\n";
 
-/// Retry of a model call that failed mid-answer, inside an agent (after the model fallback list, so the same model is tried
-/// again first). Same text in `tools/relay_run.py`.
-pub const STREAM_RETRY_HELPER: &str = r#"def _stream_retry() -> list:
-    """Retries an agent's model call that failed after the answer had started (an error sent in the stream, a dropped
-    connection). The provider's client library only retries before that, so one such error would end the run; here only
-    the call is sent again and the conversation is kept. As many retries as the model has (the node's, else
-    LLM_MAX_RETRIES, else the provider's own), waiting 5, 20, then 60 seconds."""
-    import asyncio
+/// Retry of a model call that failed mid-answer: `_stream_retry` inside an agent (after the model fallback list, so the
+/// same model is tried again first), `_retried` around a router's or a Model node's call. The summarising call needs none:
+/// LangChain makes up to three attempts itself. Same text in `tools/relay_run.py`.
+pub const STREAM_RETRY_HELPER: &str = r#"def _retry_wait(model, error, tried):
+    """Seconds before a model call that failed after the answer had started (an error sent in the stream, a dropped
+    connection) is sent again, or None when the error is not one to retry or no retry is left. The provider's client
+    library only retries before that. As many retries as the model has (the node's, else LLM_MAX_RETRIES, else the
+    provider's own), waiting 5, 20, then 60 seconds."""
+    name = type(error).__name__
+    kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
+    dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
+    named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
+    if not (dropped or name in named or getattr(error, "status_code", None) == 200):
+        return None
+    retries = getattr(model, "max_retries", None)
+    if retries is None:
+        retries = getattr(getattr(model, "root_client", None), "max_retries", 0)
+    return min(5 * 4**tried, 60) if tried < retries else None
+
+
+def _retried(model, call):
+    """`call()`, a call of `model` made outside an agent, sent again as `_retry_wait` says. A `model` that wraps others and
+    has no retries of its own (fallbacks, a changing tool choice) is not retried here: each of its models is."""
     import time
+
+    tried = 0
+    while True:
+        try:
+            return call()
+        except Exception as error:
+            seconds = _retry_wait(model, error, tried)
+            if seconds is None:
+                raise
+        time.sleep(seconds)
+        tried += 1
+
+
+def _stream_retry() -> list:
+    """The retry of `_retry_wait` for an agent's model calls: only the call is sent again and the conversation is kept,
+    where one such error would end the run."""
+    import asyncio
 
     from langchain.agents.middleware import AgentMiddleware
 
-    def wait(request, error, tried):
-        """Seconds before the next try, or None when the error is not one to retry or no retry is left."""
-        name = type(error).__name__
-        kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
-        dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
-        named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
-        if not (dropped or name in named or getattr(error, "status_code", None) == 200):
-            return None
-        retries = getattr(request.model, "max_retries", None)
-        if retries is None:
-            retries = getattr(getattr(request.model, "root_client", None), "max_retries", 0)
-        return min(5 * 4**tried, 60) if tried < retries else None
-
     class _StreamRetry(AgentMiddleware):
         def wrap_model_call(self, request, handler):
-            tried = 0
-            while True:
-                try:
-                    return handler(request)
-                except Exception as error:
-                    seconds = wait(request, error, tried)
-                    if seconds is None:
-                        raise
-                    time.sleep(seconds)
-                    tried += 1
+            return _retried(request.model, lambda: handler(request))
 
         async def awrap_model_call(self, request, handler):
             tried = 0
@@ -1051,11 +1061,11 @@ pub const STREAM_RETRY_HELPER: &str = r#"def _stream_retry() -> list:
                 try:
                     return await handler(request)
                 except Exception as error:
-                    seconds = wait(request, error, tried)
+                    seconds = _retry_wait(request.model, error, tried)
                     if seconds is None:
                         raise
-                    await asyncio.sleep(seconds)
-                    tried += 1
+                await asyncio.sleep(seconds)
+                tried += 1
 
     return [_StreamRetry()]
 "#;
@@ -1454,7 +1464,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
     text = (instruction or default).replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
     if not structured and not send:
-        reply = _text(llm.invoke(prompt).content)
+        reply = _text(_retried(llm, lambda: llm.invoke(prompt)).content)
         return _routes(reply, routes, router) if several else _route(reply, routes, router)
     one = {"type": "string", "enum": names}
     if send:
@@ -1466,7 +1476,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
         title, fields = "choose_route", {"route": one}
     fields["reason"] = {"type": "string", "description": "One sentence: why."}
     schema = {"title": title, "description": "The route to take.", "type": "object", "properties": fields, "required": list(fields)}
-    answer = llm.with_structured_output(schema).invoke(prompt)
+    answer = _retried(llm, lambda: llm.with_structured_output(schema).invoke(prompt))
     answer = answer if isinstance(answer, dict) else {}
     if send:
         state, key, nodes = send
@@ -1644,7 +1654,14 @@ def _with_model_fallbacks(llm, make, models=()):
     """`llm`, and when a call to it fails the same call goes to each of these models in turn: the node's own, else
     LLM_FALLBACK_MODELS (comma separated). `make(name)` builds one like `llm`."""
     names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
-    return llm.with_fallbacks([make(name) for name in names]) if names else llm
+    if not names:
+        return llm
+    from langchain_core.runnables import RunnableLambda
+
+    def again(model):  # the same model is tried again before the next one takes over
+        return RunnableLambda(lambda messages: _retried(model, lambda: model.invoke(messages)))
+
+    return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
 def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
@@ -1668,7 +1685,8 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         reply = AIMessage(f"Model call limit reached: {used} of {limit} calls in this turn.")
     else:
         asked = [*([SystemMessage(system)] if system else []), *history]
-        reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+        sent = _guard(asked, guards)
+        reply = _guard([_retried(llm, lambda: llm.invoke(sent))], guards)[0]
     added = [*cleared, *history, reply] if cleared else [*new, reply]
     if getattr(reply, "tool_calls", None):
         return {"messages": added}
@@ -1850,7 +1868,7 @@ def _bind_tools(model, tools, choice: str = "", parallel=None):
     from langchain_core.runnables import RunnableLambda
 
     free = model.bind_tools(tools, **options)
-    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+    return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 "#;
 
 /// `**_llm_options(..)` of every model call: the same text is in `tools/relay_run.py` (a `runtime` test compares them).
@@ -2079,10 +2097,6 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(MODEL_FALLBACK_HELPER);
         out.push_str("\n\n");
     }
-    if code.contains("_stream_retry(") && !existing.contains("def _stream_retry(") {
-        out.push_str(STREAM_RETRY_HELPER);
-        out.push_str("\n\n");
-    }
     if code.contains("_call_limits(") && !existing.contains("def _call_limits(") {
         out.push_str(CALL_LIMITS_HELPER);
         out.push_str("\n\n");
@@ -2121,6 +2135,11 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if (code.contains("_text(") || code.contains("_ask_route(") || code.contains("_model_step(") || code.contains("_loop_tools(")) && !existing.contains("def _text(") {
         out.push_str(TEXT_HELPER);
+        out.push_str("\n\n");
+    }
+    // last: the helpers above call it too (routers, Model nodes, a forced tool choice)
+    if (code.contains("_stream_retry(") && !existing.contains("def _stream_retry(")) || (out.contains("_retried(") && !existing.contains("def _retried(")) {
+        out.push_str(STREAM_RETRY_HELPER);
         out.push_str("\n\n");
     }
     out

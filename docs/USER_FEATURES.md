@@ -328,7 +328,7 @@ conversation history, output key.
 | Answer tokens, top_p, seed | `LLM_MAX_TOKENS`, `LLM_TOP_P`, `LLM_SEED` |
 | Tool choice, parallel tool calls | `LLM_TOOL_CHOICE`, `LLM_PARALLEL_TOOL_CALLS` |
 | Provider arguments (a JSON object) | `LLM_MODEL_ARGS` |
-| Request timeout, retries (an agent also retries a call that fails mid-answer) | `LLM_TIMEOUT`, `LLM_MAX_RETRIES` |
+| Request timeout, retries (a call that fails mid-answer is retried too) | `LLM_TIMEOUT`, `LLM_MAX_RETRIES` |
 | Reasoning effort (`none` to `max`, provider dependent) | `LLM_REASONING_EFFORT` |
 | Fallback models (tried when a call fails) | `LLM_FALLBACK_MODELS` |
 | Summarise after N tokens (what the model was sent, not counting cleared tool results), keep last M messages | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` |

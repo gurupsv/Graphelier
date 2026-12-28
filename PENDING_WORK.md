@@ -52,12 +52,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   run the tests with `TMPDIR` set to an empty folder.
 * **Where:** mostly tests in `src/runner.rs` and `src/runtime.rs`.
 
-### P50. Retry mid-answer errors outside agents
-* **Why:** `_stream_retry` covers agents only. An LLM step, a router, a drawn loop's Model node and the summarising call
-  still fail on one error sent mid-stream, unless the node has *Retry attempts*.
-* **What:** send those calls through the same retry.
-* **Where:** `src/nodegen.rs` (`STREAM_RETRY_HELPER`, `MODEL_STEP_HELPER`) and `tools/relay_run.py`.
-
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints
@@ -121,6 +115,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** compare through `projectdir::to_files` of both versions (prompts and code are single long lines in the file
   itself), then `from_files`. Decide what happens to names a folder does not accept (`imported_graphs_and_duplicate_names…`).
 * **Where:** `src/folder.rs` (`open_merge`, `apply_merge`).
+
+### P57. A router that leads straight to another router is not reported
+* **Why:** Relay lets a Conditional's branch connect to another Conditional and shows no issue, but the run fails when the
+  graph is built ("branch found unknown target"): in LangGraph a router is not a node.
+* **What:** report it as an issue (same text in the runtime), or write a pass-through node between the two.
+* **Where:** `*_issues` in `src/model.rs`, `*_problems` in `tools/relay_run.py`, `src/export.rs`.
 
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.

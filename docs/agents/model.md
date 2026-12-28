@@ -291,12 +291,18 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Agent middleware order** is fixed: `_summarization(..) + _model_fallback(..) + _stream_retry() +
   _context_edits(..) + _call_limits(..)`, then `+ _tool_approval(..)` for an agent with "ask first" tools. All but the approval are written for
   every generated agent; those with a setting return `[]` when it is off.
-* **Mid-answer retry** (`_stream_retry()`, `nodegen::STREAM_RETRY_HELPER`, same text in `relay_run.py`): the client
+* **Mid-answer retry** (`_stream_retry()` in an agent, `_retried(model, call)` elsewhere; `nodegen::STREAM_RETRY_HELPER`, same text in `relay_run.py`): the client
   library only retries before the answer starts, so an error sent in the stream (`APIError`, status 200, and
   langchain-openai's `OpenAIStreamServerError` / `OpenAIResponsesServerError`) or a dropped connection (any subclass of
   `APIConnectionError` except a timeout) is retried here, the call alone, with the conversation kept. The count is the model's `max_retries` (node,
-  else `LLM_MAX_RETRIES`, else the client's own); waits of 5, 20, then 60 s. Agents only
-  (`runtime::tests::an_agent_retries_a_model_call_that_failed_mid_answer`).
+  else `LLM_MAX_RETRIES`, else the client's own); waits of 5, 20, then 60 s.
+  `_retried` is in `_model_step`, `_ask_route`, around each model of `_with_model_fallbacks` (so the same model is tried
+  again before the next one) and inside `_bind_tools` for a forced choice. The last two return a runnable without
+  `max_retries`, which `_retried` leaves alone, so a call is never retried twice over. The summarising call has no retry of
+  Relay's: LangChain's middleware makes up to three attempts at any error, whatever `LLM_MAX_RETRIES` says. A new place
+  that calls a model needs `_retried`
+  (`runtime::tests::an_agent_retries_a_model_call_that_failed_mid_answer`,
+  `runner::tests::model_nodes_and_routers_retry_a_call_that_failed_mid_answer`).
 * **Tool settings** (`NodeCfg::tool_choice`, `parallel_tool_calls`; `nodegen::TOOL_SETTINGS_HELPER`, same text in
   `relay_run.py`): agents with tools get `_tool_options(..)` middleware, a drawn loop's Model node `_bind_tools(..)`. A
   forced choice stops applying once the latest message is a tool result, and never overrides a structured answer's own.
