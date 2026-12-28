@@ -26,6 +26,10 @@ canvas; nothing is dropped silently.
 | `add_conditional_edges(src, router, {...})`, `set_conditional_entry_point` | A *Conditional*. `if/elif/else` routers become editable rules; others, such as `tools_condition`, are kept as they are. |
 | `Command[Literal[...]]`, `Command(goto=...)`, `Send(...)`, `add_node(..., destinations=...)` | **Dashed** edges, decided at run time. Shown, never exported. |
 
+**Functions that share a name** are told apart as Python does: `plan` is the function visible from the line that adds the
+node, `planner.plan` a method of that object's class. A function Relay can't find in the file, such as an imported one,
+leaves the block's type to be guessed from its name.
+
 **`Workflow(agents=[...], routes={...})` objects** are read too. Export then writes plain LangGraph.
 
 **The functional API** (`@entrypoint` / `@task`) opens as a picture:

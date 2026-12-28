@@ -102,6 +102,10 @@ const END_KEY: &str = "__end__";
 
 #[derive(Clone)]
 struct DefInfo {
+    /// Line index of the `def` itself.
+    line: usize,
+    /// Line index of the `def` or `class` it is directly inside; `None` at module level.
+    owner: Option<usize>,
     /// Span including decorators and the whole body.
     span: Range<usize>,
     /// Line indexes of the body.
@@ -110,6 +114,15 @@ struct DefInfo {
     ret: Option<Expr>,
     /// Name of the first non-self parameter.
     param: String,
+}
+
+/// What the object in front of a method name is.
+enum Receiver {
+    /// A class of this file, or an object of it (the line index of the `class`).
+    Class(usize),
+    /// Something imported: its methods are not in this file.
+    Elsewhere,
+    Unknown,
 }
 
 struct Cx<'a> {
@@ -247,6 +260,8 @@ impl<'a> Cx<'a> {
             found.push((
                 name.clone(),
                 DefInfo {
+                    line: i,
+                    owner: self.owner(i),
                     span: start_byte..end_byte,
                     body: (i + 1)..end,
                     docstring,
@@ -270,12 +285,118 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn find_def(&self, e: &Expr) -> Option<&DefInfo> {
-        let name = match e {
-            Expr::Name(_) | Expr::Attr(..) => e.last_name()?,
-            _ => return None,
+    /// The `def` or `class` a line is directly inside, by its line index; `None` at module level.
+    fn owner(&self, line: usize) -> Option<usize> {
+        self.def_scope[line].max(self.class_scope[line])
+    }
+
+    fn is_class(&self, line: usize) -> bool {
+        self.lines[line].first_name() == Some("class")
+    }
+
+    /// The function an expression on line `at` refers to, looked up as Python would: several functions of a file can share
+    /// a name (a method, an inner function of a helper). `None` when it is not in this file or cannot be told.
+    fn find_def(&self, e: &Expr, at: usize) -> Option<&DefInfo> {
+        match e {
+            Expr::Name(n) => self.function(n, at),
+            Expr::Attr(of, n) => self.method(of, n, at),
+            _ => None,
+        }
+    }
+
+    /// A plain name: the functions around the line from the inside out, then the module. The names of a class are seen only
+    /// by the lines directly in it.
+    fn function(&self, name: &str, at: usize) -> Option<&DefInfo> {
+        let defs = self.defs.get(name)?;
+        let mut scope = self.owner(at);
+        // in the line's own scope a later `def` does not exist yet
+        if let Some(d) = defs.iter().rfind(|d| d.owner == scope && d.line < at) {
+            return Some(d);
+        }
+        loop {
+            if !scope.is_some_and(|s| self.is_class(s)) {
+                if let Some(d) = defs.iter().rfind(|d| d.owner == scope) {
+                    return Some(d);
+                }
+            }
+            scope = self.owner(scope?);
+        }
+    }
+
+    /// `of.name`: a method of the class `of` is, or is an object of.
+    fn method(&self, of: &Expr, name: &str, at: usize) -> Option<&DefInfo> {
+        let methods: Vec<&DefInfo> = self.defs.get(name)?.iter().filter(|d| d.owner.is_some_and(|o| self.is_class(o))).collect();
+        let in_family = |class: usize| self.family(class).into_iter().find_map(|c| methods.iter().rfind(|d| d.owner == Some(c)).copied());
+        if matches!(of, Expr::Name(n) if n == "self" || n == "cls") {
+            let class = self.class_scope[at]?;
+            // else a method that only a class derived from this one has
+            return in_family(class).or_else(|| methods.iter().find(|d| d.owner.is_some_and(|o| self.family(o).contains(&class))).copied());
+        }
+        match self.class_of(of, at) {
+            Receiver::Class(c) => in_family(c),
+            Receiver::Elsewhere => None,
+            Receiver::Unknown => (methods.len() == 1).then(|| methods[0]),
+        }
+    }
+
+    fn class_of(&self, of: &Expr, at: usize) -> Receiver {
+        // `Nodes(..)`: an object of a class of this file, of an imported one, or what a function of this file returns
+        let made = |e: &Expr| match e {
+            Expr::Call { func, .. } => match func.as_ref() {
+                Expr::Name(n) => match self.class_named(n) {
+                    Some(c) => Receiver::Class(c),
+                    None if self.imported(n) => Receiver::Elsewhere,
+                    None => Receiver::Unknown,
+                },
+                f if f.dotted().is_some_and(|d| self.imported(d.split('.').next().unwrap_or(""))) => Receiver::Elsewhere,
+                _ => Receiver::Unknown,
+            },
+            _ => Receiver::Unknown,
         };
-        self.defs.get(name).and_then(|v| v.first())
+        let Some(path) = of.dotted() else { return made(of) };
+        if let Some(c) = self.class_named(&path) {
+            return Receiver::Class(c);
+        }
+        let assigned = |i: usize| match parse_stmt(self.src, &self.lines[i]) {
+            Some(Stmt::Assign { target, value }) if target == path => Some(value),
+            _ => None,
+        };
+        // the nearest assignment above the line, else the first one below it
+        if let Some(value) = (0..at).rev().find_map(assigned).or_else(|| (at..self.lines.len()).find_map(assigned)) {
+            return made(&value);
+        }
+        if self.imported(path.split('.').next().unwrap_or("")) {
+            return Receiver::Elsewhere;
+        }
+        Receiver::Unknown
+    }
+
+    fn class_named(&self, name: &str) -> Option<usize> {
+        (0..self.lines.len()).find(|&i| self.is_class(i) && matches!(self.lines[i].toks.get(1).map(|t| &t.tok), Some(Tok::Name(n)) if n == name))
+    }
+
+    /// A class and the classes of this file it is derived from, nearest first.
+    fn family(&self, class: usize) -> Vec<usize> {
+        let mut out = vec![class];
+        let mut k = 0;
+        while k < out.len() {
+            for t in self.lines[out[k]].toks.iter().skip(2) {
+                let Tok::Name(n) = &t.tok else { continue };
+                if let Some(c) = self.class_named(n).filter(|c| !out.contains(c)) {
+                    out.push(c);
+                }
+            }
+            k += 1;
+        }
+        out
+    }
+
+    /// Whether an `import` line of the file brings in this name.
+    fn imported(&self, name: &str) -> bool {
+        self.lines.iter().filter(|l| matches!(l.first_name(), Some("import" | "from"))).any(|l| {
+            let names = l.toks.iter().skip_while(|t| !matches!(&t.tok, Tok::Name(n) if n == "import"));
+            names.skip(1).any(|t| matches!(&t.tok, Tok::Name(n) if n == name))
+        })
     }
 
     fn resolve_str(&self, e: &Expr) -> Option<String> {
@@ -800,6 +921,8 @@ struct Group {
 
 struct B<'a, 'b> {
     cx: &'b Cx<'a>,
+    /// The line (index) of the builder call being read: a function name means what it means there.
+    at: usize,
     g: Graph,
     by_key: HashMap<String, NodeId>,
     idents: HashSet<String>,
@@ -809,6 +932,7 @@ struct B<'a, 'b> {
     /// Nodes taken for agents from their code alone (no Relay docstring, no agent constructor).
     inferred_agents: Vec<NodeId>,
     routers_src: HashMap<NodeId, RouterSrc>,
+    /// By the function (its line, or its name when it is not in this file) and the destinations.
     routers_seen: HashMap<(String, String), NodeId>,
     router_count: usize,
     dynamic: Vec<(NodeId, Vec<String>)>,
@@ -932,7 +1056,7 @@ impl<'a, 'b> B<'a, 'b> {
             self.warn(line, format!("node \"{key}\" is added more than once; keeping the first"));
             return;
         }
-        let def = callable.and_then(|c| self.cx.find_def(c)).cloned();
+        let def = callable.and_then(|c| self.cx.find_def(c, self.at)).cloned();
         let hint = callable.map(Self::hint).unwrap_or_default();
         let body = def
             .as_ref()
@@ -1092,7 +1216,7 @@ impl<'a, 'b> B<'a, 'b> {
                 format!("router_{}", self.router_count)
             }
         };
-        let def = self.cx.find_def(path).cloned();
+        let def = self.cx.find_def(path, self.at).cloned();
 
         // 1. destinations: (rule key, destination node key)
         let mut entries: Vec<(String, String)> = vec![];
@@ -1199,7 +1323,9 @@ impl<'a, 'b> B<'a, 'b> {
         }
         // 3. node (reused when the same router with the same destinations appears twice)
         let sig = rules.iter().map(|(r, d)| format!("{}>{}", r.name, d.join("+"))).collect::<Vec<_>>().join("|");
-        if let Some(&existing) = self.routers_seen.get(&(fn_name.clone(), sig.clone())) {
+        let function = def.as_ref().map_or_else(|| path.dotted().unwrap_or_else(|| fn_name.clone()), |d| d.line.to_string());
+        let seen = (function, sig);
+        if let Some(&existing) = self.routers_seen.get(&seen) {
             self.add_edge(source, 0, existing, EdgeKind::Static);
             return;
         }
@@ -1215,7 +1341,7 @@ impl<'a, 'b> B<'a, 'b> {
             n.cfg.map_as = item.clone();
             n.cfg.map_payload = payload.clone();
         }
-        self.routers_seen.insert((fn_name.clone(), sig), id);
+        self.routers_seen.insert(seen, id);
         self.routers_src.insert(
             id,
             RouterSrc {
@@ -1329,6 +1455,7 @@ fn import_workflow_framework(cx: &Cx, src: &str, path: Option<&Path>) -> Option<
 
     let mut b = B {
         cx,
+        at: wf_line,
         g: Graph::default(),
         by_key: HashMap::new(),
         idents: HashSet::new(),
@@ -1710,6 +1837,7 @@ fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<I
     let ln = line_no(src, info.span.start);
     let mut b = B {
         cx,
+        at: info.line,
         g: Graph::default(),
         by_key: HashMap::new(),
         idents: HashSet::new(),
@@ -1862,6 +1990,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
 
     let mut b = B {
         cx: &cx,
+        at: group.ctor_line,
         g: Graph::default(),
         by_key: HashMap::new(),
         idents: HashSet::new(),
@@ -1907,6 +2036,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
     // ---- pass 1: nodes ----
     let mut sequences: Vec<(usize, Vec<String>)> = vec![];
     for (li, l) in &ordered {
+        b.at = *li;
         match l.method.as_str() {
             "add_node" => b.register_add_node(l, src, line_of(*li)),
             "add_sequence" => {
@@ -1921,6 +2051,7 @@ pub fn import_python(src: &str, path: Option<&Path>) -> Result<Imported, String>
     let mut seq_iter = sequences.into_iter();
     for (li, l) in &ordered {
         let ln = line_of(*li);
+        b.at = *li;
         match l.method.as_str() {
             "add_sequence" => {
                 if let Some((_, keys)) = seq_iter.next() {
@@ -2182,6 +2313,7 @@ mod tests {
     const FUNCTIONAL: &str = include_str!("../fixtures/functional_api.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
+    const SAME_NAME: &str = include_str!("../fixtures/same_name_functions.py");
     /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
     const TRIAGE: &str = include_str!("../fixtures/support_ticket_triage.py");
 
@@ -2526,9 +2658,127 @@ async def flow(x):
         assert!(i.graph.issues().is_empty(), "an imported subgraph keeps its code: {:?}", i.graph.issues());
     }
 
+    /// A method or an inner function higher up in the file once gave a node its kind and its run-time targets, and a router
+    /// its rules, because the first `def` of that name was taken.
+    #[test]
+    fn a_node_gets_its_own_function_not_another_one_of_the_same_name() {
+        let i = imp(SAME_NAME);
+        let kind = |id: &str| i.graph.nodes.iter().find(|n| n.ident == id).map(|n| n.kind);
+        for id in ["plan", "write", "check", "publish"] {
+            assert_eq!(kind(id), Some(Kind::Tool), "{id}: the function calls no model, the other one of that name does");
+        }
+        assert!(i.graph.edges.iter().all(|e| e.kind != EdgeKind::Dynamic), "Planner.write's goto is not the node's");
+        let router = i.graph.nodes.iter().find(|n| n.kind == Kind::Conditional).unwrap();
+        assert!(router.rules.iter().any(|r| r.expr.as_deref().is_some_and(|e| e.contains("state.score"))), "{:?}", router.rules);
+        assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+    }
+
+    /// The docstring of the function an expression means at the line that starts with `USE`.
+    fn meant(src: &str, name: &str) -> Option<String> {
+        let cx = Cx::new(src);
+        let at = cx.lines.iter().position(|l| l.first_name() == Some("USE")).expect("a USE line");
+        let toks = pysrc::lex(name);
+        let e = parse_expr(name, &pysrc::logical_lines(name, &toks)[0].toks).unwrap();
+        cx.find_def(&e, at).map(|d| d.docstring.clone().unwrap_or_default())
+    }
+
+    #[test]
+    fn a_plain_name_is_looked_up_from_the_line_outwards() {
+        let src = r#"
+class A:
+    def step(self):
+        "method"
+
+def step(state):
+    "module"
+
+def helper():
+    def step(state):
+        "inner of another function"
+
+def build():
+    def step(state):
+        "inner"
+    USE
+"#;
+        assert_eq!(meant(src, "step").as_deref(), Some("inner"));
+        assert_eq!(meant(&src.replace("    USE", "USE"), "step").as_deref(), Some("module"));
+        // a builder in a method does not see the class's own names
+        let in_method = "def step(s):\n    \"module\"\nclass A:\n    def step(self):\n        \"method\"\n    def build(self):\n        USE\n";
+        assert_eq!(meant(in_method, "step").as_deref(), Some("module"));
+        // the last definition above the line counts; a function that is only a method elsewhere, or imported, is not known
+        let twice = "def step(s):\n    \"one\"\ndef step(s):\n    \"two\"\nUSE\ndef step(s):\n    \"three\"\n";
+        assert_eq!(meant(twice, "step").as_deref(), Some("two"));
+        assert_eq!(meant("from nodes import step\nclass A:\n    def step(self):\n        \"method\"\nUSE\n", "step"), None);
+    }
+
+    #[test]
+    fn a_method_is_looked_up_in_the_class_of_its_object() {
+        let src = r#"
+import nodes
+from other import Remote
+
+class Base:
+    def shared(self):
+        "base"
+
+class A(Base):
+    def step(self):
+        "a"
+
+class B(Base):
+    def __init__(self):
+        self.a = A()
+        self.far = Remote()
+
+    def step(self):
+        "b"
+
+    def build(self, given):
+        USE
+
+def step(state):
+    "module"
+
+a = A()
+"#;
+        for (name, text) in [
+            ("self.step", Some("b")),
+            ("self.shared", Some("base")),
+            ("self.a.step", Some("a")),
+            ("a.step", Some("a")),
+            ("A().step", Some("a")),
+            ("A.step", Some("a")),
+            ("step", Some("module")),
+            // not in this file, or not to be told apart: no function rather than a wrong one
+            ("nodes.step", None),
+            ("self.far.step", None),
+            ("Remote().step", None),
+            ("given.step", None),
+            // the only method of that name
+            ("given.shared", Some("base")),
+            ("self.missing", None),
+        ] {
+            assert_eq!(meant(src, name).as_deref(), text, "{name}");
+        }
+        // a base class that wires a method only its subclasses have; a class that names itself as its base ends
+        let base = "class G:\n    def build(self):\n        USE\nclass Other:\n    def step(self):\n        \"other\"\nclass H(G):\n    def step(self):\n        \"h\"\n";
+        assert_eq!(meant(base, "self.step").as_deref(), Some("h"));
+        assert_eq!(meant("class G(G):\n    def build(self):\n        USE\n    def x(self):\n        \"x\"\n", "self.x").as_deref(), Some("x"));
+    }
+
+    /// Two routers of the same name with the same destinations are one block only when they are the same function.
+    #[test]
+    fn routers_of_the_same_name_in_two_classes_stay_apart() {
+        let src = "from langgraph.graph import StateGraph\nclass A:\n    def pick(self, state):\n        if state[\"x\"] == 1:\n            return \"c\"\n        return \"d\"\nclass B:\n    def pick(self, state):\n        if state[\"x\"] == 2:\n            return \"c\"\n        return \"d\"\ng = StateGraph(dict)\ng.add_node(\"a\", f)\ng.add_node(\"b\", f)\ng.add_conditional_edges(\"a\", A().pick, {\"c\": \"c\", \"d\": \"d\"})\ng.add_conditional_edges(\"b\", B().pick, {\"c\": \"c\", \"d\": \"d\"})\n";
+        let count = |s: &str| imp(s).graph.nodes.iter().filter(|n| n.kind == Kind::Conditional).count();
+        assert_eq!(count(src), 2);
+        assert_eq!(count(&src.replace("B().pick", "A().pick")), 1);
+    }
+
     #[test]
     fn untouched_graph_exports_identically() {
-        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING, SUBGRAPH] {
+        for src in [REACT, FANOUT, TRIAGE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING, SUBGRAPH, SAME_NAME] {
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);
@@ -2537,7 +2787,7 @@ async def flow(x):
 
     #[test]
     fn exported_files_import_back_to_the_same_graph() {
-        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING] {
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, SEQUENCE, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING, SAME_NAME] {
             let a = imp(src);
             let plan = export::plan(&a.graph, &a.name, Path::new("."));
             let b = imp(&plan.code);

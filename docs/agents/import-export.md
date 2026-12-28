@@ -14,6 +14,10 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
 2. Scope tracking (def/class stack), collection of function definitions (`DefInfo`: span incl.
    decorators, docstring, return annotation, first non-self parameter) and module string constants
    (`resolve_str`; `START`/`END` resolve to `__start__`/`__end__`).
+   `find_def(expr, line)` finds the function a node or router names as Python would from that line, because several can
+   share a name: a plain name through the functions around the line, then the module (never a method); `self.x` / `obj.x`
+   in the class of the object (`class_of`: an assignment `obj = Cls(..)`) and its bases in the file. Imported, or not to be
+   told apart: `None`, so the node has no code rather than another function's. Fixture `same_name_functions.py`.
 3. Builder detection: `X = StateGraph|MessageGraph|Graph(...)`, also `self.graph = ...`, builders in
    functions and chained calls. If there are several builders, the one with most calls wins and a
    warning is added.
@@ -24,7 +28,7 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
 5. Routers: `decompose_router` turns `if/elif/else` + `return "key"` chains into editable rules
    (conditions normalised by `normalize_cond` to `state.key ...`). Anything else (e.g.
    `tools_condition`, routers with loops) becomes *opaque* rules named after the map keys. Routers are
-   deduplicated by (function name, destinations) so one router can have several incoming edges.
+   deduplicated by (function, destinations) so one router can have several incoming edges.
 6. Node kind: exported docstring marker first, then `ToolNode(..)` (call or assigned name) -> Tool node, otherwise
    `infer_kind` name heuristics (default `Tool`). `model_steps` turns a node that only looks like an agent into a Model
    when its branch leads to a Tool node that comes back to it.

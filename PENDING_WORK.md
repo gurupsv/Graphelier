@@ -115,13 +115,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   choice, parallel tool calls, provider arguments and multi-route / task routers against a real provider.
 * **Where:** `CACHE_HELPER`, `tool_def`, `ASK_ROUTE_HELPER` in `src/nodegen.rs`.
 
-### P53. Import can take a method for a node's function
-* **Why:** the importer finds a node's function by its name alone and takes the first `def` with that name, so a method or
-  an inner function of the same name higher up in the file wins: the node gets the wrong kind, code and description. It
-  also hits Relay's own exports, whose helpers have inner functions such as `count`, `setting` and `wait`.
-* **What:** prefer a module-level `def`; use a method only for `self.name` or `obj.name`. Add a fixture and a test.
-* **Where:** `find_def` and `collect_defs` in `src/importer.rs`.
-
 ### P55. Compare changes of a single-file workflow
 * **Why:** with unsaved changes, an outside edit of a `*.relay.json` offers only one side or the other; a project folder has
   **Review changes…**.
@@ -155,8 +148,8 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `docs/USER_FEATURES.md`, `docs/agents/`.
 
 ### P52. "Exports byte-identically" is not true for every import
-* **Why:** `AGENTS.md` (Hard rules) and `docs/USER_FEATURES.md` say an untouched import exports byte for byte. Of the 17
-  samples in `fixtures/`, 10 do. `chained.py` and `function_builder.py` get their wiring rewritten, three get the graph
+* **Why:** `AGENTS.md` (Hard rules) and `docs/USER_FEATURES.md` say an untouched import exports byte for byte. Of the 18
+  samples in `fixtures/`, 11 do. `chained.py` and `function_builder.py` get their wiring rewritten, three get the graph
   appended as `relay_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
 * **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
