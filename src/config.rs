@@ -29,7 +29,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 20] = ["old_folder_told", "snap", "panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 21] = ["updates", "old_folder_told", "snap", "panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -182,11 +182,17 @@ pub struct Config {
     pub from_v1: bool,
     /// The user was told once that an old settings folder with data in it is not used (`App::tell_about_folder`).
     pub old_folder_told: bool,
+    /// Look for a new version of Graphelier once a day (Settings -> General, `update.rs`).
+    pub update_auto: bool,
+    /// When the last check that got an answer was, in seconds since 1970; 0: never.
+    pub update_checked: u64,
+    /// The newest version that check found.
+    pub update_latest: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false, update_auto: true, update_checked: 0, update_latest: String::new() }
     }
 }
 
@@ -623,6 +629,11 @@ impl Config {
         c.text_size = TextSize::from_key(&v.s("text_size"));
         c.panels = v.get("panels").map_or_else(Panels::default, Panels::from_json);
         c.snap = !matches!(v.get("snap"), Some(Value::Bool(false)));
+        if let Some(u) = v.get("updates") {
+            c.update_auto = u.get("auto").and_then(Value::bool).unwrap_or(true);
+            c.update_checked = u.f("checked", 0.0) as u64;
+            c.update_latest = u.s("latest");
+        }
         c.loop_stop = v.get("loop_stop").and_then(Value::num).map(|n| n.clamp(0.0, 1000.0) as u32);
         if version < 2 {
             // The flat format of earlier versions: its variables and choices are Default's.
@@ -814,6 +825,17 @@ impl Config {
         }
         if !self.snap {
             items.push(("snap", Value::Bool(false)));
+        }
+        let mut updates: Vec<(&str, Value)> = vec![];
+        if !self.update_auto {
+            updates.push(("auto", Value::Bool(false)));
+        }
+        if self.update_checked > 0 {
+            updates.push(("checked", Value::Num(self.update_checked as f64)));
+            updates.push(("latest", string(&self.update_latest)));
+        }
+        if !updates.is_empty() {
+            items.push(("updates", obj(updates)));
         }
         if self.from_v1 {
             items.push(("migrated", Value::Bool(true)));
@@ -1083,6 +1105,15 @@ mod tests {
         let odd = json::parse(r#"{"version": 2, "panels": {"library_w": 5, "inspector_w": 100000}}"#).expect("json");
         let p = Config::from_json(&odd).panels;
         assert_eq!((p.library, p.inspector, p.library_w, p.inspector_w), (true, true, 200.0, 640.0));
+    }
+
+    #[test]
+    fn the_update_choice_and_the_last_check_are_kept() {
+        assert!(Config::default().update_auto && Config::default().to_json().get("updates").is_none());
+        let c = Config { update_auto: false, update_checked: 1_800_000_000, update_latest: "0.2.0".into(), ..Config::default() };
+        assert_eq!(Config::from_json(&json::parse(&json::to_string_pretty(&c.to_json())).expect("json")), c);
+        let odd = json::parse(r#"{"version": 2, "updates": {"auto": "no", "checked": -5}}"#).expect("json");
+        assert!(Config::from_json(&odd).update_auto && Config::from_json(&odd).update_checked == 0);
     }
 
     #[test]

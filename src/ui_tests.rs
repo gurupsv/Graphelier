@@ -563,6 +563,22 @@ fn the_general_settings_page_shows_the_app_version() {
     assert!(win.shows(&crate::brand::version_line()), "the app version is not on the General page");
 }
 
+#[test]
+fn a_new_version_is_announced_and_leads_to_the_settings_page() {
+    let mut app = App::new();
+    app.config.update_latest = "999.0.0".into();
+    app.config.update_checked = 1;
+    let mut win = Window::new(app);
+    let notice = win.painted.iter().find(|p| p.text == "Graphelier 999.0.0 is available").expect("no notice in the status bar").shown;
+    win.click(notice.center());
+    assert!(win.app.settings_tab.active);
+    assert!(win.shows("Version 999.0.0 is available.") && win.shows("Open the release page") && win.shows("Check now"));
+    assert!(!win.shows("Update to 999.0.0…"), "a test program is not an installed app");
+    let check = win.painted.iter().find(|p| p.text == "Check now").unwrap().shown;
+    win.click(check.center());
+    assert!(win.shows("Checking for a new version…"));
+}
+
 /// Every screen at the smallest window and at the design size: no line of text is painted across another one.
 #[test]
 fn no_screen_paints_text_over_text() {
@@ -571,6 +587,8 @@ fn no_screen_paints_text_over_text() {
         let text = std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap();
         app.graph = crate::project::from_json(&text).unwrap().graph;
         app.graph.settings.version = "2026.12.28-rc1".into(); // the longest line of the top bar
+        app.config.update_latest = "9999.10.10".into(); // the notice in the status bar
+        app.config.update_checked = 1;
         app
     };
     let mut screens: Vec<(String, SetUp)> = vec![];

@@ -19,8 +19,9 @@ APP_NAME=Graphelier
 
 # --- configuration (environment; nothing here is a hidden default of the app) -----------------
 DIST_DIR="${DIST_DIR:-$ROOT/dist}"                    # where the archives are written
-BUNDLE_ID="${BUNDLE_ID:-com.relay.workflow-ide}"      # CFBundleIdentifier of the macOS app
+BUNDLE_ID="${BUNDLE_ID:-io.github.gurupsv.graphelier}"  # CFBundleIdentifier of the macOS app
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"           # macOS signing identity, "-" = ad hoc
+INSTALLER_IDENTITY="${INSTALLER_IDENTITY:-}"          # signing identity of the macOS .pkg, empty = unsigned
 WINDOWS_ABI="${WINDOWS_ABI:-msvc}"                    # msvc (cargo-xwin off Windows) | gnu (zig, x64 only)
 LINUX_GLIBC="${LINUX_GLIBC:-2.17}"                    # oldest glibc a zig-built Linux binary supports
 LINUX_BUILDER="${LINUX_BUILDER:-auto}"                # auto | native | zig
@@ -36,10 +37,10 @@ usage() {
 Usage: ./build_production.sh [options] [target ...]
 
 Builds optimised, stripped release binaries and packages them into ./dist
-(archives named grelay-<version>-<platform>.<zip|tar.gz>, plus SHA256SUMS).
+(archives named Graphelier-<version>-<platform>.<zip|tar.gz>, a .pkg installer for macOS, plus SHA256SUMS).
 
 Targets (default: host, the platform this script runs on):
-  macos-universal   Graphelier.app (arm64 + x86_64), zipped            needs a Mac
+  macos-universal   Graphelier.app (arm64 + x86_64), zip and pkg       needs a Mac
   macos-arm64       Graphelier.app, Apple Silicon only                  needs a Mac
   macos-x64         Graphelier.app, Intel only                          needs a Mac
   linux-x64         grelay + README, tar.gz        (glibc >= $LINUX_GLIBC when built with zig)
@@ -71,7 +72,8 @@ Environment:
   LINUX_BUILDER     auto (default), native or zig;  LINUX_GLIBC  glibc floor for zig (default 2.17)
   CODESIGN_IDENTITY macOS signing identity (default "-" = ad hoc signature, enough to run locally;
                     a Developer ID identity signs with the hardened runtime. Notarisation is not done here)
-  BUNDLE_ID         CFBundleIdentifier of Graphelier.app
+  INSTALLER_IDENTITY  "Developer ID Installer" identity that signs the .pkg (default: not signed)
+  BUNDLE_ID         CFBundleIdentifier of Graphelier.app, also the id of the .pkg
 
 Examples:
   ./build_production.sh                      # this machine's platform
@@ -278,7 +280,7 @@ copy_docs() { # dir
 }
 
 package_tar() { # platform-arch, binary
-  local name="$BIN-$VERSION-$1" out="$DIST_DIR/$BIN-$VERSION-$1.tar.gz"
+  local name="$APP_NAME-$VERSION-$1" out="$DIST_DIR/$APP_NAME-$VERSION-$1.tar.gz"
   mkdir -p "$STAGE/$name"
   install -m 755 "$2" "$STAGE/$name/$BIN"
   copy_docs "$STAGE/$name"
@@ -287,7 +289,7 @@ package_tar() { # platform-arch, binary
 }
 
 package_zip() { # platform-arch, binary
-  local name="$BIN-$VERSION-$1" out="$DIST_DIR/$BIN-$VERSION-$1.zip" py
+  local name="$APP_NAME-$VERSION-$1" out="$DIST_DIR/$APP_NAME-$VERSION-$1.zip" py
   mkdir -p "$STAGE/$name"
   cp "$2" "$STAGE/$name/$BIN.exe"
   copy_docs "$STAGE/$name"
@@ -312,8 +314,40 @@ package_zip() { # platform-arch, binary
   echo "$out"
 }
 
-package_app() { # platform-arch, binary
-  local app="$STAGE/$APP_NAME.app" out="$DIST_DIR/$BIN-$VERSION-$1.zip"
+# An installer that puts the app into /Applications. $STAGE/pkgroot holds the app and nothing else.
+package_pkg() { # platform-arch
+  local out="$DIST_DIR/$APP_NAME-$VERSION-$1.pkg" parts="$STAGE/components.plist" archs sign=()
+  case "$1" in
+    macos-arm64) archs=arm64 ;;
+    macos-x64) archs=x86_64 ;;
+    *) archs=arm64,x86_64 ;;
+  esac
+  pkgbuild --quiet --analyze --root "$STAGE/pkgroot" "$parts" || die "pkgbuild could not read the app"
+  # Otherwise the installer updates any other copy of the app it finds on the disk, instead of /Applications.
+  plutil -replace 0.BundleIsRelocatable -bool NO "$parts" || die "could not fix the install folder of the package"
+  # An installer compares plain numbers: 1.2.3-beta is 1.2.3 to it.
+  pkgbuild --quiet --root "$STAGE/pkgroot" --component-plist "$parts" --identifier "$BUNDLE_ID" --version "${VERSION%%-*}" \
+    --install-location /Applications "$STAGE/app.pkg" || die "pkgbuild failed"
+  cat >"$STAGE/distribution.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>$APP_NAME $VERSION</title>
+  <options customize="never" require-scripts="false" hostArchitectures="$archs"/>
+  <domains enable_localSystem="true"/>
+  <choices-outline><line choice="app"/></choices-outline>
+  <choice id="app" title="$APP_NAME"><pkg-ref id="$BUNDLE_ID"/></choice>
+  <pkg-ref id="$BUNDLE_ID">app.pkg</pkg-ref>
+</installer-gui-script>
+EOF
+  [ -z "$INSTALLER_IDENTITY" ] || sign=(--sign "$INSTALLER_IDENTITY" --timestamp)
+  rm -f "$out"
+  productbuild --quiet --distribution "$STAGE/distribution.xml" --package-path "$STAGE" ${sign[@]+"${sign[@]}"} "$out" \
+    || die "productbuild failed"
+  echo "$out"
+}
+
+package_app() { # platform-arch, binary; prints the zip and the pkg
+  local app="$STAGE/$APP_NAME.app" out="$DIST_DIR/$APP_NAME-$VERSION-$1.zip"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   install -m 755 "$2" "$app/Contents/MacOS/$BIN"
   # strip warns that it invalidates the signature; the app is signed again below
@@ -345,11 +379,14 @@ EOF
   else
     codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$app" >/dev/null
   fi
-  codesign --verify --deep --strict "$app"
+  codesign --verify --deep --strict "$app" || die "the app's signature is not valid"
   rm -f "$out"
-  ditto -c -k --keepParent "$app" "$out"
-  rm -rf "$app"
+  # No extended attributes: they become ._ files, which break the signature when the archive is opened with `unzip`.
+  ditto -c -k --norsrc --noextattr --keepParent "$app" "$out" || die "could not write $out"
   echo "$out"
+  mkdir -p "$STAGE/pkgroot"
+  mv "$app" "$STAGE/pkgroot/"
+  package_pkg "$1"
 }
 
 lipo_tool() {
@@ -381,20 +418,23 @@ build_target() { # platform-arch
     linux-*)
       t="$(triple_for "$pa")"
       compile "$t"
-      if [ "$DRY_RUN" = 1 ]; then echo "+ package $BIN-$VERSION-$pa.tar.gz"; return 0; fi
+      if [ "$DRY_RUN" = 1 ]; then echo "+ package $APP_NAME-$VERSION-$pa.tar.gz"; return 0; fi
       make_stage
       out="$(package_tar "$pa" "$(bin_path "$t")")" ;;
     windows-*)
       t="$(triple_for "$pa")"
       compile "$t"
-      if [ "$DRY_RUN" = 1 ]; then echo "+ package $BIN-$VERSION-$pa.zip"; return 0; fi
+      if [ "$DRY_RUN" = 1 ]; then echo "+ package $APP_NAME-$VERSION-$pa.zip"; return 0; fi
       make_stage
       out="$(package_zip "$pa" "$(bin_path "$t")")" ;;
     *) die "unknown target: $pa" ;;
   esac
-  t2="$(du -h "$out" | awk '{print $1}')"
-  log "Wrote $out ($t2)"
-  echo "$out" >>"$RESULTS"
+  # macOS gives two files, one per line
+  while IFS= read -r t; do
+    t2="$(du -h "$t" | awk '{print $1}')"
+    log "Wrote $t ($t2)"
+    echo "$t" >>"$RESULTS"
+  done <<<"$out"
 }
 
 write_checksums() {

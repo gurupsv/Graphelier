@@ -50,6 +50,16 @@ Guardrails can keep personal data away from the model: email addresses, card num
 addresses. You can redact, mask, hash or refuse them in messages to the model and in its answers. The same kinds are
 removed from run logs, saved runs, CI output and Langfuse traces. See [Guardrails](building-workflows.md#guardrails).
 
+## Update checks
+
+- **Once a day Graphelier asks GitHub for its newest release.** GitHub sees your internet address, as for any visit. Graphelier
+  sends no name, settings or workflow. Turn it off under **Settings > General**, or with `GRELAY_UPDATE_CHECK=0`.
+- **Nothing is downloaded or installed until you click.** The installer comes only from Graphelier's own releases, over an
+  encrypted connection, and is removed if its checksum differs from the one in the release.
+- **The checksum finds a damaged download, not a false release.** The installer is not signed by a registered developer yet.
+  macOS may not warn about it as it does for a file from your browser, so you rely on GitHub and on Graphelier's
+  account there.
+
 ## Traces
 
 - **Langfuse** receives the prompts, answers and tool calls of each run, when it is set up. Its address decides where they go.

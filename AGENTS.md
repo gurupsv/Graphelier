@@ -19,7 +19,7 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--check-tools`, `--update-tools` |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
-| CI | `.github/workflows/release.yml` builds macOS arm64 and Windows x64 on a `v*` tag and publishes the release. It runs no tests: run the checks below yourself before tagging |
+| CI | `.github/workflows/release.yml` builds macOS arm64 (zip and `.pkg`) and Windows x64 on a `v*` tag and publishes the release. It runs no tests: run the checks below yourself before tagging |
 
 ## Definition of done
 
@@ -166,6 +166,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `settings_view.rs` | State & tools tab |
 | `docs.rs` | document tabs |
 | `undo.rs` | undo / redo |
+| `update.rs` | check for a new version, and the macOS installer download |
 | `theme.rs` | colours and text helpers |
 | `appicon.rs` | app icon that follows the appearance: window, Dock, top bar (images from `assets/icon/make.py`) |
 | `icons.rs` | painted icons |

@@ -62,6 +62,7 @@ mod sharepage;
 mod theme;
 mod tooltpl;
 mod ui_kit;
+mod update;
 
 /// `grelay --dump file.py` prints the imported graph without opening a window (used by the tests
 /// and handy for checking what the importer understood).

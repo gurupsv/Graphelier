@@ -160,6 +160,8 @@ pub struct App {
     pub open_error: Option<String>,
     /// The last "List tools" of an MCP server.
     pub mcp_list: Option<crate::mcplist::Listing>,
+    /// The check for a new version of Graphelier.
+    pub update: crate::update::State,
     pub insp_scroll: f32,
 }
 
@@ -235,6 +237,7 @@ impl App {
             notes: vec![],
             open_error: None,
             mcp_list: None,
+            update: Default::default(),
             insp_scroll: 0.0,
         }
     }
@@ -771,6 +774,7 @@ impl App {
         }
         self.poll_run(ui, now);
         self.poll_venv(ui, now);
+        self.poll_update(ui, now);
         self.watch_folder(now, false);
         self.watch_file(now, false);
         if self.folder.is_some() || self.file.is_some() {

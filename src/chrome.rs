@@ -358,6 +358,7 @@ impl App {
         ui.interact(kb, ui.scope_id().with("kbd"), egui::Sense::hover()).on_hover_text(
             "V select · H pan · C connect · A add node\n/ search library · Del delete\nCtrl/Cmd: N new · O open · S save · Enter run\nCtrl+scroll zoom · scroll pan",
         );
+        let mut free = kb.left() - 14.0;
         match self.tab {
             // Grid and snap belong to the canvas only.
             Tab::Graph => {
@@ -371,13 +372,20 @@ impl App {
                         self.show_toast(format!("Couldn't remember the snap setting: {e}"), now);
                     }
                 }
-                text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, pal().muted);
+                free = text(&p, pos2(snap_r.left() - 17.0, cy), Align2::RIGHT_CENTER, "Grid: 16 px", 11.0, W::Medium, true, pal().muted).left() - 17.0;
             }
             Tab::RunHistory => {
                 let (label, color) = if self.run.mock { ("Mock model", pal().muted) } else { ("Live models", pal().amber_text) };
-                text(&p, pos2(kb.left() - 14.0, cy), Align2::RIGHT_CENTER, label, 11.0, W::Semi, false, color);
+                free = text(&p, pos2(kb.left() - 14.0, cy), Align2::RIGHT_CENTER, label, 11.0, W::Semi, false, color).left() - 17.0;
             }
             Tab::StateSchema => {}
+        }
+        if let Some(version) = self.update_found() {
+            let label = format!("Graphelier {version} is available");
+            let r = text(&p, pos2(free, cy), Align2::RIGHT_CENTER, &label, 11.0, W::Semi, false, pal().primary);
+            if button(ui, r.expand2(vec2(4.0, 6.0)), "update_available").on_hover_text("Show it in Settings > General").clicked() {
+                self.open_settings(Some(crate::settings_tab::Page::General));
+            }
         }
     }
 }

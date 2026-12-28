@@ -1,6 +1,6 @@
 [package]
 name = "grelay"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Graphelier · Agentic Workflow IDE — a native Rust (egui) implementation of the Figma design"
 

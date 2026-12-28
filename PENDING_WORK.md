@@ -1,23 +1,27 @@
 # Pending work
 
 **The single list of open work.** Anything found but not done goes here after review (checked that it is real and still
-open), with why, what and where. Remove an entry when it is done. Last reviewed: 23 December 2026.
+open), with why, what and where. Remove an entry when it is done. Last reviewed: 28 December 2026.
 
 `docs/agents/gaps.md` describes limits of the current behaviour.
 
 ## 1. Do first: protect and check what exists
 
-### P2. Add a git remote and push
-* **Why:** the repository has no remote, so `main` has no backup.
-* **What:** `git remote add origin <url>`, then `git push -u origin main`. Needs the repository URL.
-* **Where:** git configuration.
+### P69. Install 0.1.1 from its installer and update from inside the app
+* **Why:** both are built and tested in parts, but nobody has installed the published `.pkg` or updated through the button.
+* **What:** install the `.pkg` of v0.1.1 on a Mac (it asks for the administrator's password); the app must open and have the id
+  `io.github.gurupsv.graphelier`. Then let an app bundle built with `GRAPHELIER_VERSION=0.0.9` download that installer
+  with *Update to 0.1.1…* and open it.
+* **Where:** `build_production.sh` (`package_pkg`), `src/update.rs`.
 
-### P3. Add CI
-* **Why:** tests, clippy and the two check scripts run only when someone remembers. Python-dependent tests skip
-  silently without their packages, so a green run can prove less than it seems.
-* **What:** a workflow running `cargo test`, `cargo clippy --all-targets`, `tools/check_langgraph.py` and
-  `tools/check_authoring.py`, with `langgraph`, `langchain` and `langgraph-checkpoint-sqlite` installed. Needs P2.
-* **Where:** new `.github/workflows/`.
+### P3. Add CI for the tests
+* **Why:** tests, clippy and the two check scripts run only when someone remembers; the only workflow, `release.yml`, runs
+  none of them, so a tag can publish a broken build. Python-dependent tests skip silently without their packages, so a green
+  run can prove less than it seems.
+* **What:** a workflow on push and pull request running `cargo test`, `cargo clippy --all-targets`, `tools/check_langgraph.py`
+  and `tools/check_authoring.py`, with `langgraph`, `langchain` and `langgraph-checkpoint-sqlite` installed. Then let the
+  release wait for it.
+* **Where:** new file in `.github/workflows/`, `release.yml`.
 
 ### P4. Try the new features in the running app
 * **Why:** they are tested headlessly only; layout and wording have not been seen.
@@ -31,12 +35,11 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
 
-### P45. macOS app id
-* **Why:** `Graphelier.app` still has the id `com.relay.workflow-ide`, from when the app was called Relay. A later change
-  makes macOS treat it as another app, so choose before it is published.
-* **What:** a domain or GitHub account the owner controls, then `BUNDLE_ID`. Trademark registers have not been searched for
-  the name Graphelier either. The rest of `docs/RENAME_PLAN.md` is done.
-* **Where:** `build_production.sh`.
+### P45. Search trademark registers for "Graphelier"
+* **Why:** the app was renamed once because its first name was taken. For the new name only software was looked for, not
+  registered trademarks, and another rename gets harder once a release is out.
+* **What:** search the registers of the countries that matter, at least India, the EU and the US.
+* **Where:** outside the code; `docs/RENAME_PLAN.md`.
 
 ## 2. Unverified paths
 
@@ -108,7 +111,8 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `env::tracing`, `tools/graphelier_runner.py`, `tools/graphelier_run.py`, `src/export.rs`.
 
 ### P43. Agent tools: what the scan fixes did not try
-* **Why:** the Windows branches (folder lock, `taskkill`) have never run.
+* **Why:** the Windows branches (folder lock, `taskkill`) have never run. The Windows program compiles on GitHub, but nobody
+  has started it.
 * **What:** run `check.py`'s tools on Windows.
 * **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`.
 
@@ -122,9 +126,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ## 4. Documentation
 
 ### P13. Check documents against behaviour
-* **Why:** user documentation will be generated from `docs/USER_FEATURES.md`.
-* **What:** its Part 2 was condensed from the README without trying the features again; `docs/agents/` was only spot
-  checked. Verify one area at a time and add what was verified.
+* **Why:** the user guides were rewritten and checked against the code on 28 December 2026; two sources behind them were not.
+* **What:** Part 2 of `docs/USER_FEATURES.md` was condensed from the README without trying the features again;
+  `docs/agents/` was only spot checked. Verify one area at a time and add what was verified.
 * **Where:** `docs/USER_FEATURES.md`, `docs/agents/`.
 
 ### P52. "Exports byte-identically" is not true for every import
@@ -135,34 +139,36 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
 
 ### P65. Environment presets leave out most documented variables
-* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. Most `GRELAY_*` variables in
+* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. 21 of the 43 `GRELAY_*` variables in
   `docs/reference/environment.md` are not, among them `GRELAY_MOCK_LLM`, `GRELAY_CHECKPOINTS`, `GRELAY_STREAM_TOKENS`,
   `GRELAY_RUN_MODE`, `GRELAY_OPENAI_RESPONSES` and `GRELAY_EVENT_CHARS`. They work; they just cannot be found in the app.
 * **What:** add them to `env::PRESETS` (the settings page) or decide which are meant to stay hidden, and say so in the docs.
 * **Where:** `src/env.rs`, `docs/reference/environment.md`.
 
-### P66. Projects written by this build report a runtime version behind their runner
-* **Why:** `graphelier_run.py validate` on `workflows/WeatherHelper` prints `runtime 55 (this runner: 56)`. It still reports
-  0 problems, but a new user sees a version mismatch in the first step of the Quick start. A project created by this build
-  shows the same mismatch: a new "Hello assistant" folder (New > Create project folder) validates with `runtime 55 (this
-  runner: 56)`, so the mismatch is not only in the example.
-* **What:** find why the workflow writer records runtime 55 while the runner is 56 (`src/projectdir.rs`, `RUNTIME`), fix it, then re-export the example. Until then, explain the message in the troubleshooting page.
-* **Where:** `src/projectdir.rs` (`RUNTIME`), `workflows/WeatherHelper/graphelier.workflow.json`, `README.md`, `docs/guide/troubleshooting.md`.
+### P66. `validate` makes a normal runtime number look like a mismatch
+* **Why:** `graphelier_run.py validate` prints `runtime 55 (this runner: 56)`, also for a project just created and in the first
+  step of the Quick start. Nothing is wrong: 55 is the *oldest* runner the project works with, written on purpose
+  (`needed_runtime`) so that older runners keep working. The text does not say so, and the troubleshooting page wrongly
+  explains it as an outdated runner.
+* **What:** say "needs runtime 55 or newer (this runner: 56)", and correct the troubleshooting page. Do not raise the number
+  or re-export the example.
+* **Where:** `tools/graphelier_run.py` (`cmd_validate`), `docs/guide/troubleshooting.md`.
 
 ### P67. Minimum Rust version is 1.96, not 1.95; the minimums are not pinned in the code
 * **Why:** the README asked for Rust 1.95. With Rust 1.95.0, `cargo build --release` fails: `parlance` 0.1.2 (pulled in
   by `eframe` through `fontique`) requires rustc 1.96. With 1.96.0 the release build passes. The runner runs on Python
-  3.10.22 and 3.13.18 in clean venvs. `Cargo.toml` sets no `rust-version`, and no CI file names either version.
+  3.10.22 and 3.13.18 in clean venvs. `Cargo.toml` sets no `rust-version`, and `release.yml` uses whatever Rust the
+  runner has.
 * **What:** the docs now say Rust 1.96 and Python 3.10. Pin `rust-version = "1.96"` in `Cargo.toml` (or lower the minimum by
   pinning `parlance` lower in `Cargo.lock`), and check both versions in CI once it exists.
 * **Where:** `Cargo.toml`, `Cargo.lock`, `README.md`, `docs/guide/install.md`, `docs/guide/settings.md`.
 
-### P68. The runtime message names a menu item that does not exist
-* **Why:** a project with an older runner stops with `this project needs runtime N, this runner is runtime M: update the
-  runner (Graphelier: Export > Update runner)`. The menu item is **Export > Save and update runner**.
-* **What:** change the message text in `tools/graphelier_run.py` (and the matching text in `src/`, if any) to the real menu
-  label, with the same text in both runners as `AGENTS.md` requires.
-* **Where:** `tools/graphelier_run.py` (line ~318), `src/folder.rs` (menu labels), `docs/guide/troubleshooting.md`.
+### P68. Messages name a menu item that does not exist
+* **Why:** a project with an older runner stops with `… update the runner (Graphelier: Export > Update runner)`, and the app's
+  own notes about an old or missing runner say the same. The menu item is **Export > Save and update runner in …/**.
+* **What:** use the real label in all five places, and in `docs/USER_FEATURES.md`.
+* **Where:** `tools/graphelier_run.py` (line 318), `src/folder.rs` (lines 365 and 368), `src/runview.rs` (lines 1666 and 1667),
+  `docs/USER_FEATURES.md`.
 
 ## 5. Feature backlog
 
@@ -177,20 +183,19 @@ Larger items, not started unless said.
 | P18 | Import `match` / dict-lookup / helper routers, f-strings, comprehensions | They become opaque rules or are skipped | `src/importer.rs` | Each pattern has a fixture and test, `check_langgraph.py` passes, untouched imports stay byte-identical. |
 | P19 | `max_concurrency` setting | Parallel branches cannot be capped | `src/model.rs`, `src/settings_view.rs`, runners | — |
 | P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
-| P49 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, new `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
+| P49 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
 | P23 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |
 | P56 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/graphelier_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
-| P57 | Downloads that install without building | The README asks for Rust and a source build, no release is published, and the macOS app is not notarised, so a downloaded copy is stopped by Gatekeeper. Needs P2, an Apple Developer ID, and preferably the rename (P45) first | `build_production.sh` (`package_app`), `docs/building.md`, `README.md`, release workflow | A notarised macOS app and a Linux archive can be downloaded from a release page and opened without Rust. Windows is offered only once it has been tested. |
+| P57 | Downloads that install without building | The README asks for Rust and a source build. A tag now builds macOS (Apple silicon) and Windows, v0.1.1 is the latest release, with a macOS `.pkg` installer. Left: the README does not mention the downloads; the macOS app and its installer are not notarised and the Windows program is not signed, so all get a warning on opening; Windows has no installer; and there is no Linux or Intel Mac build. Needs an Apple Developer ID; best after P69 | `release.yml`, `build_production.sh` (`package_app`), `docs/building.md`, `README.md` | A notarised macOS app and a Linux archive can be downloaded from the release page and opened without Rust, and the README says how. The Windows archive has been started once on a real Windows computer (P43), or is marked untested. |
 | P58 | AI help to create or change a workflow from a description | Every block is placed and filled in by hand; LangSmith Studio and LangConfig draft agents from a description | New module, `src/projectdir.rs`, `schemas/`, `src/app.rs` | A description gives a proposed graph that passes validation and is shown as a change to accept or reject, with undo; model settings come from `LLM_*`; no secret value is sent. |
 | P59 | VS Code integration | Graphelier is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Graphelier from the editor. |
 | P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
 | P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/graphelier_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
 | P62 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
 | P63 | Workflow title under the canvas buttons | With Large text, or in a small window, a long workflow title runs under *Align to grid* (seen with WeatherHelper at Large). `ui_tests::no_screen_paints_text_over_text` leaves the canvas out, so it does not notice | `src/canvas.rs`, `src/ui_tests.rs` | The title is shortened before the buttons, and the layout test covers it. |
-| P64 | Blocks overlap in the Dev pipeline example | In the saved positions, *Collect diff* is half hidden behind *Mark tests unresolved* and *Count test round*, and this is an example new users open. The README picture was taken from a copy with those blocks moved apart | `workflows/dev_pipeline.relay.json` (also a test input) | No blocks overlap when the example opens, and the tests that read it still pass. |
 
 ## Accepted limits (not pending)
 
 Recorded so they are not raised again as new work: Quit in the Dock and logging out do not ask about unsaved tabs; no
 macOS app menu or Cmd+H; export drops comments between wiring statements and turns constants into strings; icons are
-stand-ins. Windows builds are untested. See `docs/agents/gaps.md`.
+stand-ins. See `docs/agents/gaps.md`.

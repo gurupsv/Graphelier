@@ -219,6 +219,14 @@ shown in the top bar; empty shows nothing. Graphelier does not raise it for you,
 
 **App version.** *Settings > General* shows the version of Graphelier itself, from the release it was built from, and `grelay --version` prints it. It is separate from a workflow's version.
 
+**Updates.** Once a day Graphelier asks GitHub for its newest release. A newer one shows in the status bar and in *Settings >
+General > Updates*, where *Check now* asks at once. In the installed macOS app, *Update to …* downloads the installer, compares its
+checksum with the release's and opens it; elsewhere *Open the release page* leads to the files. Nothing is downloaded without a
+click. The daily check is on by default; the switch below the buttons or `GRELAY_UPDATE_CHECK=0` turns it off. **Limits.** Betas
+are not offered. The installer is not signed, so the checksum finds a damaged download but not a false release. Restart
+Graphelier yourself after installing. Tested against the real release list; the last step, a real update installed through the
+button, waits for a release with an installer.
+
 ## Canvas, node library and inspector
 
 **For.** Drawing the graph.
@@ -546,6 +554,6 @@ What cannot be mapped is listed in *Import notes*.
 
 ## Installing and building
 
-From source: `cargo run --release`. `./build_production.sh [macos|linux|windows|all]` writes archives to `dist/`
+From source: `cargo run --release`. `./build_production.sh [macos|linux|windows|all]` writes archives, and a `.pkg` installer for macOS, to `dist/`
 (macOS needs a Mac; the signature is ad-hoc unless `CODESIGN_IDENTITY` is set; no notarisation).
 **Limits.** Windows builds have not been tested. Icons are stand-ins for the design's.

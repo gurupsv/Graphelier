@@ -8,6 +8,7 @@ or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../refe
 - [What a workflow needs in production](#what-a-workflow-needs-in-production)
 - [Python](#python)
 - [Appearance and other settings](#appearance-and-other-settings)
+- [Updates](#updates)
 - [Where Graphelier keeps its files](#where-graphelier-keeps-its-files)
 
 ## Environment variables
@@ -80,6 +81,20 @@ open workflow needs and selects it. Press it again to add what another workflow 
 - **New workflows:** default model, recursion limit and checkpointer.
 - **Run:** the limit for *Auto-stop on repeats*.
 - **Files:** the files Graphelier keeps for you.
+
+## Updates
+
+Graphelier looks for a new version once a day while it is open. When there is one, the status bar says so; click the notice to
+get to **Settings > General > Updates**.
+
+- **Check now** looks at once and shows a problem if there is one. The daily check stays quiet when it fails, and tries again
+  after an hour.
+- **Update to …** (the installed macOS app) downloads the installer, compares it with the checksum in the release, and opens
+  it. Follow its steps, save your work, then quit Graphelier and start it again.
+- **Open the release page** is the way on Windows and Linux, and for a program you built yourself.
+- **Check for a new version once a day** turns the daily check on or off. `GRELAY_UPDATE_CHECK=0` turns it off as well.
+
+Only released versions are offered, not betas. What a check sends is in [Safety and privacy](safety.md#update-checks).
 
 ## Where Graphelier keeps its files
 

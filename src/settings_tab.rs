@@ -254,6 +254,9 @@ impl App {
             kit::hint(ui, "The version of this program. A workflow has its own version, set in State & tools -> Workflow.");
         });
         kit::separator(ui);
+        kit::section(ui, "Updates");
+        self.updates_section(ui, now);
+        kit::separator(ui);
         kit::section(ui, "Settings file");
         match &path {
             Some(p) => {
@@ -280,7 +283,7 @@ impl App {
         }
         kit::separator(ui);
         kit::section(ui, "What is kept here");
-        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
+        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the daily update check, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
         kit::separator(ui);
         kit::section(ui, "Reset");
         if !self.settings_tab.reset_confirm {
@@ -750,6 +753,9 @@ impl App {
         }
         if let Some(d) = crate::venv::default_dir() {
             rows.push(file_row(d, "Graphelier's Python environment"));
+        }
+        if let Some(d) = crate::update::updates_dir().filter(|d| d.exists()) {
+            rows.push(file_row(d, "Installers of Graphelier updates (removed once the update is installed)"));
         }
         for (i, d) in self.library.dirs.iter().enumerate() {
             rows.push(file_row(d.clone(), if i == 0 { "Tool library (one file per tool)" } else { "Tool library folder you added" }));

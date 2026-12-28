@@ -1,7 +1,7 @@
 # Building release binaries
 
 `build_production.sh` builds optimised, stripped binaries and packages them into `dist/`
-(`grelay-<version>-<platform>.zip` or `.tar.gz`, and a `SHA256SUMS` file).
+(`Graphelier-<version>-<platform>.zip` or `.tar.gz`, a `.pkg` installer for macOS, and a `SHA256SUMS` file).
 
 ```bash
 ./build_production.sh
@@ -10,7 +10,7 @@
 | Command | What it builds |
 | --- | --- |
 | `./build_production.sh` | This machine's platform |
-| `./build_production.sh macos` | `Graphelier.app`, universal (arm64 + x86_64), ad-hoc signed, zipped |
+| `./build_production.sh macos` | `Graphelier.app`, universal (arm64 + x86_64), ad-hoc signed, as a zip and as a `.pkg` installer |
 | `./build_production.sh linux windows` | linux-x64, linux-arm64, windows-x64, windows-arm64 |
 | `./build_production.sh --install-deps all` | Everything, installing missing build tools first |
 | `./build_production.sh --help` | Lists targets, options and environment variables |
@@ -35,23 +35,34 @@ GRAPHELIER_VERSION=v1.2.3 ./build_production.sh macos-arm64
 
 `.github/workflows/release.yml` runs when a tag `v*` is pushed. It builds `macos-arm64` on a Mac runner (Apple silicon) and
 `windows-x64` on a Windows runner, each with `build_production.sh` and `GRAPHELIER_VERSION` set to the tag. Then it creates
-the GitHub release for the tag (once) and uploads the two zip files and a `SHA256SUMS` file, replacing files of the same name.
+the GitHub release for the tag (once) and uploads the two zip files, the macOS `.pkg` and a `SHA256SUMS` file, replacing files of the same name.
 
 The workflow does not run the tests: run `./build_production.sh --check` (or `cargo test` and clippy) before you tag.
+The app's update check reads this release: keep the file names, and do not mark a release as *pre-release* unless it is a beta, which
+is not offered as an update.
+
 Cargo.toml is not changed by a release, so bump its `version` yourself when the release is a new version of the code.
 
-**Not done yet:** the macOS app is ad-hoc signed and not notarised, and the Windows program is not code-signed. Downloaded
+**Not done yet:** the macOS app is ad-hoc signed, its installer is not signed, neither is notarised, and the Windows program is not code-signed. Downloaded
 copies get Gatekeeper and SmartScreen warnings until a Developer ID and notarisation (or a Windows certificate) are added
-as repository secrets. **The Windows job has not run yet**: its first run is the test of the Windows packaging.
+as repository secrets. The Windows job builds and packages the program, but **nobody has started that program yet**.
+
+The Mac runner is named by version (`macos-26`). GitHub retires old versions, and the job then stops at once with "The
+configuration … is not supported": change `runner` in `release.yml` to one listed at
+[actions/runner-images](https://github.com/actions/runner-images).
 
 ## Platform notes
 
 **macOS** targets need a Mac. The default signature is ad-hoc; `CODESIGN_IDENTITY` signs with a Developer ID and the hardened
 runtime. Notarisation is not part of the script.
 
+The `.pkg` puts `Graphelier.app` into `/Applications` and asks for an administrator password. It replaces an older version
+there, leaves a newer one alone, and never touches a copy elsewhere on the disk. `INSTALLER_IDENTITY` signs it with a
+*Developer ID Installer* certificate, which is a different one from the app's; without it the installer is not signed.
+
 **Linux** targets are built with `cargo` on a Linux machine of the same architecture, otherwise with `cargo-zigbuild` (needs
 `zig`; glibc 2.17 or newer, which `LINUX_GLIBC` changes). At run time Linux needs the usual desktop libraries: X11 or Wayland,
 OpenGL and `libxkbcommon`.
 
 **Windows** targets are built with `cargo` on Windows, otherwise with `cargo-xwin` (MSVC; the first run downloads Microsoft's
-CRT and SDK). `WINDOWS_ABI=gnu` uses zig for `windows-x64` instead. Without `zip`, the archive is written with Python. **Windows builds have not been run yet** (the release workflow is their first test).
+CRT and SDK). `WINDOWS_ABI=gnu` uses zig for `windows-x64` instead. Without `zip`, the archive is written with Python. **The Windows program has not been tried on a real computer.**

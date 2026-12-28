@@ -67,6 +67,7 @@ These apply to every agent. LLM routers use the same request options.
 | --- | --- |
 | `GRELAY_PROJECT_DIR` | The folder the project tools work in. Default: the workflow's folder. |
 | `GRELAY_CONFIG_DIR` | Where Graphelier keeps its settings. Default: `~/.graphelier`. |
+| `GRELAY_UPDATE_CHECK` | `0` turns the daily check for a new version off. *Check now* in Settings still works. Set it before starting Graphelier. |
 | `GRELAY_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Graphelier. |
 | `GRELAY_MOCK_LLM` | `1` makes every run use the offline mock model, as `--mock` does in the runner. Set it before starting Graphelier. |
 | `GRELAY_STREAM_TOKENS` | `0` turns live text off. Set it before starting Graphelier. |

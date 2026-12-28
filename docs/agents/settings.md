@@ -75,6 +75,18 @@ sizes are counted when the page opens or on Refresh).
 Edits are written at once through `config::save`. Verify runs `interp::verify` on a worker thread (result by channel,
 polled each frame). The Models and History pages of the design are not built
 
+### `src/update.rs`
+
+The check for a new version (General page, `updates_section`; notice in `status_ui`). `App::poll_update` runs every frame: it
+takes the answer of the one running job, or starts the daily check when `config.update_auto` is on, `GRELAY_UPDATE_CHECK` is not
+`0` and `update_checked` is a day old. Jobs run on a thread and use the system's `curl` (`-q`, https only) and `shasum`.
+* `read_release` accepts an installer only at this repository's release address and with a SHA-256 digest. `accept` removes a
+  download whose size or checksum differs. Nothing is downloaded without a click.
+* *Update* shows only in a macOS app bundle (`can_install`); elsewhere the button opens the release page. The names in
+  `installers` must match what `build_production.sh` writes.
+* A failed daily check is silent; a failed click sets `State::error`. Tests start no job (`cfg!(test)`);
+  `cargo test live_release -- --ignored` uses the real release.
+
 ### `src/venv.rs`
 
 Graphelier's own environment `~/.graphelier/venv`, or `~/.relay/venv` while that is the one there is (`brand::hidden_dir`; Settings > Python, *Create environment and use it*): `find_base` (versioned
