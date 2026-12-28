@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 53  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 54  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -2867,6 +2867,18 @@ def handoff_problems(d, n):
     return out
 
 
+def router_target_problems(d, n):
+    """model::Graph::router_target_issues: in LangGraph a router is not a node, so no branch can lead to one; same text."""
+    if n.kind != "conditional" and not commands(n):
+        return []
+    return [
+        f"{n.name}: branch “{name}” goes straight to “{t.name}”, which is a {KIND_LABELS[t.kind]} (put a node between them, for example a Merge)"
+        for port, (name, _) in enumerate(n.rules)
+        for t in targets(d, n, port)
+        if t.kind == "conditional"
+    ]
+
+
 def maps(n):
     """model::Node::maps: a rule router in "for each item" mode."""
     return n.kind == "conditional" and not n.cfg["llm_router"] and bool(n.cfg["map_over"].strip())
@@ -3146,6 +3158,7 @@ def problems_of(d, check_env=True):
             if not any(e.src is n and e.port == p for e in d.edges):
                 out.append(f"{n.name} has an unconnected output")
                 break
+        out.extend(router_target_problems(d, n))
         if n.kind in ("start", "end"):
             continue
         if not is_py_ident(n.ident):

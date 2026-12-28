@@ -116,12 +116,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   itself), then `from_files`. Decide what happens to names a folder does not accept (`imported_graphs_and_duplicate_names…`).
 * **Where:** `src/folder.rs` (`open_merge`, `apply_merge`).
 
-### P57. A router that leads straight to another router is not reported
-* **Why:** Relay lets a Conditional's branch connect to another Conditional and shows no issue, but the run fails when the
-  graph is built ("branch found unknown target"): in LangGraph a router is not a node.
-* **What:** report it as an issue (same text in the runtime), or write a pass-through node between the two.
-* **Where:** `*_issues` in `src/model.rs`, `*_problems` in `tools/relay_run.py`, `src/export.rs`.
-
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.

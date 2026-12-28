@@ -1487,6 +1487,7 @@ impl Graph {
                     break;
                 }
             }
+            self.router_target_issues(n, &mut out); // imported ones too: a new branch can lead anywhere
             if self.is_imported(n.id) || matches!(n.kind, Kind::Start | Kind::End) {
                 continue;
             }
@@ -1599,6 +1600,19 @@ impl Graph {
             }
         }
         out
+    }
+
+    /// A branch goes to a node, and in LangGraph a router is not one: the graph is not built, or (`commands`) the run
+    /// stops there without an error. `relay_run.py` `router_target_problems` has the same text.
+    fn router_target_issues(&self, n: &Node, out: &mut Vec<String>) {
+        if n.kind != Kind::Conditional && !n.commands() {
+            return;
+        }
+        for (port, r) in n.rules.iter().enumerate() {
+            for t in self.targets(n.id, port).into_iter().filter_map(|t| self.node(t)).filter(|t| t.kind == Kind::Conditional) {
+                out.push(format!("{}: branch “{}” goes straight to “{}”, which is a {} (put a node between them, for example a Merge)", n.name, r.name, t.name, t.kind.label()));
+            }
+        }
     }
 
     /// The state keys a node built in Relay writes, as far as Relay can tell (a tool's code: `returned_keys`).
@@ -2106,7 +2120,8 @@ impl Graph {
 
     /// Turn an AI agent into a drawn agent loop: the node becomes the Model step (same id and name), a Conditional sends
     /// a reply that asks for tools to a new Tool node, which comes back, and the agent's own destinations follow the
-    /// other branch. Refused, with the reason, when the loop would silently lose a setting.
+    /// other branch (through a Merge when one is a router). Refused, with the reason, when the loop would silently lose
+    /// a setting.
     pub fn expand_agent(&mut self, id: NodeId) -> Result<(), String> {
         let n = self.node(id).filter(|n| n.kind == Kind::Agent).ok_or("only an AI agent can be expanded")?;
         let c = &n.cfg;
@@ -2128,9 +2143,11 @@ impl Graph {
         let (pos, name) = (n.pos, n.name.clone());
         let after: Vec<(NodeId, usize)> = self.edges.iter().filter(|e| e.from == id).map(|e| (e.to, e.to_port)).collect();
         self.edges.retain(|e| e.from != id);
-        // make room for the two new cards
+        let to_router = |g: &Graph, to: NodeId| g.node(to).is_some_and(|n| n.kind == Kind::Conditional);
+        let routed = after.iter().any(|(to, _)| to_router(self, *to));
+        // make room for the new cards
         for other in self.nodes.iter_mut().filter(|o| o.pos.y > pos.y) {
-            other.pos.y += 160.0;
+            other.pos.y += if routed { 290.0 } else { 160.0 };
         }
         let gate = self.add_node(Kind::Conditional, pos + egui::vec2(0.0, 130.0));
         let tools = self.add_node(Kind::ToolNode, pos + egui::vec2(280.0, 130.0));
@@ -2149,8 +2166,16 @@ impl Graph {
         self.connect(id, 0, gate, 0);
         self.connect(gate, 0, tools, 0);
         self.connect(tools, 0, id, 0);
+        // a branch cannot lead straight to a router (`router_target_issues`): a Merge, which does nothing, goes between
+        let between = routed.then(|| self.add_node(Kind::Merge, pos + egui::vec2(0.0, 260.0)));
+        if let Some(m) = between {
+            self.connect_also(gate, 1, m, 0);
+        }
         for (to, to_port) in after {
-            self.connect_also(gate, 1, to, to_port);
+            match between.filter(|_| to_router(self, to)) {
+                Some(m) => self.connect(m, 0, to, to_port),
+                None => self.connect_also(gate, 1, to, to_port),
+            };
         }
         Ok(())
     }
@@ -3297,5 +3322,26 @@ mod tests {
         assert_eq!((g.targets(agent, 0), g.targets(gate, 0), g.targets(gate, 1), g.targets(tools, 0)), (vec![gate], vec![tools], vec![end], vec![agent]));
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         assert!(crate::export::needs_checkpointer(&g), "the Tool node asks first");
+    }
+
+    #[test]
+    fn expanding_an_agent_that_leads_to_a_router_puts_a_merge_between_the_two() {
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let agent = g.add_node(Kind::Agent, pos2(0.0, 100.0));
+        let route = g.add_node(Kind::Conditional, pos2(0.0, 200.0));
+        let end = g.add_node(Kind::End, pos2(0.0, 300.0));
+        g.tools.push(ToolDef { name: "lookup".into(), description: "Look up".into(), params: "word: str".into(), returns: "str".into(), code: "return word".into(), ..Default::default() });
+        g.node_mut(agent).unwrap().cfg.tools = vec!["lookup".into()];
+        for (from, port, to) in [(start, 0, agent), (agent, 0, route), (route, 0, end), (route, 1, end)] {
+            assert!(g.connect(from, port, to, 0));
+        }
+        g.expand_agent(agent).unwrap();
+        let gate = g.targets(agent, 0)[0];
+        let merge = g.targets(gate, 1)[0];
+        assert_eq!((g.node(merge).unwrap().kind, g.targets(merge, 0)), (Kind::Merge, vec![route]));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let y = |id| g.node(id).unwrap().pos.y;
+        assert!(y(gate) < y(merge) && y(merge) < y(route), "there is room for the new cards");
     }
 }

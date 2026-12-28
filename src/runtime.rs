@@ -849,6 +849,53 @@ except ValueError as error:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A branch that leads straight to another router: in LangGraph a router is not a node, so the run would fail (or, after
+    /// a node that picks its next node, stop early without an error). With a Merge between them the workflow is fine.
+    #[test]
+    fn a_branch_straight_to_a_router_is_reported_the_same_in_relay_and_the_runtime() {
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let (first, second) = (g.add_node(Kind::Conditional, pos2(0.0, 100.0)), g.add_node(Kind::Conditional, pos2(0.0, 300.0)));
+        let jump = g.add_node(Kind::UpdateState, pos2(300.0, 200.0));
+        let e = g.add_node(Kind::End, pos2(0.0, 400.0));
+        for (id, name) in [(first, "First"), (second, "Second"), (jump, "Jump")] {
+            let n = g.node_mut(id).unwrap();
+            (n.name, n.ident) = (name.into(), name.to_lowercase());
+        }
+        g.state_fields.push(("value".into(), "str".into()));
+        g.set_commands(jump, true);
+        for (id, a, b) in [(first, "again", "jump"), (second, "yes", "no")] {
+            let n = g.node_mut(id).unwrap();
+            (n.rules[0].name, n.rules[0].expr, n.rules[1].name) = (a.into(), Some("state.value == \"\"".into()), b.into());
+        }
+        for (from, port, to) in [(s, 0, first), (first, 0, second), (first, 1, jump), (jump, 0, second), (second, 0, e), (second, 1, e)] {
+            assert!(g.connect(from, port, to, 0));
+        }
+        let expected = [
+            "First: branch “again” goes straight to “Second”, which is a Conditional (put a node between them, for example a Merge)",
+            "Jump: branch “next” goes straight to “Second”, which is a Conditional (put a node between them, for example a Merge)",
+        ];
+        assert_eq!(g.issues(), expected);
+        let broken = python().map(|_| folder(&g, "router-to-router"));
+        let m = g.add_node(Kind::Merge, pos2(0.0, 200.0));
+        assert!(g.connect(first, 0, m, 0) && g.connect(m, 0, second, 0));
+        // the other branch: `connect` replaces a destination only for a Conditional
+        g.edges.retain(|x| x.from != jump);
+        assert!(g.connect(jump, 0, m, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+        let Some(dir) = broken else { return };
+        let v = run(&dir, &["validate", "--mock"], &[]);
+        assert_eq!(v.code, 2, "{}", v.stdout);
+        for text in expected {
+            assert!(v.stdout.contains(text), "{text}: {}", v.stdout);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder(&g, "router-merge-router");
+        let r = run(&dir, &["run", "--mock"], &[]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_runtime_refuses_a_literal_secret_written_into_a_definition() {
         if python().is_none() {

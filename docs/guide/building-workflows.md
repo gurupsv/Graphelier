@@ -216,7 +216,7 @@ To build the loop:
 The user message is added when a turn starts, not when the run comes back from the tools. The output key gets the final
 answer. Tool-node tools may read the state. A Tool node has *ask first* and a tool-call limit per turn, but no timeout.
 
-**Expand into a loop** on an AI agent draws it this way for you. It refuses, and says why, when a setting has no place in
+**Expand into a loop** on an AI agent draws it this way for you, with a Merge before a Conditional that follows. It refuses, and says why, when a setting has no place in
 a loop: handoffs, sub-agents, structured answers, extra context keys, continuing its conversation, or clearing old tool
 results. Handoffs and sub-agents exist on AI agents only.
 
@@ -228,6 +228,9 @@ You name and order the branches; the last is the default. A branch may have seve
 dropping a connection on its port to add one. The chosen branch then runs them all in parallel. A plain drop re-routes
 the branch. In exported code this is a `lambda` over the router that lists the `path_map` keys as `branch:node`; Relay reads it
 back on import.
+
+A branch cannot lead straight to another Conditional, because LangGraph routes between nodes and a router is not one.
+Relay reports it; put a **Merge** between the two.
 
 ### By rules
 

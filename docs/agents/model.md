@@ -16,6 +16,9 @@ Start at [AGENTS.md](../../AGENTS.md).
   not an edge attribute. Each `Rule` is one output port (`Edge.port` = rule index). A rule whose
   `expr` is `None` is the default branch and is always last (`add_rule` inserts before it).
   Rule expressions are written `state.key == "x"`; export rewrites `state.key` to `state["key"]`.
+  A router is not a LangGraph node, so a branch (of a Conditional or of a node with `commands()`) that leads straight to
+  a Conditional cannot run: `router_target_issues` (runtime: `router_target_problems`, same text) reports it, for
+  imported nodes too.
 * `Edge { from, port, to, to_port, kind }` with `EdgeKind`:
   * `Static`: normal `add_edge` / conditional branch.
   * `Join`: one of several sources in `add_edge([a, b], c)`; the target is typically a `Merge` node.
@@ -396,7 +399,7 @@ message unless the last message is a tool result), guardrails on the way in and 
 buttons work), and answers refused or rejected calls with an error `ToolMessage`. The branch is an ordinary
 Conditional. `Kind::takes_tools()` marks the kinds whose `cfg.tools` count. A Model node also takes fallbacks
 (`_with_model_fallbacks`, on the runnable, not middleware), summarising and a model-call limit, both "per turn" =
-since the last user message. `Graph::expand_agent` turns an AI agent into the loop and refuses what would be lost.
+since the last user message. `Graph::expand_agent` turns an AI agent into the loop, with a Merge before a router that followed the agent, and refuses what would be lost.
 
 ## History trimming and remaining steps
 

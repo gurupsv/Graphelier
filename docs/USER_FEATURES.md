@@ -57,7 +57,7 @@ final answer, history size, summarising, fallback models and model calls per tur
 tools may read the workflow state.
 
 **Expanding an agent.** *Expand into a loop* in an AI agent's inspector turns it into these blocks, keeping its
-settings and connections (Undo brings the agent back). It refuses, naming the reason, for an agent with handoffs,
+settings and connections (Undo brings the agent back). If a Conditional follows, a Merge is put before it. It refuses, naming the reason, for an agent with handoffs,
 sub-agents, structured answer fields, extra context keys, a continued conversation, clearing of old tool results, no
 tools, or imported code.
 
