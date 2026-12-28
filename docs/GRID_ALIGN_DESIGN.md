@@ -16,7 +16,7 @@ Auto-layout.
 
 ## Summary
 
-Relay already has a 16 px dot grid and a *Snap on / off* switch in the status bar, but snap puts the **top-left corner**
+Graphelier already has a 16 px dot grid and a *Snap on / off* switch in the status bar, but snap puts the **top-left corner**
 of a box on the grid. Lines leave from the **middle** of a box, and boxes have different widths, so the lines miss the
 grid and two snapped boxes often cannot be joined by a straight line.
 
@@ -165,4 +165,4 @@ Steps 1 and 2 belong in one change: either alone leaves lines off the grid.
   `PENDING_WORK.md`).
 * The line being dragged from a port follows the pointer; it goes onto the grid when it is dropped.
 * The grid stays at 16 px. A choice of size would break the port and line spacing above.
-* Exported Python and the project format do not change. Aligning a shared workflow rewrites its `relay.layout.json`.
+* Exported Python and the project format do not change. Aligning a shared workflow rewrites its `graphelier.layout.json`.

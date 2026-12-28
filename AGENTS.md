@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for coding agents (and humans) working on **Graphelier** (called Relay before), a native Rust desktop app that is a visual editor for
-LangGraph (Python) workflows. It implements the Figma design *Relay · Agentic Workflow IDE* (file key
+LangGraph (Python) workflows. It implements the Figma design *Graphelier · Agentic Workflow IDE* (file key
 `u1BasMlWhDbQQ427a1qaA5`, node `2:2`, frame 1440×920) and can import and export LangGraph code.
 
 This file holds what every change needs. The detail is in `docs/agents/`: **read the matching file before you change an
@@ -50,7 +50,7 @@ Secrets and files:
 
 Running user code:
 * Import never executes Python. Workflow code never runs inside the editor process.
-* Relay's own runs never write LangGraph checkpoints to disk.
+* Graphelier's own runs never write LangGraph checkpoints to disk.
 * A requirements file is untrusted input: packages are installed only on a click, with the list shown (`venv.rs`).
 
 Code:
@@ -103,7 +103,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | Anything on screen (egui 0.38 gotchas, layout constants) | [docs/agents/ui.md](docs/agents/ui.md) |
 | What is missing or deliberately left out | [docs/agents/gaps.md](docs/agents/gaps.md) |
 
-Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/building.md` (user guides), `docs/USER_FEATURES.md` (features from the user's side), `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Relay), the design notes in `docs/*_DESIGN.md` and
+Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/building.md` (user guides), `docs/USER_FEATURES.md` (features from the user's side), `CHANGELOG.md` (release notes), `docs/LANGGRAPH_CAPABILITIES.md` (LangGraph vs. Graphelier), the design notes in `docs/*_DESIGN.md` and
 `docs/EXPORT_RUNNER_PLAN.md`.
 
 ## File map
@@ -115,7 +115,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `main.rs` | entry point, window options, CLI modes |
 | `app.rs` | app state, frame layout, shortcuts, modals |
 | `model.rs` | graph, nodes, edges, rules, validation |
-| `nodegen.rs` | Python for nodes built in Relay |
+| `nodegen.rs` | Python for nodes built in Graphelier |
 | `pysrc.rs` | Python tokenizer and tolerant expression parser |
 | `importer.rs` | LangGraph code -> graph |
 | `layout.rs` | auto-layout |
@@ -135,7 +135,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `config.rs` | settings file and profiles |
 | `profiles.rs` | Profiles page |
 | `settings_tab.rs` | Settings tab |
-| `venv.rs` | Relay's Python environment |
+| `venv.rs` | Graphelier's Python environment |
 | `interp.rs` | which Python a run uses |
 | `mcp.rs` | MCP servers |
 | `mcplist.rs` | "List tools" of an MCP server |
@@ -158,7 +158,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `history.rs` | run history on disk |
 | `scrub.rs` | secret removal |
 | `rundash/` | Run viewer: `mod`, `view`, `report`, `source`, `local`, `langfuse`, `exec`, `contract`, `activity`, `steps`, `palette` |
-| `brand.rs` | old (Relay) and new (Graphelier) file names, formats and variable names; both are read, new files get the new ones |
+| `brand.rs` | old (Graphelier) and new (Graphelier) file names, formats and variable names; both are read, new files get the new ones |
 | `canvas.rs` | canvas, edges, minimap, zoom |
 | `library.rs` | node library panel |
 | `inspector.rs` | node inspector |
@@ -173,7 +173,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `select.rs` | multi-selection, copy / paste / duplicate, find node |
 | `ui_tests.rs` | tests that click, drag and type in the whole window; layout checks |
 | `legacy_tests.rs` | tests that load the frozen files of the last version called Relay (`fixtures/legacy_relay/`) |
-| `doc_check.rs` | tests that keep this file and `docs/agents/` true |
+| `doc_check.rs` | tests that keep this file and `docs/agents/` true and the old app name out of new text |
 
 | Elsewhere | What it is |
 | --- | --- |
@@ -212,7 +212,7 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
   assert on the text **and** re-import it.
 * Never fix an importer bug by special-casing a fixture; generalise the parser.
 * An importer feature needs a fixture, an `include_str!` test and agreement from `check_langgraph.py`.
-  `fixtures/support_ticket_triage.py` guards compatibility with Relay's earlier export format.
+  `fixtures/support_ticket_triage.py` guards compatibility with Graphelier's earlier export format.
 
 ## Working agreements
 

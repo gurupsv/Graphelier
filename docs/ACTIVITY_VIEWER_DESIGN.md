@@ -106,17 +106,17 @@ The tracer (`tools/graphelier_run.py`) clips the model reply, the last message, 
 characters**, and the result line is cut at 6,000. System and user prompts keep 20,000. So today a detail pane can only
 show the start of most texts, and saved runs do not hold the rest.
 
-**Decided:** Relay records full texts; large run files are fine, since runs that are not needed can be deleted in the
+**Decided:** Graphelier records full texts; large run files are fine, since runs that are not needed can be deleted in the
 Run tab's History.
 
-* The clip becomes `RELAY_EVENT_CHARS`. Relay sets it to 0 (no clip) for its own runs. Unset, it stays 600, so CI logs do
+* The clip becomes `GRELAY_EVENT_CHARS`. Graphelier sets it to 0 (no clip) for its own runs. Unset, it stays 600, so CI logs do
   not change. The 6,000 cut on the result line goes too.
 * The text still goes through the `Scrubber` before it is shown or saved.
 * A run file still has a 64 MB cap, and today recording **stops** there, which would lose the end of the run. Instead,
   past the cap the recorder keeps writing every event with its texts cut to 600, so steps and the outcome are never lost.
 * The log in memory drops its oldest lines past 3,000. The view must say when that happened and not show the run as
   complete.
-* Relay still keeps only the newest 30 runs per project and removes older ones itself.
+* Graphelier still keeps only the newest 30 runs per project and removes older ones itself.
 * The Run tab draws the same lines, so it shows long blocks cut with "show all" to stay fast.
 
 Not recorded at all today, and so not in the view: the full message list sent to the model, and why a router chose a

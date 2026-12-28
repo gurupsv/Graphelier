@@ -29,7 +29,7 @@ tab, and a run keeps going while you work in another one. The window's title nam
 | New workflow | `Ctrl/Cmd+N` or **+**. Give a name and a folder, or choose **Without a folder** for an untitled tab. |
 | Open | **Open** > **File…** or **Folder…**, `Ctrl/Cmd+O` (file), `Ctrl/Cmd+Shift+O` (folder), or drop a `.py` or `.graphelier.json` file on the window. |
 | Reopen a recent workflow | **Open** lists up to 10 by name; hover one for its path. |
-| Close | `Ctrl/Cmd+W` or **×**. Relay asks first when there are unsaved changes. |
+| Close | `Ctrl/Cmd+W` or **×**. Graphelier asks first when there are unsaved changes. |
 | Switch tabs | `Ctrl+Tab` / `Ctrl+Shift+Tab`. Drag a tab to reorder it. |
 
 A file that is already open is shown in its existing tab. When the recent list is empty it offers two built-in examples,
@@ -73,7 +73,7 @@ Dashed lines are decided at run time (*goto* and *hands off*).
   grid. Lines that were nearly straight become straight. It is greyed out when everything is on the grid.
 
 **Panels.** Drag the edge of the library or inspector to resize it (double-click for the usual width). The button in its
-corner hides it. Relay remembers both.
+corner hides it. Graphelier remembers both.
 
 ## Block types
 
@@ -87,9 +87,9 @@ corner hides it. Relay remembers both.
 | **Human input** | Pauses the run and asks a question. |
 | **Conditional** | Chooses a path, by Python rules or by asking a model. |
 | **Merge** | Joins paths. |
-| **Subgraph** | Runs another Relay workflow as one step. |
+| **Subgraph** | Runs another Graphelier workflow as one step. |
 
-Renaming a block also renames its function in the generated code, for blocks made in Relay.
+Renaming a block also renames its function in the generated code, for blocks made in Graphelier.
 
 ## AI agent
 
@@ -145,7 +145,7 @@ You can also reply in text:
 | `{"args": {...}}` | Run it with other arguments. |
 | Anything else | Reject it. The model reads your reply as the reason. |
 
-Outside Relay the run stops with exit code 3 unless `--human` answers it: see
+Outside Graphelier the run stops with exit code 3 unless `--human` answers it: see
 [Human input in unattended runs](projects.md#human-input-in-unattended-runs). In mock runs the agent calls such a tool
 once, so you can try the step offline.
 
@@ -157,7 +157,7 @@ once, so you can try the step offline.
   refuses further tool calls (LangChain `ModelCallLimitMiddleware` and `ToolCallLimitMiddleware`).
 - **Agents that only keep reading:** with `LLM_MAX_LOOKUPS=25`, an agent whose last 25 model calls only read or searched
   is told to test an idea or give its answer. The note goes with every call until it does; nothing is refused. Only
-  Relay's own reading tools count, so a call to a tool of your own starts the count again. Off when unset.
+  Graphelier's own reading tools count, so a call to a tool of your own starts the count again. Off when unset.
 - **Errors in the middle of an answer:** an agent sends a model call again when it fails after the answer started (a
   server error in the stream, a dropped connection), and keeps its conversation. It tries as often as the retries
   setting says, else the provider's default, waiting 5, 20, then 60 seconds. Each failure shows in the run log.
@@ -226,11 +226,11 @@ Imported code that uses `ToolNode` opens as these blocks. In mock runs the model
 
 You name and order the branches; the last is the default. A branch may have several destinations: hold **Shift** while
 dropping a connection on its port to add one. The chosen branch then runs them all in parallel. A plain drop re-routes
-the branch. In exported code this is a `lambda` over the router that lists the `path_map` keys as `branch:node`; Relay reads it
+the branch. In exported code this is a `lambda` over the router that lists the `path_map` keys as `branch:node`; Graphelier reads it
 back on import.
 
 A branch cannot lead straight to another Conditional, because LangGraph routes between nodes and a router is not one.
-Relay reports it; put a **Merge** between the two.
+Graphelier reports it; put a **Merge** between the two.
 
 ### By rules
 
@@ -238,7 +238,7 @@ Write Python conditions over `state.key`.
 
 - `status(state.test_report) == "pass"` matches the report's `STATUS:` (or `VERDICT:`) line exactly, with no model call.
   Prefer it to an LLM router when the agent is told to start its answer with such a line.
-- `state.remaining_steps < 3` lets a loop end itself before LangGraph's recursion limit. Relay declares the managed
+- `state.remaining_steps < 3` lets a loop end itself before LangGraph's recursion limit. Graphelier declares the managed
   `RemainingSteps` value for you.
 
 ### By asking a model
@@ -276,7 +276,7 @@ This is map-reduce with LangGraph's `Send`. Name the list's state key and the ke
 
 ## Subgraph
 
-A Subgraph runs another Relay project folder, or a single `.graphelier.json` file, as one step.
+A Subgraph runs another Graphelier project folder, or a single `.graphelier.json` file, as one step.
 
 - **Choosing it:** *Choose folder…* or *Choose file…*. The path is relative to this workflow's folder. Double-click the
   block, or use *Open in a tab*, to edit it.
@@ -296,16 +296,16 @@ through variables, because they describe the graph and not the place it runs in.
 | Setting | What it does |
 | --- | --- |
 | Retry attempts | Also the first wait, backoff, longest wait, exact waits (no jitter), and which exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default). |
-| Cache results for the same input | Kept for N seconds (0 = no expiry). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Relay always use memory. A durable cache keeps serving old results after you edit a node, until they expire. |
+| Cache results for the same input | Kept for N seconds (0 = no expiry). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache keeps serving old results after you edit a node, until they expire. |
 | Run last | The node waits for every other branch (`defer=True`). |
 | Timeout (s) | A slower call fails with `TimeoutError`, which retries and *On failure go to* handle like any error. Not for Human input or Tool node. |
 | Async code | For Python steps: the step is an `async def` and may `await`. `app.invoke()` keeps working on exported modules. |
 | On failure go to | After its retries, the error is written as `node: ErrorType: message` into a state key (`error` by default) and the run continues at the chosen node or End. The node's own edges are skipped. |
-| Pause before / after | Breakpoints, in Relay only. |
+| Pause before / after | Breakpoints, in Graphelier only. |
 
 **About timeouts.** Async code is cancelled. Synchronous code, such as an agent or a plain Python step, cannot be
-stopped: Relay stops waiting and the call finishes in the background, its result unused. It never keeps the process alive
-at exit. The timeout is Relay's own (`_bounded`), because LangGraph's `TimeoutPolicy` works only when a whole graph runs
+stopped: Graphelier stops waiting and the call finishes in the background, its result unused. It never keeps the process alive
+at exit. The timeout is Graphelier's own (`_bounded`), because LangGraph's `TimeoutPolicy` works only when a whole graph runs
 with `ainvoke` / `astream`.
 
 ## Name and version
@@ -330,7 +330,7 @@ Agents and LLM routers with an empty model field use the workflow's **Default mo
 starts as `$LLM_MODEL|anthropic:claude-sonnet-5-5`: read `LLM_MODEL`, else use Claude Sonnet. To switch every agent at
 once, set `LLM_MODEL=<provider>:<model>` and the provider's key (such as `OPENAI_API_KEY`), plus `OPENAI_BASE_URL` for an OpenAI-compatible server.
 
-Before a real run Relay lists keys that look missing for the providers in use.
+Before a real run Graphelier lists keys that look missing for the providers in use.
 
 ## Shared instructions
 
@@ -339,8 +339,8 @@ Each node can switch it off.
 
 - It can be a file in the project folder, such as `AGENTS.md`, typed text, or both. `LLM_SHARED_PROMPT_FILE` can name the
   file instead.
-- The file is read when the workflow runs, relative to `GRELAY_PROJECT_DIR`. Without that variable, Relay uses the
-  workflow's folder, and runs outside Relay use the current folder.
+- The file is read when the workflow runs, relative to `GRELAY_PROJECT_DIR`. Without that variable, Graphelier uses the
+  workflow's folder, and runs outside Graphelier use the current folder.
 - A missing file stops the run.
 
 ## Keyboard shortcuts

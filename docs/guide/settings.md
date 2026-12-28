@@ -8,7 +8,7 @@ or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../refe
 - [What a workflow needs in production](#what-a-workflow-needs-in-production)
 - [Python](#python)
 - [Appearance and other settings](#appearance-and-other-settings)
-- [Where Relay keeps its files](#where-relay-keeps-its-files)
+- [Where Graphelier keeps its files](#where-graphelier-keeps-its-files)
 
 ## Environment variables
 
@@ -22,7 +22,7 @@ or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../refe
 Mark a variable **secret** to mask it. Secret values are never written to the project or to exported Python, which only
 read `os.environ`. *Copy .env.example* gives you the names for your own `.env`.
 
-Relay does not choose settings for you: anything that needs a value is a variable you set, and unset means the provider's or
+Graphelier does not choose settings for you: anything that needs a value is a variable you set, and unset means the provider's or
 LangGraph's own default. Only the output limits of the ready-made tools, and the CodeGraph timeouts, have defaults of their
 own.
 
@@ -42,7 +42,7 @@ tab runs with the profile chosen under *Runs with*, next to **Mock | Live**.
 snapshot of another. *Share with all profiles* moves a profile's own variable to the shared list. *Import a .env file…* fills
 a profile from a file. A profile also sets Mock or Live, the Responses API and a Python.
 
-**Which value wins:** the workflow's own value, then the profile's, then the environment Relay was started from. *Effective
+**Which value wins:** the workflow's own value, then the profile's, then the environment Graphelier was started from. *Effective
 environment* shows the result and where each value comes from, with secrets masked. `GRELAY_PROJECT_DIR` belongs to the
 workflow, not to a profile.
 
@@ -63,9 +63,9 @@ Runs use a Python on your computer, version 3.10 or newer, with `langgraph` and 
 **Which one is used.** By default a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`.
 The Run tab's "Python" line says which one and why. **Settings > Python** changes it, and *Python (this tab)* under Run
 options overrides it for one tab. Add interpreters by path or with *Detect*; *Verify* reads the version and whether LangGraph
-and LangChain are installed. Relay installs nothing into them.
+and LangChain are installed. Graphelier installs nothing into them.
 
-**Relay's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs what the
+**Graphelier's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs what the
 open workflow needs and selects it. Press it again to add what another workflow needs. The output is kept in
 `~/.graphelier/venv-install.log`. An environment in
 `~/.relay/venv` from an earlier version stays there and stays in use, because it cannot be moved.
@@ -79,18 +79,18 @@ open workflow needs and selects it. Press it again to add what another workflow 
 - **Text size:** *Small*, *Medium* or *Large*. The whole interface scales.
 - **New workflows:** default model, recursion limit and checkpointer.
 - **Run:** the limit for *Auto-stop on repeats*.
-- **Files:** the files Relay keeps for you.
+- **Files:** the files Graphelier keeps for you.
 
-## Where Relay keeps its files
+## Where Graphelier keeps its files
 
-Settings, the tool library, the history of unsaved workflows and Relay's Python environment live in `~/.graphelier` on every
+Settings, the tool library, the history of unsaved workflows and Graphelier's Python environment live in `~/.graphelier` on every
 system (on Windows `~` is your user folder). `GRELAY_CONFIG_DIR` moves the settings elsewhere.
 
 > [!WARNING]
 > `~/.graphelier/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
 > `grelay --show-settings`, or *Export without secrets* on the settings page.
 
-The shell tool refuses commands that name this folder, and the file tools refuse to touch Relay's `settings.json`. This is a
+The shell tool refuses commands that name this folder, and the file tools refuse to touch Graphelier's `settings.json`. This is a
 guard rail, not a sandbox.
 
 Earlier versions used `~/.relay`, and before that `~/Library/Application Support/Relay`, `%APPDATA%\Relay` or
@@ -100,6 +100,8 @@ Earlier versions used `~/.relay`, and before that `~/Library/Application Support
 - Everything moves or nothing does. If the move fails, the old folder stays in use and a message says why.
 - The Python environment (`venv` and its two files) stays in `~/.relay`.
 - If both folders have data, `~/.graphelier` is used and the other is left alone. **Settings > Files** names it.
+
+What else changed with the name is in the [release notes](../../CHANGELOG.md).
 
 Going back to an earlier version means renaming the folder back. Older settings files are rewritten in the current format at the next save; keys this version does not
 know are kept.

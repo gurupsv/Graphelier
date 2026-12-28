@@ -813,7 +813,7 @@ except ValueError as error:
     /// Bad answer fields, approval of a tool the agent does not use, a fallback model that is not one: Graphelier and the
     /// runtime's `validate` say the same.
     #[test]
-    fn agent_setting_mistakes_read_the_same_in_relay_and_the_runtime() {
+    fn agent_setting_mistakes_read_the_same_in_the_app_and_the_runtime() {
         if python().is_none() {
             return;
         }
@@ -924,7 +924,7 @@ except ValueError as error:
     /// A branch that leads straight to another router: in LangGraph a router is not a node, so the run would fail (or, after
     /// a node that picks its next node, stop early without an error). With a Merge between them the workflow is fine.
     #[test]
-    fn a_branch_straight_to_a_router_is_reported_the_same_in_relay_and_the_runtime() {
+    fn a_branch_straight_to_a_router_is_reported_the_same_in_the_app_and_the_runtime() {
         let mut g = Graph::default();
         let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
         let (first, second) = (g.add_node(Kind::Conditional, pos2(0.0, 100.0)), g.add_node(Kind::Conditional, pos2(0.0, 300.0)));
@@ -997,7 +997,7 @@ except ValueError as error:
     }
 
     #[test]
-    fn relay_and_the_runtime_accept_the_same_state_types() {
+    fn the_app_and_the_runtime_accept_the_same_state_types() {
         let Some(py) = python() else { return };
         let types = ["str", "list[str]", "Optional[int] | None", "Annotated[list, operator.add]", "Annotated[int, 'note']", "Literal['a', -1]", "Callable[[str], None]", "tuple[int, ...]", "open", "list['x()']", "'str'", "int()", "os.system", "operator.__class__", "Annotated['x', add_messages]", "lambda: 1"];
         let script = "import importlib.util, json, sys\ns = importlib.util.spec_from_file_location('r', sys.argv[1]); r = importlib.util.module_from_spec(s); s.loader.exec_module(r)\nprint(''.join('1' if r.type_allowed(t) else '0' for t in json.loads(sys.argv[2])))";

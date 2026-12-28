@@ -46,7 +46,7 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
    joined by **dynamic** edges from `Flow`, which follows the entrypoint's statements by indentation (`if` / loops /
    `return` / `break` / `gather`, tasks started without `.result()` or `await` run side by side, and calls inside
    tasks), with warnings for the form, extra entrypoints and tasks never called. No provenance either. Fixture `functional_api.py`; `check_langgraph.py` compares
-   the task names (`task.func.__name__`) with Relay's nodes for such modules and checks that their export compiles.
+   the task names (`task.func.__name__`) with Graphelier's nodes for such modules and checks that their export compiles.
    Failed opens set `App.open_error`, shown in a modal (not a toast).
 8. `layout::auto_layout` assigns coordinates (cycle-safe layered layout; End sinks to the bottom).
 
@@ -84,7 +84,7 @@ internals.
   `Plan.note`.
 * `EdgeKind::Dynamic` edges are skipped; `Join` edges are grouped into `add_edge([..], to)`.
 * Invariant: an untouched imported graph exports **byte-identically** (tests
-  `untouched_graph_exports_identically`, `relays_own_export_round_trips`). Do not regress this.
+  `untouched_graph_exports_identically`, `its_own_export_round_trips`). Do not regress this.
 * Known loss: comments located between the original wiring statements, and original constants
   (`CHECK`) are replaced by their string value in regenerated statements.
 

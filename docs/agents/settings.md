@@ -77,14 +77,14 @@ polled each frame). The Models and History pages of the design are not built
 
 ### `src/venv.rs`
 
-Relay's own environment `~/.graphelier/venv`, or `~/.relay/venv` while that is the one there is (`brand::hidden_dir`; Settings > Python, *Create environment and use it*): `find_base` (versioned
+Graphelier's own environment `~/.graphelier/venv`, or `~/.relay/venv` while that is the one there is (`brand::hidden_dir`; Settings > Python, *Create environment and use it*): `find_base` (versioned
 Pythons on `PATH` and Homebrew / MacPorts, as the Dock's `python3` is often too old), `merge_requirements` (the
 project's `runner/requirements.txt` plus what the open workflow needs; never `graphelier-tools`, which local runs get via
 `PYTHONPATH`), `start` -> `Job` (thread: `-m venv` then `pip install -r`, no shell, run in its parent folder, never a project
 folder; secret-named variables removed; output in `venv-install.log` there). UI and `poll_venv` / `use_venv` (lists
 the interpreter and selects it in the profile) are in `settings_tab.rs`.
 
-This is the only place Relay installs packages, and only on a click with the list shown (a requirements file is
+This is the only place Graphelier installs packages, and only on a click with the list shown (a requirements file is
 untrusted input). `default_dir()` is `None` under `cfg!(test)`
 
 ### `src/interp.rs`
@@ -92,7 +92,7 @@ untrusted input). `default_dir()` is `None` under `cfg!(test)`
 which Python a run uses and why: `resolve(tab, profile, project_dir, list)`: the Run option of the tab, else the
 selected profile's setting (Settings > Python; `Config::interpreter_of`), each an id of the interpreter list or a path
 as typed, else automatic; automatic looks for `.venv` / `venv` in the **project's** folder and up to 4 folders above it
-(never the folder Relay was launched from: `/` from the Dock), else `python3`. `detect` lists interpreters that exist as
+(never the folder Graphelier was launched from: `/` from the Dock), else `python3`. `detect` lists interpreters that exist as
 files (project venv, PATH, pyenv, conda, uv) and executes nothing; `verify` (explicit click, worker thread) runs
 `<python> -E -c <fixed script>` without a shell, in an empty temp folder, 20 s limit, and reads the version and the
 packages (`-E` rather than `-I`: `-I` would hide `pip install --user` packages that a real run finds). `App::run_python`

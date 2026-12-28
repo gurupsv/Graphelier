@@ -18,7 +18,7 @@ What is missing on purpose or not yet built. Paths are relative to the repositor
   `max_concurrency`, long-term memory, input / output / context schemas, time travel).
 * Handoffs of imported agents are not drawn (the import already shows their `Command` targets dashed).
 * A kept MCP session that dies (the server crashed) is not reopened in the same process.
-* Only Relay's own map router form is read back as a map router; hand-written `Send` code imports as dashed dynamic
+* Only Graphelier's own map router form is read back as a map router; hand-written `Send` code imports as dashed dynamic
   edges (display-only, never exported).
 * UI changes are covered by headless tests (`app::smoke_tests`, `ui_tests`: pointer and key driving, and a check that no
   screen paints text over text); layout has not been compared pixel-wise with the design.

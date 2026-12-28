@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""Relay runtime: runs a Relay workflow folder (relay.workflow.json + the files it refers to) with LangGraph.
+"""Graphelier runtime: runs a workflow folder (graphelier.workflow.json + the files it refers to) with LangGraph.
 
-    python runner/relay_run.py run      WORKFLOW [--input JSON | --input-file F] [--set key=value ...]
+    python runner/graphelier_run.py run      WORKFLOW [--input JSON | --input-file F] [--set key=value ...]
                                         [--mock] [--recursion-limit N] [--human fail|default|file:answers.json]
                                         [--output result.json] [--events events.jsonl] [--timeout SECONDS] [--quiet]
-    python runner/relay_run.py validate WORKFLOW [--mock]
-    python runner/relay_run.py graph    WORKFLOW [--format mermaid|json]
+    python runner/graphelier_run.py validate WORKFLOW [--mock]
+    python runner/graphelier_run.py graph    WORKFLOW [--format mermaid|json]
 
-WORKFLOW is the definition file (relay.workflow.json); it is required. The runner parses it, builds the graph and runs it.
+WORKFLOW is the definition file (graphelier.workflow.json); it is required. The runner parses it, builds the graph and runs it.
 
-This file is copied into every exported project (runner/relay_run.py) and needs only the standard library plus
+This file is copied into every exported project (runner/graphelier_run.py; runner/relay_run.py in a project made when Graphelier was called Relay) and needs only the standard library plus
 `langgraph` / `langchain` (and the provider package of the models in use) to run. `validate` and `graph` need
-nothing but Python. Relay itself is not needed.
+nothing but Python. Graphelier itself is not needed.
 
 The definition is data; the graph is built from it when the process starts, so editing a prompt or a tool file
-takes effect on the next run. Nodes behave exactly like the Python Relay generates (src/nodegen.rs, src/export.rs):
+takes effect on the next run. Nodes behave exactly like the Python Graphelier generates (src/nodegen.rs, src/export.rs):
 tests/check_authoring.py runs both and compares them.
 
 Environment (no value is hard coded here): every variable the workflow needs comes from the environment of the
 process that starts this runner (in CI: `env:` / secrets of the job) and is handed to the workflow (its tools and
 nodes read os.environ). That covers the variables listed in the definition's `env` table, the ones that name a
 model ($LLM_MODEL ...), the API key of each provider in use, LLM_TIMEOUT / LLM_MAX_RETRIES / LLM_REASONING_EFFORT, LANGFUSE_*,
-RELAY_PROJECT_DIR (the folder the file tools work in; the current folder when unset), RELAY_MOCK_LLM=1,
-RELAY_OPENAI_RESPONSES=1, RELAY_LANGFUSE=0. The process environment wins; a non-secret value written in the
+GRELAY_PROJECT_DIR (the folder the file tools work in; the current folder when unset), GRELAY_MOCK_LLM=1,
+GRELAY_OPENAI_RESPONSES=1, GRELAY_LANGFUSE=0. The process environment wins; a non-secret value written in the
 definition's `env` table is only a default for a variable that is not set. A listed secret that is not set, or a
 model or key that is missing, stops `run` and `validate` before anything starts (except with --mock).
 
@@ -50,17 +50,30 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 46  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
-FORMAT = "relay-project"
-SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
-MANIFEST = "relay.workflow.json"
-LAYOUT = "relay.layout.json"
+RUNTIME_VERSION = 56  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+# The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
+FORMATS = ("graphelier-project", "relay-project")
+SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
+MANIFESTS = ("graphelier.workflow.json", "relay.workflow.json")
 DEFAULT_MODEL = "$LLM_MODEL|anthropic:claude-sonnet-5-5"
 ROUTER_TEMPERATURE_VAR = "LLM_ROUTER_TEMPERATURE"  # nodegen::ROUTER_TEMPERATURE_VAR
 MESSAGES_TYPE = "Annotated[list[AnyMessage], add_messages]"
 CLEARED_PLACEHOLDER = "[earlier tool output cleared to save context; run the command again if you need it]"
 
 EXIT_FAILED, EXIT_BAD, EXIT_HUMAN, EXIT_TIMEOUT = 1, 2, 3, 4
+
+
+def alias_env(env):
+    """Give each `RELAY_X` / `GRELAY_X` variable of `env` its other name too, so that code which knows only one of them works.
+    The new name (GRELAY_) wins, unless it is empty and the old one is not (brand::lookup). Returns `env`."""
+    for name in [k for k in env if k.startswith(("RELAY_", "GRELAY_"))]:
+        rest = name.split("_", 1)[1]
+        value = env.get("GRELAY_" + rest) or env.get("RELAY_" + rest) or ""
+        env["GRELAY_" + rest] = env["RELAY_" + rest] = value
+    return env
+
+
+alias_env(os.environ)  # on import: graphelier_runner.py and runner/graph.py never reach main()
 
 # Keep the real stdout for the result; anything the workflow prints goes to stderr.
 _out = sys.stdout
@@ -78,7 +91,7 @@ class DefinitionError(Exception):
 # ================================================================================================
 
 # What a node setting is when the definition leaves it out (src/model.rs NodeCfg::default + project.rs cfg_from;
-# `relay_run.py defaults` prints this and a Rust test compares it).
+# `graphelier_run.py defaults` prints this and a Rust test compares it).
 CFG_DEFAULTS = {
     "model": "",
     "system_prompt": "",
@@ -180,7 +193,7 @@ class Edge:
 class Tool:
     def __init__(self, name, description, params, returns, code, origin, library=None, arg_docs=(), reads_state=False, errors_to_model=False, is_async=False, writes="", artifact=False, models=""):
         self.name, self.description, self.params, self.returns, self.code, self.origin = name, description, params, returns, code, origin
-        self.library = library  # {"library": id, "version": n, "hash": ..} when the tool came from a Relay tool library
+        self.library = library  # {"library": id, "version": n, "hash": ..} when the tool came from a Graphelier tool library
         self.arg_docs = [(n, doc) for n, doc in arg_docs if n.strip() and doc.strip()]  # what the model is told per parameter
         self.reads_state = reads_state  # the body gets `state`, a copy of the workflow state (model::ToolDef)
         self.errors_to_model = errors_to_model  # an exception is returned to the model as text
@@ -232,7 +245,7 @@ REF_DIRS = ("prompts", "notes", "nodes", "tools")
 
 
 def check_ref(p):
-    """A file a text field may refer to: Relay's own text folders only, nothing hidden, no key files."""
+    """A file a text field may refer to: Graphelier's own text folders only, nothing hidden, no key files."""
     check_path(p)
     parts = p.split("/")
     base = parts[-1].lower()
@@ -242,11 +255,21 @@ def check_ref(p):
         raise DefinitionError(f"“{p}” can't be used as a text file: only files under prompts/, notes/, nodes/ and tools/ (and description.md) can")
 
 
+def own_meta(meta, key):
+    """What generated code notes for the run log; modules exported under the old name use the old key."""
+    return (meta or {}).get("graphelier_" + key) or (meta or {}).get("relay_" + key)
+
+
+def manifest_in(folder):
+    """The definition file of a project folder; the name of a missing one is the new one."""
+    return next((folder / m for m in MANIFESTS if (folder / m).is_file()), folder / MANIFESTS[0])
+
+
 def load_definition(arg):
     """Parse the definition file `arg` (its project folder is accepted too) and the files it refers to."""
     manifest = Path(arg)
     if manifest.is_dir():
-        manifest = manifest / MANIFEST
+        manifest = manifest_in(manifest)
     if not manifest.is_file():
         raise DefinitionError(f"the workflow file {manifest} does not exist")
     base = manifest.parent.resolve()
@@ -282,17 +305,17 @@ def load_definition(arg):
         v = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise DefinitionError(f"{manifest.name} is not valid JSON ({e})") from None
-    if not isinstance(v, dict) or v.get("format") not in (FORMAT, SINGLE_FORMAT):
-        raise DefinitionError(f"{manifest.name} is not a Relay project (expected \"format\": \"{FORMAT}\")")
+    if not isinstance(v, dict) or v.get("format") not in FORMATS + SINGLE_FORMATS:
+        raise DefinitionError(f"{manifest.name} is not a Graphelier project (expected \"format\": \"{FORMATS[0]}\")")
     ids = {}  # a single-file workflow's edges name nodes by id
-    if v.get("format") == SINGLE_FORMAT:
+    if v.get("format") in SINGLE_FORMATS:
         ids = {n.get("id"): str(n.get("ident", "")) for n in v.get("nodes") or [] if isinstance(n, dict)}
     version = v.get("version", 0)
     if not isinstance(version, int) or version < 1 or version > 2:
         raise DefinitionError(f"unsupported project version {version}")
     d.runtime = v.get("runtime", 1)
     if not isinstance(d.runtime, int) or d.runtime > RUNTIME_VERSION:
-        raise DefinitionError(f"this project needs runtime {d.runtime}, this runner is runtime {RUNTIME_VERSION}: update runner/relay_run.py (Relay: Export > Update runner)")
+        raise DefinitionError(f"this project needs runtime {d.runtime}, this runner is runtime {RUNTIME_VERSION}: update the runner (Graphelier: Export > Update runner)")
     d.name = v.get("name") or d.name
 
     s = v.get("settings") or {}
@@ -775,7 +798,7 @@ def tool_unit(t, base=None):
 
 
 def param_names(params):
-    """The names of a plain parameter list (toolparams::parse in Relay), or None for *args, **kwargs, / or *."""
+    """The names of a plain parameter list (toolparams::parse in Graphelier), or None for *args, **kwargs, / or *."""
     try:
         a = ast.parse(f"def f({params}): pass").body[0].args
     except SyntaxError:
@@ -878,8 +901,8 @@ def _sections(state, items):
 
 @lru_cache(maxsize=None)
 def _shared_file(name: str) -> str:
-    """The text of the shared instructions file, which must be inside RELAY_PROJECT_DIR (else the current folder)."""
-    root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    """The text of the shared instructions file, which must be inside GRELAY_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("GRELAY_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
     path = os.path.realpath(os.path.join(root, name))
     up = os.path.relpath(path, root)
     if up == ".." or up.startswith(".." + os.sep):
@@ -928,7 +951,7 @@ def _agent_system(d, c, state):
 
 @lru_cache(maxsize=None)
 def chunked_clear_edit():
-    """The tool-result clearing edit of agents (same text as nodegen::CHUNKED_CLEAR_HELPER in Relay)."""
+    """The tool-result clearing edit of agents (same text as nodegen::CHUNKED_CLEAR_HELPER in Graphelier)."""
     from langchain.agents.middleware import ClearToolUsesEdit
 
     class _ChunkedClearToolUses(ClearToolUsesEdit):
@@ -999,10 +1022,120 @@ def _context_edits(keep=0, trigger=0):
     return [ContextEditingMiddleware(edits=[edit])]
 
 
+def _retry_wait(model, error, tried):
+    """Seconds before a model call that failed after the answer had started (an error sent in the stream, a dropped
+    connection) is sent again, or None when the error is not one to retry or no retry is left. The provider's client
+    library only retries before that. As many retries as the model has (the node's, else LLM_MAX_RETRIES, else the
+    provider's own), waiting 5, 20, then 60 seconds."""
+    name = type(error).__name__
+    kinds = {base.__name__ for base in type(error).__mro__}  # langchain's own classes subclass the library's
+    dropped = "APIConnectionError" in kinds and "APITimeoutError" not in kinds
+    named = ("APIError", "OpenAIStreamServerError", "OpenAIResponsesServerError", "RemoteProtocolError", "ReadError")
+    if not (dropped or name in named or getattr(error, "status_code", None) == 200):
+        return None
+    retries = getattr(model, "max_retries", None)
+    if retries is None:
+        retries = getattr(getattr(model, "root_client", None), "max_retries", 0)
+    return min(5 * 4**tried, 60) if tried < retries else None
+
+
+def _retried(model, call):
+    """`call()`, a call of `model` made outside an agent, sent again as `_retry_wait` says. A `model` that wraps others and
+    has no retries of its own (fallbacks, a changing tool choice) is not retried here: each of its models is."""
+    import time
+
+    tried = 0
+    while True:
+        try:
+            return call()
+        except Exception as error:
+            seconds = _retry_wait(model, error, tried)
+            if seconds is None:
+                raise
+        time.sleep(seconds)
+        tried += 1
+
+
+def _stream_retry() -> list:
+    """The retry of `_retry_wait` for an agent's model calls: only the call is sent again and the conversation is kept,
+    where one such error would end the run."""
+    import asyncio
+
+    from langchain.agents.middleware import AgentMiddleware
+
+    class _StreamRetry(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            return _retried(request.model, lambda: handler(request))
+
+        async def awrap_model_call(self, request, handler):
+            tried = 0
+            while True:
+                try:
+                    return await handler(request)
+                except Exception as error:
+                    seconds = _retry_wait(request.model, error, tried)
+                    if seconds is None:
+                        raise
+                await asyncio.sleep(seconds)
+                tried += 1
+
+    return [_StreamRetry()]
+
+
 def _call_limits(model: int = 0, tools: int = 0) -> list:
     """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
-    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls."""
-    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+    LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls.
+    Before the model limit is reached the agent is told how many calls are left, so it can still give its answer.
+    LLM_MAX_LOOKUPS (unset = off): after this many model calls in a row that only read or searched, the agent is told
+    to test an idea or answer, with every call until it does."""
+    from langchain.agents.middleware import AgentMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
+    from langchain_core.messages import HumanMessage
+
+    # Graphelier's tools that only look; any other tool may change or run something, so it ends a streak
+    looks = {"list_dir", "read_file", "grep", "git_diff", "code_explore", "code_search", "code_node", "code_calls", "code_tests"}
+
+    class _Warning(AgentMiddleware):
+        def __init__(self, limit):
+            super().__init__()
+            self.limit = limit
+
+        def _warned(self, request):
+            note = self._note(request)
+            # sent with this call only, after everything else: the history and the prompt cache stay as they are
+            return request.override(messages=[*request.messages, HumanMessage(note)]) if note else request
+
+        def wrap_model_call(self, request, handler):
+            return handler(self._warned(request))
+
+        async def awrap_model_call(self, request, handler):
+            return await handler(self._warned(request))
+
+    class _LookupWarning(_Warning):
+        def _note(self, request):
+            streak = 0
+            for message in reversed(request.messages):
+                if message.type == "tool":
+                    continue
+                calls = getattr(message, "tool_calls", None)
+                if not calls or any(call["name"] not in looks for call in calls):
+                    break
+                streak += 1
+            if streak < self.limit:
+                return ""
+            return (f"[Only looking] Your last {streak} model calls only read or searched: nothing was changed or run. Stop "
+                    "collecting. If you have an idea of the cause, test it now with one edit or one command. If you cannot "
+                    "test it, or already have what you need, give your final answer now in the required format, saying what "
+                    "is still unproven.")
+
+    class _CallLimitWarning(_Warning):
+        def _note(self, request):
+            used = request.state.get("run_model_call_count", 0)
+            left = self.limit - used
+            if not used or left > max(3, self.limit // 10):
+                return ""
+            return (f"[Call limit] {left} model call(s) left in this run, this one included. Stop exploring: finish only what "
+                    "is essential and give your final answer now in the required format, saying what you did not do. "
+                    "If the limit is reached first, your work is not reported.")
 
     def count(name, own):
         if own:
@@ -1022,9 +1155,13 @@ def _call_limits(model: int = 0, tools: int = 0) -> list:
     tools = count("LLM_MAX_TOOL_CALLS", tools)
     if tools:
         limits.append(ToolCallLimitMiddleware(run_limit=tools))
+    lookups = count("LLM_MAX_LOOKUPS", 0)
+    if lookups:
+        limits.append(_LookupWarning(lookups))
     model = count("LLM_MAX_MODEL_CALLS", model)
     if model:
         limits.append(ModelCallLimitMiddleware(run_limit=model, exit_behavior="end"))
+        limits.append(_CallLimitWarning(model))
     return limits
 
 
@@ -1077,7 +1214,7 @@ def _bind_tools(model, tools, choice: str = "", parallel=None):
     from langchain_core.runnables import RunnableLambda
 
     free = model.bind_tools(tools, **options)
-    return RunnableLambda(lambda messages: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages))
+    return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 
 
 def _llm_options(reasoning: str = "", **own) -> dict:
@@ -1222,7 +1359,7 @@ def state_class(d):
     ann = {}
     for k, t in all_state_fields(d):
         if not type_allowed(t):
-            raise DefinitionError(f"state field “{k}”: the type “{t}” is not one Relay accepts")
+            raise DefinitionError(f"state field “{k}”: the type “{t}” is not one Graphelier accepts")
         try:
             ann[k] = eval(t.strip() or "str", {"__builtins__": {n: getattr(builtins, n) for n in ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object")}}, ns)
         except Exception as e:  # noqa: BLE001
@@ -1243,12 +1380,13 @@ def exec_namespace():
             "SystemMessage": SystemMessage, "tool": tool, "add_messages": add_messages, "interrupt": interrupt, "get_stream_writer": get_stream_writer, "_status": _status, "_state": _state, "_write_state": _write_state, "Command": Command, "Send": Send}
 
 
-PACKAGE_MODULE = "relay_tools"
+PACKAGE_MODULE = "graphelier_tools"
+OLD_PACKAGE_MODULE = "relay_tools"  # used when only a package built under the old name is installed
 
 
 def from_package(d, t):
-    """Package mode: a tool that came from the library and still has its library name is imported from `relay_tools`
-    (the rule of toolpkg::from_package in Relay)."""
+    """Package mode: a tool that came from the library and still has its library name is imported from `graphelier_tools`
+    (the rule of toolpkg::from_package in Graphelier)."""
     # a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
     return d.settings.get("tool_source") == "package" and t.library is not None and t.library["library"] == t.name and not t.reads_state and not t.is_async and not t.writes
 
@@ -1257,10 +1395,15 @@ def package_tool(t):
     import importlib
 
     try:
-        pkg = importlib.import_module(PACKAGE_MODULE)
+        try:
+            pkg = importlib.import_module(PACKAGE_MODULE)
+        except ModuleNotFoundError as e:
+            if e.name != PACKAGE_MODULE:
+                raise
+            pkg = importlib.import_module(OLD_PACKAGE_MODULE)
     except ImportError:
         raise DefinitionError(
-            f"tool “{t.name}” comes from the {PACKAGE_MODULE} package (this workflow's Tool source is Package) and it is not installed: pip install relay-tools, or build it in Relay (Settings > Tool library > Build tool package) and put its folder on PYTHONPATH"
+            f"tool “{t.name}” comes from the {PACKAGE_MODULE} package (this workflow's Tool source is Package) and it is not installed: pip install graphelier-tools, or build it in Graphelier (Settings > Tool library > Build tool package) and put its folder on PYTHONPATH"
         ) from None
     obj = getattr(pkg, t.name, None)
     if obj is None:
@@ -1325,7 +1468,7 @@ def build_tool(t, ns, base=None, d=None):
 
 
 def build_app(d, ignore_breakpoints=False, nested=()):
-    """The compiled LangGraph of a definition (the same graph Relay's generated module builds). `nested`: the project
+    """The compiled LangGraph of a definition (the same graph Graphelier's generated module builds). `nested`: the project
     folders of the workflows this one runs inside, outermost first; a subgraph is compiled without a checkpointer or
     breakpoints of its own (it uses the run's, as the generated module's `graph.compile()` does)."""
     global Send  # the module-level _send_each (nodegen::SEND_EACH_HELPER) uses it, as the generated module does
@@ -1353,7 +1496,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 continue
             t = next((x for x in d.tools if x.name == name), None)
             if t is None:
-                raise DefinitionError(f"{who} uses the unknown tool “{name}” (a built-in tool must be present in the definition's tools: open and save the project in Relay)")
+                raise DefinitionError(f"{who} uses the unknown tool “{name}” (a built-in tool must be present in the definition's tools: open and save the project in Graphelier)")
             if name not in tools:
                 tools[name] = build_tool(t, ns, d.base, d)
             out.append(tools[name])
@@ -1390,7 +1533,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         agent_tools += [ask_tool(s.strip(), (n.ident,)) for s in c["subagents"] if s.strip()]
         approve = approved_names(n)
         # tools that wait for approval are marked (on a copy) so the offline mock model calls one, to show the approval step
-        agent_tools = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) if t.name in approve else t for t in agent_tools]
+        agent_tools = [t.model_copy(update={"metadata": {**(t.metadata or {}), "graphelier_approval": True}}) if t.name in approve else t for t in agent_tools]
 
         @lru_cache(maxsize=None)
         def runner():
@@ -1405,6 +1548,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
                 + _summarization(make, c["summarize_after"], c["summarize_keep"])
                 + _model_fallback(lambda name: new_chat_model(name, c["temperature"], c["reasoning"], own_options(c)), [m.strip() for m in c["fallback_models"] if m.strip()])
+                + _stream_retry()
                 + _context_edits(c["keep_tool_results"], c["clear_after"])
                 + _call_limits(c["max_model_calls"], c["max_tool_calls"])
                 + (_tool_options(c["tool_choice"].strip(), c["parallel_tool_calls"]) if agent_tools else [])
@@ -1450,7 +1594,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 return _text(result["messages"][-1].content)
 
             asked[ident] = tool(f"ask_{ident}", description=c["ask_description"].strip())(ask)
-            asked[ident].metadata = {"relay_agent": ident}  # the run log nests what it does under the call
+            asked[ident].metadata = {"graphelier_agent": ident}  # the run log nests what it does under the call
         return asked[ident]
 
     def agent_node(n):
@@ -1496,7 +1640,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
             if not bound:
                 return model
             # marked (on copies) so the offline mock model calls one, to try the loop without a provider
-            marked = [t.model_copy(update={"metadata": {**(t.metadata or {}), "relay_approval": True}}) for t in bound]
+            marked = [t.model_copy(update={"metadata": {**(t.metadata or {}), "graphelier_approval": True}}) for t in bound]
             return _bind_tools(model, marked, c["tool_choice"].strip(), c["parallel_tool_calls"])
 
         @lru_cache(maxsize=None)
@@ -1570,7 +1714,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         rel = c["subgraph"].strip()
         path = Path(rel) if Path(rel).is_absolute() else d.base / rel
-        target = path if path.is_file() and path.suffix == ".json" else path / MANIFEST
+        target = path if path.is_file() and path.suffix == ".json" else manifest_in(path)
         if not rel or not target.is_file():
             raise DefinitionError(f"{n.name}: the subgraph project “{rel}” does not exist")
         target = target.resolve()
@@ -1707,7 +1851,7 @@ def environment(d):
     for v in d.env:
         if v["name"].strip() and v["value"] and not v["secret"] and v["name"].strip() not in env:
             env[v["name"].strip()] = v["value"]
-    return env
+    return alias_env(env)
 
 
 def declared_env(d, env):
@@ -1913,7 +2057,14 @@ def _with_model_fallbacks(llm, make, models=()):
     """`llm`, and when a call to it fails the same call goes to each of these models in turn: the node's own, else
     LLM_FALLBACK_MODELS (comma separated). `make(name)` builds one like `llm`."""
     names = [m for m in models if m] or [m.strip() for m in os.environ.get("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
-    return llm.with_fallbacks([make(name) for name in names]) if names else llm
+    if not names:
+        return llm
+    from langchain_core.runnables import RunnableLambda
+
+    def again(model):  # the same model is tried again before the next one takes over
+        return RunnableLambda(lambda messages: _retried(model, lambda: model.invoke(messages)))
+
+    return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
 def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
@@ -1937,7 +2088,8 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         reply = AIMessage(f"Model call limit reached: {used} of {limit} calls in this turn.")
     else:
         asked = [*([SystemMessage(system)] if system else []), *history]
-        reply = _guard([llm.invoke(_guard(asked, guards))], guards)[0]
+        sent = _guard(asked, guards)
+        reply = _guard([_retried(llm, lambda: llm.invoke(sent))], guards)[0]
     added = [*cleared, *history, reply] if cleared else [*new, reply]
     if getattr(reply, "tool_calls", None):
         return {"messages": added}
@@ -2115,6 +2267,10 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
     """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
     keeping the latest `keep` messages as they are.
 
+    "Past `after`" counts what the model was sent: the tokens the provider reported for the last call (old tool
+    results may have been cleared from it, see `_context_edits`) plus the messages added since. Without a reported
+    number it is an estimate of the whole history.
+
     Each number comes from the node, else LLM_SUMMARIZE_AFTER / LLM_SUMMARIZE_KEEP. No `after` = off, no `keep` =
     LangChain's own default. `model` makes the model; it is called only when summarising is on.
     """
@@ -2137,6 +2293,7 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
     if not after:
         return []
     from langchain.agents.middleware import SummarizationMiddleware
+    from langchain_core.messages.utils import count_tokens_approximately
 
     class _KeepTaskSummarization(SummarizationMiddleware):
         """SummarizationMiddleware that cannot lose the task.
@@ -2160,7 +2317,27 @@ def _summarization(model, after: int = 0, keep: int = 0) -> list:
                 messages = [m for m in state["messages"] if asked(m)][-1:] + messages
             return {"messages": [clear, *messages]}
 
+        def _should_summarize(self, messages, total_tokens):
+            # the history keeps the full text of cleared tool results: go by what the provider was really sent
+            for i in range(len(messages) - 1, -1, -1):
+                usage = getattr(messages[i], "usage_metadata", None)
+                if usage and usage.get("total_tokens"):
+                    total_tokens = usage["total_tokens"] + count_tokens_approximately(messages[i + 1:])
+                    break
+            return super()._should_summarize(messages, total_tokens)
+
         def _create_summary(self, messages):
+            # the full history can be far larger than what was sent: leave out old tool output until it fits `after`
+            messages = list(messages)
+            size = count_tokens_approximately(messages)
+            for i, m in enumerate(messages):
+                if size <= after:
+                    break
+                if m.type == "tool":
+                    short = m.model_copy(update={"content": "[earlier tool output left out]"})
+                    saved = count_tokens_approximately([m]) - count_tokens_approximately([short])
+                    if saved > 0:
+                        messages[i], size = short, size - saved
             summary = super()._create_summary(messages)
             if not summary.strip() or summary == "Previous conversation was too long to summarize.":
                 raise RuntimeError("summarising gave no summary; unset LLM_SUMMARIZE_AFTER (or the node's setting) to turn it off")
@@ -2196,8 +2373,8 @@ def _tool_approval(names) -> list:
     return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
 
 
-_STATE = contextvars.ContextVar("relay_state", default=None)
-_WRITES = contextvars.ContextVar("relay_writes", default=None)
+_STATE = contextvars.ContextVar("graphelier_state", default=None)
+_WRITES = contextvars.ContextVar("graphelier_writes", default=None)
 
 
 def _state() -> dict:
@@ -2252,7 +2429,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
     text = (instruction or default).replace("{routes}", ", ".join(names))
     prompt = prompt + "\n\nRoutes:\n" + "\n".join(f"- {n}: {d}" for n, d in routes) + "\n\n" + text
     if not structured and not send:
-        reply = _text(llm.invoke(prompt).content)
+        reply = _text(_retried(llm, lambda: llm.invoke(prompt)).content)
         return _routes(reply, routes, router) if several else _route(reply, routes, router)
     one = {"type": "string", "enum": names}
     if send:
@@ -2264,7 +2441,7 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
         title, fields = "choose_route", {"route": one}
     fields["reason"] = {"type": "string", "description": "One sentence: why."}
     schema = {"title": title, "description": "The route to take.", "type": "object", "properties": fields, "required": list(fields)}
-    answer = llm.with_structured_output(schema).invoke(prompt)
+    answer = _retried(llm, lambda: llm.with_structured_output(schema).invoke(prompt))
     answer = answer if isinstance(answer, dict) else {}
     if send:
         state, key, nodes = send
@@ -2296,20 +2473,20 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro, loop=None):
-        raw = os.environ.get("RELAY_MCP_TIMEOUT", "").strip()
+        raw = (os.environ.get("GRELAY_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
         try:
-            seconds = float(raw) if raw else None  # unset: no timeout of Relay's own
+            seconds = float(raw) if raw else None  # unset: no timeout of our own
         except ValueError:
             seconds = 0
         if seconds is not None and not seconds > 0:
             coro.close()
-            raise ValueError(f"MCP server {name}: RELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
+            raise ValueError(f"MCP server {name}: GRELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
         async def limited():
             try:
                 return await asyncio.wait_for(coro, seconds)
             except asyncio.TimeoutError:
-                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (RELAY_MCP_TIMEOUT)") from None
+                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRELAY_MCP_TIMEOUT)") from None
 
         if loop is not None:  # a kept session lives on its own loop
             return asyncio.run_coroutine_threadsafe(limited(), loop).result()
@@ -2512,7 +2689,7 @@ def _subgraph_call(graph, state, inputs, outputs, start):
     """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
     workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
     steps = [name for name in graph.nodes if name != "__start__"]  # the run log shows these under this node
-    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}}, {"metadata": {"relay_steps": steps}})
+    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}}, {"metadata": {"graphelier_steps": steps}})
     return {here: result[key] for here, key in outputs if key in result}
 
 
@@ -2684,7 +2861,7 @@ def subagent_problems(d, n):
         elif _asks(d, s, n.ident, set()):
             out.append(f"{n.name}: asks “{s}”, which asks it back (a cycle)")
         if any(x.name == f"ask_{s}" for x in d.tools):
-            out.append(f"{n.name}: the tool “ask_{s}” has the name Relay gives the sub-agent “{s}”")
+            out.append(f"{n.name}: the tool “ask_{s}” has the name Graphelier gives the sub-agent “{s}”")
         seen.append(s)
     if not is_asked(d, n):
         return out
@@ -2717,6 +2894,18 @@ def handoff_problems(d, n):
             out.append(f"{n.name}: hands off to “{h}”, which is a {KIND_LABELS[t.kind]} (hand off to a node that does work)")
         seen.append(h)
     return out
+
+
+def router_target_problems(d, n):
+    """model::Graph::router_target_issues: in LangGraph a router is not a node, so no branch can lead to one; same text."""
+    if n.kind != "conditional" and not commands(n):
+        return []
+    return [
+        f"{n.name}: branch “{name}” goes straight to “{t.name}”, which is a {KIND_LABELS[t.kind]} (put a node between them, for example a Merge)"
+        for port, (name, _) in enumerate(n.rules)
+        for t in targets(d, n, port)
+        if t.kind == "conditional"
+    ]
 
 
 def maps(n):
@@ -2915,7 +3104,7 @@ def guardrail_problems(n):
     known = ("email", "credit_card", "ip", "mac_address", "url")
     for t in (t.strip() for t in c["pii_types"]):
         if t not in known:
-            out.append(f"{n.name}: “{t}” is not a kind of personal data Relay can find; use one of {', '.join(known)}")
+            out.append(f"{n.name}: “{t}” is not a kind of personal data Graphelier can find; use one of {', '.join(known)}")
     strategy = c["pii_strategy"].strip()
     if strategy and strategy not in ("redact", "mask", "hash", "block"):
         out.append(f"{n.name}: “{strategy}” is not one of redact, mask, hash, block")
@@ -2998,6 +3187,7 @@ def problems_of(d, check_env=True):
             if not any(e.src is n and e.port == p for e in d.edges):
                 out.append(f"{n.name} has an unconnected output")
                 break
+        out.extend(router_target_problems(d, n))
         if n.kind in ("start", "end"):
             continue
         if not is_py_ident(n.ident):
@@ -3062,7 +3252,7 @@ def problems_of(d, check_env=True):
         if not is_py_ident(k):
             out.append(f"State field “{k}” is not a valid Python name")
         if not type_allowed(t):
-            out.append(f"State field “{k}” has a type Relay does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]")
+            out.append(f"State field “{k}” has a type Graphelier does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]")
         if k in declared:
             out.append(f"Two state fields are named “{k}”")
         declared.append(k)
@@ -3192,9 +3382,9 @@ class Scrubber:
             n = re.sub(r"[_\-]", "", k).lower()
             if (k in secret_names or any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) and len(v.strip()) >= 4:
                 vals.append(v)
-        # the guardrails' kinds of personal data: the variable, the nodes of the definition, and (runs started in Relay,
-        # which have no definition here) RELAY_PII_REDACT, which the app fills from the nodes
-        named = [os.environ.get(k, "") for k in ("LLM_PII_TYPES", "RELAY_PII_REDACT")]
+        # the guardrails' kinds of personal data: the variable, the nodes of the definition, and (runs started in Graphelier,
+        # which have no definition here) GRELAY_PII_REDACT, which the app fills from the nodes
+        named = [os.environ.get(k, "") for k in ("LLM_PII_TYPES", "GRELAY_PII_REDACT")]
         named += [t for n in (d.nodes if d is not None else []) for t in n.cfg.get("pii_types", [])]
         return cls(vals, [t.strip() for part in named for t in part.split(",") if t.strip()])
 
@@ -3281,10 +3471,10 @@ def _clip(value, limit=600):
 
 
 def _event_chars(default=600):
-    """How much of a prompt, reply, tool input or output an event carries: `RELAY_EVENT_CHARS` (0 = all of it),
-    else `default`. A value that is not a number counts as unset. Relay sets 0 for its own runs."""
+    """How much of a prompt, reply, tool input or output an event carries: `GRELAY_EVENT_CHARS` (0 = all of it),
+    else `default`. A value that is not a number counts as unset. Graphelier sets 0 for its own runs."""
     try:
-        return max(0, int(os.environ.get("RELAY_EVENT_CHARS", "").strip()))
+        return max(0, int(os.environ.get("GRELAY_EVENT_CHARS", "").strip()))
     except ValueError:
         return default
 
@@ -3381,7 +3571,7 @@ def track_publishers():
     say. Call before the workflow's code is loaded: it keeps the function it imports."""
     import langgraph.config as config
 
-    if getattr(config.get_stream_writer, "relay_tracked", False):
+    if getattr(config.get_stream_writer, "graphelier_tracked", False):
         return
     original = config.get_stream_writer
 
@@ -3397,7 +3587,7 @@ def track_publishers():
 
         return tracked
 
-    get_stream_writer.relay_tracked = True
+    get_stream_writer.graphelier_tracked = True
     config.get_stream_writer = get_stream_writer
 
 
@@ -3465,7 +3655,7 @@ def make_tracer():
                     self.prompted -= {p for p in self.prompted if p[0] == name}
                     emit(event="node_start", node=name)
                 meta = metadata or {}
-                if owner and name == meta.get("langgraph_node") and name in (meta.get("relay_steps") or ()):
+                if owner and name == meta.get("langgraph_node") and name in (own_meta(meta, "steps") or ()):
                     # a node of a subgraph; a chain of the same name inside it is not a second step
                     if self.names.get(parent_run_id) != name:
                         self.kind[run_id], self.names[run_id] = "step", name
@@ -3600,7 +3790,7 @@ def make_tracer():
                 name = kwargs.get("name") or (serialized or {}).get("name") or "tool"
                 owner = self._begin(run_id, parent_run_id, "tool", name)
                 sub = self.sub.get(run_id, {})
-                asked = (kwargs.get("metadata") or {}).get("relay_agent")
+                asked = own_meta(kwargs.get("metadata"), "agent")
                 if asked:
                     self.asking[run_id] = {"agent": asked, "via": str(run_id)}
                 emit(event="tool_start", node=owner, tool=name, id=str(run_id), input=_clip(kwargs.get("inputs") or input_str, _event_chars()), **sub)
@@ -3644,7 +3834,7 @@ def install_mock_llm():
 
         @property
         def _llm_type(self) -> str:
-            return "relay-mock"
+            return "graphelier-mock"
 
         @property
         def _identifying_params(self) -> dict:
@@ -3662,7 +3852,7 @@ def install_mock_llm():
             specs = [convert_to_openai_tool(t)["function"] for t in tools]
             names = [f["name"] for f in specs]
             answer = next(({"name": f["name"], "properties": (f.get("parameters") or {}).get("properties") or {}} for f in specs if f["name"].endswith("_answer")), {})
-            marked = [f for t, f in zip(tools, specs) if (getattr(t, "metadata", None) or {}).get("relay_approval")]
+            marked = [f for t, f in zip(tools, specs) if own_meta(getattr(t, "metadata", None), "approval")]
             approval = {"name": marked[0]["name"], "properties": (marked[0].get("parameters") or {}).get("properties") or {}} if marked else {}
             routing = next((f for f in specs if f["name"] in ("choose_route", "choose_routes", "choose_tasks")), None)
             route_names, route_tool = [], ""
@@ -3768,18 +3958,84 @@ def responses_wrapper(real):
 
 
 def install_responses_api():
-    """RELAY_OPENAI_RESPONSES=1: OpenAI models made with init_chat_model use the Responses API."""
+    """GRELAY_OPENAI_RESPONSES=1: OpenAI models made with init_chat_model use the Responses API."""
     import langchain.chat_models as chat_models
 
     chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
 
 
+SERVER_WAIT = 3  # seconds a server gets to accept a connection at the start of a run
+MODEL_URLS = ("OPENAI_BASE_URL", "OPENAI_API_BASE", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL")
+
+
+def server_problem(url):
+    """Why nothing accepts connections at `url` ("http://host:port can't be reached (reason)"), or None when something
+    does or it cannot be told: not an http(s) address, or requests to it go through a proxy. Sends no request."""
+    import socket
+    from urllib.parse import urlsplit
+    from urllib.request import getproxies, proxy_bypass
+
+    try:
+        parts = urlsplit(url.strip())
+        scheme, host, port = parts.scheme, parts.hostname, parts.port
+    except ValueError:
+        return None
+    if scheme not in ("http", "https") or not host:
+        return None
+    proxies = getproxies()
+    if (proxies.get(scheme) or proxies.get("all")) and not proxy_bypass(host):
+        return None
+    result = [f"no answer within {SERVER_WAIT} seconds"]
+
+    def connect():
+        try:
+            with socket.create_connection((host, port or (443 if scheme == "https" else 80)), timeout=SERVER_WAIT):
+                result[0] = None
+        except socket.gaierror:
+            result[0] = "the name was not found"
+        except TimeoutError:
+            pass
+        except OSError as e:
+            result[0] = e.strerror or type(e).__name__
+
+    # looking up a name has no time limit of its own, so the wait is limited here
+    t = threading.Thread(target=connect, daemon=True)
+    t.start()
+    t.join(SERVER_WAIT + 0.5)
+    why = result[0]
+    # rebuilt from its parts: an address can hold a user name and password
+    name = f"[{host}]" if ":" in host else host
+    return why and f"{scheme}://{name}{f':{port}' if port else ''} can't be reached ({why})"
+
+
+def warn_unreachable_models():
+    """Name each model server address of the environment that nothing answers at. Only a note, and in the background:
+    the run may not use that provider, and a call to an unreachable server can hang for minutes without a word."""
+
+    def check(name, url):
+        problem = server_problem(url)
+        if problem:
+            print(f"{name}: {problem}. Model calls to it will wait and then fail: check the network or the address.", file=sys.stderr, flush=True)
+
+    seen = set()
+    for name in MODEL_URLS:
+        url = os.environ.get(name, "").strip()
+        if url and url not in seen:
+            seen.add(url)
+            threading.Thread(target=check, args=(name, url), daemon=True).start()
+
+
 def langfuse_callbacks(scrub=None):
     """The Langfuse LangChain handler when it is configured, else []. Never raises. With guardrails on, `scrub` also
     cleans what is sent to Langfuse; if that cannot be set up, nothing is traced."""
-    if os.environ.get("RELAY_LANGFUSE") == "0":
+    if os.environ.get("GRELAY_LANGFUSE") == "0":
         return []
     if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
+        return []
+    # Checked first: the exporter would retry for the whole run and only say that a batch of "spans" failed.
+    problem = server_problem(os.environ.get("LANGFUSE_BASE_URL") or os.environ.get("LANGFUSE_HOST") or "https://cloud.langfuse.com")
+    if problem:
+        print(f"Langfuse tracing is off for this run: {problem}. Check the network or LANGFUSE_BASE_URL; GRELAY_LANGFUSE=0 turns tracing off.", file=sys.stderr)
         return []
     try:
         from langfuse.langchain import CallbackHandler
@@ -3801,10 +4057,10 @@ def langfuse_callbacks(scrub=None):
 
 
 def langfuse_metadata(name=None):
-    """Run config metadata the Langfuse handler turns into trace tags: `relay` and `relay-workflow:<name>` (the Run
-    viewer lists a workflow's traces by that tag). `name` is the definition's; RELAY_WORKFLOW (set by Relay) wins."""
-    name = os.environ.get("RELAY_WORKFLOW") or name
-    return {"langfuse_tags": ["relay"] + ([f"relay-workflow:{name}"] if name else [])}
+    """Run config metadata the Langfuse handler turns into trace tags: `graphelier` and `graphelier-workflow:<name>` (the Run
+    viewer lists a workflow's traces by that tag). `name` is the definition's; GRELAY_WORKFLOW (set by Graphelier) wins."""
+    name = os.environ.get("GRELAY_WORKFLOW") or name
+    return {"langfuse_tags": ["graphelier"] + ([f"graphelier-workflow:{name}"] if name else [])}
 
 
 def flush_langfuse():
@@ -3848,7 +4104,7 @@ def write_summary(d, rep, status, state, error, mock):
 def annotate_error(msg):
     if os.environ.get("GITHUB_ACTIONS") == "true":
         text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::error title=Relay workflow failed::{text[:1500]}", file=sys.stderr)
+        print(f"::error title=Graphelier workflow failed::{text[:1500]}", file=sys.stderr)
 
 
 # ================================================================================================
@@ -3945,7 +4201,7 @@ def cmd_run(args):
     d = load_definition(args.workflow)
     for w in d.warnings:
         print(f"warning: {w}", file=sys.stderr)
-    mock = args.mock or bool(os.environ.get("RELAY_MOCK_LLM"))
+    mock = args.mock or bool(os.environ.get("GRELAY_MOCK_LLM"))
     probs = problems_of(d, check_env=not mock)
     if probs:
         print(f"{d.name}: {len(probs)} problem(s) stop the run:", file=sys.stderr)
@@ -3957,6 +4213,7 @@ def cmd_run(args):
     env = environment(d)
     applied = [k for k in env if k not in os.environ]
     os.environ.update({k: env[k] for k in applied})  # defaults written in the definition; everything else is already in the process environment
+    listed = sum(1 for k in applied if not (k.startswith("GRELAY_") and k[1:] in applied))  # one with two names counts once
     if not mock:
         for note in env_notes(d):
             print(f"warning: {note}", file=sys.stderr)
@@ -3993,14 +4250,16 @@ def cmd_run(args):
     try:
         if mock:
             install_mock_llm()
-        elif os.environ.get("RELAY_OPENAI_RESPONSES") == "1":
+        elif os.environ.get("GRELAY_OPENAI_RESPONSES") == "1":
             install_responses_api()
+        if not mock:
+            warn_unreachable_models()
         has_breakpoints = any(n.cfg["pause_before"] or n.cfg["pause_after"] for n in d.nodes)
         if has_breakpoints:
             print("warning: pause before / after are ignored in this runner (there is nobody to continue)", file=sys.stderr)
         track_publishers()
         app = build_app(d, ignore_breakpoints=True)
-        rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {len(applied)} variable(s) from the definition" if applied else ""), always=True)
+        rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {listed} variable(s) from the definition" if applied else ""), always=True)
         emit(event="start", graph=d.name, controls=False)
         durable = durable_checkpoints()
         if args.resume and not durable:
@@ -4008,7 +4267,7 @@ def cmd_run(args):
         if args.resume and not args.thread_id:
             raise DefinitionError("--resume needs --thread-id (the id an earlier run printed)")
         # a durable store and no id: a new thread per run (a fixed id would make every run continue the same thread)
-        thread = args.thread_id or (uuid.uuid4().hex if durable else "relay")
+        thread = args.thread_id or (uuid.uuid4().hex if durable else "graphelier")
         if durable:
             rep.say(f"thread id: {thread}", always=True)
         config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": thread}}
@@ -4090,7 +4349,7 @@ def show(text):
 
 def cmd_validate(args):
     d = load_definition(args.workflow)
-    mock = args.mock or bool(os.environ.get("RELAY_MOCK_LLM"))
+    mock = args.mock or bool(os.environ.get("GRELAY_MOCK_LLM"))
     probs = problems_of(d, check_env=not mock)
     for w in d.warnings + ([] if mock else env_notes(d)):
         show(f"warning: {w}")
@@ -4121,11 +4380,11 @@ def cmd_graph(args):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="relay_run.py", description="Run a Relay workflow folder.")
-    ap.add_argument("--version", action="version", version=f"relay runtime {RUNTIME_VERSION}")
+    ap = argparse.ArgumentParser(prog=os.path.basename(sys.argv[0]) or "graphelier_run.py", description="Run a Graphelier workflow folder.")
+    ap.add_argument("--version", action="version", version=f"graphelier runtime {RUNTIME_VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("workflow", metavar="WORKFLOW", help="the workflow definition file (relay.workflow.json)")
+    common.add_argument("workflow", metavar="WORKFLOW", help="the workflow definition file (graphelier.workflow.json)")
     r = sub.add_parser("run", parents=[common], help="run the workflow")
     r.add_argument("--input", help="initial state as a JSON object")
     r.add_argument("--input-file", help="initial state from a JSON file")

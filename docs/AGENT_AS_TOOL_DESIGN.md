@@ -65,7 +65,7 @@ The caller runs inside `_tools_see(state)` (the existing state-reading mechanism
 
 ## Checks (same text in `issues()` and `problems_of`)
 
-* The name is an existing AI agent built in Relay, not itself, listed once.
+* The name is an existing AI agent built in Graphelier, not itself, listed once.
 * No cycles (A asks B asks A). Chains without a cycle are allowed.
 * `ask_<ident>` does not clash with a workflow tool.
 * An asked agent has a description.

@@ -1,4 +1,4 @@
-"""A router whose branch runs two nodes in parallel (Relay's export form of a branch with several destinations)."""
+"""A router whose branch runs two nodes in parallel (Graphelier's export form of a branch with several destinations)."""
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph

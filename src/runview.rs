@@ -2211,7 +2211,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_cut_off_by_closing_relay_replays_as_interrupted() {
+    fn a_run_cut_off_by_closing_the_app_replays_as_interrupted() {
         let (mut r, base) = recording_run("cut", &[]);
         ingest(&mut r, 101.0, r#"{"event":"node_start","node":"writer"}"#);
         ingest(&mut r, 102.0, r#"{"event":"llm_end","node":"writer","model":"m","ms":10,"text":"x","input_tokens":5,"output_tokens":1}"#);

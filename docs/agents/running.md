@@ -21,7 +21,7 @@ python -m venv .venv && .venv/bin/pip install langgraph
 
 **Decision (21 Dec 2026, plan item 4.4): pause, step, breakpoints and retry are IDE-only debugging tools; the runtime
 will not get them.** `graphelier_run.py` is for CI/CD and unattended runs, investigated through its log, `--events`,
-`--output`, the step summary and Langfuse traces (`docs/guide/running.md`, "Relay or the runner"; the project README's
+`--output`, the step summary and Langfuse traces (`docs/guide/running.md`, "Graphelier or the runner"; the project README's
 "Investigating a run" in `ci::readme`). Do not add a control protocol to it.
 `tools/graphelier_run.py`'s `run` command (what CI runs) **ignores pause / step / breakpoints by design**: it calls
 `build_app(d, ignore_breakpoints=True)` and warns on stderr when a node has pause before / after (nobody is there to
@@ -34,10 +34,10 @@ needs one (`needs_checkpointer`), none when it needs none, `InMemorySaver` for `
 / `*.db`, `PostgresSaver` (`setup()` on start) for `postgresql://`; a missing package is an `ImportError` naming it, any
 other value a `ValueError` that names the scheme only (the URL may carry a password; the preset marks it secret).
 Generated modules always compile with `checkpointer=_checkpointer(True|False)`; `graphelier_run.py run` takes `--thread-id`
-(default: a new uuid per run when the store is durable, printed as `thread id: ..`; `"relay"` otherwise) and `--resume`
+(default: a new uuid per run when the store is durable, printed as `thread id: ..`; `"graphelier"` otherwise) and `--resume`
 (`resume_command`: answers open questions through `--human`, or continues a run stopped between steps; refused without a
 durable store, without `--thread-id`, for an unknown or finished thread); the exit-3 message gives the resume command.
-**`tools/graphelier_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Relay's own runs never write checkpoints
+**`tools/graphelier_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Graphelier's own runs never write checkpoints
 (see "Pause and retry"). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
 `a_run_stopped_for_human_input_is_resumed_by_another_process` (set `GRELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
@@ -49,7 +49,7 @@ Visual verification without a display (Linux): run under `Xvfb` with `LIBGL_ALWA
 take a screenshot with ImageMagick `import -window root out.png`, and simulate input with
 python-xlib's XTEST extension (`Xlib.ext.xtest.fake_input`; wheel = buttons 4/5). Screens are 1440x920.
 
-Running: `runview::start_run` validates (`issues()`), writes what runs and spawns the runner. **A graph built in Relay
+Running: `runview::start_run` validates (`issues()`), writes what runs and spawns the runner. **A graph built in Graphelier
 is run by the runtime**
 (`tools/graphelier_run.py`, the file CI runs): `write_module` writes the workflow on screen (unsaved edits included) as a
 project folder in
@@ -57,13 +57,13 @@ project folder in
 `graphelier_run.build_app(load_definition(..))`; the run log
 has a "Runtime" line saying so (and when the folder's own `runner/graphelier_run.py` is another version). Imported graphs run
 their own code (next to the source).
-`GRELAY_RUN_MODE=codegen` in the environment Relay starts in brings back the generated module for built graphs (a way
+`GRELAY_RUN_MODE=codegen` in the environment Graphelier starts in brings back the generated module for built graphs (a way
 out, and what `export::langgraph_python` still serves for
 "Python module (.py)"). `tools/graphelier_runner.py` keeps only the GUI protocol (events, pause / step / retry, stdin) and
 **imports the tracer, the offline model, the Responses API switch and Langfuse from
 `graphelier_run.py`**, which `runner::script_path` writes next to it; `graphelier_run.emit` is replaced by the runner's `emit`.
 There is one copy of those: change them in `graphelier_run.py` (and bump `RUNTIME_VERSION`).
-The runner's module name for the runtime is the same in the process, so an in-app run always uses Relay's own copy of
+The runner's module name for the runtime is the same in the process, so an in-app run always uses Graphelier's own copy of
 the runtime, never the folder's. The runner protocol (events `start`, `update`,
 `interrupt`, `breakpoint`, `checkpoint`, `paused`, `restart`, `done`, `error` and the detail events; replies as one line
 on stdin) is documented at the top of
@@ -124,14 +124,14 @@ resets them). `RunLine::call` (`CallInfo`) keeps duration, tokens and model / to
 titles.
 **Text sizes in events:** the tracer clips prompts, replies, tool input and output by `graphelier_run._event_chars`:
 `GRELAY_EVENT_CHARS` (0 = whole), unset = 600 (system / user prompts 20 000), so CI logs stay small. `runview::run_env`
-sets 0 for Relay's runs unless the Environment sets it. Anything that draws a log text must cut it itself
+sets 0 for Graphelier's runs unless the Environment sets it. Anything that draws a log text must cut it itself
 (`runlog::block`, `activity::block`).
 Everything from the runner goes through `RunState::ingest` (`scrub.rs`) before `apply_event`: **never log a secret**.
 `start_run` builds the
 `Scrubber` from `scrub::secret_values(global, local)`; a new event field that can carry text needs no change (all
 strings and secret-named
 fields are cleaned), a new *source* of text (a file, a new stream) must be passed through `RunState::scrub` too. It
-narrows leaks to what Relay
+narrows leaks to what Graphelier
 shows and stores; Langfuse traces come straight from the Python process.
 **Run history** (`history.rs`, `runview.rs`): `start_run` opens a `Recorder` in `<project dir>/.graphelier/runs`, or `.relay/runs` when only that exists (`brand::hidden_dir`) (project dir
 the folder the project tools work in: saved project, else

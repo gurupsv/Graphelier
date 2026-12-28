@@ -1,6 +1,6 @@
 # Feature reference (source for user documentation)
 
-The raw material for Relay's user documentation: one entry per feature, written from the user's side. `docs/guide/`
+The raw material for Graphelier's user documentation: one entry per feature, written from the user's side. `docs/guide/`
 and `docs/reference/` are the current user guides and `docs/agents/` explains the code; this file collects what a documentation
 writer needs for each feature.
 
@@ -23,15 +23,15 @@ step-by-step instructions from it.
 
 **How to use.** Settings (the gear, `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
 Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a light and a dark version.
-*Auto* follows the system's setting and changes with it while Relay is open. The same page has
+*Auto* follows the system's setting and changes with it while Graphelier is open. The same page has
 *Text size*: *Small*, *Medium* (the standard) or *Large*. It scales the whole interface and is remembered.
 
 **Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto* and *Medium*. *Reset all settings*
 returns to them. There is no environment variable.
 
 **Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this
-choice. The icon in Finder, and the Dock icon while Relay is closed, is always the dark one; so is the macOS app
-switcher's (Cmd+Tab). Linux on Wayland and the Windows `.exe` file show no Relay icon yet.
+choice. The icon in Finder, and the Dock icon while Graphelier is closed, is always the dark one; so is the macOS app
+switcher's (Cmd+Tab). Linux on Wayland and the Windows `.exe` file show no Graphelier icon yet.
 
 **Verified.** Tests cover saving, the switch from a simulated system theme and both appearances. Screens were checked
 in images rendered without a window, and the dark graph screen in the running app on macOS. Not tried: switching the
@@ -122,7 +122,7 @@ node that runs alone. Trimming by token count is not offered.
 
 **What it is for.** Leave a loop cleanly instead of failing at LangGraph's recursion limit.
 
-**How to use.** Add a branch rule such as `state.remaining_steps < 3`. Relay declares the value itself; it is not a
+**How to use.** Add a branch rule such as `state.remaining_steps < 3`. Graphelier declares the value itself; it is not a
 run input and no step may write it. The limit is *Recursion limit* on the State & tools tab.
 
 ## Checkpoints that survive a restart
@@ -141,22 +141,22 @@ The exported module reads the same variable and takes the thread id as its secon
 **Packages.** A project's `requirements.txt` lists the SQLite one. An exported `.py` needs it installed by hand.
 Postgres needs `langgraph-checkpoint-postgres` and `psycopg[binary]`.
 
-**Limits.** Runs started inside Relay never write checkpoints to disk. The address is treated as a secret.
+**Limits.** Runs started inside Graphelier never write checkpoints to disk. The address is treated as a secret.
 
 **Verified.** SQLite: yes. Postgres: never run.
 
 ## Tracing
 
 **Langfuse.** Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (and `LANGFUSE_BASE_URL`, or the older `LANGFUSE_HOST`, if self-hosted; the Run viewer's Langfuse source needs one of them, Langfuse Cloud included) and install
-`langfuse`. Runs from Relay and from a project's runner are traced. An exported `.py` traces only when the workflow
+`langfuse`. Runs from Graphelier and from a project's runner are traced. An exported `.py` traces only when the workflow
 declares `LANGFUSE_PUBLIC_KEY` in Environment and the file is run as a script; code that imports `app` passes its own
 callbacks. `GRELAY_LANGFUSE=0` turns tracing off.
 
-**Unreachable servers.** When a run starts, Relay and a project's runner check that something answers at the Langfuse
+**Unreachable servers.** When a run starts, Graphelier and a project's runner check that something answers at the Langfuse
 address and at the model address in `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL`. The log names one that doesn't answer. Without Langfuse
 the run goes on untraced; for a model address it is only a warning. Addresses reached through a proxy aren't checked.
 
-**LangSmith.** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`; nothing to set in Relay.
+**LangSmith.** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`; nothing to set in Graphelier.
 
 ## Serving with LangGraph Server
 
@@ -186,7 +186,7 @@ Needs Python 3.11 or newer (the file asks for 3.12). The server brings its own p
 * `interrupt_before` / `interrupt_after` given as literal node names or `"*"`: shown as breakpoints.
 * `checkpointer=InMemorySaver()` or `MemorySaver()`: turns the checkpointer setting on.
 
-Other `compile()` options stay in the source and the import warns about them. Relay does not rewrite an imported
+Other `compile()` options stay in the source and the import warns about them. Graphelier does not rewrite an imported
 file's `compile()` call, so **changing a breakpoint on an imported graph makes Export refuse**, with a message.
 
 ## Unsaved work
@@ -203,7 +203,7 @@ When that list has nothing to open (the first start, or every entry forgotten, m
 workflows to learn the editor with: **Dev pipeline** and **WeatherHelper**. They are editable copies in the `examples`
 folder beside the settings file; your changes to them are never written over.
 
-# Part 2: the rest of Relay
+# Part 2: the rest of Graphelier
 
 ## Workflows and tabs
 
@@ -215,7 +215,7 @@ elsewhere. An example, `workflows/dev_pipeline.relay.json`, shows a preflight, d
 loop.
 
 **Version.** *State & tools > Workflow > Version* gives the workflow a version of your choice (`1.2.0`), saved with it and
-shown in the top bar; empty shows nothing. Relay does not raise it for you, and runs and exported code do not use it.
+shown in the top bar; empty shows nothing. Graphelier does not raise it for you, and runs and exported code do not use it.
 
 ## Canvas, node library and inspector
 
@@ -258,7 +258,7 @@ more blocks selected, only those move. Lines that were nearly straight become st
 another. Undo puts them back. The button is greyed out when there is nothing to move, and reads *Align* on a narrow
 canvas. *Auto-layout* and *Arrange selection* always end on the grid. Lines run on the grid or halfway between its dots;
 *asks* and handoff lines are slanted and do not. *Snap on / off* in the status bar says whether blocks you drag, add or
-paste land on the grid; Relay remembers it.
+paste land on the grid; Graphelier remembers it.
 
 A straight run of more than 8 blocks is folded into columns (rows, left to right) of at most 8. A run with a loop or
 a skipping edge beside it is not folded.
@@ -284,7 +284,7 @@ Handoff and *asks* lines are straight and can pass behind a block.
 | Human input | pauses and asks a question; the reply goes into a state key |
 | Conditional | branches, by Python rules or by a model |
 | Merge | joins paths |
-| Subgraph | runs another Relay project folder as one step |
+| Subgraph | runs another Graphelier project folder as one step |
 
 ## Shared instructions
 
@@ -297,7 +297,7 @@ rules: the node's own system prompt comes first, then the text of a **File** in 
 * `{state.key}` is not replaced in the file or the text.
 * The file is read at the first model call of a run, not by the editor. It must be inside the project folder and must
   not be a secrets file. Missing or refused, the run stops with an error naming it.
-* The path starts at `GRELAY_PROJECT_DIR` (Environment, else the shell). Unset, runs from Relay use the saved
+* The path starts at `GRELAY_PROJECT_DIR` (Environment, else the shell). Unset, runs from Graphelier use the saved
   workflow's folder and runs outside it the current folder. **State & tools** says where it looked. `LLM_SHARED_PROMPT_FILE` names a file
   for workflows that set none.
 * Do not use a file you do not trust: models follow what it says, and the text appears in the run log.
@@ -339,7 +339,7 @@ conversation history, output key.
 The workflow's **Default model** (State & tools → Workflow) is used by every agent and LLM router with an empty model
 field. It starts as `$LLM_MODEL|anthropic:claude-sonnet-5-5`. A model field takes `provider:model`, `$NAME` or
 `$NAME|fallback`. Set `LLM_MODEL` (with the provider's key and, for a compatible server, base URL) to switch every
-agent. Before a real run Relay lists keys that look missing. *Use Responses API* (Run options, Live runs) switches OpenAI
+agent. Before a real run Graphelier lists keys that look missing. *Use Responses API* (Run options, Live runs) switches OpenAI
 and Azure OpenAI models made with `init_chat_model`.
 
 ## Conditional routing
@@ -370,7 +370,7 @@ with the project. `requirements.txt` lists what subgraphs need too; an existing 
 ## Reliability and debugging (any block)
 
 Retries (first wait, backoff, longest wait, exact waits, which exceptions); cache results for the same input (in
-memory, or SQLite / Redis through `CACHE_URL` outside Relay's own runs; a durable cache keeps old results after a node
+memory, or SQLite / Redis through `CACHE_URL` outside Graphelier's own runs; a durable cache keeps old results after a node
 is edited, until they expire); **Run last**; **Timeout (s)** (not Human input or Tool node; synchronous code is abandoned, not stopped);
 **Async code** for Python steps; **On failure go to** another node, with `node: ErrorType: message` in a state key;
 pause before / after. Unset means LangGraph's defaults. These are per node, not environment variables.
@@ -421,7 +421,7 @@ its prompts*. **List tools** starts or contacts the server and lets you tick the
 it is current, edited or behind (*Update*, *Save to library*, *Revert*, *Show changes*, *Detach*). *Tool source:
 Package (graphelier_tools)* imports them from a package (*Build tool package…*). *Workflows* updates outdated copies.
 Command line: `grelay --check-tools PATH...` (exit 1 when outdated), `grelay --update-tools PATH...`, `--library DIR`.
-Relay's starter tools are versioned too: untouched copies update on open (unsaved until you save); edited ones are
+Graphelier's starter tools are versioned too: untouched copies update on open (unsaved until you save); edited ones are
 never replaced without a click.
 
 ## Team sharing
@@ -439,11 +439,11 @@ The settings file holds keys as plain text: do not share it; `grelay --show-sett
 **Profiles** (Settings > Profiles): per-setup values (a value, *Same as Default*, *From shell*, *Not set*), Mock or Live,
 Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *Runs with* and its tooltip explains what a
 profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
-Relay started from. *Effective environment* and *Import a .env file…* are there too. The file is `~/.graphelier/settings.json` on every system (an older
+Graphelier started from. *Effective environment* and *Import a .env file…* are there too. The file is `~/.graphelier/settings.json` on every system (an older
 settings folder is moved there at first start); `GRELAY_CONFIG_DIR` moves it.
 Secret values never reach project files or exported Python.
 **Settings tab** also has: the appearance (theme and text size), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
-the files Relay keeps.
+the files Graphelier keeps.
 
 ## Python used for runs
 
@@ -509,21 +509,21 @@ second; with unsaved changes, **Review changes…** merges side by side, or *Rel
 `.graphelier.json` single files still open and save, and are watched the same way (*Reload from disk* / *Keep my changes*, no
 side-by-side merge); **Save** never writes over an edit of the file you have not seen.
 
-## Running outside Relay (CI, servers)
+## Running outside Graphelier (CI, servers)
 
 ```bash
 python runner/graphelier_run.py run graphelier.workflow.json
 ```
 
-Also `validate` and `graph`. No Relay install needed; variables come from the environment. Human input needs
+Also `validate` and `graph`. No Graphelier install needed; variables come from the environment. Human input needs
 `--human file:answers.json` or `default`, else exit code 3. `--events`, `--output`, `$GITHUB_STEP_SUMMARY`. No pause,
 step, breakpoints or retry. *Export > Save and update runner* refreshes the runner.
 **GitHub Actions** (New dialog or Export): a `smoke` job (mock model, no secrets) and a manual `run` job.
-Relay runs use the same runner code; `GRELAY_RUN_MODE=codegen` runs the generated module instead.
+Graphelier runs use the same runner code; `GRELAY_RUN_MODE=codegen` runs the generated module instead.
 
 ## Export to Python
 
-A graph built in Relay: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.graphelier.py`
+A graph built in Graphelier: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.graphelier.py`
 beside the original, which is never changed. Only wiring statements (and routers you edited) are rewritten, new nodes
 get stubs; comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is
 appended as `graphelier_app`. An untouched import exports byte for byte.

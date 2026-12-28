@@ -2,7 +2,7 @@
 
 Status: proposal, nothing implemented. Revision 4. Revision 2 folded in the decisions made after the first draft
 (section 1) and introduced a Default profile. Revision 3: **a workflow's own value of a variable always wins over
-any profile**, and `RELAY_PROJECT_DIR` is defined per workflow. Revision 4: **profiles no longer inherit values from
+any profile**, and `GRELAY_PROJECT_DIR` is defined per workflow. Revision 4: **profiles no longer inherit values from
 Default.** Default holds the shared list of variables; a variable that is new in Default is *Not set* in every other
 profile until someone gives it a value there, and a profile may have variables of its own (3.1). Written against the
 code as of this working tree (`env.rs`, `settings_view.rs`, `runlog.rs`, `runview.rs`, `runner.rs`, `project.rs`,
@@ -15,9 +15,9 @@ code as of this working tree (`env.rs`, `settings_view.rs`, `runlog.rs`, `runvie
 | # | Topic | Decision | Review |
 | --- | --- | --- | --- |
 | 1 | Where settings live | An **in-app tab**, like a workflow tab (singleton, closable, `Cmd/Ctrl+,`) | accepted; details in 4.1 |
-| 2 | Variables | Everything is a **profile**. *Default* holds the shared list of variables (name, secret flag, description, required) and its own values; **every other profile gives its own value to each**, and a variable that is new starts as *Not set* there, so nothing is inherited by accident. A profile may also have variables of its own. Global variables are for Relay's local runner; production supplies its own values. **A workflow's own value overrides every profile, for every variable** | accepted; revision 4 replaces "inherit" by explicit values (3.1); precedence as the user stated |
+| 2 | Variables | Everything is a **profile**. *Default* holds the shared list of variables (name, secret flag, description, required) and its own values; **every other profile gives its own value to each**, and a variable that is new starts as *Not set* there, so nothing is inherited by accident. A profile may also have variables of its own. Global variables are for Graphelier's local runner; production supplies its own values. **A workflow's own value overrides every profile, for every variable** | accepted; revision 4 replaces "inherit" by explicit values (3.1); precedence as the user stated |
 | 3 | Tool library | Tools carry a **version**; a copy in a workflow knows where it came from and can be updated. Also offer the library as a **Python package** that exported workflows import | **confirmed**: both delivery modes, project keeps a snapshot (3.5) |
-| 4 | Profile in the workflow | Not stored. Values are supplied at run time (Relay locally, the CI system in production) | accepted; this also removes the planned `.relay/local.json` |
+| 4 | Profile in the workflow | Not stored. Values are supplied at run time (Graphelier locally, the CI system in production) | accepted; this also removes the planned `.graphelier/local.json` |
 | 5 | Secrets | `settings.json` with mode 0600 now; OS keychain evaluated later | accepted; evaluation is a separate item (phase 6) |
 | 6 | Mock / Live | A profile can set it | accepted; interplay with the header switch in 3.2 |
 
@@ -44,12 +44,12 @@ Refinements for #2 (section 12):
 | Thing | Scope | Stored in | Edited in |
 | --- | --- | --- | --- |
 | Global variables (`App::global_env`) | this computer | `settings.json` (0600) `env` | State & tools -> Environment -> *Global* |
-| Workflow variables (`Graph::env`) | workflow | `*.relay.json` `env` (secret values dropped) | State & tools -> Environment -> *This workflow* |
+| Workflow variables (`Graph::env`) | workflow | `*.graphelier.json` `env` (secret values dropped) | State & tools -> Environment -> *This workflow* |
 | Mock / Live, auto-stop, Responses API | this computer | `settings.json` flat keys (`env::Prefs`) | Run tab header switch and Options |
 | Pause after each step | session | `RunState::step_mode` | Run tab Options |
 | Python interpreter | tab, session | `RunState::python`, default `runner::default_python(cwd)` | Run tab Options (bottom) |
-| Tools | workflow | `*.relay.json` `tools` (each workflow holds copies; `dev_pipeline` has 13) | State & tools -> Tools |
-| Default model, recursion limit, checkpointer | workflow | `*.relay.json` `settings` | State & tools -> Workflow |
+| Tools | workflow | `*.graphelier.json` `tools` (each workflow holds copies; `dev_pipeline` has 13) | State & tools -> Tools |
+| Default model, recursion limit, checkpointer | workflow | `*.graphelier.json` `settings` | State & tools -> Workflow |
 | Run history retention | this computer | constant `history::KEEP_RUNS = 30` | nowhere |
 
 Problems: global configuration is edited in several places; there is no way to switch credential sets; the Python
@@ -58,9 +58,9 @@ is started from the Dock); tools are copied into each workflow; `env::write_sett
 keys it knows, so any other key is dropped on the next save.
 
 One concrete example from this machine's settings file: it holds `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
-`LLM_MODEL`, `LANGFUSE_*`, `LLM_TIMEOUT` ... and also `RELAY_PROJECT_DIR`, which is really a *per-project* value.
+`LLM_MODEL`, `LANGFUSE_*`, `LLM_TIMEOUT` ... and also `GRELAY_PROJECT_DIR`, which is really a *per-project* value.
 In a profile it would apply to every workflow. It is a *per-workflow* value: define it in the workflow's variables,
-where it wins over everything else (when a workflow does not set it, Relay derives it from the project folder, as
+where it wins over everything else (when a workflow does not set it, Graphelier derives it from the project folder, as
 today). The migration (6.1) points this out instead of silently carrying it.
 
 ---------------------------------------------------------------------------------------------------------
@@ -95,11 +95,11 @@ what production still needs (3.4).
 | Not set | the profile gives the variable no value; **it is not passed to the run**. Where every new variable starts | amber `not set` (grey if optional) |
 | Value | this profile's own value; an **empty** value is allowed and is passed as an empty string | normal / masked |
 | Same as Default | a live link to Default's cell: later changes of Default's value follow. Always an explicit choice | `= Default` |
-| From shell | read the variable from the environment Relay was started from | "from shell" tag |
+| From shell | read the variable from the environment Graphelier was started from | "from shell" tag |
 
 * **Empty is not Not set.** A Value of `""` is passed as an empty string, which some libraries treat differently from an
   absent variable and which overrides a variable the shell already has. Not set passes nothing, but it does **not**
-  remove a variable that the shell already provides (Relay started from the Dock has almost none): to override one, give
+  remove a variable that the shell already provides (Graphelier started from the Dock has almost none): to override one, give
   the profile a Value, empty if needed. In the workflow's own table an empty value still means "not set here" (it falls
   through), as today.
 * **Secrets are linked one at a time.** *Same as Default* on a secret is a deliberate click with a lock marker, so a
@@ -138,18 +138,18 @@ real value.
 | Python interpreter | Auto / one of the interpreter list | Auto = `.venv` / `venv` next to the saved project, else `python3` |
 | Use Responses API | on / off | belongs with the OpenAI profile; today a global Run option |
 
-The auto-stop-on-repeats setting stays global (it is about Relay's loop detector, not about a provider).
+The auto-stop-on-repeats setting stays global (it is about Graphelier's loop detector, not about a provider).
 
 **Effective environment of a local run** (lowest to highest):
 
 ```
-  1. the shell Relay was started from
+  1. the shell Graphelier was started from
   2. the selected profile   (Default is simply one of the profiles; it is not a layer under the others.
                              "Same as Default" reads Default's cell; Not set adds nothing)
   3. the workflow's own values   (State & tools -> variables this workflow uses; empty = "not set here")
 ```
 
-The same rule for every variable, with no exceptions: **whatever a workflow defines wins**, so `RELAY_PROJECT_DIR`,
+The same rule for every variable, with no exceptions: **whatever a workflow defines wins**, so `GRELAY_PROJECT_DIR`,
 a pinned base URL or a workflow-specific `LLM_MODEL` stay with the workflow whichever profile is selected. Revision 3
 had Default as a separate layer under the selected profile; with explicit values that layer would leak Default's
 values into every profile, so it is gone.
@@ -159,7 +159,7 @@ Consequences worth knowing:
 * A workflow value cannot be *unset* by a profile (it is above it). To make a workflow follow the profile, leave its
   value empty or remove the row; the Effective-environment view names the layer of each value, so a pinned value that
   hides a profile's one is visible.
-* Workflow values apply to **Relay's local runs**. The exported module only reads `os.environ`, so in production the
+* Workflow values apply to **Graphelier's local runs**. The exported module only reads `os.environ`, so in production the
   workflow's non-secret values serve as documented defaults (`.env.example`), not as applied values.
 
 **Which profile is selected**: UI state, not saved with the workflow (decision 4). A global *active profile* is
@@ -182,12 +182,12 @@ restart the active profile decides. Safe default: Default profile mode is **Mock
   saved project file (not the launch directory), else `python3`. The UI always shows the winner and the reason.
 * **Detect** only lists paths (project folder, `PATH`, `~/.pyenv/versions/*`, conda / mamba envs, uv pythons) and
   executes nothing. **Verify** (explicit click) runs `<python> -I -c <fixed script>` on a worker thread.
-* Relay never installs packages; a failed check shows the `pip install ...` line to copy.
+* Graphelier never installs packages; a failed check shows the `pip install ...` line to copy.
 
-### 3.4 Production: what Relay gives, what it does not
+### 3.4 Production: what Graphelier gives, what it does not
 
-Relay's profiles are for **local runs only**. Production, CI or a server supplies its own environment. To make that
-hand-over reliable, the workflow carries a **contract**, and Relay can export it:
+Graphelier's profiles are for **local runs only**. Production, CI or a server supplies its own environment. To make that
+hand-over reliable, the workflow carries a **contract**, and Graphelier can export it:
 
 | Piece | Where | Content |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ hand-over reliable, the workflow carries a **contract**, and Relay can export it
 | `requirements.txt` | exported (new) | `langgraph`, `langchain`, the provider packages the workflow's models need, `langfuse` when tracing is declared, and the tool package pin when 3.5 package mode is on |
 | CI snippet | exported (new, optional) | a GitHub Actions job whose `env:` block maps each declared secret to `${{ secrets.NAME }}` and each non-secret to `${{ vars.NAME }}` |
 
-In Relay, a **"Production check"** view lists each declared variable against a chosen profile ("provided / missing /
+In Graphelier, a **"Production check"** view lists each declared variable against a chosen profile ("provided / missing /
 only has a default") so the user sees what production will have to set before shipping. A profile can be flagged
 **reference only** (it documents production's non-secret values, cannot be selected for a run) if you want that; it is
 off by default.
@@ -226,34 +226,34 @@ library. The card shows a state:
 
 | | Embed (today) | Package |
 | --- | --- | --- |
-| Generated module | the tool's code is inlined | `from relay_tools import read_file` |
+| Generated module | the tool's code is inlined | `from graphelier_tools import read_file` |
 | Standalone? | yes | needs the package installed |
 | Fixes propagate | by Update in each workflow | by upgrading the package |
-| Reproducible | by the file alone | by the pin in `requirements.txt` (`relay-tools==N`) |
-| Relay's own runs | as today | the library folder is put on `PYTHONPATH` so no install is needed locally |
+| Reproducible | by the file alone | by the pin in `requirements.txt` (`graphelier-tools==N`) |
+| Graphelier's own runs | as today | the library folder is put on `PYTHONPATH` so no install is needed locally |
 
 *How the package is made*: **Build tool package...** writes a Python package folder from the library (one module per
 tool, an `__init__` that exposes each as a LangChain `@tool`, a `pyproject.toml`, a version = library revision). The
-user publishes it however they like (git tag, internal index); Relay does not publish anything. Because the project
+user publishes it however they like (git tag, internal index); Graphelier does not publish anything. Because the project
 snapshot is always kept, switching between Embed and Package never loses code.
 
 I read "imported by the main runner and shared with the workflow during execution" as **the exported module imports
 the package**. I rejected the other reading, `graphelier_runner.py` injecting tools into a module that does not mention
-them: the same file would behave differently under Relay and under CI, which breaks the "what you export is what runs"
+them: the same file would behave differently under Graphelier and under CI, which breaks the "what you export is what runs"
 property. Tell me if you meant the injection.
 
-### 3.6 Relay's starter tools are a source of their own
+### 3.6 Graphelier's starter tools are a source of their own
 
-A copy of a starter tool (the project file tools, `run_shell`, the code graph tools of *Add tool…*) carries `origin { library: "relay:<name>", version, hash }`:
-Relay's own templates act as a read-only library whose revision is the number of lines in `tooltpl::SHIPPED` for that name. The states, *Show changes*, *Update*,
+A copy of a starter tool (the project file tools, `run_shell`, the code graph tools of *Add tool…*) carries `origin { library: "graphelier:<name>", version, hash }`:
+Graphelier's own templates act as a read-only library whose revision is the number of lines in `tooltpl::SHIPPED` for that name. The states, *Show changes*, *Update*,
 *Revert*, *Save to library* (which makes a library tool of the same name) and *Detach* are the ones of section 3.5; Package mode leaves starter copies inline (the
 copy's name is not its library id). A workflow saved before origins existed is linked on open when a tool is exactly a shipped version (an edited one is left alone and gets
-*Link to Relay's template*). **Opening a workflow refreshes untouched copies** (`tooltpl::refresh`, called by `App::refresh_starter_tools` from `open_project` and
+*Link to Graphelier's template*). **Opening a workflow refreshes untouched copies** (`tooltpl::refresh`, called by `App::refresh_starter_tools` from `open_project` and
 `open_folder`): a copy whose hash still equals its origin's and whose template has a higher revision is replaced by that revision (the workflow's name for it is kept), the tab
 is marked unsaved and the toast says what moved ("code_calls v1 → v2 … (unsaved)"); nothing is written until Save, so `git diff` shows the change and closing without saving
 undoes it. Never refreshed: an edited copy (it keeps its *Update* / *Show changes* buttons), a detached one, a library tool (manual *Update* only), and a copy taken at a
-higher revision than this Relay has. The loaders (`from_json`, `from_files`) and the command-line modes do not refresh, they only read. `toolsync.rs` does the same for saved workflows
-without a window: `grelay --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `grelay --update-tools PATH...` (untouched copies of Relay's templates, and of library
+higher revision than this Graphelier has. The loaders (`from_json`, `from_files`) and the command-line modes do not refresh, they only read. `toolsync.rs` does the same for saved workflows
+without a window: `grelay --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `grelay --update-tools PATH...` (untouched copies of Graphelier's templates, and of library
 tools when their source is found; only the files that change are written), and `Config::projects` (workflows opened or saved here) feeds the *Workflows* section of the Tool library page with
 *Update* and *Update all*. Library tools are updated only by these explicit actions, never when a workflow opens. All four steps of this plan are built.
 
@@ -277,7 +277,7 @@ tools when their source is found; only the files that change are written), and `
 ### 4.2 Wireframes
 
 ```
- [ Support triage ×] [ Dev pipeline ×] [ ⚙ Settings × ]                                       Relay
+ [ Support triage ×] [ Dev pipeline ×] [ ⚙ Settings × ]                                       Graphelier
  ┌───────────────┬────────────────────────────────────────────────────────────────────────────────┐
  │ General       │ PROFILES   [+ New profile ▾ Blank | Copy of…] [Fill from Default] [Import .env…] │
  │ Profiles   ◀  │                                                                                │
@@ -312,10 +312,10 @@ Python page   Using for runs of "Anthropic (work)": ~/anaconda3/envs/lg/bin/pyth
 
 Tool library  My tools   read_file v3  (used in: dev_pipeline, support_triage)  [Edit] [Duplicate] [x]
               Starter    list_dir · read_file · grep · git_diff · … (read-only)  [Duplicate to My tools]
-              [Build tool package…]   Library folders: ~/…/Relay/tools  [+ Add folder…]
+              [Build tool package…]   Library folders: ~/…/Graphelier/tools  [+ Add folder…]
 
 Workflow tab, State & tools:
-  Variables this workflow uses   OPENAI_API_KEY 🔒 required · LLM_MODEL (default openai:gpt-5) · RELAY_PROJECT_DIR
+  Variables this workflow uses   OPENAI_API_KEY 🔒 required · LLM_MODEL (default openai:gpt-5) · GRELAY_PROJECT_DIR
                                  Production check: [profile ▾]  provided 5 · missing 0 · default only 1     [Export for CI…]
   Tools   Tool source ( Embed | Package )   read_file  from library v3 · ● v4 available  [Update…] [Detach]
 
@@ -334,7 +334,7 @@ Run controls (right end of the tab row)   Profile: Anthropic (work) ▾   [Mock 
 | New workflows | default model, recursion limit, checkpointer, workspace name |
 | Models | provider -> key variable map (`env::required_key`), friendly editors for `LLM_MODEL`, `LLM_TIMEOUT`, `LLM_MAX_RETRIES`, Langfuse that **write variables** into the selected profile (config stays in the environment) |
 | History | keep last N runs (replaces `KEEP_RUNS`), size cap, delete history |
-| Files | list of every file Relay keeps for the user |
+| Files | list of every file Graphelier keeps for the user |
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -378,7 +378,7 @@ means *same as Default* (run settings still follow Default, see 3.1). **Unknown 
 (read the object, replace the known keys, write it back). A file that is not valid JSON is never overwritten (as
 `save_prefs_to` does today).
 
-### 5.2 Project file (`*.relay.json`), additive
+### 5.2 Project file (`*.graphelier.json`), additive
 
 * `env` entries gain `description`, `required` (secret values still never written).
 * `tools[].origin = { library, version, hash }` and a workflow-level `tool_source: "embed" | "package"`.
@@ -396,7 +396,7 @@ means *same as Default* (run settings still follow Default, see 3.1). **Unknown 
 
 * `env` -> variables of the **Default** profile (secret flag and values kept); `run_mock` -> Default mode;
   `responses_api` -> Default; `loop_stop` stays global.
-* One notice (not a blocking dialog) lists variables that look **project-specific** (`RELAY_PROJECT_DIR`): they are
+* One notice (not a blocking dialog) lists variables that look **project-specific** (`GRELAY_PROJECT_DIR`): they are
   carried into Default as they were, and the notice offers *Move to the workflow...* (opens the workflow's variables with
   the value prefilled) and *Remove from Default*. No precedence notice is needed: the order does not change.
 * After migration only Default exists, so there are no Not set cells to fix. The first extra profile is created Blank
@@ -416,7 +416,7 @@ means *same as Default* (run settings still follow Default, see 3.1). **Unknown 
 | `runview.rs` | `run_env` uses `effective_env`; Scrubber built from the secret values of **every** profile (cheap; switching profiles can never expose a value); intro lines name the profile (names only); mode / interpreter / Responses API come from the profile |
 | `model.rs` | `Graph::missing_env` over the effective list; `Graph.env` gains `description`, `required`; `ToolDef` gains `origin`, `requires` |
 | `project.rs` | read / write the additive fields; `VERSION` + 1 |
-| `export.rs` / `nodegen.rs` | Package mode emits `from relay_tools import ...`; `requirements.txt` and CI snippet exporters |
+| `export.rs` / `nodegen.rs` | Package mode emits `from graphelier_tools import ...`; `requirements.txt` and CI snippet exporters |
 | `settings_view.rs` | Environment section becomes "Variables this workflow uses" + Production check; Tools section gets library actions and *Tool source* |
 | `runlog.rs` (Run Options) | Python field and global counts become the compact summary (profile, interpreter and why, missing variables) |
 | `history.rs` | `Meta.profile`; retention as a parameter |
@@ -434,7 +434,7 @@ means *same as Default* (run settings still follow Default, see 3.1). **Unknown 
 | **2. Profiles** | matrix, four cell states (Not set start), profile-local variables and *Share*, Fill from Default / Copy of, "n not set" counts and the required flag, per-profile mode / interpreter / Responses API, active profile + chip, Effective environment (with the layer of each value), `.env` import, `Meta.profile`, migration notice | the core of the request. **Done**, with these differences from the plan: the page shows one profile at a time (profile chips on top, its variables as cards with a row of state chips) instead of a table with a column per profile; the "Global" table of the State & tools tab is gone (a summary line and *Edit profiles…* take its place); the Mock | Live switch saves into the profile the tab runs with (it is not a separate per-tab override with *Save as profile default*); the migration notice is kept in the file (`migrated`) until *Got it*, so a save for another reason does not hide it |
 | **3. Workflow contract and production** | "Variables this workflow uses", Production check, `.env.example` / `requirements.txt` / CI snippet export | needs 2. **Done**, with these differences from the plan: `requirements.txt`, `.env.example` and the CI workflow already existed (`runtime.rs`, `ci.rs`), so the new parts are the contract itself (`description` and `optional` on a declared variable, saved in the project file; absent means required), the **Variables this workflow uses** section of State & tools (declared variables plus the keys and model names the agents imply, with a *Declare* button for the implied ones), the **Production check** (a chosen profile against each variable: provided / only has a default in the workflow / optional, not set / missing, and one line naming what production has to set), `.env.example` with descriptions and `# optional`, and copy buttons for `.env.example`, `requirements.txt` and the CI `env:` block (`ci::env_lines`, shared with the workflow). The *reference only* profile flag stays off the list: it was optional in the plan and nothing needs it yet |
 | **4. Tool library** | versions, origin states, Update / Save to library / Detach / diff, starter group, Embed mode | independent of 3. **Done**, with these differences from the plan: *Embed* is simply how it always worked (the copy is inlined), so there is no mode switch yet: it arrives with Package in phase 5; the page lists *My tools*, *Starter tools* and *Library folders* (no "used in" for workflows that are not open); a tool's `requires` is read from `os.environ` / `os.getenv` in its code when it is first saved and can be edited on the page; adding a tool to a workflow declares those variables in Environment without a value; *Show changes* compares the library's current version with the copy as a line diff (there is no three-way merge for *both changed*: you choose a side) |
-| **5. Tool package** | `relay_tools` builder, Package export mode, `PYTHONPATH` for local runs | needs 4. **Done**, with these differences from the plan: the switch is *Tool source: Embed code | Package (relay_tools)* in State & tools (per workflow, `"tool_source": "package"` in the project file; runtime 4); in Package mode only copies that came from the library and kept their name are imported, everything else stays inline; the package holds the whole library (`0.<sum of revisions>.0`), and a workflow's requirements ask for `relay-tools>=0.N.0` with N = the revisions its copies were taken at (a pin to an exact version is not possible before the package is published); *Build tool package…* writes `relay-tools/` into a folder you pick, local runs build their own into a temp folder and put it on `PYTHONPATH` (the run log has a "Tool package" line); the runtime stops with exit 2 and the fix when the package is missing, and goes on with a stderr note when the package's revision is not the copy's; a copy that was edited here is **not** what runs in Package mode (the card says so); imported (patched) graphs ignore the mode |
+| **5. Tool package** | `graphelier_tools` builder, Package export mode, `PYTHONPATH` for local runs | needs 4. **Done**, with these differences from the plan: the switch is *Tool source: Embed code | Package (graphelier_tools)* in State & tools (per workflow, `"tool_source": "package"` in the project file; runtime 4); in Package mode only copies that came from the library and kept their name are imported, everything else stays inline; the package holds the whole library (`0.<sum of revisions>.0`), and a workflow's requirements ask for `graphelier-tools>=0.N.0` with N = the revisions its copies were taken at (a pin to an exact version is not possible before the package is published); *Build tool package…* writes `graphelier-tools/` into a folder you pick, local runs build their own into a temp folder and put it on `PYTHONPATH` (the run log has a "Tool package" line); the runtime stops with exit 2 and the fix when the package is missing, and goes on with a stderr note when the package's revision is not the copy's; a copy that was edited here is **not** what runs in Package mode (the card says so); imported (patched) graphs ignore the mode |
 | **6. Defaults, models, history pages; keychain evaluation** | friendly editors that write variables; configurable retention; a written evaluation of macOS Keychain, Windows Credential Manager and Linux Secret Service (CLI vs crate, headless Linux, CI), then a decision | the evaluation is a document, not code |
 
 Each phase ships on its own with `cargo test` and `cargo clippy --all-targets` clean. Rough size: 0 small, 1 medium,
@@ -496,7 +496,7 @@ Each phase ships on its own with `cargo test` and `cargo clippy --all-targets` c
 | An offline profile still traces or calls out | Not set cells are not passed, and Default's value no longer leaks in; a variable the shell already has still passes, so override it with an (empty) value; the Effective-environment view shows what a run will really get |
 | A workflow value hides the selected profile's value without the user noticing | Effective-environment view and the Production check name the layer of every value and flag "pinned by workflow" |
 | Settings tab confuses the "active document" logic | it is not a `Doc`; only `settings_active` is added, covered by render tests |
-| Package mode drift between Relay and CI | version pin in `requirements.txt`; the snapshot in the project; "newer in library" state |
+| Package mode drift between Graphelier and CI | version pin in `requirements.txt`; the snapshot in the project; "newer in library" state |
 | Scope growth | phases 5 and 6 are separable; phases 0-2 already deliver the four original asks |
 
 ## 11. Not in scope
@@ -512,11 +512,11 @@ editor.
 | B | A profile may have variables of its own, local to it, with *Share with all profiles* | yes (replaces "created empty in Default") |
 | C | Workflow env table becomes the declared contract (names, description, required, non-secret default) | yes |
 | D | (settled) workflow value > selected profile > shell, for every variable | settled by your answer |
-| E | Package reading of #3 ("exported module imports `relay_tools`"), not runner injection | settled: "looks good for now" |
+| E | Package reading of #3 ("exported module imports `graphelier_tools`"), not runner injection | settled: "looks good for now" |
 | F | Profile chip lives in the run controls; selection is per tab, session only, last one remembered globally | yes |
 | G | A profile may be marked reference-only for documenting production values | optional, off by default; skip unless wanted |
 | H | Not set is a warning, not an error: it counts as a gap only for a **required** variable the workflow uses, and only for Live runs; new variables are required by default, with an "optional" box per variable | yes |
 
 ## Addendum: Team sharing page
 
-Settings > Team sharing (`share.rs`, `sharepage.rs`) exports and imports library tools and MCP servers as one `relay-share.json` so a team can share and sync a setup (keep the file in a shared folder or git). MCP servers had no home outside a workflow, so settings gained an **MCP library** (`Config::mcp_servers`) next to the tool library; a workflow's servers are copied in with *Save this workflow's servers here* and out with *Add to this workflow*. Import previews every entry (new / same / differs / invalid) and changes nothing the user did not choose; the file carries no secret values (see AGENTS.md, `share.rs`).
+Settings > Team sharing (`share.rs`, `sharepage.rs`) exports and imports library tools and MCP servers as one `graphelier-share.json` so a team can share and sync a setup (keep the file in a shared folder or git). MCP servers had no home outside a workflow, so settings gained an **MCP library** (`Config::mcp_servers`) next to the tool library; a workflow's servers are copied in with *Save this workflow's servers here* and out with *Add to this workflow*. Import previews every entry (new / same / differs / invalid) and changes nothing the user did not choose; the file carries no secret values (see AGENTS.md, `share.rs`).

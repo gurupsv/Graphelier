@@ -2420,7 +2420,7 @@ mod smoke_tests {
         }
         let mut app = App::new();
         app.config.set_default_vars(&[]);
-        app.open_graph(crate::docs::blank_graph(), "Runtime check relay-test".into(), false);
+        app.open_graph(crate::docs::blank_graph(), "Runtime check own-test".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let u = app.graph.add_node(Kind::UpdateState, pos2(368.0, 260.0));
         app.graph.node_mut(u).unwrap().cfg.updates = vec![("seen".into(), "\"from the runtime\"".into())];
@@ -2439,7 +2439,7 @@ mod smoke_tests {
         assert_eq!(app.run.status, RunStatus::Finished, "{:?}", all());
         assert!(app.run.lines.iter().any(|l| l.title == "Runtime" && l.body.contains("the code CI runs")), "{:?}", all());
         assert!(app.run.final_state.as_ref().is_some_and(|f| f.to_string().contains("from the runtime")), "{:?}", app.run.final_state);
-        let manifest = crate::safefs::runtime_dir().unwrap().join("run").join("runtime_check_relay_test").join(crate::projectdir::MANIFEST);
+        let manifest = crate::safefs::runtime_dir().unwrap().join("run").join("runtime_check_own_test").join(crate::projectdir::MANIFEST);
         assert!(manifest.is_file(), "the definition of the run is written as a project: {}", manifest.display());
     }
 

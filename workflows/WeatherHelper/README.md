@@ -1,6 +1,6 @@
 # Weather based Travel Planner
 
-A workflow made with Relay, kept as plain files. Nothing here needs Relay to run; Relay is the editor.
+A workflow made with Graphelier, kept as plain files. Nothing here needs Graphelier to run; Graphelier is the editor.
 
 ## Run it
 
@@ -8,12 +8,12 @@ A workflow made with Relay, kept as plain files. Nothing here needs Relay to run
 python -m venv .venv && . .venv/bin/activate
 pip install -r runner/requirements.txt
 
-python runner/relay_run.py validate relay.workflow.json --mock     # check the definition, no keys needed
-python runner/relay_run.py run relay.workflow.json --mock          # run with an offline fake model
+python runner/graphelier_run.py validate graphelier.workflow.json --mock     # check the definition, no keys needed
+python runner/graphelier_run.py run graphelier.workflow.json --mock          # run with an offline fake model
 
 cp .env.example .env                                  # fill in the keys, then load them into your shell
-python runner/relay_run.py run relay.workflow.json --set input="your text"
-python runner/relay_run.py graph relay.workflow.json                 # the graph as a Mermaid diagram
+python runner/graphelier_run.py run graphelier.workflow.json --set input="your text"
+python runner/graphelier_run.py graph graphelier.workflow.json                 # the graph as a Mermaid diagram
 ```
 
 The workflow file is always the first argument after the command. The final state is printed as JSON (or written with `--output`), the log goes to stderr.
@@ -32,14 +32,14 @@ Everything the workflow needs comes from the environment of the process that sta
 
 | Path | What it is |
 | --- | --- |
-| `relay.workflow.json` | the workflow: settings, state, tools, nodes, edges |
-| `relay.layout.json` | where nodes sit on the canvas (the runner ignores it) |
+| `graphelier.workflow.json` | the workflow: settings, state, tools, nodes, edges |
+| `graphelier.layout.json` | where nodes sit on the canvas (the runner ignores it) |
 | `prompts/`, `notes/`, `nodes/`, `tools/` | prompts, notes and Python code of the nodes and tools, one file each |
-| `runner/relay_run.py` | the runner, one file; replace it with Relay's *Export > Save and update runner* |
+| `runner/graphelier_run.py` | the runner, one file; replace it with Graphelier's *Export > Save and update runner* |
 | `runner/requirements.txt` | Python packages for the models in use |
 | `.env.example` | the variable names, no values for secrets |
 
-Edit any of them in your editor and open the folder in Relay again (Relay also notices changes while it is open). `relay.workflow.json` has a JSON Schema (`relay.workflow.schema.json`) for editor completion.
+Edit any of them in your editor and open the folder in Graphelier again (Graphelier also notices changes while it is open). `graphelier.workflow.json` has a JSON Schema (`graphelier.workflow.schema.json`) for editor completion.
 
 ## In CI
 
@@ -47,7 +47,7 @@ Edit any of them in your editor and open the folder in Relay again (Relay also n
 
 ## Investigating a run
 
-`relay_run.py` runs unattended: it has no pause, step or retry, and it ignores breakpoints (with a note on stderr). To see what a run did, read the job log (one line per node, model call and tool call; secrets hidden), keep the file written by `--events events.jsonl`, or set `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` to trace every prompt and tool call in Langfuse. To debug step by step, open this folder in Relay with the same input.
+`graphelier_run.py` runs unattended: it has no pause, step or retry, and it ignores breakpoints (with a note on stderr). To see what a run did, read the job log (one line per node, model call and tool call; secrets hidden), keep the file written by `--events events.jsonl`, or set `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` to trace every prompt and tool call in Langfuse. To debug step by step, open this folder in Graphelier with the same input.
 
 ## Trust
 

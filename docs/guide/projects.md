@@ -1,11 +1,11 @@
 # Projects, export and CI
 
-How a workflow is stored, and how to run it without Relay.
+How a workflow is stored, and how to run it without Graphelier.
 
 - [The project folder](#the-project-folder)
 - [Converting an old project](#converting-an-old-project)
-- [Editing files outside Relay](#editing-files-outside-relay)
-- [Running without Relay](#running-without-relay)
+- [Editing files outside Graphelier](#editing-files-outside-graphelier)
+- [Running without Graphelier](#running-without-graphelier)
 - [Human input in unattended runs](#human-input-in-unattended-runs)
 - [Checkpoints that survive a restart](#checkpoints-that-survive-a-restart)
 - [Exporting Python](#exporting-python)
@@ -26,7 +26,7 @@ How a workflow is stored, and how to run it without Relay.
 | `graphelier.workflow.json` | The workflow: settings, state, tools, nodes and edges. Nodes are addressed by name. |
 | `graphelier.layout.json` | Block positions only. |
 | `prompts/`, `nodes/`, `tools/` | Prompts, notes and Python code, one file each. |
-| `runner/graphelier_run.py` | A single-file runner that needs no Relay. |
+| `runner/graphelier_run.py` | A single-file runner that needs no Graphelier. |
 | `runner/requirements.txt` | The Python packages the workflow needs. Written only when missing. |
 | `README.md`, `.env.example`, `.gitignore` | Written once for a new folder, then yours. `.env.example` holds names only. |
 
@@ -35,7 +35,7 @@ its CI commands stay the same. Use those names wherever this page shows the new 
 
 Older single `.graphelier.json` files still open and save as that one file.
 
-**Export > Save and update runner** replaces the runner with the one your version of Relay carries.
+**Export > Save and update runner** replaces the runner with the one your version of Graphelier carries.
 
 ## Converting an old project
 
@@ -58,9 +58,9 @@ This only shows what would change. Add `--yes` to convert.
 
 There is no way back in Graphelier: commit or copy the folder first.
 
-## Editing files outside Relay
+## Editing files outside Graphelier
 
-Edit any of these files in your own editor. Relay notices within a second and reloads them. If the tab has unsaved
+Edit any of these files in your own editor. Graphelier notices within a second and reloads them. If the tab has unsaved
 changes, it asks:
 
 - **Review changes…** shows the differences side by side, your tab on the left and the disk on the right. Changes only one
@@ -69,15 +69,15 @@ changes, it asks:
 - **Reload from disk** takes everything from the disk.
 - **Keep my changes** keeps your version. The next **Save** writes it over the disk.
 
-If a file cannot be loaded, for example because an edit is half finished, Relay says so and keeps the open version.
+If a file cannot be loaded, for example because an edit is half finished, Graphelier says so and keeps the open version.
 **Save** then asks the same question instead of writing over the file.
 
 A workflow opened from a single `.graphelier.json` file is watched the same way, without **Review changes…**. If the file
-changed and Relay has not loaded it yet, **Save** does not write over it: a tab without unsaved changes reloads, any
+changed and Graphelier has not loaded it yet, **Save** does not write over it: a tab without unsaved changes reloads, any
 other asks. A tab imported from Python does not reload by itself, because that would drop its link to the source; it asks
 when you save.
 
-## Running without Relay
+## Running without Graphelier
 
 In the project folder:
 
@@ -143,15 +143,15 @@ The run prints its thread id, a new one each time unless you pass `--thread-id`.
 python runner/graphelier_run.py run graphelier.workflow.json --thread-id ID --resume --human file:answers.json
 ```
 
-An exported Python module reads the same variable and takes a thread id as its second argument. Runs started in Relay
+An exported Python module reads the same variable and takes a thread id as its second argument. Runs started in Graphelier
 ignore it.
 
 ## Exporting Python
 
-For a workflow built in Relay, **Export** offers:
+For a workflow built in Graphelier, **Export** offers:
 
 - **Runner project (folder)** or **Save and update runner**: the project folder above.
-- **Python module (.py)**: a LangGraph module that does not depend on Relay.
+- **Python module (.py)**: a LangGraph module that does not depend on Graphelier.
 
 Exporting a workflow you imported from Python works differently: see
 [Importing and exporting Python](import-export.md#exporting-an-imported-graph).

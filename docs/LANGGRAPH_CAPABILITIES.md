@@ -1,6 +1,6 @@
-# LangGraph / LangChain capabilities and what Relay builds from them
+# LangGraph / LangChain capabilities and what Graphelier builds from them
 
-This is the analysis behind Relay's workflow authoring. It lists what LangGraph and LangChain
+This is the analysis behind Graphelier's workflow authoring. It lists what LangGraph and LangChain
 offer for building agent workflows, how each capability can be expressed in a visual editor, and
 the status in this repository.
 
@@ -33,7 +33,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
 | Checkpointer (`InMemorySaver`) + `thread_id` | Saves progress; required for the two rows above | Workflow setting (forced on when needed); in memory unless `CHECKPOINT_URL` is set | **Done** |
-| `RetryPolicy`, `CachePolicy`, `defer`, `error_handler` | Retry with backoff, reuse results, run last, recover from a failure | Inspector "Reliability & debugging": attempts, waits, backoff, jitter, retry-on exceptions; cache + lifetime; run last; on failure go to a node with the error in a state key | **Done** (timeouts are Relay's own `_bounded`, not `TimeoutPolicy`: graphs stay synchronous) |
+| `RetryPolicy`, `CachePolicy`, `defer`, `error_handler` | Retry with backoff, reuse results, run last, recover from a failure | Inspector "Reliability & debugging": attempts, waits, backoff, jitter, retry-on exceptions; cache + lifetime; run last; on failure go to a node with the error in a state key | **Done** (timeouts are Graphelier's own `_bounded`, not `TimeoutPolicy`: graphs stay synchronous) |
 | Async nodes (`async def`) | Steps that await async clients | Python step option "Async code" | **Done** (run through a synchronous entry, so `app.invoke()` still works) |
 | `init_chat_model(.., timeout=, max_retries=)` | Request timeout and provider-level retries of every model call | `LLM_TIMEOUT` / `LLM_MAX_RETRIES` in the Environment table | **Done** (workflow wide) |
 | `recursion_limit` | Stops runaway loops | Workflow setting; passed to every run | **Done** |
@@ -42,7 +42,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Async tools (`async def` + `@tool`) | Tools that await async clients | Tool option "Async body" | **Done** (agents call them through a synchronous entry) |
 | Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `GRELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
-| Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (Relay runs, the project runner, and an exported module whose workflow declares the key) | **Done** |
+| Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (Graphelier runs, the project runner, and an exported module whose workflow declares the key) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.graphelier.py` | **Done** (see [the import guide](guide/import-export.md)) |
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
@@ -61,13 +61,13 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Saved run history (view, compare); retry from a node while an in-app run's process is alive | **Partial** (no forking or editing state from a saved run) |
 | Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (LangSmith works through its own `LANGSMITH_*` variables; no OpenTelemetry) |
 
-### Relay's own features around them
+### Graphelier's own features around them
 
 Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FEATURES.md`.
 
 | Feature | What it gives |
 | --- | --- |
-| Project folders + standalone runtime | A workflow as text files, run without Relay (`runner/graphelier_run.py`), with optional GitHub Actions and `langgraph.json` |
+| Project folders + standalone runtime | A workflow as text files, run without Graphelier (`runner/graphelier_run.py`), with optional GitHub Actions and `langgraph.json` |
 | Pause, step, retry | Debugging an in-app run (IDE only; the standalone runtime ignores them) |
 | Run history, timeline, compare, Run viewer | Saved runs to inspect and measure against each other |
 | Profiles and environment | Per-setup variables, secrets, Mock / Live and Python |
@@ -78,11 +78,11 @@ Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FE
 
 ## 2. Design decisions
 
-* **Generated code is plain LangGraph.** Nothing in the exported file imports Relay. Agents are
+* **Generated code is plain LangGraph.** Nothing in the exported file imports Graphelier. Agents are
   `create_agent(init_chat_model(...))` inside a node function, so every LangChain provider works and
   the code is what a person would write.
-* **The project is the source of truth for graphs built in Relay** (a project folder; older
-  single `*.graphelier.json` files still open). Python is generated from it. For graphs *imported* from Python, the Python stays the source of truth and Relay
+* **The project is the source of truth for graphs built in Graphelier** (a project folder; older
+  single `*.graphelier.json` files still open). Python is generated from it. For graphs *imported* from Python, the Python stays the source of truth and Graphelier
   only patches the wiring (unchanged behaviour).
 * **A decision block is a router function between two nodes**, as before. It now has two modes: rules
   (Python conditions over `state.key`) or a model that must answer with a branch name.
@@ -107,7 +107,7 @@ loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / conte
   the user's API keys; they have not been run in this repository's tests.
 * The mock router always picks the first route, so tests exercise one branch per run; branch
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
-* Imported graphs: settings (checkpointer, recursion limit) are not applied, because Relay keeps the
+* Imported graphs: settings (checkpointer, recursion limit) are not applied, because Graphelier keeps the
   original `compile()` call; new nodes added to an imported graph are generated with their imports.
 * Guardrails do not cover state keys, LangSmith traces or what the user's own code prints.
 * A drawn agent loop (Model / Tool node) has fewer options than an AI agent.

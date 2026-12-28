@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_variables_are_found_in_the_code_without_relays_own_settings() {
+    fn environment_variables_are_found_in_the_code_without_the_apps_own_settings() {
         let code = "a = os.environ[\"PROJECT_TOKEN\"]\nb = os.environ.get('OTHER_VAR', '')\nc = os.getenv(\"PROJECT_TOKEN\")\nd = os.environ.get(\"GRELAY_SHELL_TIMEOUT\")\ne = os.environ[name]\n";
         assert_eq!(infer_requires(code), vec!["PROJECT_TOKEN".to_string(), "OTHER_VAR".to_string()]);
         assert!(infer_requires("return 1").is_empty());

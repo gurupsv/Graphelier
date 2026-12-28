@@ -25,7 +25,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   * `Dynamic`: decided at run time (`Command(goto=..)`, `Send`, `destinations=`). Drawn dashed,
     **never exported** and not validated.
 * `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected outputs, ...). For nodes
-  built in Relay, `node_key_and_rule_issues` also requires that declared state fields and the keys nodes write (output /
+  built in Graphelier, `node_key_and_rule_issues` also requires that declared state fields and the keys nodes write (output /
   context / answer / update keys) are Python names, that a rule-based router's branch without a condition is the last
   one and the last one has none (the generator returns the last branch unconditionally, so a condition there was
   silently ignored), and that conditions and update values pass `model::expr_problem` (empty, brackets, unterminated
@@ -170,12 +170,12 @@ Start at [AGENTS.md](../../AGENTS.md).
 * `port_offsets(n, width)`: port positions from the middle of the card; spacing is about 72 px, tightened for many
   ports and rounded to the grid, or to the half grid when that is too tight (see `ui.md`, Grid).
 
-## Authoring model (graphs built in Relay)
+## Authoring model (graphs built in Graphelier)
 
 * **Environment (`src/env.rs`, `src/config.rs`)**: `Graph.env` (per workflow, in the project file) and `App.config`
   (`settings.json` in
   `config::config_dir()`, override with `GRELAY_CONFIG_DIR`; its Default profile holds the shared list of variables). The
-  layers of a local run, lowest to highest: the shell Relay was started from, the **profile the tab runs with**
+  layers of a local run, lowest to highest: the shell Graphelier was started from, the **profile the tab runs with**
   (`App::profile_vars`; a profile gives exactly what its cells say: another profile is *not* layered over Default), the
   workflow's own values (they win; an empty one means "not set here"). A profile's empty value is passed (it beats the
   shell on purpose).
@@ -189,7 +189,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   tools), or in the global one, and is the only place it is "hardcoded". `tools/graphelier_runner.py`, `runview.rs`
   and generated code only read it (`os.environ`) and must not `setdefault` / inject a value for it. If a
   tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
-  or the run log's status line) instead of baking it in. The only variables Relay itself sets are its own
+  or the run log's status line) instead of baking it in. The only variables Graphelier itself sets are its own
   `GRELAY_*` plumbing (`GRELAY_PROJECT_DIR`, `GRELAY_OPENAI_RESPONSES`, ...), which are not user configuration.
   **Every new knob follows this pattern (framework design language; check it in review):**
   1. *Each tunable of the framework has an environment variable.* Model-call and agent behaviour use `LLM_*`
@@ -201,7 +201,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   2. *Precedence: the node's own setting, then the variable, then nothing.* A per-node field (`NodeCfg`) uses an "unset"
      value (0 / empty) that means "from the
      environment"; a value set on the node wins. Unset everywhere = the feature is off or the provider / library keeps
-     its own default: never a Relay default.
+     its own default: never a Graphelier default.
   3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a
      fallback in the template, read through
      `env_limit("GRELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
@@ -222,7 +222,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   `NodeCfg::for_kind`. `Graph.tools: Vec<ToolDef>`, `Graph.settings` (checkpointer, recursion limit,
   description). `Kind::Human` is the `interrupt()` node; its label is part of the docstring marker, same
   rule as above.
-* Idents of nodes made in Relay are editable and follow the display name (`slug_ident`) until the user
+* Idents of nodes made in Graphelier are editable and follow the display name (`slug_ident`) until the user
   edits them; idents of imported nodes (`Graph::is_imported`) are read-only and their cfg is ignored by
   export (their code stays in the source).
 * `Graph::all_state_fields()` = declared fields + every key nodes read/write; it feeds the generated
@@ -289,7 +289,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   a trailing `?` leaves the field out of `required`. Answer-field
   checks have
   the same texts in `issues()` and `problems_of`
-  (`runtime::tests::agent_setting_mistakes_read_the_same_in_relay_and_the_runtime`).
+  (`runtime::tests::agent_setting_mistakes_read_the_same_in_the_app_and_the_runtime`).
   The mock model answers through the bound `*_answer` tool with a placeholder per field.
 * **Agent middleware order** is fixed: `_summarization(..) + _model_fallback(..) + _stream_retry() +
   _context_edits(..) + _call_limits(..)`, then `+ _tool_approval(..)` for an agent with "ask first" tools. All but the approval are written for
@@ -302,7 +302,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   `_retried` is in `_model_step`, `_ask_route`, around each model of `_with_model_fallbacks` (so the same model is tried
   again before the next one) and inside `_bind_tools` for a forced choice. The last two return a runnable without
   `max_retries`, which `_retried` leaves alone, so a call is never retried twice over. The summarising call has no retry of
-  Relay's: LangChain's middleware makes up to three attempts at any error, whatever `LLM_MAX_RETRIES` says. A new place
+  Graphelier's: LangChain's middleware makes up to three attempts at any error, whatever `LLM_MAX_RETRIES` says. A new place
   that calls a model needs `_retried`
   (`runtime::tests::an_agent_retries_a_model_call_that_failed_mid_answer`,
   `runner::tests::model_nodes_and_routers_retry_a_call_that_failed_mid_answer`).
@@ -384,7 +384,7 @@ Graph / Node / Edge / Rule / Kind / EdgeKind, validation (issues()), port geomet
 
 ### `src/nodegen.rs`
 
-Python for nodes built in Relay: agent / router / tool / human functions, `@tool` defs, import lines + `_fmt` / `_text`
+Python for nodes built in Graphelier: agent / router / tool / human functions, `@tool` defs, import lines + `_fmt` / `_text`
 helpers (added only when missing from the target module)
 
 ## Drawn agent loop (`Kind::Model`, `Kind::ToolNode`)

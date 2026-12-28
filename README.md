@@ -1,38 +1,38 @@
-# Relay
+# Graphelier
 
 **Design, run and debug LangGraph agent workflows visually, and keep the Python.**
 
-Relay is a desktop app for building AI agent workflows on [LangGraph](https://github.com/langchain-ai/langgraph). Draw the
-workflow, configure each step, test it offline, then export standard Python or a project that runs without Relay.
+Graphelier is a desktop app for building AI agent workflows on [LangGraph](https://github.com/langchain-ai/langgraph). Draw the
+workflow, configure each step, test it offline, then export standard Python or a project that runs without Graphelier.
 
-![Relay with the Dev pipeline example open: the block library on the left, the workflow graph in the middle, the inspector on the right](docs/images/relay-canvas.png)
+![Graphelier with the Dev pipeline example open: the block library on the left, the workflow graph in the middle, the inspector on the right](docs/images/graphelier-canvas.png)
 
 > [!NOTE]
-> Relay is in early development (version 0.1.0) and has no stable release yet. Expect changes, and see
+> Graphelier is in early development (version 0.1.0) and has no stable release yet. Expect changes, and see
 > [Project status](#project-status) for what has and hasn't been tested.
 
-**Contents:** [Why Relay](#why-relay) · [Features](#features) · [How it compares](#how-it-compares) ·
+**Contents:** [Why Graphelier](#why-graphelier) · [Features](#features) · [How it compares](#how-it-compares) ·
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Project status](#project-status) ·
 [Documentation](#documentation) · [Contributing](#contributing) · [License](#license)
 
-## Why Relay
+## Why Graphelier
 
 Agent workflows are graphs, but they are usually written as code. As they grow, branches, loops and handoffs between agents
 become hard to see, review and debug.
 
 Many visual builders solve this by storing the workflow in their own format, which ties you to their platform.
 
-Relay gives you the visual view without the lock-in. Your workflow stays in readable files, and the result is ordinary
-LangGraph code that runs with or without Relay.
+Graphelier gives you the visual view without the lock-in. Your workflow stays in readable files, and the result is ordinary
+LangGraph code that runs with or without Graphelier.
 
 **Who it is for:** Python developers who build agents with LangGraph, or want to start, and prefer to see the workflow they
 are working on.
 
 ## Features
 
-- **Visual editor.** Build with AI agents, tools, conditions, parallel branches, loops, human input and subgraphs. Relay
+- **Visual editor.** Build with AI agents, tools, conditions, parallel branches, loops, human input and subgraphs. Graphelier
   checks the graph for problems as you draw.
-- **Works with existing code.** Open LangGraph Python and see it as a graph. Relay never runs your code to read it, and
+- **Works with existing code.** Open LangGraph Python and see it as a graph. Graphelier never runs your code to read it, and
   exports to a new file instead of changing the original.
 - **Offline test runs.** Try a workflow with a mock model: no API key and no cost.
 - **Debugging.** Watch each step live, pause, step, retry from a chosen node, and compare saved runs.
@@ -44,19 +44,19 @@ are working on.
 
 ## How it compares
 
-Relay focuses on one job: building LangGraph workflows visually while keeping the code yours. Other tools are a better fit
+Graphelier focuses on one job: building LangGraph workflows visually while keeping the code yours. Other tools are a better fit
 for other jobs.
 
-| Tool | Best for | How Relay differs |
+| Tool | Best for | How Graphelier differs |
 | --- | --- | --- |
-| [LangSmith Studio](https://docs.langchain.com/langsmith/studio) | Inspecting, evaluating and deploying agents in the LangSmith ecosystem | You also build and edit the graph itself. Relay needs no account or server. |
+| [LangSmith Studio](https://docs.langchain.com/langsmith/studio) | Inspecting, evaluating and deploying agents in the LangSmith ecosystem | You also build and edit the graph itself. Graphelier needs no account or server. |
 | [Langflow](https://github.com/langflow-ai/langflow) | Building AI flows from a large set of ready-made components | Exports LangGraph Python. Langflow exports its flows as JSON. |
 | [Dify](https://github.com/langgenius/dify) | A complete hosted or self-hosted platform for LLM apps | A desktop app for developers, not a platform to operate. |
 | [n8n](https://github.com/n8n-io/n8n) | Automating business processes across hundreds of services | Built for agent logic in Python, not for connecting services. |
 | LangGraph extensions for VS Code | Viewing, and sometimes editing, a graph beside its code | Also configures agents, tools and routing, tests with a mock model, and packages the workflow for CI. |
 
 **Choose something else if you need** hosted deployment, real-time collaboration, a large library of integrations, long-term
-memory across conversations, or a mature product with a large community. Relay does not offer these today.
+memory across conversations, or a mature product with a large community. Graphelier does not offer these today.
 
 *Based on public documentation, December 2026.*
 
@@ -64,7 +64,7 @@ memory across conversations, or a mature product with a large community. Relay d
 
 **You need**
 
-- [Rust](https://rustup.rs) 1.95 or newer, to build Relay
+- [Rust](https://rustup.rs) 1.95 or newer, to build Graphelier
 - Python 3.10 or newer, to run workflows
 
 **1. Install the Python packages.** Replace `langchain-anthropic` with the package of the provider you use.
@@ -73,7 +73,7 @@ memory across conversations, or a mature product with a large community. Relay d
 pip install langgraph langchain langchain-anthropic
 ```
 
-**2. Start Relay** from the root of this repository. The first build takes a few minutes.
+**2. Start Graphelier** from the root of this repository. The first build takes a few minutes.
 
 ```bash
 cargo run --release
@@ -96,20 +96,20 @@ Next: [build your first workflow](docs/guide/building-workflows.md#drawing-the-g
 
 ## How it works
 
-| Step | In Relay | What you get |
+| Step | In Graphelier | What you get |
 | --- | --- | --- |
 | **1. Design** | Drag blocks onto the canvas, or open existing Python | A graph that is checked as you edit |
 | **2. Test** | Run with the mock model, then a real one | A live log, tokens, timings and results |
 | **3. Debug** | Pause, step, retry from a node, compare runs | The cause of a problem, without repeating the whole run |
 | **4. Ship** | Save as a project, or export a Python module | Plain files for git, CI or your own app |
 
-A saved project includes a small runner, so it works on machines that don't have Relay:
+A saved project includes a small runner, so it works on machines that don't have Graphelier:
 
 ```bash
 python runner/graphelier_run.py run graphelier.workflow.json --mock
 ```
 
-Relay runs workflows in a separate Python process, using your own Python and LangGraph version. A crash in a workflow does
+Graphelier runs workflows in a separate Python process, using your own Python and LangGraph version. A crash in a workflow does
 not take the editor down.
 
 > [!WARNING]
@@ -130,7 +130,8 @@ not take the editor down.
 Not available yet: long-term memory, MCP servers that need an OAuth sign-in, a limit on parallel branches, and branching off
 from a saved run. Icons are temporary.
 
-The name "Relay" may change before the first release. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).
+Graphelier was called Relay before. If you used it under that name, read the [release notes](CHANGELOG.md) before you
+update. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).
 
 ## Documentation
 
@@ -140,11 +141,12 @@ The name "Relay" may change before the first release. Open work is listed in [PE
 | [Tools](docs/guide/tools.md) | Your own tools, ready-made tools, MCP servers, tool library, team sharing |
 | [Running and debugging](docs/guide/running.md) | Mock and live runs, logs, pause and retry, history, tracing |
 | [Projects, export and CI](docs/guide/projects.md) | Project files, the runner, GitHub Actions, command line |
-| [Importing and exporting Python](docs/guide/import-export.md) | What Relay reads, and what it changes on export |
+| [Importing and exporting Python](docs/guide/import-export.md) | What Graphelier reads, and what it changes on export |
 | [Settings, profiles and Python](docs/guide/settings.md) | API keys, profiles, choosing a Python, where files are kept |
 | [Environment variables](docs/reference/environment.md) | Every variable and its default |
+| [Release notes](CHANGELOG.md) | What changed, and what to do when you update from Relay |
 | [Building release binaries](docs/building.md) | Packages for macOS, Linux and Windows |
-| [LangGraph capabilities](docs/LANGGRAPH_CAPABILITIES.md) | Which LangGraph features Relay supports |
+| [LangGraph capabilities](docs/LANGGRAPH_CAPABILITIES.md) | Which LangGraph features Graphelier supports |
 
 ## Contributing
 
@@ -161,7 +163,7 @@ cargo clippy --all-targets
 
 ## License
 
-Relay is open source under the [MIT License](LICENSE). You may use, change and distribute it for any purpose, including
+Graphelier is open source under the [MIT License](LICENSE). You may use, change and distribute it for any purpose, including
 commercial, internal and non-profit use, as long as you keep the copyright and license notice.
 
 The bundled fonts, Inter and IBM Plex Mono, are licensed separately under the

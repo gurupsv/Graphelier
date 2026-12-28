@@ -28,9 +28,9 @@ const EXAMPLES: [Example; 2] = [
             file!("WeatherHelper/prompts/travel_planner.system.md"),
             file!("WeatherHelper/tools/get_weather.py"),
             file!("WeatherHelper/tools/get_weather.description.md"),
-            file!("WeatherHelper/relay.layout.json"),
-            file!("WeatherHelper/relay.workflow.schema.json"),
-            file!("WeatherHelper/relay.workflow.json"),
+            file!("WeatherHelper/graphelier.layout.json"),
+            file!("WeatherHelper/graphelier.workflow.schema.json"),
+            file!("WeatherHelper/graphelier.workflow.json"),
         ],
     },
 ];

@@ -1530,7 +1530,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_outside_relay_is_loaded_when_the_tab_has_no_unsaved_changes() {
+    fn an_edit_outside_the_app_is_loaded_when_the_tab_has_no_unsaved_changes() {
         let (mut app, dir, prompt) = project("reload");
         app.sel = crate::app::Sel::Node(app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id);
         std::fs::write(dir.join(&prompt), "Reply in French, with a short summary.\n").unwrap();
@@ -1755,7 +1755,7 @@ mod tests {
     }
 
     #[test]
-    fn a_single_file_edited_outside_relay_is_loaded_when_the_tab_has_no_unsaved_changes() {
+    fn a_single_file_edited_outside_the_app_is_loaded_when_the_tab_has_no_unsaved_changes() {
         let (mut app, path) = single_file("file-reload");
         app.sel = crate::app::Sel::Node(app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id);
         app.watch_file(1.0, true);

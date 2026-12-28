@@ -1,5 +1,5 @@
 {
-  "format": "relay-layout",
+  "format": "graphelier-layout",
   "version": 1,
   "nodes": {
     "__start__": [

@@ -24,8 +24,8 @@ answers are dropped).
 going on now is not a source: the page builds it straight from the tab (`Pick::Live`, rebuilt when lines / groups /
 status change or twice a second while it runs).
 
-`palette.rs` **`Palette`** (dark = the Figma design, light = Relay's light colours): the page never uses `theme::pal()`;
-it picks its palette from `theme::is_dark()`, so it follows Relay's Light / Dark / Auto setting (`ui.md`). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
+`palette.rs` **`Palette`** (dark = the Figma design, light = Graphelier's light colours): the page never uses `theme::pal()`;
+it picks its palette from `theme::is_dark()`, so it follows Graphelier's Light / Dark / Auto setting (`ui.md`). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
 `app::smoke_tests::the_run_viewer_*`.
 
 **Activity view** (`activity.rs` draws it, `steps.rs` builds `RunReport::steps` from the log lines, turns nested with
@@ -48,11 +48,11 @@ environment, which is just the `LANGFUSE_*` and proxy variables of the workflow 
 documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
 **All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename; each tag is asked for in a request of its own and the answers are merged):
-`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Relay passes `GRELAY_WORKFLOW`
+`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Graphelier passes `GRELAY_WORKFLOW`
 (`runview::run_env`) so imported graphs get it too. The script maps LangGraph spans to passes (children of the root
 span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
 makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level
-deeper). It keeps at most 2000 steps and cuts the longest texts to fit a shared budget, as Relay reads at most 8 MB.
+deeper). It keeps at most 2000 steps and cuts the longest texts to fit a shared budget, as Graphelier reads at most 8 MB.
 The header's *Profile* list (Langfuse source only, `RunDashState::langfuse_profile`, not saved) picks whose variables
 are read; by default it follows the tab's profile and it never changes what a run gets.
 A server in Langfuse v4 *events-only* mode answers 404 (naming `events_only`) to `/api/public/traces`; the script then
@@ -67,5 +67,5 @@ cache chart shows a group's average, the context chart its largest prompt.
 Tests: fake HTTP server in `langfuse::tests`, `app::smoke_tests::the_run_viewer_reads_langfuse_from_the_profile_picked_there`, `app::smoke_tests::the_run_viewer_asks_langfuse_*`.
 
 **Planned (phase C):** custom providers configured only in the per-user settings file (never from a workflow, which must
-not make Relay run a program) speaking the same contract, a Settings "Observability" page, the contract documented in
+not make Graphelier run a program) speaking the same contract, a Settings "Observability" page, the contract documented in
 `docs/`, a sample provider in `fixtures/`, a conformance test; the trace id in a saved run's `meta.json`

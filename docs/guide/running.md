@@ -1,6 +1,6 @@
 # Running and debugging
 
-How to run a workflow in Relay, follow what it does and find out what went wrong. To run one outside Relay, see
+How to run a workflow in Graphelier, follow what it does and find out what went wrong. To run one outside Graphelier, see
 [Projects, export and CI](projects.md).
 
 - [Starting a run](#starting-a-run)
@@ -10,7 +10,7 @@ How to run a workflow in Relay, follow what it does and find out what went wrong
 - [Run viewer and activity](#run-viewer-and-activity)
 - [History, timeline and compare](#history-timeline-and-compare)
 - [Tracing](#tracing)
-- [Relay or the runner: which does what](#relay-or-the-runner-which-does-what)
+- [Graphelier or the runner: which does what](#graphelier-or-the-runner-which-does-what)
 
 ## Starting a run
 
@@ -22,15 +22,15 @@ pip install langgraph langchain langchain-anthropic
 ```
 
 Replace `langchain-anthropic` with the package of the provider you use. [Settings](settings.md#python) explains which
-Python is chosen, and how Relay can create an environment for you.
+Python is chosen, and how Graphelier can create an environment for you.
 
 **Mock or Live.** The switch sits beside the run button.
 
 - **Mock** (the default) uses an offline fake model. It needs no API key.
-- **Live** calls real models with your API keys. Relay remembers your choice.
+- **Live** calls real models with your API keys. Graphelier remembers your choice.
 
-A run in Relay uses the workflow on screen, unsaved edits included, and the same runner code that CI uses. Set
-`GRELAY_RUN_MODE=codegen` in the environment Relay starts in to run the generated Python module instead.
+A run in Graphelier uses the workflow on screen, unsaved edits included, and the same runner code that CI uses. Set
+`GRELAY_RUN_MODE=codegen` in the environment Graphelier starts in to run the generated Python module instead.
 
 *Use Responses API* (Run options, Live only) makes OpenAI and Azure OpenAI models created with `init_chat_model` use
 OpenAI's Responses API. Code that builds `ChatOpenAI(...)` itself is unchanged.
@@ -86,8 +86,8 @@ longer than usual. *Auto-stop on repeats* (Settings > Run) can end the run after
 **Live text.** A model's reply appears while it is written.
 
 - It is cleaned of secrets like the rest of the log and is not saved in history; the finished answer is.
-- Streaming happens only in Relay's own runs.
-- Set `GRELAY_STREAM_TOKENS=0` in the environment Relay starts in to turn it off. Do this for an OpenAI-compatible server
+- Streaming happens only in Graphelier's own runs.
+- Set `GRELAY_STREAM_TOKENS=0` in the environment Graphelier starts in to turn it off. Do this for an OpenAI-compatible server
   on a custom base URL: LangChain does not ask such servers for token usage while streaming, so token figures would read 0.
 
 **Progress from your own code.** A Python step or tool can publish progress:
@@ -109,7 +109,7 @@ and private keys are replaced by `••••••`.
   holds again, and **Continue** goes on.
 - **Pause after each step** (Run options) holds the next run before its first step.
 - **Retry from here:** after a run has finished or failed (not stopped), hover a node in the log, or use the button in the
-  red band. Relay reads the workflow again, so your edits count, and continues from the state saved just before that node.
+  red band. Graphelier reads the workflow again, so your edits count, and continues from the state saved just before that node.
   A retry is a run of its own in the history.
 
 **Limits of retry.** It needs the run's Python process, which stays alive until you start another run, open a saved run or
@@ -150,7 +150,7 @@ itself in git.
 - **Timeline** draws one lane per node with its executions, calls and errors. Click a bar to open it in the log.
 - **Export trace** saves the structure of a run, without prompts or tool output, as one JSON file to share.
 
-Relay records prompts, replies and tool results whole, so run files can get large. Past 64 MB a file keeps every step with
+Graphelier records prompts, replies and tool results whole, so run files can get large. Past 64 MB a file keeps every step with
 its texts cut to 600 characters.
 
 ## Tracing
@@ -164,12 +164,12 @@ calls and tool calls are then traced. `GRELAY_LANGFUSE=0` turns it off.
 - An exported `.py` module gets the handler only when the workflow declares `LANGFUSE_PUBLIC_KEY` in Environment, and
   attaches it when run as a script. Code that imports `app` passes its own callbacks.
 
-**LangSmith** needs nothing from Relay. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`, and LangChain traces by
-itself. Relay does not remove secrets from LangSmith traces.
+**LangSmith** needs nothing from Graphelier. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`, and LangChain traces by
+itself. Graphelier does not remove secrets from LangSmith traces.
 
-## Relay or the runner: which does what
+## Graphelier or the runner: which does what
 
-| | Relay (the app) | `runner/graphelier_run.py` (CI, scripts, servers) |
+| | Graphelier (the app) | `runner/graphelier_run.py` (CI, scripts, servers) |
 | --- | --- | --- |
 | Purpose | Build and debug | Run unattended, the same way every time |
 | Pause, step, breakpoints | Yes | No: ignored, with a note on stderr |
@@ -185,4 +185,4 @@ This split is deliberate: the debugging tools belong to the app only.
 1. Read the job log: one line per node, model call and tool call, secrets hidden.
 2. Keep `--events events.jsonl` as a build artifact for the full event stream.
 3. Turn on Langfuse tracing in the job to see every prompt, answer and tool call.
-4. Open the same project folder in Relay with the same input, and pause, step or retry there.
+4. Open the same project folder in Graphelier with the same input, and pause, step or retry there.

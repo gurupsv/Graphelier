@@ -1,8 +1,8 @@
 {
-  "$schema": "./relay.workflow.schema.json",
-  "format": "relay-project",
+  "$schema": "./graphelier.workflow.schema.json",
+  "format": "graphelier-project",
   "version": 2,
-  "runtime": 46,
+  "runtime": 55,
   "name": "Weather based Travel Planner",
   "workspace": "Engineering",
   "settings": {

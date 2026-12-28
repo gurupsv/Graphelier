@@ -742,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_can_only_refer_to_relays_own_text_folders() {
+    fn a_manifest_can_only_refer_to_the_projects_own_text_folders() {
         let files = to_files(&rich_graph(), "x", "y").unwrap();
         let err = |to: &str| {
             let mut f = files.clone();

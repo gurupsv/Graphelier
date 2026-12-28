@@ -31,15 +31,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
 
-### P45. Rename Relay to Graphelier
-* **Why:** another app already uses the name Relay. Trademark registers have not been searched for Graphelier.
-* **What:** phase 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
-  exported files keep working. Phases 0 to 5 are done: both names are read, new files get the
-  new ones, the frozen samples are in `fixtures/legacy_relay/`. The app moves
-  `~/.relay` to `~/.graphelier` when it first opens. Left: the prose of the
-  documents, the examples in `workflows/`, and the macOS app id (`BUNDLE_ID` in `build_production.sh`), which
-  is still `com.relay.workflow-ide` because it needs a domain the owner controls.
-* **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
+### P45. macOS app id
+* **Why:** `Graphelier.app` still has the id `com.relay.workflow-ide`, from when the app was called Relay. A later change
+  makes macOS treat it as another app, so choose before it is published.
+* **What:** a domain or GitHub account the owner controls, then `BUNDLE_ID`. Trademark registers have not been searched for
+  the name Graphelier either. The rest of `docs/RENAME_PLAN.md` is done.
+* **Where:** `build_production.sh`.
 
 ## 2. Unverified paths
 
@@ -57,7 +54,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P40. Appearance on real systems
 * **Why:** Light / Dark / Auto was checked headlessly and, for dark only, in the running app on macOS.
-* **What:** with *Auto* chosen, switch the system appearance while Relay runs, also after having forced Light or Dark;
+* **What:** with *Auto* chosen, switch the system appearance while Graphelier runs, also after having forced Light or Dark;
   try Windows and Linux (window title bar, menus, tooltips).
 * **Where:** `theme::apply` in `src/theme.rs`.
 
@@ -82,7 +79,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P34. Hand-written `Send` / `Command` in imported code
-* **Why:** it imports as dashed, display-only edges and cannot be edited in Relay (graphs built in Relay can use a Tool
+* **Why:** it imports as dashed, display-only edges and cannot be edited in Graphelier (graphs built in Graphelier can use a Tool
   node that picks the way).
 * **What:** editing an imported function's body, or reading such code back into settings.
 * **Where:** `src/importer.rs`, `src/export.rs`, `src/inspector.rs`.
@@ -155,11 +152,12 @@ Larger items, not started unless said.
 | P56 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/graphelier_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
 | P57 | Downloads that install without building | The README asks for Rust and a source build, no release is published, and the macOS app is not notarised, so a downloaded copy is stopped by Gatekeeper. Needs P2, an Apple Developer ID, and preferably the rename (P45) first | `build_production.sh` (`package_app`), `docs/building.md`, `README.md`, release workflow | A notarised macOS app and a Linux archive can be downloaded from a release page and opened without Rust. Windows is offered only once it has been tested. |
 | P58 | AI help to create or change a workflow from a description | Every block is placed and filled in by hand; LangSmith Studio and LangConfig draft agents from a description | New module, `src/projectdir.rs`, `schemas/`, `src/app.rs` | A description gives a proposed graph that passes validation and is shown as a change to accept or reject, with undo; model settings come from `LLM_*`; no secret value is sent. |
-| P59 | VS Code integration | Relay is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Relay from the editor. |
+| P59 | VS Code integration | Graphelier is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Graphelier from the editor. |
 | P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
 | P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/graphelier_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
 | P62 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
 | P63 | Workflow title under the canvas buttons | With Large text, or in a small window, a long workflow title runs under *Align to grid* (seen with WeatherHelper at Large). `ui_tests::no_screen_paints_text_over_text` leaves the canvas out, so it does not notice | `src/canvas.rs`, `src/ui_tests.rs` | The title is shortened before the buttons, and the layout test covers it. |
+| P64 | Blocks overlap in the Dev pipeline example | In the saved positions, *Collect diff* is half hidden behind *Mark tests unresolved* and *Count test round*, and this is an example new users open. The README picture was taken from a copy with those blocks moved apart | `workflows/dev_pipeline.relay.json` (also a test input) | No blocks overlap when the example opens, and the tests that read it still pass. |
 
 ## Accepted limits (not pending)
 

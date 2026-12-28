@@ -2459,7 +2459,7 @@ mod tests {
     }
 
     #[test]
-    fn relays_own_export_round_trips() {
+    fn its_own_export_round_trips() {
         let i = imp(TRIAGE);
         let kinds: Vec<_> = i.graph.nodes.iter().map(|n| (n.ident.as_str(), n.kind)).collect();
         assert!(kinds.contains(&("priority_agent", Kind::Agent)) && kinds.contains(&("collect_response", Kind::Merge)));

@@ -11,7 +11,7 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 | Used by | tabs opened from a single file, `--dump` / CLI, fixture tests | New, Open folder, Save, the external-change watcher, merge (`folder.rs`) |
 | Imported graphs | still saved as the single file | refused |
 
-**Two sets of names** (`src/brand.rs`, `docs/RENAME_PLAN.md`). A folder uses `relay.*` or `graphelier.*` names (`Names`: manifest,
+**Two sets of names** (`src/brand.rs`, `docs/RENAME_PLAN.md`). A folder uses the old (`relay.workflow.json`) or the new names (`Names`: manifest,
 layout, schema, runner, formats). `projectdir::read_dir` finds the set from the manifest (`Opened::names`; both present: the new
 one, with a warning), `Folder::names` keeps it, and Save, merge, the runner update, CI files and `toolsync` write that set, so
 no file is renamed. `to_files` and new folders use `brand::WRITE` (the new set); `to_files_as` takes a set. A single file, a library tool and a
@@ -56,7 +56,7 @@ The legacy single-file `*.graphelier.json` reader / writer (format v1). Where ea
 
 project folder (`graphelier-project` v2; a `{"file": ..}` reference may only point into `prompts/` `notes/` `nodes/` `tools/`
 or `description.md`, nothing hidden, no key files (`check_ref`, same rule in `graphelier_run.py`); `owned_of` = only the
-files Relay itself would write are ever deleted by a Save, a file a manifest merely refers to under another name is read
+files Graphelier itself would write are ever deleted by a Save, a file a manifest merely refers to under another name is read
 but never owned): `to_files` / `from_files` (pure, map of relative path -> text), `read_dir` / `write_dir`, `problems`.
 Definition `graphelier.workflow.json` (nodes addressed by ident), `graphelier.layout.json` (positions only), text in `prompts/`
 `notes/` `nodes/` `tools/` files, schema `schemas/graphelier.workflow.schema.json` (embedded;
@@ -94,7 +94,7 @@ watcher, as the file holds the graph only and the link to the source would be lo
 
 ### `src/safefs.rs`
 
-safe writes for everything saved next to files Relay does not control: `write_atomic` (random temp name, `create_new`,
+safe writes for everything saved next to files Graphelier does not control: `write_atomic` (random temp name, `create_new`,
 rename; replaces a link instead of writing through it), `write_new`, `private_dir` / `private_dir_no_link` /
 `create_private` (0700 / 0600: settings, run history), `runtime_dir` (the one place for temp files Python runs:
 `graphelier-<random>` under the temp folder, created 0700 by this process, re-checked at every use, removed on close; **never

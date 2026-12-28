@@ -80,7 +80,7 @@ What the prototype does not prove:
 
 * The layered method is the right family for workflow graphs, and is what dagre and ELK use. ELK splits it into
   cycle breaking, layering, crossing minimisation, node placement and edge routing
-  ([ELK overview](https://eclipse.dev/elk/blog/posts/2025/25-08-21-layered.html)). Relay has the first three in basic
+  ([ELK overview](https://eclipse.dev/elk/blog/posts/2025/25-08-21-layered.html)). Graphelier has the first three in basic
   form, a weak fourth and no fifth.
 * Reducing crossings matters most for understanding; fewer bends and symmetry matter less
   ([Purchase 1997](https://link.springer.com/content/pdf/10.1007/3-540-63938-1_67.pdf)).
@@ -99,7 +99,7 @@ What the prototype does not prove:
 | Option | Verdict |
 | --- | --- |
 | [elkjs / ELK](https://eclipse.dev/elk/reference/algorithms/org-eclipse-elk-layered.html) | Best quality, but JavaScript / Java: not for a Rust binary |
-| [rust-sugiyama](https://lib.rs/crates/rust-sugiyama), [dagre port](https://docs.rs/dagre) | Would replace the part that is mostly fine; brings dependencies; routing still has to fit Relay's ports and dragging |
+| [rust-sugiyama](https://lib.rs/crates/rust-sugiyama), [dagre port](https://docs.rs/dagre) | Would replace the part that is mostly fine; brings dependencies; routing still has to fit Graphelier's ports and dragging |
 | [graphlay](https://docs.rs/graphlay/latest/graphlay/) | Says it has layering and orthogonal routing; not evaluated |
 | Extend `layout.rs` and add a router | **Recommended.** Keeps the app dependency-light (AGENTS.md); graphs are small |
 | Force-directed layout | No: loses the direction of flow |
@@ -160,7 +160,7 @@ patent on any of them turned up, which does not prove that none exists.
 
 **Patents found nearby:**
 
-| Patent | What it claims | Status shown by Google Patents | Rule for Relay |
+| Patent | What it claims | Status shown by Google Patents | Rule for Graphelier |
 | --- | --- | --- | --- |
 | [US 12,013,896](https://patents.google.com/patent/US12013896) (MagnaView) | Ranking nodes from a set of weighted paths | Active, to 2039 | Rank from the graph's edges only. Do not order nodes by run paths or their frequency |
 | [US 7,932,907](https://patents.google.com/patent/US7932907B2/en) (Microsoft) | Layering repeated until a wanted aspect ratio is met | Shown as lapsed in 2015 for unpaid fees | Avoid anyway: fold chains by a fixed length, with no aspect-ratio search |

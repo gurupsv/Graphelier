@@ -916,7 +916,7 @@ for cmd in ("echo x > Makefile", "> Dockerfile", "ls 2> errors.txt", "ls 1> out.
     r = call("run_shell", command=cmd)
     ok(r.startswith("error: refused: this command changes files"), f"run_shell refuses `{cmd}`", r)
 for cmd in ("echo npm install", "grep -c install README.md", "echo pip install requests", "git log --grep=touch -1", "echo man mv", "echo pytest -k touch",
-            "(( 2 > 1 )) && echo yes", "echo a 2>&1", "echo a > /tmp/relay-check-out", "tar tf nothing.tar", "unzip -l nothing.zip", "sort sh/data.txt"):
+            "(( 2 > 1 )) && echo yes", "echo a 2>&1", "echo a > /tmp/graphelier-check-out", "tar tf nothing.tar", "unzip -l nothing.zip", "sort sh/data.txt"):
     r = call("run_shell", command=cmd)
     ok(not r.startswith("error: refused"), f"run_shell runs `{cmd}`", r)
 # commands that take turns are a loop too
@@ -949,17 +949,17 @@ ok(call("run_shell", command="echo other-output-loop").startswith("other-output-
 ok(call("run_shell", command=clock).endswith("[exit code 0]"), "and resets the count")
 # A new temporary file name each time is still the same command; a filter written another way only gets a note.
 for name in ("u1", "v1", "w1"):
-    r = call("run_shell", command=f"echo scratch-loop > /tmp/relay-check-{name}; cat /tmp/relay-check-{name}")
+    r = call("run_shell", command=f"echo scratch-loop > /tmp/graphelier-check-{name}; cat /tmp/graphelier-check-{name}")
 ok("run 3 times" in r, "new temporary file names still count as repeats", r)
-r = call("run_shell", command="echo scratch-loop > /tmp/relay-check-x1; cat /tmp/relay-check-x1")
+r = call("run_shell", command="echo scratch-loop > /tmp/graphelier-check-x1; cat /tmp/graphelier-check-x1")
 ok(r.startswith("error: not run:") and "scratch-loop" in r, "and the fourth is not run", r)
 for name in ("y1", "y2", "y3", "y4", "y5"):
-    r = call("run_shell", command=f"python3 -c 'import uuid; print(uuid.uuid4().hex)' | tee /tmp/relay-check-{name}")
+    r = call("run_shell", command=f"python3 -c 'import uuid; print(uuid.uuid4().hex)' | tee /tmp/graphelier-check-{name}")
     ok(not r.startswith("error: not run:"), "a command whose result changes under each new name is not refused", r)
 for name in ("p", "q", "r", "s"):
-    with open(f"/tmp/relay-check-in-{name}", "w") as f:
+    with open(f"/tmp/graphelier-check-in-{name}", "w") as f:
         f.write("read-only-input\n")
-    r = call("run_shell", command=f"cat /tmp/relay-check-in-{name}")
+    r = call("run_shell", command=f"cat /tmp/graphelier-check-in-{name}")
     ok(not r.startswith("error: not run:"), "a temporary file that is only read keeps its name", r)
 for word in ("one", "two", "three"):
     r = call("run_shell", command=f"echo same-answer # {word}")
@@ -1021,7 +1021,7 @@ for k in ("GRELAY_SHELL_TIMEOUT", "GRELAY_SHELL_MAX_TIMEOUT"):
 if os.name == "posix":
     from concurrent.futures import ThreadPoolExecutor
 
-    fakes = tempfile.mkdtemp(prefix="relay-fake-tools-")
+    fakes = tempfile.mkdtemp(prefix="graphelier-fake-tools-")
     for name in ("swift", "cargo", "pytest", "go", "npx", "xcodebuild"):
         with open(os.path.join(fakes, name), "w") as f:
             f.write(f"#!{sys.executable}\nimport subprocess, sys\nprint('Test Case one started')\np = subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\nprint('child', p.pid, flush=True)\np.wait()\n")
@@ -1029,9 +1029,9 @@ if os.name == "posix":
     old_path = os.environ["PATH"]
     os.environ["PATH"] = fakes + os.pathsep + old_path
     os.environ["GRELAY_SHELL_TEST_TIMEOUT"] = "1"
-    selected = ["swift test --filter Icon", "for i in 1 2; do timeout 50 swift test --filter Icon; done", "cd src && swift test --filter=Icon", "cargo test --release -p relay icon", "cargo test -- icon", "cargo test --test ui",
+    selected = ["swift test --filter Icon", "for i in 1 2; do timeout 50 swift test --filter Icon; done", "cd src && swift test --filter=Icon", "cargo test --release -p grelay icon", "cargo test -- icon", "cargo test --test ui",
                 "pytest tests/test_a.py", "pytest -k icon", "go test ./... -run TestIcon", "npx vitest src/a.test.ts", "xcodebuild -scheme App test -only-testing:AppTests/Icon"]
-    whole = ["swift test", "cargo test", "cargo test --release -p relay", "cargo test -- --nocapture", "pytest -q", "go test ./...", "npx jest", "swift test --filter Icon && swift test"]
+    whole = ["swift test", "cargo test", "cargo test --release -p grelay", "cargo test -- --nocapture", "pytest -q", "go test ./...", "npx jest", "swift test --filter Icon && swift test"]
     others = ["swift build", "cargo build --release", "cd src && swift run test"]
     with ThreadPoolExecutor(6) as pool:
         got = dict(zip(selected + whole + others, pool.map(lambda c: call("run_shell", command=c, timeout=2), selected + whole + others)))

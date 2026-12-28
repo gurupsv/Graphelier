@@ -1,10 +1,10 @@
 # Environment variables
 
-Every variable Relay, its runner and its exported code read. How to set them is described in
+Every variable Graphelier, its runner and its exported code read. How to set them is described in
 [Settings, profiles and Python](../guide/settings.md).
 
 **The rule:** a value set on the node wins, then the variable, then the provider's or LangGraph's own default. A field left at
-0 or unticked reads the variable. Where this page gives a default, it is Relay's.
+0 or unticked reads the variable. Where this page gives a default, it is Graphelier's.
 
 `GRELAY_…` variables were called `RELAY_…` before. The old names still work; when both are set in the same place, `GRELAY_…`
 wins. Python modules and tools exported before the change only know the old names: set those, or export again.
@@ -35,7 +35,7 @@ These apply to every agent. LLM routers use the same request options.
 | Variable | What it sets |
 | --- | --- |
 | `LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS` | Model and tool calls per agent run. |
-| `LLM_MAX_LOOKUPS` | Model calls in a row that only read or search (Relay's file and code graph tools) before the agent is told to test an idea or answer. Unset: off. It never stops the agent. |
+| `LLM_MAX_LOOKUPS` | Model calls in a row that only read or search (Graphelier's file and code graph tools) before the agent is told to test an idea or answer. Unset: off. It never stops the agent. |
 | `LLM_HISTORY_MESSAGES` | Most messages kept in `state.messages`. |
 | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` | Summarise past this many tokens, keeping the last messages. |
 | `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` | Tool results to keep, and the token limit after which older ones are cleared. |
@@ -53,7 +53,7 @@ These apply to every agent. LLM routers use the same request options.
 
 | Variable | What it sets |
 | --- | --- |
-| `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Relay. Postgres is untested. |
+| `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Graphelier. Postgres is untested. |
 | `CACHE_URL` | Where cached node results are kept: `sqlite:cache.db` (needs `langgraph-checkpoint-sqlite`) or `redis://…` (needs `redis`; untested). Unset: in memory. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on Langfuse tracing. |
 | `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |
@@ -61,16 +61,16 @@ These apply to every agent. LLM routers use the same request options.
 | `GRELAY_LANGFUSE` | `0` turns Langfuse off. |
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing. |
 
-## Relay and its runner
+## Graphelier and its runner
 
 | Variable | What it sets |
 | --- | --- |
 | `GRELAY_PROJECT_DIR` | The folder the project tools work in. Default: the workflow's folder. |
-| `GRELAY_CONFIG_DIR` | Where Relay keeps its settings. Default: `~/.graphelier`. |
-| `GRELAY_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Relay. |
-| `GRELAY_STREAM_TOKENS` | `0` turns live text off. Set it before starting Relay. |
+| `GRELAY_CONFIG_DIR` | Where Graphelier keeps its settings. Default: `~/.graphelier`. |
+| `GRELAY_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Graphelier. |
+| `GRELAY_STREAM_TOKENS` | `0` turns live text off. Set it before starting Graphelier. |
 | `GRELAY_CHECKPOINTS` | `0` turns Pause and Retry off. |
-| `GRELAY_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Relay, use the *Use Responses API* option. |
+| `GRELAY_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Graphelier, use the *Use Responses API* option. |
 | `GRELAY_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
 | `GRELAY_MCP_TIMEOUT` | Seconds an MCP server may take. |
 

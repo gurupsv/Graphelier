@@ -82,7 +82,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   cut to its first 16 kB and last 48 kB with progress / passing-test lines dropped once the head is full, ending with
   `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only,
   `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and `sh -c` / `eval` / `find -exec` payloads checked recursively,
-  `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths (Relay's own settings folder included, under the old and the new app name; every file tool refuses its `settings.json`, `prelude.is_settings`; an old copy without the new name gets a run-log line once `~/.graphelier` is in use, `tooltpl::unprotected`)
+  `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths (Graphelier's own settings folder included, under the old and the new app name; every file tool refuses its `settings.json`, `prelude.is_settings`; an old copy without the new name gets a run-log line once `~/.graphelier` is in use, `tooltpl::unprotected`)
   and secrets files (`is_secret`) refused; `/proc/.../environ` (and wildcards under `/proc`) and `ps` with a BSD-style
   `e` or an `E` (`ps eww`, `ps auxe`, `ps -E`; `-e` only selects processes; option values are skipped) refused so the
   runner's environment cannot be read; a recursive `grep` / `rg` whose folders hold `.git` or a secrets file that its
@@ -180,13 +180,13 @@ Python bodies are in `tooltpl/*.py`: `prelude.py`, `finder.py`, `lock.py`, `writ
 file ends in `def run():`, and `TAIL` calls it and turns every failure into an `error: ...` text. `tooltpl/check.py` is
 the end-to-end test. What each tool does: "Tools agents can call" above.
 
-**Templates have versions.** `SHIPPED` lists `(name, revision, hash)` of every version Relay shipped (`toollib::hash` of
-description, params, returns, body). A tool added from the menu gets `origin { library: "relay:<name>", version, hash }`
+**Templates have versions.** `SHIPPED` lists `(name, revision, hash)` of every version Graphelier shipped (`toollib::hash` of
+description, params, returns, body). A tool added from the menu gets `origin { library: "graphelier:<name>", version, hash }`
 (`origin_of`); `adopt` links a copy that has no origin and matches a shipped version byte for byte when a workflow is
 opened (`project::from_json`, `projectdir::from_files`), so old workflows are recognised. **`tooltpl::refresh`** (called
 by `App::refresh_starter_tools` when `open_project` / `open_folder` open a workflow, not by the loaders or the CLI
 modes) replaces an untouched copy (hash equals `origin.hash`) whose template has a higher revision, keeps the copy's
-name, marks the tab unsaved and puts "name vA → vB" in the toast; edited, detached, library and newer-than-this-Relay
+name, marks the tab unsaved and puts "name vA → vB" in the toast; edited, detached, library and newer-than-this-Graphelier
 copies are never touched. `toollib::source` resolves an origin id: `graphelier:` -> the template (`starter`), anything else
 -> the user's library, so the states (up to date / newer / edited / both / not found), Show changes, Update, Revert and
 Detach work for both. **Change a template (its description, params, return type, a `.py` file it includes, `prelude.py`,
@@ -214,7 +214,7 @@ workflow's Environment, no value; `infer_requires` reads `os.environ` / `os.gete
 ### `src/toolsync.rs`
 
 (step 3 of the starter-tool plan) saved workflows without a window: `scan(path, lib)` (`Scan { name, items: Vec<Item {
-tool, origin, state }> }`), `update(path, lib)` (replaces untouched copies: Relay's templates through
+tool, origin, state }> }`), `update(path, lib)` (replaces untouched copies: Graphelier's templates through
 `tooltpl::refresh`, library tools whose state is `NewerInLibrary`; edited / detached / not-found copies stay; writes
 **only the files that differ** between the regenerated folder before and after, or the single `.graphelier.json`; nothing is
 written when nothing changed), `find(path)` (a project folder, a file, or every project folder and `*.graphelier.json` below

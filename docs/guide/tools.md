@@ -1,6 +1,6 @@
 # Tools
 
-How to give agents tools: your own Python functions, Relay's ready-made tools, MCP servers, and a library you can share.
+How to give agents tools: your own Python functions, Graphelier's ready-made tools, MCP servers, and a library you can share.
 
 - [Your own tools](#your-own-tools)
 - [Ready-made project tools](#ready-made-project-tools)
@@ -8,7 +8,7 @@ How to give agents tools: your own Python functions, Relay's ready-made tools, M
 - [Code graph tools](#code-graph-tools)
 - [MCP servers](#mcp-servers)
 - [Tool library](#tool-library)
-- [Updates to Relay's own tools](#updates-to-relays-own-tools)
+- [Updates to Graphelier's own tools](#updates-to-grapheliers-own-tools)
 - [Team sharing](#team-sharing)
 
 ## Your own tools
@@ -83,7 +83,7 @@ for: such a run normally takes seconds, so one that takes minutes hangs. Leave r
 - network, GitHub and privileged tools (`curl`, `gh`, `ssh`, `sudo`)
 - destructive commands outside the project, and `cd` out of it
 - commands that change files (`sed -i`, redirects, `cp`)
-- secrets files, `.git` paths and Relay's settings folder
+- secrets files, `.git` paths and Graphelier's settings folder
 - a recursive `grep` / `rg` that would read `.git` or a secrets file; add `--exclude-dir=.git` and `--exclude=...`, or use
   the grep tool
 - a recursive `grep` that would read another git worktree of the project; add `--exclude-dir=<its folder>`, or use the grep
@@ -118,7 +118,7 @@ existing one is updated before each query (`codegraph sync`), so answers include
 
 MCP (Model Context Protocol) servers are a second source of tools. Add them in **State & tools**, below the tools:
 
-- a `stdio` server is a command Relay starts, with one argument per line;
+- a `stdio` server is a command Graphelier starts, with one argument per line;
 - an `http` server is a streamable-HTTP URL.
 
 Install the adapter first (a project's `requirements.txt` lists it):
@@ -167,9 +167,9 @@ grelay --update-tools PATH...   # replace untouched copies
 
 `PATH` is a project folder, a `.graphelier.json` file, or a folder to search. `--library DIR` adds a library folder.
 
-## Updates to Relay's own tools
+## Updates to Graphelier's own tools
 
-Relay's starter tools are versioned too.
+Graphelier's starter tools are versioned too.
 
 - **Copies you have not edited** are updated when you open the workflow. A message says which tools changed. The tab is
   marked unsaved and nothing is written until you save.

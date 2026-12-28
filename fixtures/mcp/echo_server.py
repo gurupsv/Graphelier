@@ -1,4 +1,4 @@
-"""A tiny MCP server for Relay's tests (stdio): `shout` and `whisper`. Not a workflow."""
+"""A tiny MCP server for Graphelier's tests (stdio): `shout` and `whisper`. Not a workflow."""
 
 import os
 
