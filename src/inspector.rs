@@ -116,7 +116,7 @@ impl App {
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
         let ui = &mut child;
         match e.kind {
-            EdgeKind::Dynamic => kit::hint(ui, "A dynamic edge: the code decides at run time (Command / Send). Drawn dashed; Relay doesn't rewrite it."),
+            EdgeKind::Dynamic => kit::hint(ui, "A dynamic edge: the code decides at run time (Command / Send). Drawn dashed; Graphelier doesn't rewrite it."),
             _ if plain => {
                 kit::label(ui, "When the target runs");
                 let mut join = e.kind == EdgeKind::Join;
@@ -230,7 +230,7 @@ impl App {
             let mut ident = self.graph.nodes[idx].ident.clone();
             ui.add_enabled(false, egui::TextEdit::singleline(&mut ident).font(egui::FontId::monospace(11.5)).desired_width(f32::INFINITY));
             if imported {
-                kit::hint(ui, "This node's code lives in your Python file; Relay edits the wiring only.");
+                kit::hint(ui, "This node's code lives in your Python file; Graphelier edits the wiring only.");
             }
         } else {
             let mut ident = self.graph.nodes[idx].ident.clone();
@@ -562,7 +562,7 @@ impl App {
             .filter(|t| t.id != nid && !matches!(t.kind, Kind::Start | Kind::End | Kind::Conditional))
             .map(|t| (t.ident.clone(), t.name.clone()))
             .collect();
-        // agents this one may ask: the other agents built in Relay
+        // agents this one may ask: the other agents built in Graphelier
         let agents: Vec<(String, String)> = self
             .graph
             .nodes
@@ -1122,16 +1122,16 @@ impl App {
         let dir = crate::model::subgraph_dir(base.as_deref(), &c.subgraph);
         let found = crate::model::subgraph_manifest(base.as_deref(), &c.subgraph);
         ui.horizontal_wrapped(|ui| {
-            if kit::small_button(ui, "Choose folder…", "Pick a Relay project folder") {
+            if kit::small_button(ui, "Choose folder…", "Pick a Graphelier project folder") {
                 let start = base.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-                if let Some(picked) = rfd::FileDialog::new().set_title("The Relay project this step runs").set_directory(&start).pick_folder() {
+                if let Some(picked) = rfd::FileDialog::new().set_title("The Graphelier project this step runs").set_directory(&start).pick_folder() {
                     c.subgraph = crate::model::relative_to(base.as_deref(), &picked);
                     changed = true;
                 }
             }
             if kit::small_button(ui, "Choose file…", "Pick a workflow kept in one file (.graphelier.json or .relay.json)") {
                 let start = base.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-                if let Some(picked) = rfd::FileDialog::new().set_title("The workflow this step runs").set_directory(&start).add_filter("Relay workflow", &["json"]).pick_file() {
+                if let Some(picked) = rfd::FileDialog::new().set_title("The workflow this step runs").set_directory(&start).add_filter("Graphelier workflow", &["json"]).pick_file() {
                     c.subgraph = crate::model::relative_to(base.as_deref(), &picked);
                     changed = true;
                 }
@@ -1141,10 +1141,10 @@ impl App {
             }
         });
         if !c.subgraph.trim().is_empty() && found.is_none() {
-            ui.label(RichText::new(format!("No Relay project in {}", dir.display())).size(11.0).color(pal().danger));
+            ui.label(RichText::new(format!("No Graphelier project in {}", dir.display())).size(11.0).color(pal().danger));
         }
         if base.is_none() && !c.subgraph.trim().is_empty() && !std::path::Path::new(c.subgraph.trim()).is_absolute() {
-            kit::hint(ui, "This workflow has no folder yet: the path is read from the folder Relay started in until you save it.");
+            kit::hint(ui, "This workflow has no folder yet: the path is read from the folder Graphelier started in until you save it.");
         }
         ui.add_space(4.0);
         changed |= Self::key_pairs(ui, ("sub_in", idx), "Passed in: subgraph key ← this workflow's key", &mut c.subgraph_inputs);

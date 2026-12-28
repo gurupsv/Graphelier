@@ -1,12 +1,12 @@
-//! Workflows kept in a project folder (`relay-project`, see `projectdir.rs`): create, open, save, export the runner,
-//! and notice when someone edits the files outside Relay.
+//! Workflows kept in a project folder (`graphelier-project`, see `projectdir.rs`): create, open, save, export the runner,
+//! and notice when someone edits the files outside Graphelier.
 //!
 //! A folder document is bound by `App::folder` (and `App::project_path`, which then names the manifest, so the
-//! project directory of a run is the folder). `Folder::baseline` is the text of every file as Relay last read or
+//! project directory of a run is the folder). `Folder::baseline` is the text of every file as Graphelier last read or
 //! wrote it. That is what "changed outside" is measured against, and what `projectdir::write_dir` may remove when a
 //! node is deleted (`owned`). Nothing else in the folder is ever touched.
 //!
-//! A workflow kept in a single `*.relay.json` is bound by `App::file` instead and watched the same way.
+//! A workflow kept in a single `*.graphelier.json` is bound by `App::file` instead and watched the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -37,11 +37,11 @@ fn stamp_of<'a>(dir: &Path, keys: impl Iterator<Item = &'a String>) -> Stamp {
 /// The project folder a document is bound to.
 pub struct Folder {
     pub dir: PathBuf,
-    /// Text of every file as last read or written (what "changed outside Relay" is measured against).
+    /// Text of every file as last read or written (what "changed outside Graphelier" is measured against).
     pub baseline: Files,
     /// The file names this folder uses; a Save keeps them.
     pub names: &'static Names,
-    /// Every file Relay wrote or read here: the only ones it may delete.
+    /// Every file Graphelier wrote or read here: the only ones it may delete.
     pub owned: BTreeSet<String>,
     stamp: Stamp,
     checked: f64,
@@ -86,7 +86,7 @@ fn read_now(path: &Path) -> Result<String, String> {
     crate::safefs::read_text(path).map_err(|e| e.to_string())
 }
 
-/// The single `*.relay.json` a document is bound to.
+/// The single `*.graphelier.json` a document is bound to.
 pub struct WorkflowFile {
     pub path: PathBuf,
     /// What the user has seen of the file: its text as last read or written, or what they chose to write over.
@@ -236,7 +236,7 @@ fn hidden_only(dir: &Path) -> bool {
 /// A folder a new project may be created in: it does not exist yet, or holds nothing (hidden files aside).
 fn check_new_dir(dir: &Path) -> Result<(), String> {
     if projectdir::is_project(dir) {
-        return Err(format!("{} already holds a Relay project.", dir.display()));
+        return Err(format!("{} already holds a Graphelier project.", dir.display()));
     }
     if dir.exists() && !(dir.is_dir() && hidden_only(dir)) {
         return Err(format!("{} already exists and is not empty.", dir.display()));
@@ -248,7 +248,7 @@ fn check_new_dir(dir: &Path) -> Result<(), String> {
 /// else a new folder named after the workflow inside it.
 pub fn choose_target(picked: &Path, name: &str) -> Result<PathBuf, String> {
     if projectdir::is_project(picked) {
-        return Err(format!("{} already holds a Relay project. Pick another folder.", picked.display()));
+        return Err(format!("{} already holds a Graphelier project. Pick another folder.", picked.display()));
     }
     if !picked.exists() || hidden_only(picked) {
         return Ok(picked.to_path_buf());
@@ -341,13 +341,13 @@ fn write_runner(dir: &Path, g: &Graph, names: &Names) -> Result<Vec<String>, Str
     Ok(notes)
 }
 
-/// A word about the runner in `dir`, when it is missing or older than the one Relay carries.
+/// A word about the runner in `dir`, when it is missing or older than the one Graphelier carries.
 fn runner_hint(dir: &Path, names: &Names) -> Option<String> {
     let Ok(text) = crate::safefs::read_text(&dir.join(names.runner)) else {
         return Some(format!("no {} yet: Export > Update runner", names.runner));
     };
     let (have, ours) = (runtime::version_in(&text)?, runtime::embedded_version()?);
-    (have < ours).then(|| format!("its runner is version {have}, Relay has {ours}: Export > Update runner"))
+    (have < ours).then(|| format!("its runner is version {have}, Graphelier has {ours}: Export > Update runner"))
 }
 
 fn snapshot(dir: &Path, keys: impl Iterator<Item = String>) -> Files {
@@ -442,7 +442,7 @@ impl App {
     }
 
     pub fn pick_and_open_folder(&mut self, now: f64) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Open a Relay project folder").set_directory(self.open_start_dir()).pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Open a Graphelier project folder").set_directory(self.open_start_dir()).pick_folder() {
             self.remember_open_dir(&dir, now);
             self.open_folder(&dir, now);
         }
@@ -493,7 +493,7 @@ impl App {
                 self.external = Some(unseen);
             }
             if self.external.is_some() {
-                self.show_toast("Files in the project folder changed outside Relay: choose what to do with them first", now);
+                self.show_toast("Files in the project folder changed outside Graphelier: choose what to do with them first", now);
                 return false;
             }
         }
@@ -543,7 +543,7 @@ impl App {
         self.write_folder(&dir, true, now);
     }
 
-    /// Export > "Save and update runner files": the runner of this folder is replaced by the one Relay carries.
+    /// Export > "Save and update runner files": the runner of this folder is replaced by the one Graphelier carries.
     pub fn update_runner(&mut self, now: f64) {
         match self.folder.as_ref().map(|f| f.dir.clone()) {
             Some(dir) => {
@@ -569,7 +569,7 @@ impl App {
 
     // ---- outside edits -------------------------------------------------------------------------------
 
-    /// Look at the open project folder (at most once a second unless `force`): when files were edited outside Relay,
+    /// Look at the open project folder (at most once a second unless `force`): when files were edited outside Graphelier,
     /// reload them (nothing unsaved here) or ask (`App::external`).
     pub fn watch_folder(&mut self, now: f64, force: bool) {
         let Some(f) = self.folder.as_mut() else { return };
@@ -647,7 +647,7 @@ impl App {
         match f.load() {
             Ok((l, text)) if !self.unsaved && self.graph.provenance.is_none() => self.adopt_file(l, text, now),
             _ => {
-                self.show_toast(format!("{name} changed outside Relay: choose what to do with it first"), now);
+                self.show_toast(format!("{name} changed outside Graphelier: choose what to do with it first"), now);
                 self.external = Some(vec![name]);
             }
         }
@@ -820,7 +820,7 @@ impl App {
             Menu::Open => {
                 let mut v = vec![
                     ("File…  (.py or .json)".to_string(), true, Act::OpenFile),
-                    ("Folder…  (Relay project)".to_string(), true, Act::OpenFolder),
+                    ("Folder…  (Graphelier project)".to_string(), true, Act::OpenFolder),
                 ];
                 // The workflows opened here before, most recent first.
                 for (n, p) in self.recent_paths().enumerate() {
@@ -997,7 +997,7 @@ impl App {
         }
     }
 
-    /// Files changed outside Relay while this tab has unsaved changes (or cannot take them by itself).
+    /// Files changed outside Graphelier while this tab has unsaved changes (or cannot take them by itself).
     pub fn external_modal(&mut self, ui: &Ui, now: f64) {
         let Some(changed) = self.external.clone() else { return };
         if self.folder.is_none() && self.file.is_none() {
@@ -1030,7 +1030,7 @@ impl App {
         };
         egui::Modal::new(Id::unique("external_edit")).show(ui.ctx(), |ui| {
             ui.set_width(440.0);
-            ui.label(RichText::new(format!("{title} changed outside Relay")).size(16.0).strong().semi(ui));
+            ui.label(RichText::new(format!("{title} changed outside Graphelier")).size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label(why);
             if !single {
@@ -1250,7 +1250,7 @@ mod tests {
         assert!(app.folder.as_ref().is_some_and(|f| f.dir == dir));
         // the same place again is refused, and nothing is overwritten
         let again = app.create_project("Flow", &dir, Extras::default(), 1.0).unwrap_err();
-        assert!(again.contains("already holds a Relay project"), "{again}");
+        assert!(again.contains("already holds a Graphelier project"), "{again}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1323,7 +1323,7 @@ mod tests {
         app.mark_dirty(3.0);
         app.save_to_folder(false, 4.0);
         assert!(!dir.join(&prompt).exists());
-        assert!(dir.join("my-notes.txt").is_file(), "files Relay did not write stay");
+        assert!(dir.join("my-notes.txt").is_file(), "files Graphelier did not write stay");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
@@ -1348,12 +1348,12 @@ mod tests {
     fn an_outside_edit_meets_unsaved_changes_in_a_question_that_can_go_either_way() {
         let (mut app, dir, prompt) = project("conflict");
         let id = app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
-        app.graph.node_mut(id).unwrap().cfg.system_prompt = "Mine, edited in Relay.\nSecond line.".into();
+        app.graph.node_mut(id).unwrap().cfg.system_prompt = "Mine, edited in Graphelier.\nSecond line.".into();
         app.mark_dirty(3.0);
         std::fs::write(dir.join(&prompt), "Theirs, edited in an editor.\n").unwrap();
         app.watch_folder(10.0, true);
         assert_eq!(app.external.as_deref(), Some(&[prompt.clone()][..]));
-        assert_eq!(agent_prompt(&app), "Mine, edited in Relay.\nSecond line.", "nothing is replaced before the user chooses");
+        assert_eq!(agent_prompt(&app), "Mine, edited in Graphelier.\nSecond line.", "nothing is replaced before the user chooses");
         // saving is refused while the question is open, and the file keeps their text
         assert!(!app.write_folder(&dir, false, 11.0));
         assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Theirs, edited in an editor.\n");
@@ -1364,7 +1364,7 @@ mod tests {
         keep.watch_folder(12.0, true);
         assert!(keep.external.is_none());
         keep.save_to_folder(false, 13.0);
-        assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Mine, edited in Relay.\nSecond line.\n");
+        assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Mine, edited in Graphelier.\nSecond line.\n");
 
         // "Reload from disk": theirs replaces mine
         std::fs::write(dir.join(&prompt), "Theirs again, a little longer.\n").unwrap();
@@ -1390,7 +1390,7 @@ mod tests {
     fn edits_in_different_places_are_combined_and_saved_together() {
         let (mut app, dir, prompt) = project("combine");
         let id = app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
-        app.graph.node_mut(id).unwrap().cfg.system_prompt = "Mine, edited in Relay.\nSecond line.".into();
+        app.graph.node_mut(id).unwrap().cfg.system_prompt = "Mine, edited in Graphelier.\nSecond line.".into();
         app.mark_dirty(3.0);
         set_limit_on_disk(&dir, 40);
         app.watch_folder(10.0, true);
@@ -1404,7 +1404,7 @@ mod tests {
         assert_eq!(m.taken(), (1, 1), "the prompt from this tab, the limit from disk");
 
         app.apply_merge(12.0);
-        assert_eq!(agent_prompt(&app), "Mine, edited in Relay.\nSecond line.");
+        assert_eq!(agent_prompt(&app), "Mine, edited in Graphelier.\nSecond line.");
         assert_eq!(app.graph.settings.recursion_limit, 40);
         assert!(app.unsaved && app.external.is_none() && app.folder.as_ref().unwrap().merge.is_none());
         assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Combined 1") && m.contains("1 from disk")), "{:?}", app.toast);
@@ -1412,7 +1412,7 @@ mod tests {
         assert!(app.external.is_none(), "the disk is the baseline now: no second question");
 
         app.save_to_folder(false, 14.0);
-        assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Mine, edited in Relay.\nSecond line.\n");
+        assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Mine, edited in Graphelier.\nSecond line.\n");
         assert!(std::fs::read_to_string(dir.join(projectdir::MANIFEST)).unwrap().contains("\"recursion_limit\": 40"));
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
@@ -1565,8 +1565,8 @@ mod tests {
         assert!(!app.unsaved && app.external.is_none() && toast(&app).contains("Reloaded flow.relay.json"), "{}", toast(&app));
         assert!(matches!(app.sel, crate::app::Sel::Node(_)), "the selection stays");
         assert_eq!(app.graph.base_dir.as_deref(), path.parent());
-        // Relay's own Save is not an outside edit
-        set_prompt(&mut app, "Edited in Relay.", 3.0);
+        // Graphelier's own Save is not an outside edit
+        set_prompt(&mut app, "Edited in Graphelier.", 3.0);
         app.save_project(false, 4.0);
         assert!(!app.unsaved);
         app.toast = None;
@@ -1583,7 +1583,7 @@ mod tests {
         let theirs = set_prompt_on_disk(&path, "You are careful.", "You are CAREFUL.");
         app.save_project(false, 2.0);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
-        assert!(app.unsaved && app.external.is_some() && toast(&app).contains("changed outside Relay"), "{}", toast(&app));
+        assert!(app.unsaved && app.external.is_some() && toast(&app).contains("changed outside Graphelier"), "{}", toast(&app));
         app.save_project(false, 2.5);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs, "asking twice does not write either");
 
@@ -1692,7 +1692,7 @@ mod tests {
         assert!(app.external.is_none());
         set_prompt(&mut app, "Mine.\nTwo.", 6.0);
         assert!(!app.write_folder(&dir, true, 7.0), "Update runner writes the workflow too");
-        assert!(app.external.is_some() && app.unsaved && toast(&app).contains("changed outside Relay"), "{}", toast(&app));
+        assert!(app.external.is_some() && app.unsaved && toast(&app).contains("changed outside Graphelier"), "{}", toast(&app));
         assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "{ half");
         app.reload_from_disk(8.0);
         assert!(app.external.is_some() && toast(&app).contains("Couldn't read"), "still a question: {}", toast(&app));
@@ -1752,7 +1752,7 @@ mod tests {
         std::fs::write(dir.join(runtime::REQUIREMENTS_FILE), "langgraph==1.2.0\n").unwrap();
         assert!(runner_hint(&dir, brand::WRITE).is_some_and(|h| h.contains("version 1")));
         app.update_runner(20.0);
-        assert_eq!(std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)).unwrap(), runtime::RELAY_RUN_PY);
+        assert_eq!(std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)).unwrap(), runtime::GRAPHELIER_RUN_PY);
         assert_eq!(std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)).unwrap(), "langgraph==1.2.0\n");
         assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("runner updated") && m.contains("kept your runner/requirements.txt")), "{:?}", app.toast);
         assert_eq!(runner_hint(&dir, brand::WRITE), None);
@@ -1841,6 +1841,6 @@ mod tests {
         assert_eq!(runtime::version_in("x = 1\nRUNTIME_VERSION = 7  # bump\n"), Some(7));
         assert_eq!(runtime::version_in("RUNTIME_VERSION=3"), Some(3));
         assert_eq!(runtime::version_in("nothing"), None);
-        assert_eq!(runtime::version_in(runtime::RELAY_RUN_PY), runtime::embedded_version());
+        assert_eq!(runtime::version_in(runtime::GRAPHELIER_RUN_PY), runtime::embedded_version());
     }
 }

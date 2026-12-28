@@ -272,7 +272,7 @@ fn read_tool(path: &Path) -> Result<LibTool, String> {
     let text = crate::safefs::read_text(path).map_err(|e| e.to_string())?;
     let v = json::parse(&text).map_err(|e| format!("not valid JSON ({e})"))?;
     if !crate::brand::is_format(&v.s("format"), "tool") {
-        return Err("not a Relay tool file".into());
+        return Err("not a Graphelier tool file".into());
     }
     let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if !is_ident(&id) {
@@ -313,7 +313,7 @@ pub enum State {
     NotFound,
 }
 
-/// What a tool's origin names, as it is now: a tool of the library, or one of Relay's own templates
+/// What a tool's origin names, as it is now: a tool of the library, or one of Graphelier's own templates
 /// (`graphelier:run_shell`, see `tooltpl::SOURCE_PREFIX`).
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -321,7 +321,7 @@ pub struct Source {
     /// The tool, with no origin and no name of the workflow's choosing.
     pub def: ToolDef,
     pub hash: String,
-    /// A template of Relay, not an entry of the user's library.
+    /// A template of Graphelier, not an entry of the user's library.
     pub starter: bool,
 }
 
@@ -334,7 +334,7 @@ impl Source {
     }
 }
 
-/// The source `id` (the `library` of a `ToolOrigin`) names, `None` when this computer / this Relay does not have it.
+/// The source `id` (the `library` of a `ToolOrigin`) names, `None` when this computer / this Graphelier does not have it.
 pub fn source(lib: &Library, id: &str) -> Option<Source> {
     if crate::brand::starter_name(id).is_some() {
         let s = crate::tooltpl::starter(id)?;

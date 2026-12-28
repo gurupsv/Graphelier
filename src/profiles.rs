@@ -387,7 +387,7 @@ impl App {
                 self.settings_tab.prof.confirm = Some(Confirm::Profile(sel.clone()));
             }
         });
-        kit::hint(ui, "Fill from Default links the plain variables that are Not set here to Default's value (secrets are skipped: link them one at a time). A .env file's values become this profile's own values; names Relay does not know yet are added.");
+        kit::hint(ui, "Fill from Default links the plain variables that are Not set here to Default's value (secrets are skipped: link them one at a time). A .env file's values become this profile's own values; names Graphelier does not know yet are added.");
 
         self.effective_card(ui, &sel);
 
@@ -529,7 +529,7 @@ impl App {
                 },
                 Some(Cell::FromShell) => {
                     let set = shell_value(name).is_some();
-                    ui.label(RichText::new(if set { "Read from the shell Relay was started from (set there)" } else { "Not set in the shell Relay was started from: this run gets nothing" }).size(11.0).color(if set { pal().muted } else { pal().danger }));
+                    ui.label(RichText::new(if set { "Read from the shell Graphelier was started from (set there)" } else { "Not set in the shell Graphelier was started from: this run gets nothing" }).size(11.0).color(if set { pal().muted } else { pal().danger }));
                 }
                 None => {
                     let gap = shared && required == Some(true);
@@ -592,7 +592,7 @@ impl App {
                     ui.label(RichText::new(format!("· {from}")).size(11.0).color(pal().muted));
                 });
             }
-            kit::hint(ui, if this_tab { "Includes the open workflow's own values. The shell Relay was started from is the layer below all of these." } else { "The open workflow's own values are added only when its tab runs with this profile." });
+            kit::hint(ui, if this_tab { "Includes the open workflow's own values. The shell Graphelier was started from is the layer below all of these." } else { "The open workflow's own values are added only when its tab runs with this profile." });
         });
     }
 

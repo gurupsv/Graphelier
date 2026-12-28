@@ -1,6 +1,6 @@
 """Graphelier runner: executes a LangGraph module and reports progress as JSON lines on stdout.
 
-    python relay_runner.py MODULE.py --input '{"key": "value"}' [--recursion-limit 25] [--mock]
+    python graphelier_runner.py MODULE.py --input '{"key": "value"}' [--recursion-limit 25] [--mock]
 
 Events (one JSON object per line):
     {"event": "start", "graph": "app", "controls": true}   `controls`: Pause, Step and Retry work (needs a LangGraph with
@@ -82,10 +82,10 @@ _out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
 sys.stdout = sys.stderr
 
 # Everything that is not about the GUI protocol (the tracer that makes the detail events, the offline model, the
-# Responses API switch, Langfuse) lives in relay_run.py, the same file CI runs; Graphelier writes it next to this script.
+# Responses API switch, Langfuse) lives in graphelier_run.py, the same file CI runs; Graphelier writes it next to this script.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import relay_run  # noqa: E402
-from relay_run import (  # noqa: E402,F401
+import graphelier_run  # noqa: E402
+from graphelier_run import (  # noqa: E402,F401
     _plain,
     approval_answer,
     approval_text,
@@ -102,7 +102,7 @@ from relay_run import (  # noqa: E402,F401
 
 
 _emit_lock = threading.Lock()
-_scrubber = relay_run.Scrubber.from_environment(None)  # secret-looking variables of this process's environment
+_scrubber = graphelier_run.Scrubber.from_environment(None)  # secret-looking variables of this process's environment
 _T0 = time.monotonic()
 
 
@@ -118,13 +118,13 @@ def emit(**event):
         _out.flush()
 
 
-relay_run.emit = emit  # the shared tracer reports through this
+graphelier_run.emit = emit  # the shared tracer reports through this
 
 
 def load_module(path):
     path = os.path.abspath(path)
     sys.path.insert(0, os.path.dirname(path))
-    spec = importlib.util.spec_from_file_location("relay_user_workflow", path)
+    spec = importlib.util.spec_from_file_location("graphelier_user_workflow", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -241,7 +241,7 @@ def run_once(app, cmd, config, ctl, controls, info):
             pending, asked = None, []  # "interrupt" | "breakpoint"; the interrupt values
             for mode, chunk in app.stream(cmd, config, stream_mode=modes):
                 if mode == "custom":
-                    relay_run.custom_event(chunk)  # what a node published with get_stream_writer()
+                    graphelier_run.custom_event(chunk)  # what a node published with get_stream_writer()
                     continue
                 if mode == "messages":
                     continue  # the tracer reports streamed text with the node it belongs to
@@ -305,7 +305,7 @@ def run_once(app, cmd, config, ctl, controls, info):
 
 def retry(args, app, config, ctl, info, got):
     """Run again from a checkpoint of this process, with the module read afresh. Returns the app to use next."""
-    os.environ.update(relay_run.alias_env({str(k): str(v) for k, v in (got.get("env") or {}).items()}))
+    os.environ.update(graphelier_run.alias_env({str(k): str(v) for k, v in (got.get("env") or {}).items()}))
     cp = info.configs.get(got.get("checkpoint"))
     if cp is None:
         emit(event="error", message="that step is not known to this process any more: run the workflow again")
@@ -351,14 +351,14 @@ def main():
             install_mock_llm()
         elif os.environ.get("GRELAY_OPENAI_RESPONSES") == "1":
             install_responses_api()
-        relay_run.track_publishers()
+        graphelier_run.track_publishers()
         mod = load_module(args.module)
         name, app = find_graph(mod)
         controls = supports_controls(app)
         emit(event="start", graph=name, controls=controls)
         if not (args.mock or os.environ.get("GRELAY_MOCK_LLM")):
             warn_unreachable_models()
-        config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "relay"}}
+        config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "graphelier"}}
         callbacks = langfuse_callbacks(_scrubber)
         try:
             callbacks.append(make_tracer())

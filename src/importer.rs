@@ -618,7 +618,7 @@ const ALL_KINDS: [Kind; 11] = [
 ];
 
 /// `Priority agent (AI agent)` -> ("Priority agent", Kind::Agent). This is the docstring the
-/// exporter writes, so a Relay-exported file round-trips with its names and node types.
+/// exporter writes, so a Graphelier-exported file round-trips with its names and node types.
 fn parse_marker(doc: &str) -> Option<(String, Kind)> {
     let doc = doc.trim();
     let open = doc.rfind(" (")?;
@@ -714,7 +714,7 @@ impl Cx<'_> {
         self.resolve_str(&e)
     }
 
-    /// Relay's "for each item" router (`nodegen::map_router_def`): a body that is only
+    /// Graphelier's "for each item" router (`nodegen::map_router_def`): a body that is only
     /// `return _send_each(state, "list", "item", ["a", ...]) or "default"`, with an optional `lambda state, item: ..` for
     /// what a node receives. Gives (list key, item key, default branch, that expression or "").
     fn map_router(&self, d: &DefInfo) -> Option<(String, String, String, String)> {
@@ -929,7 +929,7 @@ struct B<'a, 'b> {
     incoming: HashMap<NodeId, usize>,
     warnings: Vec<String>,
     nodes_src: HashMap<NodeId, NodeSrc>,
-    /// Nodes taken for agents from their code alone (no Relay docstring, no agent constructor).
+    /// Nodes taken for agents from their code alone (no Graphelier docstring, no agent constructor).
     inferred_agents: Vec<NodeId>,
     routers_src: HashMap<NodeId, RouterSrc>,
     /// By the function (its line, or its name when it is not in this file) and the destinations.
@@ -1162,7 +1162,7 @@ impl<'a, 'b> B<'a, 'b> {
                     }
                 }
                 ("checkpointer", Some(("InMemorySaver" | "MemorySaver", _))) => self.g.settings.checkpointer = true,
-                // Relay's own helper: `True` says the graph needs one; the setting only when nothing else explains it
+                // Graphelier's own helper: `True` says the graph needs one; the setting only when nothing else explains it
                 ("checkpointer", Some(("_checkpointer", arg))) => {
                     let explained = self.g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || !n.cfg.approve_tools.is_empty());
                     if matches!(arg, Some(Expr::Name(v)) if v == "True") && !explained {
@@ -1170,7 +1170,7 @@ impl<'a, 'b> B<'a, 'b> {
                     }
                 }
                 ("cache", Some(("InMemoryCache" | "_node_cache", _))) => {}
-                _ => self.warnings.push(format!("compile({name}=…) stays in the source and isn't shown; Run in Relay doesn't use it")),
+                _ => self.warnings.push(format!("compile({name}=…) stays in the source and isn't shown; Run in Graphelier doesn't use it")),
             }
         }
     }
@@ -1205,7 +1205,7 @@ impl<'a, 'b> B<'a, 'b> {
     }
 
     fn conditional(&mut self, source: NodeId, path: &Expr, map: Option<&Expr>, line: usize) {
-        // Relay's form of a branch with several destinations: `lambda state: {"a": ["a:x", "a:y"], ...}[router(state)]`
+        // Graphelier's form of a branch with several destinations: `lambda state: {"a": ["a:x", "a:y"], ...}[router(state)]`
         let fan_out = fan_out_path(path);
         let path = fan_out.as_ref().map_or(path, |(router, _)| router);
         let fn_name = match path {
@@ -2316,7 +2316,7 @@ mod tests {
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     const SAME_NAME: &str = include_str!("../fixtures/same_name_functions.py");
-    /// What Relay's own Export wrote earlier: must come back with names, kinds and routing intact.
+    /// What Graphelier's own Export wrote earlier: must come back with names, kinds and routing intact.
     const TRIAGE: &str = include_str!("../fixtures/support_ticket_triage.py");
 
     fn imp(src: &str) -> Imported {
@@ -2398,7 +2398,7 @@ mod tests {
         assert_eq!((kind("chatbot"), kind("tools")), (Kind::Model, Kind::ToolNode), "the drawn agent loop");
     }
 
-    /// The loop Relay exports for its Model and Tool node types imports back as those types.
+    /// The loop Graphelier exports for its Model and Tool node types imports back as those types.
     #[test]
     fn an_exported_agent_loop_imports_back() {
         let src = "from typing import TypedDict\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.prebuilt import ToolNode\n\n\nclass State(TypedDict):\n    messages: list\n\n\ndef think(state: State) -> dict:\n    \"\"\"Think (Model)\"\"\"\n    return {}\n\n\nrun = ToolNode([])\n\nbuilder = StateGraph(State)\nbuilder.add_node(\"think\", think)\nbuilder.add_node(\"act\", run)\nbuilder.add_edge(START, \"think\")\nbuilder.add_edge(\"think\", \"act\")\nbuilder.add_edge(\"act\", END)\napp = builder.compile()\n";
@@ -2529,13 +2529,13 @@ mod tests {
         assert_eq!(export::patch(&i.graph, i.graph.provenance.as_deref().unwrap()).unwrap(), code);
     }
 
-    /// Relay's export of Command routing and a handoff imports back with the routes and the handoff as dashed (dynamic)
+    /// Graphelier's export of Command routing and a handoff imports back with the routes and the handoff as dashed (dynamic)
     /// edges, the nodes' kinds from their docstrings, and re-exports byte-identically; the code it exports for the same
     /// graph is the fixture.
     #[test]
     fn command_routing_and_handoffs_import_back() {
         let (g, _, _) = crate::model::command_sample();
-        assert_eq!(export::langgraph_python(&g, "Command routing and handoffs"), COMMAND_AUTHORING, "the fixture is what Relay exports");
+        assert_eq!(export::langgraph_python(&g, "Command routing and handoffs"), COMMAND_AUTHORING, "the fixture is what Graphelier exports");
         let i = imp(COMMAND_AUTHORING);
         assert!(i.warnings.is_empty(), "{:?}", i.warnings);
         let id = |s: &str| i.graph.nodes.iter().find(|n| n.ident == s).unwrap();
@@ -2856,7 +2856,7 @@ a = A()
         assert_eq!(g.edges.len(), 4, "{:?}", imported.warnings);
         assert!(node("shout").cfg.pause_before && !node("shout").cfg.pause_after && !node("clean").cfg.pause_before);
         assert!(g.settings.checkpointer);
-        assert_eq!(imported.warnings, vec!["compile(name=…) stays in the source and isn't shown; Run in Relay doesn't use it".to_string()]);
+        assert_eq!(imported.warnings, vec!["compile(name=…) stays in the source and isn't shown; Run in Graphelier doesn't use it".to_string()]);
 
         // the loop keeps the builder from being patched, so Export appends and the source stays as it was
         let dir = crate::safefs::test_dir();

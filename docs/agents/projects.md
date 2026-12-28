@@ -47,22 +47,22 @@ The legacy single-file `*.graphelier.json` reader / writer (format v1). Where ea
 ### `src/projectdir.rs`
 
 project folder (`graphelier-project` v2; a `{"file": ..}` reference may only point into `prompts/` `notes/` `nodes/` `tools/`
-or `description.md`, nothing hidden, no key files (`check_ref`, same rule in `relay_run.py`); `owned_of` = only the
+or `description.md`, nothing hidden, no key files (`check_ref`, same rule in `graphelier_run.py`); `owned_of` = only the
 files Relay itself would write are ever deleted by a Save, a file a manifest merely refers to under another name is read
 but never owned): `to_files` / `from_files` (pure, map of relative path -> text), `read_dir` / `write_dir`, `problems`.
 Definition `graphelier.workflow.json` (nodes addressed by ident), `graphelier.layout.json` (positions only), text in `prompts/`
-`notes/` `nodes/` `tools/` files, schema `schemas/relay.workflow.schema.json` (embedded;
+`notes/` `nodes/` `tools/` files, schema `schemas/graphelier.workflow.schema.json` (embedded;
 `projectdir::tests::the_schema_knows_every_kind_and_setting` fails when a node kind or `NodeCfg` setting is added
 without it). Imported graphs are refused.
 
-CLI: `relay --export-project in.graphelier.json out_dir`, `relay --validate-project dir`, `relay --export dir`. Plan and
+CLI: `grelay --export-project in.graphelier.json out_dir`, `grelay --validate-project dir`, `grelay --export dir`. Plan and
 decisions: `docs/EXPORT_RUNNER_PLAN.md`
 
 ### `src/folder.rs`
 
 project folders in the app (`App::folder`: `Folder { dir, baseline, owned }`, bound with `project_path` = the manifest,
 so `runview::project_dir` is the folder): New dialog (`NewDialog`, `create_project`: folder + blank workflow + runner),
-`open_folder`, `save_to_folder` / `write_folder`, `export_runner`, `update_runner` (writes `relay_run.py`,
+`open_folder`, `save_to_folder` / `write_folder`, `export_runner`, `update_runner` (writes `graphelier_run.py`,
 `requirements.txt` only when missing), the Open / Export drop-downs (`Menu`; Open also lists up to `RECENT_OPEN` = 10
 workflows of `Config::projects` that still exist; when none does, `examples.rs` writes the examples embedded from `workflows/` to `<settings folder>/examples`, never over an existing copy, and lists them, at startup and when Open is clicked), and `watch_folder` (once a second, `App::ui`): compares the baseline
 (text of every file as last read or written) with the disk; a clean tab reloads (`adopt`), a tab with unsaved changes
@@ -89,7 +89,7 @@ watcher, as the file holds the graph only and the link to the source would be lo
 safe writes for everything saved next to files Relay does not control: `write_atomic` (random temp name, `create_new`,
 rename; replaces a link instead of writing through it), `write_new`, `private_dir` / `private_dir_no_link` /
 `create_private` (0700 / 0600: settings, run history), `runtime_dir` (the one place for temp files Python runs:
-`relay-<random>` under the temp folder, created 0700 by this process, re-checked at every use, removed on close; **never
+`graphelier-<random>` under the temp folder, created 0700 by this process, re-checked at every use, removed on close; **never
 use a fixed name under `temp_dir()`**; in tests it lies under `test_dir`, which a waiting `sh` removes when the test
 process ends), `read_text` (regular files only, 16 MB: **read every project, library or import
 file through it**), `contained` / `create_parents_in` / `remove_in` (a folder link inside a project is used only while

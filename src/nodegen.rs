@@ -1,8 +1,8 @@
-//! Python code for nodes built in Relay: node functions, routers, `@tool` functions, the import
+//! Python code for nodes built in Graphelier: node functions, routers, `@tool` functions, the import
 //! block and the tiny helpers the generated code relies on.
 //!
 //! Generated code stays plain LangGraph / LangChain (`create_agent`, `init_chat_model`,
-//! `interrupt`, `RetryPolicy`, `InMemorySaver`): Relay is not needed to run it.
+//! `interrupt`, `RetryPolicy`, `InMemorySaver`): Graphelier is not needed to run it.
 
 use std::collections::BTreeSet;
 
@@ -183,7 +183,7 @@ fn fmt_f(t: f32) -> String {
 }
 
 /// A map router's body (`return _send_each(state, "docs", "doc", ["worker"]) or "default"`): one `Send` per item and
-/// destination, the item under its key next to the rest of the state. Same text in `tools/relay_run.py` (a `runtime` test).
+/// destination, the item under its key next to the rest of the state. Same text in `tools/graphelier_run.py` (a `runtime` test).
 pub const SEND_EACH_HELPER: &str = r#"def _send_each(state, key, item_key, nodes, payload=None):
     """One Send per item of state[key] and node (a "for each item" router). The node receives payload(state, item),
     else the state with the item under item_key."""
@@ -236,7 +236,7 @@ pub fn router_def_in(g: &crate::model::Graph, name: &str, state: &str, n: &Node)
 
 /// A handoff tool of an agent (`NodeCfg::handoffs`): `transfer_to_<node>(task)` ends the agent and continues the run at
 /// `node`, with the task in state key `key` (`Command(goto=node, graph=Command.PARENT)`: the command is for the workflow,
-/// not for the agent's own loop). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// not for the agent's own loop). Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const HANDOFF_HELPER: &str = r#"def _handoff(node, key):
     """The tool `transfer_to_<node>`: ends this agent and continues the run at `node`, the task in state key `key`."""
     from langchain_core.tools import tool
@@ -630,7 +630,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
 }
 
 /// Retry-on exception names and the "on failure, go on at" handler (`NodeCfg::retry_on`, `on_error`). Same text in
-/// `tools/relay_run.py` (a `runtime` test compares them).
+/// `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const RELIABILITY_HELPER: &str = r#"def _exceptions(names):
     """The exception classes a retry policy retries on, by name: built-in (`ValueError`) or `module.Class`."""
     import builtins
@@ -660,7 +660,7 @@ def _on_error(key, target):
     return handler
 "#;
 
-/// The synchronous entry of an async tool (`ToolDef::is_async`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// The synchronous entry of an async tool (`ToolDef::is_async`). Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const SYNC_ALSO_HELPER: &str = r#"def _sync_also(t):
     """Lets an async tool (`async def`) run in a synchronous agent too: a call without a running event loop runs the
     coroutine to its end there, a call from inside one runs it in a worker thread."""
@@ -680,7 +680,7 @@ pub const SYNC_ALSO_HELPER: &str = r#"def _sync_also(t):
 "#;
 
 /// Async node code and node timeouts in a synchronous graph (`NodeCfg::code_async`, `timeout`). Same text in
-/// `tools/relay_run.py` (a `runtime` test compares them).
+/// `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const BOUNDED_HELPER: &str = r#"def _bounded(fn, seconds=0.0):
     """A node function that LangGraph can run synchronously: an `async def` one runs its coroutine to the end, and
     with `seconds` a call gives up after that many seconds with TimeoutError (retries and "on failure" then apply).
@@ -730,7 +730,7 @@ pub const BOUNDED_HELPER: &str = r#"def _bounded(fn, seconds=0.0):
     return node
 "#;
 
-/// Runs a subgraph as one step (`Kind::Subgraph`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// Runs a subgraph as one step (`Kind::Subgraph`). Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const SUBGRAPH_HELPER: &str = r#"def _subgraph_call(graph, state, inputs, outputs, start):
     """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
     workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
@@ -803,7 +803,7 @@ fn fingerprint(dir: &std::path::Path) -> u64 {
     h
 }
 
-/// Reads the workflow of a project folder or of a single `.relay.json` file.
+/// Reads the workflow of a project folder or of a single `.graphelier.json` file.
 pub fn read_subgraph(target: &std::path::Path) -> Result<(crate::model::Graph, String), String> {
     if target.is_file() {
         let text = crate::safefs::read_text(target).map_err(|e| e.to_string())?;
@@ -851,7 +851,7 @@ pub fn subgraph_of(g: &crate::model::Graph, n: &Node) -> Result<Subgraph, String
 pub type KeyPairs = Vec<(String, String)>;
 
 /// The key pairs a subgraph node passes in and takes back: the node's own, else every key both workflows have (in the
-/// subgraph's field order). `relay_run.subgraph_keys` is the same rule.
+/// subgraph's field order). `graphelier_run.subgraph_keys` is the same rule.
 pub fn subgraph_keys(n: &Node, parent: &[(String, String)], child: &[(String, String)]) -> (KeyPairs, KeyPairs) {
     let trimmed = |v: &[(String, String)]| -> Vec<(String, String)> {
         v.iter().map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).filter(|(a, b)| !a.is_empty() && !b.is_empty()).collect()
@@ -899,7 +899,7 @@ pub fn subgraph_def(g: &crate::model::Graph, n: &Node, state: &str) -> String {
 /// The workflow state for tools that read it (`ToolDef::reads_state`): the agent node sets it while its agent runs, the
 /// tool body starts with `state = _state()`. A context variable, because the agent runs a graph of its own (LangGraph's
 /// `InjectedState` would give that graph's messages, not the workflow's keys); tool calls in worker threads see it.
-/// Same text in `tools/relay_run.py`.
+/// Same text in `tools/graphelier_run.py`.
 pub const STATE_HELPER: &str = r#"_STATE = contextvars.ContextVar("graphelier_state", default=None)
 _WRITES = contextvars.ContextVar("graphelier_writes", default=None)
 
@@ -933,7 +933,7 @@ def _tools_see(state, writes=()):
             written[key] = old + value if isinstance(old, list) and isinstance(value, list) else value
 "#;
 
-/// The text a tool's exception becomes when `ToolDef::errors_to_model` is set (same in `tools/relay_run.py`).
+/// The text a tool's exception becomes when `ToolDef::errors_to_model` is set (same in `tools/graphelier_run.py`).
 pub const TOOL_ERROR_RETURN: &str = "return f\"error: {type(e).__name__}: {e}\"";
 
 pub fn tool_def(t: &ToolDef) -> String {
@@ -1001,7 +1001,7 @@ def _system_messages(own: str, file: str = "", text: str = "") -> list:
 
 const SECTIONS_HELPER: &str = "def _sections(state: dict, items) -> str:\n    \"\"\"Labelled blocks for the outputs of earlier steps; empty values are left out.\"\"\"\n    out = \"\"\n    for label, key in items:\n        value = state.get(key)\n        if value not in (None, \"\", [], {}):\n            out += f\"\\n\\n## {label}\\n{value}\"\n    return out\n";
 
-/// Tool-result clearing in chunks of `keep`, so the prompt cache keeps matching (same text as `relay_run.chunked_clear_edit`).
+/// Tool-result clearing in chunks of `keep`, so the prompt cache keeps matching (same text as `graphelier_run.chunked_clear_edit`).
 pub const CHUNKED_CLEAR_HELPER: &str = "class _ChunkedClearToolUses(ClearToolUsesEdit):\n    \"\"\"ClearToolUsesEdit that clears older tool results in chunks of `keep`, not one per call.\n\n    The plain edit clears everything but the latest `keep` results on every call once past\n    `trigger`, so each new result changes the conversation in the middle and the provider's\n    prompt cache stops matching (every call re-reads the whole history). Here the number of\n    cleared results only moves in steps of `keep`: the text sent stays the same for `keep`\n    tool results in a row, and between `keep` and 2 * `keep` recent results stay readable.\n    \"\"\"\n\n    def apply(self, messages, *, count_tokens):\n        from dataclasses import replace\n\n        from langchain_core.messages import ToolMessage\n\n        total = sum(isinstance(m, ToolMessage) for m in messages)\n        step = max(self.keep, 1)\n        cleared = max(0, (total - self.keep) // step * step)\n        ClearToolUsesEdit.apply(replace(self, keep=total - cleared), messages, count_tokens=count_tokens)\n        if not self.clear_tool_inputs:\n            return\n        # the Responses API repeats a call's arguments in the message content: empty those of cleared calls too\n        for i, m in enumerate(messages):\n            ids = (getattr(m, \"response_metadata\", None) or {}).get(\"context_editing\", {}).get(\"cleared_tool_inputs\")\n            if ids and isinstance(m.content, list):\n                blocks = [\n                    dict(b, arguments=\"{}\") if isinstance(b, dict) and b.get(\"type\") == \"function_call\" and b.get(\"call_id\") in ids else b\n                    for b in m.content\n                ]\n                messages[i] = m.model_copy(update={\"content\": blocks})\n";
 
 /// Context editing of an agent; the node's numbers win, 0 = from the environment (design rule: no built-in values).
@@ -1009,7 +1009,7 @@ const CONTEXT_EDITS_HELPER: &str = "def _context_edits(keep: int = 0, trigger: i
 
 /// Retry of a model call that failed mid-answer: `_stream_retry` inside an agent (after the model fallback list, so the
 /// same model is tried again first), `_retried` around a router's or a Model node's call. The summarising call needs none:
-/// LangChain makes up to three attempts itself. Same text in `tools/relay_run.py`.
+/// LangChain makes up to three attempts itself. Same text in `tools/graphelier_run.py`.
 pub const STREAM_RETRY_HELPER: &str = r#"def _retry_wait(model, error, tried):
     """Seconds before a model call that failed after the answer had started (an error sent in the stream, a dropped
     connection) is sent again, or None when the error is not one to retry or no retry is left. The provider's client
@@ -1071,7 +1071,7 @@ def _stream_retry() -> list:
 "#;
 
 /// Limits on the model and tool calls of one agent run (`LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS`), and the note after a
-/// streak of calls that only looked things up (`LLM_MAX_LOOKUPS`). Same text in `tools/relay_run.py`.
+/// streak of calls that only looked things up (`LLM_MAX_LOOKUPS`). Same text in `tools/graphelier_run.py`.
 pub const CALL_LIMITS_HELPER: &str = r#"def _call_limits(model: int = 0, tools: int = 0) -> list:
     """Limits on the model and tool calls of one agent run: each the node's own number, else LLM_MAX_MODEL_CALLS /
     LLM_MAX_TOOL_CALLS (whole numbers), else no limit. The model limit ends the agent, the tool limit refuses further calls.
@@ -1157,7 +1157,7 @@ pub const CALL_LIMITS_HELPER: &str = r#"def _call_limits(model: int = 0, tools: 
 
 /// `response_format=` of an agent with a structured answer (`NodeCfg::answer_fields`): the model fills the fields through
 /// a tool named after the node (`ToolStrategy`, so any model that calls tools can do it); the agent's output key gets
-/// them as a dict. Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// them as a dict. Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const ANSWER_FORMAT_HELPER: &str = r#"def _answer_format(name: str, fields: list):
     """A structured answer: `fields` is [(name, type, description)]. The name `a.b` is field b of the object (or of each
     object of the list) `a`, listed before it. Types: str, int, float, bool, list[str], object, list[object] and
@@ -1187,7 +1187,7 @@ pub const ANSWER_FORMAT_HELPER: &str = r#"def _answer_format(name: str, fields: 
 "#;
 
 /// Summarising of long conversations (`SummarizationMiddleware`), env-first like `_context_edits`. Same text in
-/// `tools/relay_run.py` (a `runtime` test compares them).
+/// `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const SUMMARIZATION_HELPER: &str = r#"def _summarization(model, after: int = 0, keep: int = 0) -> list:
     """Summarising of older messages: past `after` tokens they are replaced by a summary the agent's model writes,
     keeping the latest `keep` messages as they are.
@@ -1273,7 +1273,7 @@ pub const SUMMARIZATION_HELPER: &str = r#"def _summarization(model, after: int =
 "#;
 
 /// Model fallback (`ModelFallbackMiddleware`): the node's own models, else `LLM_FALLBACK_MODELS`, else off. Same text in
-/// `tools/relay_run.py` (a `runtime` test compares them).
+/// `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const MODEL_FALLBACK_HELPER: &str = r#"def _model_fallback(make, models=()) -> list:
     """Model fallback: when a model call fails, the same call goes to each of these models in turn.
 
@@ -1288,7 +1288,7 @@ pub const MODEL_FALLBACK_HELPER: &str = r#"def _model_fallback(make, models=()) 
     return [ModelFallbackMiddleware(*[make(name) for name in names])]
 "#;
 
-/// Human approval of tool calls (`HumanInTheLoopMiddleware`). Same text in `tools/relay_run.py`.
+/// Human approval of tool calls (`HumanInTheLoopMiddleware`). Same text in `tools/graphelier_run.py`.
 pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
     """Human approval of tool calls: a call to one of `names` stops the run (an interrupt) until a person answers
     approve, edit (run it with other arguments) or reject (the model reads the reason). Needs a checkpointer.
@@ -1301,7 +1301,7 @@ pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
     return [HumanInTheLoopMiddleware(interrupt_on={name: allowed for name in names}, description_prefix="Approve this tool call")]
 "#;
 
-/// MCP tools for an agent (`mcp.rs`). Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// MCP tools for an agent (`mcp.rs`). Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const MCP_HELPER: &str = r#"_MCP_LISTED = {}
 _MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
 
@@ -1439,7 +1439,7 @@ def _mcp_tools(name, server):
     return out
 "#;
 
-/// An LLM router's question and how its answer is read. Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// An LLM router's question and how its answer is read. Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 /// The default instruction gives the prompt routers always had.
 pub const ASK_ROUTE_HELPER: &str = r#"def _routes(reply, routes, router="") -> list:
     """The routes a reply names, for a router that may take several; the last route, with a note, when it names none."""
@@ -1487,10 +1487,10 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
     return _route(answer.get("route", ""), routes, router)
 "#;
 
-/// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/relay_run.py`).
+/// Reads the `STATUS:` / `VERDICT:` line of a report for deterministic routing (same text in `tools/graphelier_run.py`).
 pub const STATUS_HELPER: &str = "def _status(text) -> str:\n    \"\"\"The value of the first `STATUS: x` or `VERDICT: x` line of a report, in lower case (\"\" when there is none).\n\n    Lets a router rule compare exactly (`status(state.test_report) == \"pass\"` never matches `pass_needs_seam`)\n    instead of asking a model. Markdown around the label (`**STATUS:** pass`, `# Verdict: approve`) is ignored.\n    \"\"\"\n    for line in str(text or \"\").splitlines():\n        m = re.match(r\"[\\s#>*`]*(?:status|verdict)[\\s*`]*:[\\s*`]*([\\w-]+)\", line, re.I)\n        if m:\n            return m.group(1).lower()\n    return \"\"\n";
 
-/// How an LLM router reads its model's reply. The same text is in `tools/relay_run.py` (a `runtime` test compares them).
+/// How an LLM router reads its model's reply. The same text is in `tools/graphelier_run.py` (a `runtime` test compares them).
 /// A route is taken when the whole reply or its first line is its name (markdown, quotes and punctuation around it
 /// ignored), or when exactly one name appears as a whole word (`pass` is not found in `pass_needs_seam`). Otherwise the
 /// last route is taken, as before, but no longer silently: a line on stderr names the reply (the run log shows it).
@@ -1516,7 +1516,7 @@ pub const ROUTE_HELPER: &str = r#"def _route(reply, routes, router="") -> str:
     return names[-1]
 "#;
 
-/// `temperature=` from an environment variable (an LLM router's, when the node sets none). Same text in `tools/relay_run.py`.
+/// `temperature=` from an environment variable (an LLM router's, when the node sets none). Same text in `tools/graphelier_run.py`.
 pub const ENV_TEMPERATURE_HELPER: &str = r#"def _env_temperature(name: str) -> dict:
     """`temperature=` from the environment variable `name`; nothing when it is unset (the provider's default)."""
     value = os.environ.get(name, "").strip()
@@ -1528,8 +1528,8 @@ pub const ENV_TEMPERATURE_HELPER: &str = r#"def _env_temperature(name: str) -> d
         raise ValueError(f"{name} must be a number, got {value!r}") from None
 "#;
 
-/// The checkpointer of a compiled graph, from `CHECKPOINT_URL` (same text in `tools/relay_run.py`; a `runtime` test compares
-/// them). Relay's own runs remove the variable first (`tools/relay_runner.py`): checkpoints hold raw state the scrubber has
+/// The checkpointer of a compiled graph, from `CHECKPOINT_URL` (same text in `tools/graphelier_run.py`; a `runtime` test compares
+/// them). Graphelier's own runs remove the variable first (`tools/graphelier_runner.py`): checkpoints hold raw state the scrubber has
 /// not seen, so the app never writes them to disk.
 const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: int = 0) -> list:
     """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages, the older
@@ -1701,7 +1701,7 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         out[key] = _text(reply.content)
     return out"#;
 
-/// The Tool node of a drawn loop. Same text in `tools/relay_run.py`.
+/// The Tool node of a drawn loop. Same text in `tools/graphelier_run.py`.
 pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=0, writes=()):
     """The Tool node of a drawn agent loop: `tools` (a ToolNode) runs the calls of the latest reply, and its tools see
     the workflow state. A call to a tool named in `ask` waits for a person first (the same interrupt as an agent's
@@ -1757,7 +1757,7 @@ pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=
 
     return run"#;
 
-/// The node cache of a graph with cached nodes. Same text in `tools/relay_run.py`.
+/// The node cache of a graph with cached nodes. Same text in `tools/graphelier_run.py`.
 pub const CACHE_HELPER: &str = r#"def _node_cache():
     """Where cached node results are kept, from CACHE_URL: in memory (unset or "memory"), sqlite:PATH (or a path ending
     in .db) or redis://.... A durable one also serves later runs, so results of a node you changed stay until they expire."""
@@ -1818,7 +1818,7 @@ pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
     raise ValueError(f"CHECKPOINT_URL must be memory, sqlite:PATH (or a path ending in .db) or postgresql://..., got {scheme}")
 "#;
 
-/// Tool choice and parallel tool calls. Same text in `tools/relay_run.py` (a `runtime` test compares them).
+/// Tool choice and parallel tool calls. Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const TOOL_SETTINGS_HELPER: &str = r#"def _tool_settings(choice: str = "", parallel=None) -> tuple:
     """How a model uses its tools. `choice`: auto, required, none or a tool name (else LLM_TOOL_CHOICE); `parallel`:
     may one reply call several tools (else LLM_PARALLEL_TOOL_CALLS, 1 or 0). Empty / None = the provider's default."""
@@ -1871,7 +1871,7 @@ def _bind_tools(model, tools, choice: str = "", parallel=None):
     return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 "#;
 
-/// `**_llm_options(..)` of every model call: the same text is in `tools/relay_run.py` (a `runtime` test compares them).
+/// `**_llm_options(..)` of every model call: the same text is in `tools/graphelier_run.py` (a `runtime` test compares them).
 pub const LLM_OPTIONS_HELPER: &str = r#"def _llm_options(reasoning: str = "", **own) -> dict:
     """Request options of a model call. Each is the node's own value (`own`: timeout, max_retries, max_tokens, top_p, seed;
     `extra` and `reasoning`), else its environment variable, else unset (the provider's default): LLM_TIMEOUT (seconds),

@@ -1,5 +1,5 @@
-//! Three-way merge of a project folder: what Relay holds now ("mine"), what is on disk now ("theirs") and what
-//! both started from (the baseline: the files as Relay last read or wrote them).
+//! Three-way merge of a project folder: what Graphelier holds now ("mine"), what is on disk now ("theirs") and what
+//! both started from (the baseline: the files as Graphelier last read or wrote them).
 //!
 //! Pure text logic, no UI. `Merge::new` splits every file that differs into **chunks** (diff3): a run of lines that
 //! is the same on all three sides, or a change. A change is `OnlyMine` / `OnlyTheirs` when one side kept the

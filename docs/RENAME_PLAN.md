@@ -1,6 +1,6 @@
 # Rename plan: Relay -> Graphelier
 
-Status: **phases 0 to 3 done: both names are read, new files and the settings folder have the new names.** Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
+Status: **phases 0 to 4 done: the app, the command and everything it writes have the new names.** Open from phase 4: the macOS app id. Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
 `0561724`.
 
 ## 0. Names and decisions
@@ -135,7 +135,7 @@ Each phase is its own commit and leaves everything working. Compatibility comes 
 | 1. Read both (done) | `brand.rs`; readers accept both names (H3, H5, M2, M4, M8); shell tool protects both folders (H2) | Nothing visible changed; every fixture also loads in its new-name form |
 | 2. Write new (done) | New formats, file names, variables, package, tags, generated code (`brand::WRITE`); a further revision of the templates that read `RELAY_*` | A legacy project saves with no file renamed; a new one has no "relay" in it (left: the runner, which reads both, and what the tools protect or share) |
 | 3. Move user data (done) | Settings folder, venv rule, history folder (H1, M3, M5, M6) | Tests for each case in 3.2, including a failed rename |
-| 4. Visible name | Crate, binary, bundle, title, logo, UI text, `git mv` of `tools/relay_*.py`, schema | Built app checked on screen in light and dark |
+| 4. Visible name (done, except the macOS app id) | Crate, binary, bundle, title, logo, UI text, `git mv` of `tools/relay_*.py`, schema | Built app checked on screen in light and dark |
 | 5. Convert command | Section 3.4 | WeatherHelper converted, validated and run; the user decides on the other saved workflows |
 | 6. Documents | README, AGENTS.md, `docs/`, examples, release notes | `doc_check` passes; leftovers test passes |
 
@@ -146,7 +146,8 @@ Release notes collected so far: a module exported before reads `RELAY_*` only; t
 (it still brings `relay_tools`), so uninstall `relay-tools` before installing it; an existing `requirements.txt` is not
 changed and the runner still accepts `relay-tools`; new projects cannot be opened by an older build; close the old build before
 the first start, and an old build started later begins with empty settings; a project folder or exported module with an old copy
-of the shell or file tools, run outside the app, does not know that `~/.graphelier` is private: update its tools.
+of the shell or file tools, run outside the app, does not know that `~/.graphelier` is private: update its tools; the command is now `grelay`, so change
+scripts that call `relay`; `Relay.app` is not replaced by `Graphelier.app`, delete it yourself.
 
 ## 5. Checks
 
@@ -173,5 +174,5 @@ rename; a macOS bundle.
 
 ## 7. Still to decide
 
-1. The macOS bundle id (M10): needs a domain you own. Blocks phase 4.
+1. The macOS bundle id (M10): needs a domain you own. `Graphelier.app` has the old id until then; decide before it is published.
 2. How long old names are read. Recommended: until 1.0, then decide.

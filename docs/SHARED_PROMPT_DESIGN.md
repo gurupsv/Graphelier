@@ -71,9 +71,9 @@ The typed text has no variable: it is content, like a system prompt, not a tunab
 | Area | Change |
 | --- | --- |
 | `model.rs` | two `Settings` fields, one `NodeCfg` field, a check for an absolute or `..` path |
-| `schemas/relay.workflow.schema.json`, `project.rs`, `projectdir.rs` | the three keys, written only when set |
+| `schemas/graphelier.workflow.schema.json`, `project.rs`, `projectdir.rs` | the three keys, written only when set |
 | `nodegen.rs`, `export.rs` | a `_with_shared(system)` helper, emitted only when used |
-| `tools/relay_run.py` | the same helper and checks, same error text; bump `RUNTIME_VERSION` |
+| `tools/graphelier_run.py` | the same helper and checks, same error text; bump `RUNTIME_VERSION` |
 | `runview.rs` | set `RELAY_PROJECT_DIR` when a file is configured |
 | `env.rs`, `settings_view.rs`, `inspector.rs` | preset, section, checkbox |
 | `README.md`, `docs/USER_FEATURES.md`, `docs/agents/model.md` | description |

@@ -30,7 +30,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   source code. `run_shell` judges `cp` / `mv` / `install` / `touch` ... in command position only, and redirects by their
   target; it remembers its last six commands, so two that take turns are a loop too. CodeGraph tools sync only when the
   names, sizes or times of the project's files changed since the last sync of the process.  MCP calls have no timeout unless `GRELAY_MCP_TIMEOUT` is set (helper text in `nodegen.rs` and
-  `relay_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
+  `graphelier_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
   and process trees are ended with `taskkill` (not tried on Windows).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
   `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from the author's own coding-agent framework's
@@ -151,22 +151,22 @@ root. Start at [AGENTS.md](../../AGENTS.md).
     runtime
     sets the same annotation on the function after `exec`.
   * A tool that reads the state starts with `state = _state()`; agents with such a tool, and a drawn loop's Tool node, run inside
-    `with _tools_see(state):` (`nodegen::STATE_HELPER`, same text in `relay_run.py`, which wraps every agent call).
+    `with _tools_see(state):` (`nodegen::STATE_HELPER`, same text in `graphelier_run.py`, which wraps every agent call).
     This is a context variable, not LangGraph's `InjectedState`: the agent runs its own graph, whose state is its
-    messages. Tool calls in worker threads see it. `toolpkg::from_package` / `relay_run.from_package` keep such tools
+    messages. Tool calls in worker threads see it. `toolpkg::from_package` / `graphelier_run.from_package` keep such tools
     inline, because a packaged copy would have its own unset variable.
   * `errors_to_model`: the generated body is wrapped in `try` / `except Exception as e: return f"error: ..."`
     (`TOOL_ERROR_RETURN`); the runtime wraps the function (`functools.wraps`, so the schema stays).
   * `is_async` (file key `async`, 4.3b): `@tool async def ..`, then `name = _sync_also(name)`. The helper is
-    `nodegen::SYNC_ALSO_HELPER`, with the same text in `relay_run.py`. It sets the tool's `func` to a function that
+    `nodegen::SYNC_ALSO_HELPER`, with the same text in `graphelier_run.py`. It sets the tool's `func` to a function that
     runs the coroutine with `asyncio.run`, in a worker thread when a loop is running, because agents invoke tools
     synchronously.
     * The runtime builds `async def`, wraps errors with an async wrapper, then `_sync_also(tool(fn))`.
-    * Async tools stay inline in Package mode (`toolpkg::from_package` = `relay_run.from_package`).
+    * Async tools stay inline in Package mode (`toolpkg::from_package` = `graphelier_run.from_package`).
   * `writes` (comma separated keys): `_write_state(key, value)` collects into the `_tools_see(state, keys)` block, and
     the node returns what was written. `artifact` = `response_format="content_and_artifact"`; `models` = code emitted
     before the tool (the runtime `exec`s it). Such writing tools stay inline in Package mode.
-  * Checks have the same texts in `ToolDef::option_problems` and `relay_run.tool_option_problems`.
+  * Checks have the same texts in `ToolDef::option_problems` and `graphelier_run.tool_option_problems`.
   * Tests: `runner::tests::tools_describe_their_parameters_read_the_state_and_return_errors_to_the_model` (module and
     runtime, scripted model) and `toollib::tests::tool_options_round_trip_and_leave_the_hash_of_other_tools_alone`.
 ## Modules
@@ -220,7 +220,7 @@ tool, origin, state }> }`), `update(path, lib)` (replaces untouched copies: Rela
 written when nothing changed), `find(path)` (a project folder, a file, or every project folder and `*.graphelier.json` below
 a folder, skipping `.git` `node_modules` `target` venvs `.relay`, links not followed).
 
-CLI: `relay --check-tools [--library DIR]... PATH...` and `relay --update-tools ...` print
+CLI: `grelay --check-tools [--library DIR]... PATH...` and `grelay --update-tools ...` print
 `status<TAB>path<TAB>tool<TAB>detail` for every linked tool that is not current and a `summary` line; exit 0 = all
 current, 1 = something out of date (after an update: left, such as an edited copy whose source also moved), 2 = a path
 could not be read or no usage. `--library` folders come before the settings folder's library.
@@ -240,7 +240,7 @@ id is not a Python name are left out), `write` (replaces the `graphelier_tools` 
 `safefs::runtime_dir`, rebuilt for every local run and put in front of `PYTHONPATH` by `runview::run_env`). **Package
 mode** = `Settings::package_tools` (saved as `"tool_source": "package"`): `from_package(g, t)` is true for a tool with
 an `origin` whose name is still its library id; those are imported (`from graphelier_tools import x` in
-`export::langgraph_python`, `package_tool` in `tools/relay_run.py`) instead of written / built from the snapshot,
+`export::langgraph_python`, `package_tool` in `tools/graphelier_run.py`) instead of written / built from the snapshot,
 everything else stays inline. **The Rust rule and the Python rule must stay equal.** `requirements(g)` adds
 `graphelier-tools>=0.N.0` (N = sum of the revisions the copies were taken at: the package is at least that). A missing
 package is a clean `DefinitionError` (exit 2); a package at another revision than the copy runs with a note on stderr.
@@ -296,9 +296,9 @@ byte-identical), `problems` (same texts as the runtime), `vars` (for `ci::contra
 `_mcp_tools` gets).
 
 An agent's tool entry `mcp:<name>` enables the server. **A literal secret in a header or URL is refused**: `problems`
-reports it (`literal_secret` / `clean_url`; `_literal_secret` / `_url_secret` in `relay_run.py`, keep the two in step)
+reports it (`literal_secret` / `clean_url`; `_literal_secret` / `_url_secret` in `graphelier_run.py`, keep the two in step)
 and `McpServer::cleaned` removes it from everything written (`to_json`, `py`, share file, settings). Generated code:
-`tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `relay_run.py`): lists the tools once per
+`tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `graphelier_run.py`): lists the tools once per
 process with `langchain-mcp-adapters` and wraps each async tool in a synchronous `StructuredTool` that runs one session
 per call and returns its text. `keep_session` (dict key `session`) holds one session on a loop of its own thread for the
 whole process; `resources` / `prompts` add `<name>_read_resource` / `<name>_get_prompt`. These keys are written only

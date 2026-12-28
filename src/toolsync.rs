@@ -1,8 +1,8 @@
 //! Keeping the tool copies of many workflows current (phase 3 of the plan for starter tools, `docs/SETTINGS_WINDOW_DESIGN.md` 3.6).
 //!
 //! A workflow holds *copies* of tools (see `toollib`); this module looks at saved workflows (project folders and
-//! `.relay.json` files) without opening a window: `scan` says how each linked tool stands, `update` brings the copies
-//! nobody edited up to date and writes the result. It serves `relay --check-tools` / `--update-tools` (a CI gate and a
+//! `.graphelier.json` files) without opening a window: `scan` says how each linked tool stands, `update` brings the copies
+//! nobody edited up to date and writes the result. It serves `grelay --check-tools` / `--update-tools` (a CI gate and a
 //! one-command update for every pipeline of a repository) and the *Workflows* card of the Tool library page.
 //!
 //! Rules (the same as for the buttons of a tool card): an edited copy is never replaced, a library tool is replaced only
@@ -117,7 +117,7 @@ fn load(path: &Path) -> Result<Wf, String> {
         let l = project::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(Wf { target: Target::File(path.to_path_buf()), name: l.name, workspace: l.workspace.unwrap_or_default(), graph: l.graph });
     }
-    Err(format!("{} is not a Relay project (a folder with {} or a .graphelier.json file)", path.display(), brand::WRITE.manifest))
+    Err(format!("{} is not a Graphelier project (a folder with {} or a .graphelier.json file)", path.display(), brand::WRITE.manifest))
 }
 
 /// The linked tools of `g` and where each stands.
@@ -131,7 +131,7 @@ pub fn scan(path: &Path, lib: &Library) -> Result<Scan, String> {
     Ok(Scan { path: path.to_path_buf(), items: items(&wf.graph, lib), name: wf.name })
 }
 
-/// Replace the copies in `g` that nobody edited and whose source has moved on: Relay's templates (`tooltpl::refresh`) and
+/// Replace the copies in `g` that nobody edited and whose source has moved on: Graphelier's templates (`tooltpl::refresh`) and
 /// the tools of `lib`. Edited copies, detached tools and sources that are not found stay as they are.
 pub fn update_graph(g: &mut Graph, lib: &Library) -> Vec<Change> {
     let mut done: Vec<Change> = tooltpl::refresh(&mut g.tools)
@@ -184,7 +184,7 @@ pub fn update(path: &Path, lib: &Library) -> Result<Updated, String> {
 const SKIP: [&str; 10] = [".git", "node_modules", "target", ".venv", "venv", ".relay", ".graphelier", "__pycache__", "relay_tools", "graphelier_tools"];
 
 /// The workflows at `path`: the path itself when it is a project folder or a file, else every project folder and
-/// `*.relay.json` file below it (a project folder is not searched further; links are not followed).
+/// `*.graphelier.json` file below it (a project folder is not searched further; links are not followed).
 pub fn find(path: &Path) -> Vec<PathBuf> {
     if path.is_file() || projectdir::is_project(path) {
         return vec![path.to_path_buf()];
@@ -220,11 +220,11 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 fn usage(cmd: &str) -> i32 {
-    eprintln!("usage: relay {cmd} [--library DIR]... PATH...   (PATH: a project folder, a .relay.json file, or a folder to search)");
+    eprintln!("usage: grelay {cmd} [--library DIR]... PATH...   (PATH: a project folder, a .graphelier.json file, or a folder to search)");
     2
 }
 
-/// `relay --check-tools PATH...` and `relay --update-tools PATH...`: print one tab-separated line per linked tool
+/// `grelay --check-tools PATH...` and `grelay --update-tools PATH...`: print one tab-separated line per linked tool
 /// (`status path tool detail`), then a `summary` line. Exit code 0 when every linked tool is current, 1 when one is
 /// out of date (after an update: one that could not be updated), 2 when a path could not be read.
 pub fn run_cli(update_mode: bool, args: &[std::ffi::OsString]) -> i32 {
@@ -253,7 +253,7 @@ pub fn run_cli(update_mode: bool, args: &[std::ffi::OsString]) -> i32 {
     for root in &paths {
         let found = find(root);
         if found.is_empty() {
-            eprintln!("error: no Relay workflow found at {}", root.display());
+            eprintln!("error: no Graphelier workflow found at {}", root.display());
             errors += 1;
         }
         for p in found {

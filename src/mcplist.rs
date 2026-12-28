@@ -1,5 +1,5 @@
 //! "List tools" for an MCP server in State & tools: a short Python process connects to the server, as a run would
-//! (`relay_run._mcp_tools`), and reports the names it offers. Only on a click: it starts the command the workflow names.
+//! (`graphelier_run._mcp_tools`), and reports the names it offers. Only on a click: it starts the command the workflow names.
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -14,8 +14,8 @@ use crate::scrub::Scrubber;
 const SCRIPT: &str = r#"
 import ast, json, sys
 sys.path.insert(0, sys.argv[1])
-import relay_run
-tools = relay_run._mcp_tools(sys.argv[2], ast.literal_eval(sys.argv[3]))
+import graphelier_run
+tools = graphelier_run._mcp_tools(sys.argv[2], ast.literal_eval(sys.argv[3]))
 print(json.dumps([[t.name, (t.description or "").strip().split("\n")[0]] for t in tools]))
 "#;
 

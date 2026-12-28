@@ -55,7 +55,7 @@ impl Filter {
 /// A row of the list. A step is named by its pass and its place in it, which stays put while a live run grows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
-    /// What Relay noted before the run began.
+    /// What Graphelier noted before the run began.
     Intro,
     Pass(usize),
     Step(Option<usize>, usize),

@@ -161,8 +161,8 @@ module per tool) for you to publish. Local runs build it themselves.
 **From a terminal or CI:**
 
 ```bash
-relay --check-tools PATH...    # print outdated tools; exit 1 when there are any
-relay --update-tools PATH...   # replace untouched copies
+grelay --check-tools PATH...    # print outdated tools; exit 1 when there are any
+grelay --update-tools PATH...   # replace untouched copies
 ```
 
 `PATH` is a project folder, a `.graphelier.json` file, or a folder to search. `--library DIR` adds a library folder.
@@ -177,7 +177,7 @@ Relay's starter tools are versioned too.
   to v3**, **Show changes**, **Revert** and **Save to library**.
 - **Library tools** are not refreshed automatically; they show **Update**.
 - In workflows saved before this feature, tools that exactly match a shipped version are linked when opened. Others with a
-  template's name offer **Link to Relay's template**.
+  template's name offer **Link to Graphelier's template**.
 
 ## Team sharing
 

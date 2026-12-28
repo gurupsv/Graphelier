@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# build_production.sh - build Relay release binaries and package them for
+# build_production.sh - build Graphelier release binaries and package them for
 # macOS, Linux and Windows.
 #
 #   ./build_production.sh [options] [target ...]
@@ -14,8 +14,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-BIN=relay
-APP_NAME=Relay
+BIN=grelay
+APP_NAME=Graphelier
 
 # --- configuration (environment; nothing here is a hidden default of the app) -----------------
 DIST_DIR="${DIST_DIR:-$ROOT/dist}"                    # where the archives are written
@@ -36,16 +36,16 @@ usage() {
 Usage: ./build_production.sh [options] [target ...]
 
 Builds optimised, stripped release binaries and packages them into ./dist
-(archives named relay-<version>-<platform>.<zip|tar.gz>, plus SHA256SUMS).
+(archives named grelay-<version>-<platform>.<zip|tar.gz>, plus SHA256SUMS).
 
 Targets (default: host, the platform this script runs on):
-  macos-universal   Relay.app (arm64 + x86_64), zipped            needs a Mac
-  macos-arm64       Relay.app, Apple Silicon only                  needs a Mac
-  macos-x64         Relay.app, Intel only                          needs a Mac
-  linux-x64         relay + README, tar.gz        (glibc >= $LINUX_GLIBC when built with zig)
-  linux-arm64       relay + README, tar.gz
-  windows-x64       relay.exe + README, zip
-  windows-arm64     relay.exe + README, zip
+  macos-universal   Graphelier.app (arm64 + x86_64), zipped            needs a Mac
+  macos-arm64       Graphelier.app, Apple Silicon only                  needs a Mac
+  macos-x64         Graphelier.app, Intel only                          needs a Mac
+  linux-x64         grelay + README, tar.gz        (glibc >= $LINUX_GLIBC when built with zig)
+  linux-arm64       grelay + README, tar.gz
+  windows-x64       grelay.exe + README, zip
+  windows-arm64     grelay.exe + README, zip
   macos | linux | windows   every architecture of that platform
   all               macos + linux + windows
   host              the platform and architecture you are on
@@ -69,11 +69,11 @@ Environment:
   LINUX_BUILDER     auto (default), native or zig;  LINUX_GLIBC  glibc floor for zig (default 2.17)
   CODESIGN_IDENTITY macOS signing identity (default "-" = ad hoc signature, enough to run locally;
                     a Developer ID identity signs with the hardened runtime. Notarisation is not done here)
-  BUNDLE_ID         CFBundleIdentifier of Relay.app
+  BUNDLE_ID         CFBundleIdentifier of Graphelier.app
 
 Examples:
   ./build_production.sh                      # this machine's platform
-  ./build_production.sh macos                # universal Relay.app
+  ./build_production.sh macos                # universal Graphelier.app
   ./build_production.sh --install-deps all   # everything, installing what is missing
   ./build_production.sh linux-x64 windows-x64
 EOF
@@ -247,7 +247,7 @@ bin_path() { # triple
 # --- packaging ---------------------------------------------------------------------------------
 STAGE=""
 make_stage() {
-  STAGE="$(mktemp -d "${TMPDIR:-/tmp}/relay-dist.XXXXXX")"
+  STAGE="$(mktemp -d "${TMPDIR:-/tmp}/grelay-dist.XXXXXX")"
 }
 cleanup() { [ -z "$STAGE" ] || rm -rf "$STAGE"; }
 trap cleanup EXIT
@@ -428,13 +428,13 @@ done
 setup_toolchain
 VERSION="$(cargo_version)"
 [ -n "$VERSION" ] || die "could not read the version from Cargo.toml"
-RESULTS="$(mktemp "${TMPDIR:-/tmp}/relay-results.XXXXXX")"
+RESULTS="$(mktemp "${TMPDIR:-/tmp}/grelay-results.XXXXXX")"
 trap 'cleanup; rm -f "$RESULTS"' EXIT
 
 # Release binaries are stripped (see compile()); this is done through the environment rather
 # than Cargo.toml so `cargo build --release` during development keeps its symbols.
 
-log "Relay $VERSION  host=$HOST_OS-$HOST_ARCH  targets: ${TARGETS[*]}"
+log "$APP_NAME $VERSION  host=$HOST_OS-$HOST_ARCH  targets: ${TARGETS[*]}"
 if [ "$HAVE_RUSTUP" = 1 ]; then echo "toolchain: $RUST_TOOLCHAIN ($("${RUSTC[@]}" -V))"; fi
 if [ "$DRY_RUN" = 1 ]; then echo "(dry run: nothing is built)"; fi
 

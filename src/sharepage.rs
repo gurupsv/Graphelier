@@ -173,14 +173,14 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             if kit::small_button(ui, "Choose…", "Pick an existing share file") {
-                if let Some(p) = rfd::FileDialog::new().set_title("Choose a Relay share file").add_filter("Relay share file", &["json"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().set_title("Choose a Graphelier share file").add_filter("Graphelier share file", &["json"]).pick_file() {
                     self.settings_tab.share.path = p.display().to_string();
                     self.settings_tab.share.existing = None;
                     self.remember_share_file(now);
                 }
             }
             if kit::small_button(ui, "Save as…", "Choose where the export goes") {
-                let mut dlg = rfd::FileDialog::new().set_title("Export to a share file").add_filter("Relay share file", &["json"]).set_file_name(share::FILE_NAME);
+                let mut dlg = rfd::FileDialog::new().set_title("Export to a share file").add_filter("Graphelier share file", &["json"]).set_file_name(share::FILE_NAME);
                 if let Some(dir) = PathBuf::from(self.settings_tab.share.path.trim()).parent().filter(|d| d.is_dir()) {
                     dlg = dlg.set_directory(dir);
                 }

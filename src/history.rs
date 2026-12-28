@@ -3,7 +3,7 @@
 //!
 //! What is stored is what the Run tab was given *after* the scrubber (`scrub.rs`), so a recording never holds a
 //! secret. The file is a list of records the Run tab can replay (`RunState::replay`): the runner's events with
-//! their time, the lines Relay itself added (notes, the intro block), and what the user did (reply, stop).
+//! their time, the lines Graphelier itself added (notes, the intro block), and what the user did (reply, stop).
 //!
 //! Record kinds (`"k"`): `head` (once, first), `ev` (a runner event), `intro` / `summary` (the "Run started" block),
 //! `note` (a line added as it is: program output, "You replied"), and the actions that change the run's state:
@@ -152,7 +152,7 @@ pub enum Outcome {
     Failed,
     /// The user (or auto-stop) ended it.
     Stopped,
-    /// No end was recorded: Relay was closed during the run.
+    /// No end was recorded: Graphelier was closed during the run.
     Interrupted,
 }
 

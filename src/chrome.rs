@@ -30,11 +30,15 @@ impl App {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(logo.id(), mark, uv, egui::Color32::WHITE);
         }
-        text(&p, pos2(r.left() + 67.0, cy), Align2::LEFT_CENTER, "relay", 22.0, W::Bold, false, pal().ink);
-        text(&p, pos2(r.left() + 132.0, cy), Align2::LEFT_CENTER, "/", 19.0, W::Regular, false, pal().faint);
-        text(&p, pos2(r.left() + 151.0, cy), Align2::LEFT_CENTER, "Workspaces", 13.0, W::Medium, false, pal().muted);
-        icons::paint(&p, Icon::Breadcrumb, pos2(r.left() + 246.5, cy), 13.0, pal().faint);
-        let ws = text(&p, pos2(r.left() + 265.0, cy), Align2::LEFT_CENTER, &self.workspace.clone(), 13.0, W::Semi, false, pal().ink);
+        let word = text(&p, pos2(r.left() + 67.0, cy), Align2::LEFT_CENTER, "graphelier", 22.0, W::Bold, false, pal().ink);
+        let slash = text(&p, pos2(word.right() + 9.0, cy), Align2::LEFT_CENTER, "/", 19.0, W::Regular, false, pal().faint).left();
+        // a small window with large text has no room for the whole breadcrumb next to the state of the file
+        let whole = r.width() >= 1100.0;
+        if whole {
+            text(&p, pos2(slash + 19.0, cy), Align2::LEFT_CENTER, "Workspaces", 13.0, W::Medium, false, pal().muted);
+            icons::paint(&p, Icon::Breadcrumb, pos2(slash + 114.5, cy), 13.0, pal().faint);
+        }
+        let ws = text(&p, pos2(slash + if whole { 133.0 } else { 19.0 }, cy), Align2::LEFT_CENTER, &self.workspace.clone(), 13.0, W::Semi, false, pal().ink);
         if let Some(version) = version_label(&self.graph.settings.version) {
             let vw = measure(&p, &version, 10.0, true) + 14.0;
             let chip = Rect::from_min_size(pos2(ws.right() + 12.0, cy - 11.0), vec2(vw, 22.0));
@@ -79,7 +83,7 @@ impl App {
             let c = pos2(r.right() - 10.0, cy);
             p.add(egui::Shape::line(vec![c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], Stroke::new(1.2, pal().muted)));
         }
-        if ghost(ui, imp, "import", Icon::Import, "Open", "Open a project folder, a Relay workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, Shift for a folder, or drop it)") {
+        if ghost(ui, imp, "import", Icon::Import, "Open", "Open a project folder, a Graphelier workflow (.json) or LangGraph Python (.py) (Ctrl/Cmd+O, Shift for a folder, or drop it)") {
             self.offer_examples(now);
             self.toggle_menu(crate::folder::Menu::Open, imp);
         }

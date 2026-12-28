@@ -1,4 +1,4 @@
-//! Relay's per-user settings file: `settings.json` in `config_dir()` (`GRELAY_CONFIG_DIR` overrides it), readable by
+//! Graphelier's per-user settings file: `settings.json` in `config_dir()` (`GRELAY_CONFIG_DIR` overrides it), readable by
 //! the current user only (mode 0600), because it holds secret values.
 //!
 //! **Version 2** (see `docs/SETTINGS_WINDOW_DESIGN.md`): a list of *profiles*.
@@ -14,7 +14,7 @@
 //!
 //! A file without `version` is the old flat format (`env`, `run_mock`, `responses_api`, `loop_stop`); it is read as if
 //! Default held those, and the next save writes version 2. Keys this build does not know are kept on every save, a
-//! file that is not valid JSON or comes from a newer Relay is never overwritten.
+//! file that is not valid JSON or comes from a newer Graphelier is never overwritten.
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +38,7 @@ pub enum Cell {
     Value(String),
     /// A live link to Default's cell (meaningless in Default itself).
     SameAsDefault,
-    /// Read the variable from the environment Relay was started from.
+    /// Read the variable from the environment Graphelier was started from.
     FromShell,
 }
 
@@ -96,7 +96,7 @@ pub struct Interpreter {
     pub path: String,
 }
 
-/// What a new workflow starts with (Settings -> New workflows). `None`: Relay's own default.
+/// What a new workflow starts with (Settings -> New workflows). `None`: Graphelier's own default.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewWorkflow {
     pub default_model: Option<String>,
@@ -156,7 +156,7 @@ pub struct Config {
     pub defaults: NewWorkflow,
     /// Extra folders of the tool library, after the one in the settings folder (a folder can live in git).
     pub tool_folders: Vec<String>,
-    /// Workflows opened or created here, most recent first (project folders and `.relay.json` files): the Tool library page
+    /// Workflows opened or created here, most recent first (project folders and `.graphelier.json` files): the Tool library page
     /// looks at them to say which tools are out of date and to update them in one go. Paths only, never content.
     pub projects: Vec<String>,
     /// MCP servers kept on this computer (the **MCP library**, Settings > Team sharing): any workflow can take a copy, and they
@@ -213,7 +213,7 @@ pub enum Source {
     Profile,
     /// The profile links to Default's value.
     Default,
-    /// Read from the environment Relay was started from.
+    /// Read from the environment Graphelier was started from.
     Shell,
 }
 
@@ -504,7 +504,7 @@ impl Config {
     }
 
     /// The value and origin of `name` in profile `id`, or `None` when it provides nothing. `shell` reads the
-    /// environment Relay was started from.
+    /// environment Graphelier was started from.
     pub fn value_of(&self, id: &str, name: &str, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, Source)> {
         match self.cell(id, name)? {
             Cell::Value(v) => Some((v.clone(), Source::Profile)),
@@ -997,7 +997,7 @@ pub fn load() -> Config {
 }
 
 /// Write `config` to `path` (version 2, mode 0600, through a temporary file). Keys of the existing file that this
-/// build does not know are kept. A file that is not valid JSON, or that a newer Relay wrote, is left alone.
+/// build does not know are kept. A file that is not valid JSON, or that a newer Graphelier wrote, is left alone.
 pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
     let mut items = match config.to_json() {
         Value::Obj(kv) => kv,
@@ -1007,7 +1007,7 @@ pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
         let Ok(old) = json::parse(&text) else { return Err(format!("{} is not valid JSON; left unchanged", path.display())) };
         if old.f("version", 1.0) > f64::from(VERSION) {
-            return Err(format!("{} was written by a newer Relay; left unchanged", path.display()));
+            return Err(format!("{} was written by a newer Graphelier; left unchanged", path.display()));
         }
         if let Value::Obj(kv) = old {
             items.extend(kv.into_iter().filter(|(k, _)| !KNOWN.contains(&k.as_str())));

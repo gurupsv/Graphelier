@@ -2,7 +2,7 @@
 //! dropdown: `list_dir`, `read_file`, `grep`, `git_diff`, `edit_file`, `write_file` (`LABELS`) and the CodeGraph tools `code_explore`,
 //! `code_search`, `code_node`, `code_calls`, `code_tests` (`CODE_LABELS`).
 //!
-//! They are distilled from the tool set of a coding-agent framework by Relay's own author (a repository-sandboxed
+//! They are distilled from the tool set of a coding-agent framework by Graphelier's own author (a repository-sandboxed
 //! `build_tools`), so the MIT License covers them too. Each one is a plain `ToolDef`: a single Python function body with no imports of
 //! its own framework, so the exported workflow stays standalone and the user can edit the code in
 //! State & tools. What was kept: the sandbox (everything resolves inside `GRELAY_PROJECT_DIR`, `.git` and
@@ -55,10 +55,10 @@ fn compose(parts: &[&str]) -> String {
 }
 
 /// Start of `ToolOrigin::library` for a tool that is a copy of one of these templates (`graphelier:run_shell`, `relay:run_shell` in files from before the rename). The origin then
-/// is Relay itself instead of a folder of the user's tool library, and the same states and buttons apply (`toollib::source`).
+/// is Graphelier itself instead of a folder of the user's tool library, and the same states and buttons apply (`toollib::source`).
 pub const SOURCE_PREFIX: &str = "graphelier:";
 
-/// Every version of every template Relay has shipped: (tool name, revision, `toollib::hash` of that version). A name's highest
+/// Every version of every template Graphelier has shipped: (tool name, revision, `toollib::hash` of that version). A name's highest
 /// revision is the template as it is now. **Change a template and `the_shipped_table_matches_the_templates` fails** until a
 /// line with the next revision and the new hash is added here: that is what lets a workflow's copy be told apart from
 /// an edited one, and updated. Never remove or rewrite a line: an old copy is recognised by it.
@@ -186,7 +186,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_tests", 10, "e7af58e50803cb76"),
 ];
 
-/// A template as it is in this version of Relay.
+/// A template as it is in this version of Graphelier.
 pub struct Starter {
     pub rev: u32,
     pub def: ToolDef,
@@ -264,7 +264,7 @@ pub fn origin_of(name: &str) -> Option<ToolOrigin> {
     Some(ToolOrigin { library: format!("{SOURCE_PREFIX}{name}"), version: s.rev, hash: s.hash.clone() })
 }
 
-/// Links the tools of a workflow that have no origin and are, byte for byte, a version Relay shipped (a workflow saved
+/// Links the tools of a workflow that have no origin and are, byte for byte, a version Graphelier shipped (a workflow saved
 /// before tools had an origin): they get `graphelier:<name>` with that revision, so they can be told apart from edited copies
 /// and updated. An edited copy is left alone. Returns how many were linked.
 pub fn adopt(tools: &mut [ToolDef]) -> usize {
@@ -287,10 +287,10 @@ pub struct Refreshed {
     pub to: u32,
 }
 
-/// Replaces the copies of Relay's templates that nobody edited and whose template has a newer revision by that revision
+/// Replaces the copies of Graphelier's templates that nobody edited and whose template has a newer revision by that revision
 /// (keeping the name the workflow gave the copy). Nothing else is touched: an edited copy (its hash differs from the
-/// one it was taken at), a copy with no origin, a library tool, a template this Relay does not know and a copy taken at a
-/// *newer* revision than this Relay has (a file from a newer Relay) all stay as they are. Pure: the app calls it
+/// one it was taken at), a copy with no origin, a library tool, a template this Graphelier does not know and a copy taken at a
+/// *newer* revision than this Graphelier has (a file from a newer Graphelier) all stay as they are. Pure: the app calls it
 /// when it opens a workflow; the loaders and the command-line modes never change what they read.
 pub fn refresh(tools: &mut [ToolDef]) -> Vec<Refreshed> {
     let mut done = vec![];
@@ -443,7 +443,7 @@ mod tests {
         let untouched = old("return 'old'", "code_explore_2", &now); // renamed, never edited
         let mut edited = old("return 'old'", "code_explore", &now);
         edited.code.push_str("\n# mine");
-        let mut newer = old("return 'old'", "newer", &now); // taken at a revision this Relay does not have
+        let mut newer = old("return 'old'", "newer", &now); // taken at a revision this Graphelier does not have
         newer.origin.as_mut().unwrap().version = 99;
         let mut current = now.clone();
         current.origin = origin_of("code_explore");

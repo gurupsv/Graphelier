@@ -88,7 +88,7 @@ system (on Windows `~` is your user folder). `GRELAY_CONFIG_DIR` moves the setti
 
 > [!WARNING]
 > `~/.graphelier/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
-> `relay --show-settings`, or *Export without secrets* on the settings page.
+> `grelay --show-settings`, or *Export without secrets* on the settings page.
 
 The shell tool refuses commands that name this folder, and the file tools refuse to touch Relay's `settings.json`. This is a
 guard rail, not a sandbox.

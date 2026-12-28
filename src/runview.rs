@@ -500,7 +500,7 @@ pub struct RunState {
     pub past_stale: bool,
     /// The run Compare measures this one against.
     pub baseline: Option<crate::runreport::Summary>,
-    // ---- pause and retry (see `relay_runner.py`) ----
+    // ---- pause and retry (see `graphelier_runner.py`) ----
     /// Hold every run before each step (a run option, kept between runs).
     pub step_mode: bool,
     /// The runner can pause and retry (it says so in its `start` event).
@@ -737,7 +737,7 @@ impl RunState {
         gi
     }
 
-    /// A line inside "Run started" that Relay adds before the run begins (it is saved with the run).
+    /// A line inside "Run started" that Graphelier adds before the run begins (it is saved with the run).
     pub fn intro(&mut self, title: impl Into<String>, body: impl Into<String>) {
         let (title, body) = (title.into(), body.into());
         self.log_rec(history::rec_intro(&title, &body));
@@ -935,7 +935,7 @@ impl RunState {
         self.active()
     }
 
-    /// One event line from the runner (see the top of `tools/relay_runner.py`). Unknown events and
+    /// One event line from the runner (see the top of `tools/graphelier_runner.py`). Unknown events and
     /// missing fields are ignored: the detail events are optional.
     pub fn apply_event(&mut self, e: &Value, now: f64) {
         let r = self;
@@ -1460,7 +1460,7 @@ impl RunState {
         self.past_stale = true;
     }
 
-    /// Rebuild a saved run from its file (see `history.rs`). A run that was cut off (Relay closed) ends as failed.
+    /// Rebuild a saved run from its file (see `history.rs`). A run that was cut off (Graphelier closed) ends as failed.
     pub fn replay(text: &str) -> Result<RunState, String> {
         let mut r = RunState::new();
         r.started = Some(0.0);
@@ -1497,13 +1497,13 @@ impl RunState {
             }
         }
         if !head {
-            return Err("this isn't a Relay run file".to_string());
+            return Err("this isn't a Graphelier run file".to_string());
         }
         if r.active() {
             r.status = RunStatus::Failed;
             r.finished = Some(last);
             r.settle(false);
-            r.push(LineKind::Error, "Interrupted", "This run has no end: Relay was closed before it finished.");
+            r.push(LineKind::Error, "Interrupted", "This run has no end: Graphelier was closed before it finished.");
         }
         r.finished.get_or_insert(last);
         Ok(r)
@@ -1574,8 +1574,8 @@ fn start_phrase(names: &[String]) -> String {
     }
 }
 
-/// The project directory: where the saved `.relay.json` lives, else where the imported source lives,
-/// else the folder Relay was started in. Always absolute when it can be.
+/// The project directory: where the saved `.graphelier.json` lives, else where the imported source lives,
+/// else the folder Graphelier was started in. Always absolute when it can be.
 pub fn project_dir(project_file: Option<&Path>, source_file: Option<&Path>) -> PathBuf {
     let parent = |p: &Path| p.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf);
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -1598,10 +1598,10 @@ impl App {
     /// Write the workflow's Python module and return where, with the export plan. Graphs built here run
     /// from a temp folder; imported ones next to their source. Toasts and returns `None` when it can't.
     ///
-    /// A graph built here is run by the runtime (`tools/relay_run.py`, the file a project folder carries for CI):
+    /// A graph built here is run by the runtime (`tools/graphelier_run.py`, the file a project folder carries for CI):
     /// the current workflow, unsaved edits included, is written as a project folder under the temp folder, with a
     /// two-line module that builds the graph from it. Imported graphs run their own code. Setting `GRELAY_RUN_MODE=codegen`
-    /// in the environment Relay starts in brings back the generated module (a way out should the two ever differ).
+    /// in the environment Graphelier starts in brings back the generated module (a way out should the two ever differ).
     /// The `String` is a line for the run log about which of the two it is.
     fn write_module(&mut self, now: f64) -> Option<(PathBuf, export::Plan, String)> {
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -1648,11 +1648,11 @@ impl App {
         crate::projectdir::write_dir(dir, &files, &Default::default())?;
         let py = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
         let shim = format!(
-            "# Graphelier: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport relay_run\n\napp = relay_run.build_app(relay_run.load_definition(\"{}\"))\n",
+            "# Graphelier: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport graphelier_run\n\napp = graphelier_run.build_app(graphelier_run.load_definition(\"{}\"))\n",
             py(&crate::runner::script_dir()?),
             py(&dir.join(crate::brand::WRITE.manifest))
         );
-        let path = dir.join("relay_app.py");
+        let path = dir.join("graphelier_app.py");
         crate::safefs::write_atomic(&path, shim.as_bytes(), Some(0o600)).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
         Ok(path)
     }
@@ -1672,7 +1672,7 @@ impl App {
     }
 
     /// The interpreter a run of this tab starts with and why: what the Run options say, else a virtual environment
-    /// of the project (or above it), else `python3`. The folder searched is the project's, not the one Relay was
+    /// of the project (or above it), else `python3`. The folder searched is the project's, not the one Graphelier was
     /// launched from.
     pub fn run_python(&self) -> crate::interp::Choice {
         let source = self.graph.provenance.as_ref().and_then(|p| p.path.as_deref());
@@ -1680,7 +1680,7 @@ impl App {
     }
 
     /// `GRELAY_PROJECT_DIR` as a run of this tab sees it, with where it is set: Environment (the profile, then the
-    /// workflow), else the shell Relay was started from. `None` when it is unset or empty: the run then gets
+    /// workflow), else the shell Graphelier was started from. `None` when it is unset or empty: the run then gets
     /// `project_dir`. The run and the State & tools tab both decide by this.
     pub fn project_dir_setting(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, &'static str)> {
         let (value, from) = match self.effective_env().into_iter().find(|(k, _)| brand::same_var(k, PROJECT_DIR_VAR)) {
@@ -1690,7 +1690,7 @@ impl App {
         (!value.is_empty()).then_some((value, from))
     }
 
-    /// The environment of a run and the folder Relay chose for the built-in tools (if it did).
+    /// The environment of a run and the folder Graphelier chose for the built-in tools (if it did).
     fn run_env(&self, plan_path: &Path, mock: bool) -> (Vec<(String, String)>, Option<PathBuf>) {
         let mut env = self.effective_env();
         // Tools that work on the project's files work here. A value set in Environment or the shell wins.
@@ -1725,7 +1725,7 @@ impl App {
         if !env.iter().any(|(k, _)| brand::same_var(k, "GRELAY_EVENT_CHARS")) {
             env.push(("GRELAY_EVENT_CHARS".to_string(), "0".to_string()));
         }
-        // Names the workflow on its Langfuse traces (tag `relay-workflow:<name>`), which the Run viewer filters by.
+        // Names the workflow on its Langfuse traces (tag `graphelier-workflow:<name>`), which the Run viewer filters by.
         env.retain(|(k, _)| !brand::same_var(k, "GRELAY_WORKFLOW"));
         env.push(("GRELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
         // The kinds of personal data the nodes' guardrails name, so the runner keeps them out of the log and traces
@@ -1830,7 +1830,7 @@ impl App {
                 if !how.is_empty() {
                     r.intro("Runtime", how.clone());
                 }
-                // Where the built-in tools work: Relay's choice, or the Environment value (unless it is a secret).
+                // Where the built-in tools work: Graphelier's choice, or the Environment value (unless it is a secret).
                 let work_dir = tool_dir.as_ref().map(|d| d.display().to_string()).or(set_dir);
                 r.intro("Run history", history_line);
                 if r.responses_api && !r.mock {
@@ -1864,7 +1864,7 @@ impl App {
                     }
                     let missing = self.graph.missing_env(&profile_vars);
                     if !missing.is_empty() {
-                        r.note(LineKind::Waiting, "Possibly missing", format!("{} — set them on the State & tools tab (Environment), or in the shell that launched Relay.", missing.join(", ")), now);
+                        r.note(LineKind::Waiting, "Possibly missing", format!("{} — set them on the State & tools tab (Environment), or in the shell that launched Graphelier.", missing.join(", ")), now);
                     }
                 }
                 if !plan.note.is_empty() && self.graph.provenance.is_some() {
@@ -1934,7 +1934,7 @@ impl App {
             return false;
         }
         let Some((node, iteration, checkpoint)) = self.run.groups.get(gi).filter(|g| !g.intro).and_then(|g| g.checkpoint.clone().map(|c| (g.node.clone(), g.iteration, c))) else {
-            self.show_toast("Relay has no saved state from before that step.", now);
+            self.show_toast("Graphelier has no saved state from before that step.", now);
             return false;
         };
         if self.run.mock != self.run.proc_mock {

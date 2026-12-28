@@ -1,10 +1,10 @@
-//! The project folder (`relay-project` v2): a workflow as a folder you can edit by hand, commit and run.
+//! The project folder (`graphelier-project` v2): a workflow as a folder you can edit by hand, commit and run.
 //!
 //! ```text
 //! my-workflow/
 //!   graphelier.workflow.json     the definition: settings, env names, state, tools, nodes, edges
 //!   graphelier.layout.json       canvas positions only (the runner never reads it)
-//!   graphelier.workflow.schema.json   JSON Schema for editors (written by Relay, not read back)
+//!   graphelier.workflow.schema.json   JSON Schema for editors (written by Graphelier, not read back)
 //!   prompts/<ident>.system.md    long or multi-line text fields: system, prompt, router, question
 //!   notes/<ident>.md
 //!   nodes/<ident>.py             body of a Tool node
@@ -31,7 +31,7 @@ use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, T
 use crate::project::{self, Loaded};
 
 pub const VERSION: u32 = 2;
-/// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
+/// The runtime (`graphelier_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
 pub const RUNTIME: u32 = 56;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
@@ -39,7 +39,7 @@ pub const RUNTIME: u32 = 56;
 pub const MANIFEST: &str = "graphelier.workflow.json";
 #[cfg(test)]
 pub const LAYOUT: &str = "graphelier.layout.json";
-const SCHEMA: &str = include_str!("../schemas/relay.workflow.schema.json");
+const SCHEMA: &str = include_str!("../schemas/graphelier.workflow.schema.json");
 /// A text field longer than this (or with a line break) goes to its own file.
 const INLINE_MAX: usize = 100;
 
@@ -281,10 +281,10 @@ fn check_path(p: &str) -> Result<(), String> {
     }
 }
 
-/// Folders a `{"file": ..}` reference may point into: the ones Relay writes its own text files to.
+/// Folders a `{"file": ..}` reference may point into: the ones Graphelier writes its own text files to.
 const REF_DIRS: [&str; 4] = ["prompts", "notes", "nodes", "tools"];
 
-/// A file a text field may refer to: a path inside the project (`check_path`) that is in one of Relay's own text
+/// A file a text field may refer to: a path inside the project (`check_path`) that is in one of Graphelier's own text
 /// folders (or `description.md`), with no hidden segment (`.env`, `.git`, `.relay`) and no key / certificate name.
 /// Without this a manifest could pull `.env` into a prompt, or name an ordinary project file so that Save removes it.
 fn check_ref(p: &str) -> Result<(), String> {
@@ -299,7 +299,7 @@ fn check_ref(p: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The files of an opened project that Relay itself would write for it: the only ones a Save may later delete.
+/// The files of an opened project that Graphelier itself would write for it: the only ones a Save may later delete.
 /// A file a manifest merely refers to under another name is read, but never owned.
 pub fn owned_of(o: &Opened) -> BTreeSet<String> {
     let canonical = to_files_as(&o.loaded.graph, &o.loaded.name, o.loaded.workspace.as_deref().unwrap_or(""), o.names).map(|f| f.into_keys().collect::<BTreeSet<_>>()).unwrap_or_default();
@@ -352,7 +352,7 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
     r.files.insert(manifest.into(), text.clone());
     let v = json::parse(&text).map_err(|e| format!("{manifest} is not valid JSON ({e})"))?;
     if !brand::is_format(&v.s("format"), "project") {
-        return Err(format!("{manifest} is not a Relay project (expected \"format\": \"{}\")", names.project_format));
+        return Err(format!("{manifest} is not a Graphelier project (expected \"format\": \"{}\")", names.project_format));
     }
     let version = v.f("version", 0.0) as u32;
     if version == 0 || version > VERSION {
@@ -360,7 +360,7 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
     }
     let runtime = v.f("runtime", 1.0) as u32;
     if runtime > RUNTIME {
-        return Err(format!("this project needs runtime {runtime}, this Relay writes runtime {RUNTIME}: update Relay"));
+        return Err(format!("this project needs runtime {runtime}, this Graphelier writes runtime {RUNTIME}: update Graphelier"));
     }
     let mut g = Graph::default();
     let mut warnings = vec![];
@@ -516,7 +516,7 @@ pub fn folder_of(path: &Path) -> PathBuf {
     }
 }
 
-/// Is `dir` a Relay project folder?
+/// Is `dir` a Graphelier project folder?
 pub fn is_project(dir: &Path) -> bool {
     Names::in_dir(dir).is_some()
 }
@@ -544,7 +544,7 @@ pub fn read_dir(dir: &Path) -> Result<Opened, String> {
         let text = crate::safefs::read_text(&real).map_err(|e| format!("couldn't read {rel}: {e}"))?;
         total += text.len() as u64;
         if total > MAX_PROJECT {
-            return Err(format!("the project's files are larger than the {} MB Relay reads", MAX_PROJECT >> 20));
+            return Err(format!("the project's files are larger than the {} MB Graphelier reads", MAX_PROJECT >> 20));
         }
         Ok(Some(text))
     };
@@ -729,7 +729,7 @@ mod tests {
             f.remove(MANIFEST);
         })
         .contains("no graphelier.workflow.json"));
-        assert!(err(&|f| m(f, "\"graphelier-project\"", "\"other\"")).contains("not a Relay project"));
+        assert!(err(&|f| m(f, "\"graphelier-project\"", "\"other\"")).contains("not a Graphelier project"));
         assert!(err(&|f| m(f, "\"version\": 2", "\"version\": 9")).contains("unsupported project version 9"));
         assert!(err(&|f| m(f, &format!("\"runtime\": {}", brand::WRITE.runtime), "\"runtime\": 99")).contains("needs runtime 99"));
         assert!(err(&|f| m(f, "\"kind\": \"agent\"", "\"kind\": \"banana\"")).contains("banana"));
@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(first.written.len(), files.len());
         let second = write_dir(&dir, &files, &files.keys().cloned().collect()).unwrap();
         assert_eq!((second.written.len(), second.unchanged), (0, files.len()));
-        // a file of the user's, in a folder Relay writes to
+        // a file of the user's, in a folder Graphelier writes to
         std::fs::write(dir.join("tools/mine.py"), "keep me").unwrap();
         // the tool goes away: its file goes, the user's file stays
         g.tools.clear();

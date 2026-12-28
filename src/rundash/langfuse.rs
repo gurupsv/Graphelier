@@ -1,7 +1,7 @@
-//! Langfuse as a source: Relay runs `tools/relay_obs_langfuse.py` (embedded, standard library only) with the tab's
+//! Langfuse as a source: Graphelier runs `tools/graphelier_obs_langfuse.py` (embedded, standard library only) with the tab's
 //! Python and speaks the provider contract (`contract.rs`) with it. The keys and the address reach it through the
 //! environment only; what comes back is scrubbed (`exec.rs`). Langfuse traces are matched to a workflow by the tag
-//! `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename) that `relay_run.py` puts on every trace it makes.
+//! `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename) that `graphelier_run.py` puts on every trace it makes.
 
 use std::process::Command;
 
@@ -12,7 +12,7 @@ use super::source::{Caps, Query, RunEntry, RunSource, SourceStatus};
 use crate::json::{self, Value};
 use crate::scrub::Scrubber;
 
-pub const SCRIPT: &str = include_str!("../../tools/relay_obs_langfuse.py");
+pub const SCRIPT: &str = include_str!("../../tools/graphelier_obs_langfuse.py");
 pub const VARS: [&str; 3] = ["LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"];
 
 /// The script's variables: `configured` (the workflow's over the profile's), filled in from `shell` where it says

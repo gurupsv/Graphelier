@@ -1,8 +1,8 @@
-//! Saving and loading a workflow as a `*.relay.json` project file.
+//! Saving and loading a workflow as a `*.graphelier.json` project file.
 //!
-//! The file holds everything Relay edits: nodes (with their configuration), edges, the state
+//! The file holds everything Graphelier edits: nodes (with their configuration), edges, the state
 //! schema, tools and settings. Python code is generated from it on Export / Run; the project file
-//! is the source of truth for graphs built in Relay.
+//! is the source of truth for graphs built in Graphelier.
 
 use egui::pos2;
 
@@ -281,7 +281,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
 pub fn from_json(text: &str) -> Result<Loaded, String> {
     let v = json::parse(text).map_err(|e| format!("not valid JSON ({e})"))?;
     if !crate::brand::is_format(&v.s("format"), "workflow") {
-        return Err(format!("not a Relay workflow file (expected \"format\": \"{FORMAT}\")"));
+        return Err(format!("not a Graphelier workflow file (expected \"format\": \"{FORMAT}\")"));
     }
     let version = v.f("version", 0.0) as u32;
     if version == 0 || version > VERSION {
@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn rejects_foreign_or_broken_files() {
         assert!(from_json("{").is_err());
-        assert!(from_json("{\"format\": \"other\", \"version\": 1}").err().unwrap().contains("not a Relay workflow"));
+        assert!(from_json("{\"format\": \"other\", \"version\": 1}").err().unwrap().contains("not a Graphelier workflow"));
         assert!(from_json("{\"format\": \"relay-workflow\", \"version\": 99}").err().unwrap().contains("unsupported"));
         let bad_kind = "{\"format\":\"relay-workflow\",\"version\":1,\"nodes\":[{\"id\":1,\"kind\":\"banana\"}]}";
         assert!(from_json(bad_kind).err().unwrap().contains("banana"));

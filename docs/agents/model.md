@@ -30,19 +30,19 @@ Start at [AGENTS.md](../../AGENTS.md).
   one and the last one has none (the generator returns the last branch unconditionally, so a condition there was
   silently ignored), and that conditions and update values pass `model::expr_problem` (empty, brackets, unterminated
   string, `=` instead of `==`, several statements; not a full parser). A declared state type runs as Python when the
-  graph is built, so both accept only plain types (`model::type_allowed` = `relay_run.type_allowed`: names, `[..]`, `|`,
+  graph is built, so both accept only plain types (`model::type_allowed` = `graphelier_run.type_allowed`: names, `[..]`, `|`,
   constants, no calls), report the same text, and export writes `object` for the rest. `problems_of`
   (`node_key_and_rule_problems`) also compiles every expression; **keep the two in step**. LLM routers are exempt from
   the branch rules (their branches are descriptions). `parallel_write_issues` (runtime: `parallel_write_problems`,
   identical text) walks every fan-out (one output port with several targets) step by step, as LangGraph's supersteps
-  run: two nodes on different branches that write one key (`Graph::node_writes`; a Tool node writes the keys every `return {..}` of its code names, `model::returned_keys` = `relay_run.returned_keys`) in
+  run: two nodes on different branches that write one key (`Graph::node_writes`; a Tool node writes the keys every `return {..}` of its code names, `model::returned_keys` = `graphelier_run.returned_keys`) in
   the same step without a reducer (`model::has_reducer`: `Annotated[type, reducer]`) are reported. Router destinations
   are alternatives, a join target merges branches. A reducer field's initial value comes from `model::base_type` (same
-  in `relay_run.default_input`). `Graph::connect` replaces an existing edge on the same output port only for Conditional
+  in `graphelier_run.default_input`). `Graph::connect` replaces an existing edge on the same output port only for Conditional
   sources (other nodes may fan out); **`Graph::connect_also`** (Shift-drop on the canvas) adds a destination to a branch
   instead, and `Graph::targets(from, port)` lists them in edge order. A branch with several destinations is exported as
   `add_conditional_edges(src, lambda state: {"b": ["b:x", "b:y"], ...}[router(state)], {"b:x": "x", ...})`
-  (`export::branch_keys` / `fan_out_lambda`; `relay_run.branch_keys` is the same rule): the router function stays
+  (`export::branch_keys` / `fan_out_lambda`; `graphelier_run.branch_keys` is the same rule): the router function stays
   unchanged, a single-destination branch keeps its name as key (so routers without a fan-out export byte-identically as
   before), and the importer reads the lambda back (`fan_out_path`, fixture `branch_fan_out.py`). Their writes are
   checked by `parallel_write_issues`.
@@ -52,7 +52,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   for an
   empty list. Generated as `return _send_each(state, "list", "item", ["worker", ...]) or "<default>"`
   (`nodegen::map_router_def`,
-  `router_def_in`; helper `SEND_EACH_HELPER`, the same text in `relay_run.py`, a `runtime` test compares them); the
+  `router_def_in`; helper `SEND_EACH_HELPER`, the same text in `graphelier_run.py`, a `runtime` test compares them); the
   path_map only
   draws the edges (never the fan-out lambda). `map_issues` (runtime `map_problems`, same texts): keys are Python names
   and differ,
@@ -81,7 +81,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   `Graph::base_dir` (`model::subgraph_manifest`, `nodegen::read_subgraph`),
   `subgraph_inputs` (its key, ours) /
   `subgraph_outputs` (ours, its key); none = the keys both workflows have, `nodegen::subgraph_keys` =
-  `relay_run.subgraph_keys`):
+  `graphelier_run.subgraph_keys`):
   * `base_dir` is not saved. `projectdir::read_dir`, `App::open_project` (single file: its folder), `write_folder` and
     merge Apply set it.
     The in-app run writes absolute subgraph paths into its temp copy (`Graph::clone_for_run` in
@@ -89,7 +89,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   * Generated: `_<IDENT>_MODULE = "<the child's generated module>"`, `_<ident>_graph()` =
     `_subgraph_module(..).graph.compile()` (no checkpointer: it uses the run's), and the node returns
     `_subgraph_call(graph, state, ins, outs, json.loads(<child initial input>))`. `SUBGRAPH_HELPER` has the same text in
-    `relay_run.py`. `nodegen::subgraph_of` reads the child (cached by a fingerprint of its files, as the code preview
+    `graphelier_run.py`. `nodegen::subgraph_of` reads the child (cached by a fingerprint of its files, as the code preview
     asks
     every frame) and detects cycles with a thread-local stack.
   * A missing folder or a cycle becomes a `raise` in the generated function, with the same text as the runtime's
@@ -107,9 +107,9 @@ Start at [AGENTS.md](../../AGENTS.md).
     defer=True,
     error_handler=_on_error(key, target))`). The runtime's `reliability_options` passes the same options.
   * Retry details are written only with `retry > 0`; `retry_on` names go through `_exceptions([..])`.
-  * `_exceptions` / `_on_error` are `nodegen::RELIABILITY_HELPER`, with the same text in `relay_run.py`.
+  * `_exceptions` / `_on_error` are `nodegen::RELIABILITY_HELPER`, with the same text in `graphelier_run.py`.
   * Any caching node makes the graph compile with `cache=_node_cache()` (`nodegen::CACHE_HELPER`, same text in
-    `relay_run.py`; `CACHE_URL` = memory, SQLite or Redis; the in-app runner removes it). A patched imported module gets
+    `graphelier_run.py`; `CACHE_URL` = memory, SQLite or Redis; the in-app runner removes it). A patched imported module gets
     `cache=` added to its `compile()` (`export::compile_calls`), or the export falls back to appending when there is
     none.
   * The error handler replaces the node's edges on failure: only the target runs, and End is allowed. It counts as a way
@@ -122,7 +122,7 @@ Start at [AGENTS.md](../../AGENTS.md).
     * **Decision: graphs stay synchronous.** LangGraph runs async nodes and enforces `timeout=` / `TimeoutPolicy` only
       under `ainvoke` / `astream`; a plain `invoke` fails on an async node, and a sync node with a timeout is refused.
     * Such a node is added as `_bounded(fn[, seconds])` (`export::add_node_args`, runtime `build_app`).
-      `nodegen::BOUNDED_HELPER` has the same text in `relay_run.py`.
+      `nodegen::BOUNDED_HELPER` has the same text in `graphelier_run.py`.
     * An `async def` runs through `asyncio.run(asyncio.wait_for(..))`, so it is really cancelled.
     * Sync code runs in a **daemon** thread with a copied context: `join(seconds)`, then `TimeoutError`, and the call is
       abandoned. A thread-pool worker would be joined at interpreter exit and hold a CI run until the slow call ended.
@@ -134,7 +134,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   the file, which says how to read it.
 * **Shared instructions** (`Settings::shared_prompt_file` / `shared_prompt`, `NodeCfg::shared_prompt`, default on;
   design: `docs/SHARED_PROMPT_DESIGN.md`): agents, asked agents and Model nodes wrap their system prompt in
-  `_with_shared` / `_system_messages` (`nodegen::SHARED_PROMPT_HELPER`, the same text in `relay_run.py`): the node's own, then the file
+  `_with_shared` / `_system_messages` (`nodegen::SHARED_PROMPT_HELPER`, the same text in `graphelier_run.py`): the node's own, then the file
   (else `LLM_SHARED_PROMPT_FILE`), then the typed text. The helper is in generated code even with nothing set, so
   the variable works there too. `App::run_env` sets `GRELAY_PROJECT_DIR` when `Graph::reads_shared_file`. Test:
   `runner::tests::shared_instructions_end_the_system_prompts_in_the_module_and_the_runtime`.
@@ -143,7 +143,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   one `ask_<ident>(task)` tool each, running that agent with its own settings and an empty conversation; it returns the
   text (answer fields as JSON) and writes nothing to state. An asked agent with no edges, handoff or "on failure" into
   it
-  is a **helper** (`Graph::is_helper` = `relay_run.is_helper`): no `add_node`, no output key needed, no state writes.
+  is a **helper** (`Graph::is_helper` = `graphelier_run.is_helper`): no `add_node`, no output key needed, no state writes.
   Generated code reuses the `_<ident>_agent()` factory; the caller runs inside `_tools_see(state)`. Checks
   (`subagent_issues` / `subagent_problems`, same texts): no cycles; an asked agent has a description and no handoffs or
   "ask first" tools. `Graph::set_ident` keeps callers pointing at a renamed node. **Run log:** the `ask_*` tool carries
@@ -155,7 +155,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   `runner::tests::agents_ask_other_agents_as_tools_in_the_module_and_the_runtime`.
 * **Agent handoffs** (`NodeCfg::handoffs`, idents): one `_handoff(node, output_key)` tool each
   (`nodegen::HANDOFF_HELPER`, the
-  same text in `relay_run.py`), returning `Command(goto=node, graph=Command.PARENT, update={output_key: task})`; this
+  same text in `graphelier_run.py`), returning `Command(goto=node, graph=Command.PARENT, update={output_key: task})`; this
   works
   although the agent's graph is invoked inside the node function (LangGraph re-targets the parent command to the outer
   graph). The agent's `add_node` gets `destinations=(..)` (LangGraph's drawing then omits the node's static edges, which
@@ -186,7 +186,7 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Design rule: configuration comes from the environment, never from hardcoded defaults.** A variable that needs
   a value (provider keys and base URLs, `LLM_MODEL`, tracing and tuning knobs such as `LANGFUSE_FLUSH_INTERVAL`
   / `LANGFUSE_FLUSH_AT`, `LANGFUSE_BASE_URL`, ...) is set by the user in the workflow's Environment table (State &
-  tools), or in the global one, and is the only place it is "hardcoded". `tools/relay_runner.py`, `runview.rs`
+  tools), or in the global one, and is the only place it is "hardcoded". `tools/graphelier_runner.py`, `runview.rs`
   and generated code only read it (`os.environ`) and must not `setdefault` / inject a value for it. If a
   tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
   or the run log's status line) instead of baking it in. The only variables Relay itself sets are its own
@@ -206,7 +206,7 @@ Start at [AGENTS.md](../../AGENTS.md).
      fallback in the template, read through
      `env_limit("GRELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
      comment / README. Nothing else gets a fallback.
-  4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/relay_run.py` read the same variables
+  4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/graphelier_run.py` read the same variables
      with the same precedence and the same
      `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern:
      `clearing_settings_come_from_the_environment_unless_the_node_sets_them`).
@@ -233,24 +233,24 @@ Start at [AGENTS.md](../../AGENTS.md).
   conversation (prompts, tool calls, results, answers; system messages left out) in the state key
   `model::conversation_key(ident)` = `<ident>_conversation` (type `list`, added by `all_state_fields`) and a later visit
   sends it before the new prompt, so a looped agent does not re-read what it already read and the provider's cache
-  matches the earlier part. Generated code and `relay_run.agent_node` do the same; test
+  matches the earlier part. Generated code and `graphelier_run.agent_node` do the same; test
   `runner::tests::an_agent_that_resumes_gets_its_own_earlier_conversation_on_the_next_visit`. Pair it with
   `keep_tool_results` (the conversation grows each round) and drop the agent's own output key from its `context_keys`
   (it is already in the conversation).
 * **Deterministic status routing**: a rule or update expression may call `status(text)`; `nodegen::py_expr` /
-  `relay_run.py_expr` rewrite it to `_status(..)` (`nodegen::STATUS_HELPER`, the same text in `relay_run.py`, a
+  `graphelier_run.py_expr` rewrite it to `_status(..)` (`nodegen::STATUS_HELPER`, the same text in `graphelier_run.py`, a
   `runtime` test compares them), which returns the value of the first `STATUS: x` / `VERDICT: x` line in lower case (""
   when none; markdown around the label ignored). `status(state.test_report) == "pass"` is an exact match
   (`pass_needs_seam` is not `pass`) and costs no model call: prefer it over an LLM router when the agent writes a status
   line. Test: `runner::tests::status_rules_route_on_the_reports_status_line`.
 * **LLM routers** ask through `_ask_route(llm, prompt, routes, router, instruction="", structured=False, several=False,
   send=None)`; `router_multi` returns a list, `router_send` (a state key) turns the answer into `Send`s
-  (`nodegen::ASK_ROUTE_HELPER`, same text in `relay_run.py`, a `runtime` test compares them): the prompt, the routes
+  (`nodegen::ASK_ROUTE_HELPER`, same text in `graphelier_run.py`, a `runtime` test compares them): the prompt, the routes
   with descriptions, then `NodeCfg::router_instruction` (`{routes}` = the names; empty = "Answer with exactly one of:
   {routes}", the old prompt). `router_structured` uses `with_structured_output` with a `choose_route` schema (`route`
   enum + `reason`); the mock model answers that tool with the first route. Test:
   `runner::tests::an_llm_router_answers_through_a_tool_after_its_own_instruction`. Text replies are read with
-  `_route(reply, routes, router)` (`nodegen::ROUTE_HELPER`, the same text in `relay_run.py`, a `runtime` test compares
+  `_route(reply, routes, router)` (`nodegen::ROUTE_HELPER`, the same text in `graphelier_run.py`, a `runtime` test compares
   them): the whole reply or its first line equal to a route name (markdown / quotes stripped), else exactly one name as
   a whole word (`pass` is not in `pass_needs_seam`); no match or several -> the last route **plus a line on stderr
   naming the reply** (never silent). Temperature: the node's `temperature`, else `LLM_ROUTER_TEMPERATURE`
@@ -266,7 +266,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   `runner::tests::context_keys_reach_the_model_and_empty_ones_do_not`.
 * **Model request options** (timeout, retries, reasoning effort, sampling): every `init_chat_model(..)` the generator
   writes (`nodegen::model_call`: agents, their fallback models and LLM routers) ends in `**_llm_options()`, a helper
-  added only when missing (`nodegen::LLM_OPTIONS_HELPER`, the same text in `relay_run.py`).
+  added only when missing (`nodegen::LLM_OPTIONS_HELPER`, the same text in `graphelier_run.py`).
   * Variables: `LLM_TIMEOUT` (seconds, `timeout=`), `LLM_MAX_RETRIES`, `LLM_REASONING_EFFORT`, `LLM_MAX_TOKENS`,
     `LLM_TOP_P`, `LLM_SEED`. Unset adds nothing (provider defaults); a bad value raises a `ValueError` naming the
     variable. Providers whose chat class has no such field reject it, which is why they are opt-in.
@@ -281,7 +281,7 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Structured answers** (`NodeCfg::answer_fields`: `(name, type, description)`, types `model::ANSWER_TYPES`): the agent
   gets
   `response_format=_answer_format("<ident>_answer", [..])` (`nodegen::ANSWER_FORMAT_HELPER`, the same text in
-  `relay_run.py`):
+  `graphelier_run.py`):
   a `ToolStrategy` over a JSON schema, so any tool-calling model can answer; the node returns
   `result["structured_response"]`
   (a dict) under its output key, whose state type is then `dict` (`all_state_fields`, runtime `fields`). The tuple stays
@@ -294,7 +294,7 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Agent middleware order** is fixed: `_summarization(..) + _model_fallback(..) + _stream_retry() +
   _context_edits(..) + _call_limits(..)`, then `+ _tool_approval(..)` for an agent with "ask first" tools. All but the approval are written for
   every generated agent; those with a setting return `[]` when it is off.
-* **Mid-answer retry** (`_stream_retry()` in an agent, `_retried(model, call)` elsewhere; `nodegen::STREAM_RETRY_HELPER`, same text in `relay_run.py`): the client
+* **Mid-answer retry** (`_stream_retry()` in an agent, `_retried(model, call)` elsewhere; `nodegen::STREAM_RETRY_HELPER`, same text in `graphelier_run.py`): the client
   library only retries before the answer starts, so an error sent in the stream (`APIError`, status 200, and
   langchain-openai's `OpenAIStreamServerError` / `OpenAIResponsesServerError`) or a dropped connection (any subclass of
   `APIConnectionError` except a timeout) is retried here, the call alone, with the conversation kept. The count is the model's `max_retries` (node,
@@ -307,10 +307,10 @@ Start at [AGENTS.md](../../AGENTS.md).
   (`runtime::tests::an_agent_retries_a_model_call_that_failed_mid_answer`,
   `runner::tests::model_nodes_and_routers_retry_a_call_that_failed_mid_answer`).
 * **Tool settings** (`NodeCfg::tool_choice`, `parallel_tool_calls`; `nodegen::TOOL_SETTINGS_HELPER`, same text in
-  `relay_run.py`): agents with tools get `_tool_options(..)` middleware, a drawn loop's Model node `_bind_tools(..)`. A
+  `graphelier_run.py`): agents with tools get `_tool_options(..)` middleware, a drawn loop's Model node `_bind_tools(..)`. A
   forced choice stops applying once the latest message is a tool result, and never overrides a structured answer's own.
   `NodeCfg::model_args` is `extra=` of `_llm_options` (else `LLM_MODEL_ARGS`); `model::option_problems` refuses secrets.
-* **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `relay_run.py`):
+* **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `graphelier_run.py`):
   `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit),
   per agent run; the model limit ends the agent with LangChain's "run limit (n/n)" message, the tool limit refuses
   further calls. On the last `max(3, limit // 10)` calls `_CallLimitWarning` appends a note to that request only
@@ -325,28 +325,28 @@ Start at [AGENTS.md](../../AGENTS.md).
   off):
   `_model_fallback(lambda name: init_chat_model(name, <the agent's options>), [..])` (`nodegen::MODEL_FALLBACK_HELPER`,
   same
-  text in `relay_run.py`, `nodegen::model_call_of`) returns `[ModelFallbackMiddleware(..)]` or `[]`. Fallback models
+  text in `graphelier_run.py`, `nodegen::model_call_of`) returns `[ModelFallbackMiddleware(..)]` or `[]`. Fallback models
   count in
   `model_vars` / `missing_env`. The mock model raises for a model name containing `unavailable`.
 * **Approval of tool calls** (`NodeCfg::approve_tools`, a subset of `tools`; inspector "ask first"):
   `_tool_approval([..])`
-  (`nodegen::TOOL_APPROVAL_HELPER`, same text in `relay_run.py`) adds `HumanInTheLoopMiddleware` (approve / edit /
+  (`nodegen::TOOL_APPROVAL_HELPER`, same text in `graphelier_run.py`) adds `HumanInTheLoopMiddleware` (approve / edit /
   reject);
-  An MCP server in the list stands for all its tools (`nodegen::approval_names`, `relay_run.approved_names`).
+  An MCP server in the list stands for all its tools (`nodegen::approval_names`, `graphelier_run.approved_names`).
   `needs_checkpointer` (both sides) counts such agents and Tool nodes. The interrupt value is LangChain's HITL request, not text:
-  `relay_run.is_approval` / `approval_text` (one readable question, shown by the Run tab and the exit-3 error) /
+  `graphelier_run.is_approval` / `approval_text` (one readable question, shown by the Run tab and the exit-3 error) /
   `approval_answer` (a reply -> `{"decisions": [..]}`: approve / yes / ok, `{"args": {..}}` = edit, a decision list as
   is,
-  anything else = reject with the reply as reason, empty = "not approved") are used by `relay_run.py run` (`--human`)
+  anything else = reject with the reply as reason, empty = "not approved") are used by `graphelier_run.py run` (`--human`)
   and
-  `tools/relay_runner.py` (in-app reply), never written into generated modules. The runtime marks such tools (`metadata`
+  `tools/graphelier_runner.py` (in-app reply), never written into generated modules. The runtime marks such tools (`metadata`
   `graphelier_approval`, on a copy) so the mock model calls the first one once. Test (fallback and approval, runtime, module,
   CLI,
   in-app runner): `runner::tests::a_failing_model_falls_back_and_a_tool_call_waits_for_approval`.
 * **Summarising** (`NodeCfg::summarize_after` / `summarize_keep`; 0 = `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP`,
   unset = off /
   LangChain's keep): `_summarization(lambda: <model>, after, keep)` (`nodegen::SUMMARIZATION_HELPER`, same text in
-  `relay_run.py`)
+  `graphelier_run.py`)
   returns `[_KeepTaskSummarization(model=.., trigger=("tokens", after), keep=("messages", keep),
   trim_tokens_to_summarize=None)]` or `[]`; the model is built only
   when it is on. The subclass exists because LangChain's default (summarise the last 4000 tokens, starting at a user
@@ -359,11 +359,11 @@ Start at [AGENTS.md](../../AGENTS.md).
   `runner::tests::agents_answer_with_fields_and_long_conversations_are_summarised`.
 * `NodeCfg.keep_tool_results` / `clear_after` (agents only; 0 = `LLM_KEEP_TOOL_RESULTS` / `LLM_CLEAR_AFTER`, unset there
   too = off / LangChain's trigger default): `_context_edits(keep, trigger)` (`nodegen::CONTEXT_EDITS_HELPER`,
-  `relay_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]`
+  `graphelier_run._context_edits`: same rule), which returns `[ContextEditingMiddleware(edits=[_ChunkedClearToolUses(..)])]`
   or `[]`, so once the conversation passes `clear_after` (approximate) tokens, older tool results are replaced by a
   placeholder before each model call. `LLM_CLEAR_TOOL_INPUTS=1` (no node setting) also empties the arguments of the
   cleared calls (`clear_tool_inputs`; the class also empties Responses API `function_call` blocks). The edit is
-  `_ChunkedClearToolUses` (`nodegen::CHUNKED_CLEAR_HELPER`, the same class as `relay_run.chunked_clear_edit`; a
+  `_ChunkedClearToolUses` (`nodegen::CHUNKED_CLEAR_HELPER`, the same class as `graphelier_run.chunked_clear_edit`; a
   `runtime` test compares them): it clears **in chunks of N**, so between N and 2N recent results stay and the text sent
   changes only once every N tool results. The plain `ClearToolUsesEdit` changed the middle of the conversation on every
   call, which defeated the provider's prompt cache (a measured run: 119 calls re-read ~5.7M tokens uncached). Every
@@ -390,11 +390,11 @@ helpers (added only when missing from the target module)
 ## Drawn agent loop (`Kind::Model`, `Kind::ToolNode`)
 
 A Model node is `_{ident}_llm()` (cached `init_chat_model(..)`, `.bind_tools([..])`) and a function that calls
-`_model_step` (`nodegen::MODEL_STEP_HELPER`, same text in `relay_run.py`): system prompt + `state.messages` (+ the user
+`_model_step` (`nodegen::MODEL_STEP_HELPER`, same text in `graphelier_run.py`): system prompt + `state.messages` (+ the user
 message unless the last message is a tool result), guardrails on the way in and out. A reply with tool calls goes to
 `messages` only; a final reply also goes to `output_key`, and history is trimmed then. A Tool node is
 `{ident} = _loop_tools(ToolNode([..]), [ask first], limit)` (`nodegen::LOOP_TOOLS_HELPER`, same text in
-`relay_run.py`; the importer also reads a bare `ToolNode`), not a function of its own. It runs the calls inside
+`graphelier_run.py`; the importer also reads a bare `ToolNode`), not a function of its own. It runs the calls inside
 `_tools_see(state)`, interrupts with the same request shape as `HumanInTheLoopMiddleware` (so `is_approval` and the
 buttons work), and answers refused or rejected calls with an error `ToolMessage`. The branch is an ordinary
 Conditional. `Kind::takes_tools()` marks the kinds whose `cfg.tools` count. A Model node also takes fallbacks
@@ -404,27 +404,27 @@ since the last user message. `Graph::expand_agent` turns an AI agent into the lo
 ## History trimming and remaining steps
 
 `use_history` agents return `_trim_history(state, new, keep_history)` for `messages` (`nodegen::TRIM_HISTORY_HELPER`,
-same function in `relay_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once the list passes the limit. A state
+same function in `graphelier_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once the list passes the limit. A state
 read of `remaining_steps` gets the type `RemainingSteps` (`model::REMAINING_STEPS`); it is left out of the default
 input and writing it is an issue.
 
 ## Guardrails
 
 `_guardrails(types, strategy, pattern)` is the first middleware of every agent (before summarising, so the summary
-model sees redacted text). `nodegen::GUARDRAILS_HELPER` and `relay_run.py` hold the same text. It subclasses
+model sees redacted text). `nodegen::GUARDRAILS_HELPER` and `graphelier_run.py` hold the same text. It subclasses
 `PIIMiddleware` to check **every** message of a call: the plain one checks only the latest user message and reply.
 
-Beyond the middleware (`nodegen::GUARD_HELPER`, `_guard` / `_guard_value`, same text in `relay_run.py`): `_clean` also
+Beyond the middleware (`nodegen::GUARD_HELPER`, `_guard` / `_guard_value`, same text in `graphelier_run.py`): `_clean` also
 cleans tool-call arguments; a history agent stores the guarded prompt; a structured answer is cleaned before it goes
 into the state; `_model_step` stores the guarded prompt; `_ask_route` guards its prompt with the variables only. State
 keys given to a run are left alone.
 
-Outside the model, `relay_run.Scrubber` redacts the named kinds (LangChain's detectors, always `redact`) from the log,
+Outside the model, `graphelier_run.Scrubber` redacts the named kinds (LangChain's detectors, always `redact`) from the log,
 events, summary and result, and `langfuse_callbacks` passes it as the Langfuse `mask`. Kinds come from
 `LLM_PII_TYPES`, the definition's nodes, and `GRELAY_PII_REDACT`, which the app sets for the runner from the graph
 (`runview.rs`; internal, not a user setting). The runner then turns token streaming off: a redactor cannot check
 pieces. Test: `runner::tests::guarded_state_and_log_parallel_history_and_returned_keys`.
 
-**History beside other writers** (`Graph::writes_history_beside` = `relay_run._history_beside`): trimming replaces the
+**History beside other writers** (`Graph::writes_history_beside` = `graphelier_run._history_beside`): trimming replaces the
 whole `messages` list (removing by id fails when two parallel nodes remove the same message), so such a node is
 generated without `_trim_history` (a Model node gets `keep = -1`), and a `keep_history` set on it is an issue.

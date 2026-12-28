@@ -1,18 +1,18 @@
-//! The standalone runtime that ships inside every project folder (`runner/relay_run.py`, see `tools/relay_run.py`)
+//! The standalone runtime that ships inside every project folder (`runner/graphelier_run.py`, see `tools/graphelier_run.py`)
 //! and the files that go with it. The Python file is embedded here and copied as is, so a folder always carries the
-//! runtime that matches the Relay that wrote it; `RUNTIME_VERSION` inside it must equal `projectdir::RUNTIME`
+//! runtime that matches the Graphelier that wrote it; `RUNTIME_VERSION` inside it must equal `projectdir::RUNTIME`
 //! (a test checks that).
 
 use crate::model::{Graph, Kind};
 use crate::projectdir::Files;
 
-pub const RELAY_RUN_PY: &str = include_str!("../tools/relay_run.py");
+pub const GRAPHELIER_RUN_PY: &str = include_str!("../tools/graphelier_run.py");
 /// The runner of a new folder (`brand::WRITE`), for the tests.
 #[cfg(test)]
 pub const RUNNER_FILE: &str = "runner/graphelier_run.py";
 pub const REQUIREMENTS_FILE: &str = "runner/requirements.txt";
 
-/// The runtime version a `relay_run.py` text declares (`RUNTIME_VERSION = N`).
+/// The runtime version a `graphelier_run.py` text declares (`RUNTIME_VERSION = N`).
 pub fn version_in(text: &str) -> Option<u32> {
     text.lines().find_map(|l| {
         let rest = l.strip_prefix("RUNTIME_VERSION")?.trim_start().strip_prefix('=')?.trim_start();
@@ -22,7 +22,7 @@ pub fn version_in(text: &str) -> Option<u32> {
 
 /// The runtime version written in the embedded file.
 pub fn embedded_version() -> Option<u32> {
-    RELAY_RUN_PY.lines().find_map(|l| l.strip_prefix("RUNTIME_VERSION = ")).and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse().ok())
+    GRAPHELIER_RUN_PY.lines().find_map(|l| l.strip_prefix("RUNTIME_VERSION = ")).and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse().ok())
 }
 
 /// The LangChain package for a `provider:model` prefix.
@@ -154,7 +154,7 @@ pub fn requirements(g: &Graph) -> String {
 
 /// The files that make a project folder runnable on its own: the runtime and its requirements.
 pub fn runner_files(g: &Graph, names: &crate::brand::Names) -> Files {
-    Files::from([(names.runner.to_string(), RELAY_RUN_PY.to_string()), (REQUIREMENTS_FILE.to_string(), requirements(g))])
+    Files::from([(names.runner.to_string(), GRAPHELIER_RUN_PY.to_string()), (REQUIREMENTS_FILE.to_string(), requirements(g))])
 }
 
 #[cfg(test)]
@@ -385,7 +385,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Events carry the start of long texts, or all of them with `GRELAY_EVENT_CHARS=0` (what Relay sets for its runs).
+    /// Events carry the start of long texts, or all of them with `GRELAY_EVENT_CHARS=0` (what Graphelier sets for its runs).
     #[test]
     fn events_are_clipped_unless_the_environment_asks_for_the_whole_text() {
         if python().is_none() {
@@ -415,34 +415,34 @@ mod tests {
 
     #[test]
     fn the_runtime_reads_report_status_lines_like_generated_code() {
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/relay_run.py _status drifted from nodegen::STATUS_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::GUARDRAILS_HELPER), "tools/relay_run.py _guardrails drifted from nodegen::GUARDRAILS_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_STEP_HELPER), "tools/relay_run.py _model_step drifted from nodegen::MODEL_STEP_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::LOOP_TOOLS_HELPER), "tools/relay_run.py _loop_tools drifted from nodegen::LOOP_TOOLS_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::GUARD_HELPER), "tools/relay_run.py _guard drifted from nodegen::GUARD_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/relay_run.py _route drifted from nodegen::ROUTE_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_SETTINGS_HELPER), "tools/relay_run.py tool settings drifted from nodegen::TOOL_SETTINGS_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::ANSWER_FORMAT_HELPER), "tools/relay_run.py _answer_format drifted from nodegen::ANSWER_FORMAT_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/relay_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::MODEL_FALLBACK_HELPER), "tools/relay_run.py _model_fallback drifted from nodegen::MODEL_FALLBACK_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_APPROVAL_HELPER), "tools/relay_run.py _tool_approval drifted from nodegen::TOOL_APPROVAL_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::STREAM_RETRY_HELPER), "tools/relay_run.py _stream_retry drifted from nodegen::STREAM_RETRY_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::CALL_LIMITS_HELPER), "tools/relay_run.py _call_limits drifted from nodegen::CALL_LIMITS_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::LLM_OPTIONS_HELPER), "tools/relay_run.py _llm_options drifted from nodegen::LLM_OPTIONS_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::STATE_HELPER), "tools/relay_run.py _state drifted from nodegen::STATE_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/relay_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::ASK_ROUTE_HELPER), "tools/relay_run.py _ask_route drifted from nodegen::ASK_ROUTE_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::MCP_HELPER), "tools/relay_run.py _mcp_tools drifted from nodegen::MCP_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::RELIABILITY_HELPER), "tools/relay_run.py _exceptions / _on_error drifted from nodegen::RELIABILITY_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::BOUNDED_HELPER), "tools/relay_run.py _bounded drifted from nodegen::BOUNDED_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::SYNC_ALSO_HELPER), "tools/relay_run.py _sync_also drifted from nodegen::SYNC_ALSO_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::SUBGRAPH_HELPER), "tools/relay_run.py _subgraph_call drifted from nodegen::SUBGRAPH_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/relay_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/relay_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::CACHE_HELPER), "tools/relay_run.py _node_cache drifted from nodegen::CACHE_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/relay_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
-        assert!(RELAY_RUN_PY.contains(crate::nodegen::ENV_TEMPERATURE_HELPER), "tools/relay_run.py _env_temperature drifted from nodegen::ENV_TEMPERATURE_HELPER");
-        assert!(RELAY_RUN_PY.contains(&format!("ROUTER_TEMPERATURE_VAR = \"{}\"", crate::nodegen::ROUTER_TEMPERATURE_VAR)));
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::STATUS_HELPER), "tools/graphelier_run.py _status drifted from nodegen::STATUS_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::GUARDRAILS_HELPER), "tools/graphelier_run.py _guardrails drifted from nodegen::GUARDRAILS_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::MODEL_STEP_HELPER), "tools/graphelier_run.py _model_step drifted from nodegen::MODEL_STEP_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::LOOP_TOOLS_HELPER), "tools/graphelier_run.py _loop_tools drifted from nodegen::LOOP_TOOLS_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::GUARD_HELPER), "tools/graphelier_run.py _guard drifted from nodegen::GUARD_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::ROUTE_HELPER), "tools/graphelier_run.py _route drifted from nodegen::ROUTE_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::TOOL_SETTINGS_HELPER), "tools/graphelier_run.py tool settings drifted from nodegen::TOOL_SETTINGS_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::ANSWER_FORMAT_HELPER), "tools/graphelier_run.py _answer_format drifted from nodegen::ANSWER_FORMAT_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::SUMMARIZATION_HELPER), "tools/graphelier_run.py _summarization drifted from nodegen::SUMMARIZATION_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::MODEL_FALLBACK_HELPER), "tools/graphelier_run.py _model_fallback drifted from nodegen::MODEL_FALLBACK_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::TOOL_APPROVAL_HELPER), "tools/graphelier_run.py _tool_approval drifted from nodegen::TOOL_APPROVAL_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::STREAM_RETRY_HELPER), "tools/graphelier_run.py _stream_retry drifted from nodegen::STREAM_RETRY_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::CALL_LIMITS_HELPER), "tools/graphelier_run.py _call_limits drifted from nodegen::CALL_LIMITS_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::LLM_OPTIONS_HELPER), "tools/graphelier_run.py _llm_options drifted from nodegen::LLM_OPTIONS_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::STATE_HELPER), "tools/graphelier_run.py _state drifted from nodegen::STATE_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::TOOL_ERROR_RETURN), "tools/graphelier_run.py returns tool errors unlike nodegen::TOOL_ERROR_RETURN");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::ASK_ROUTE_HELPER), "tools/graphelier_run.py _ask_route drifted from nodegen::ASK_ROUTE_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::MCP_HELPER), "tools/graphelier_run.py _mcp_tools drifted from nodegen::MCP_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::RELIABILITY_HELPER), "tools/graphelier_run.py _exceptions / _on_error drifted from nodegen::RELIABILITY_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::BOUNDED_HELPER), "tools/graphelier_run.py _bounded drifted from nodegen::BOUNDED_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::SYNC_ALSO_HELPER), "tools/graphelier_run.py _sync_also drifted from nodegen::SYNC_ALSO_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::SUBGRAPH_HELPER), "tools/graphelier_run.py _subgraph_call drifted from nodegen::SUBGRAPH_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/graphelier_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/graphelier_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::CACHE_HELPER), "tools/graphelier_run.py _node_cache drifted from nodegen::CACHE_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/graphelier_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::ENV_TEMPERATURE_HELPER), "tools/graphelier_run.py _env_temperature drifted from nodegen::ENV_TEMPERATURE_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(&format!("ROUTER_TEMPERATURE_VAR = \"{}\"", crate::nodegen::ROUTER_TEMPERATURE_VAR)));
     }
 
     #[test]
@@ -645,19 +645,19 @@ except ValueError as error:
             .lines()
             .map(|l| if l.is_empty() { "\n".to_string() } else { format!("    {l}\n") })
             .collect();
-        assert!(RELAY_RUN_PY.contains(&indented), "tools/relay_run.py chunked_clear_edit drifted from nodegen::CHUNKED_CLEAR_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(&indented), "tools/graphelier_run.py chunked_clear_edit drifted from nodegen::CHUNKED_CLEAR_HELPER");
     }
 
     #[test]
     fn the_embedded_runtime_has_the_version_the_definitions_ask_for() {
-        assert_eq!(embedded_version(), Some(projectdir::RUNTIME), "bump RUNTIME_VERSION in tools/relay_run.py and projectdir::RUNTIME together");
+        assert_eq!(embedded_version(), Some(projectdir::RUNTIME), "bump RUNTIME_VERSION in tools/graphelier_run.py and projectdir::RUNTIME together");
     }
 
     #[test]
     fn the_runtime_knows_the_same_names() {
         let list = |f: fn(&crate::brand::Names) -> &'static str| crate::brand::ALL.map(|n| format!("\"{}\"", f(n))).join(", ");
-        assert!(RELAY_RUN_PY.contains(&format!("\nFORMATS = ({})\n", list(|n| n.project_format))));
-        assert!(RELAY_RUN_PY.contains(&format!("\nMANIFESTS = ({})\n", list(|n| n.manifest))));
+        assert!(GRAPHELIER_RUN_PY.contains(&format!("\nFORMATS = ({})\n", list(|n| n.project_format))));
+        assert!(GRAPHELIER_RUN_PY.contains(&format!("\nMANIFESTS = ({})\n", list(|n| n.manifest))));
         assert!(crate::brand::ALL.iter().all(|n| n.runtime <= projectdir::RUNTIME));
         assert!(crate::brand::ALL.iter().all(|n| n.runner == format!("runner/{}.py", n.runner_module)));
     }
@@ -733,8 +733,8 @@ except ValueError as error:
             return;
         }
         let dir = scratch("defaults");
-        std::fs::write(dir.join("relay_run.py"), RELAY_RUN_PY).unwrap();
-        let o = Command::new("python3").arg(dir.join("relay_run.py")).arg("defaults").output().unwrap();
+        std::fs::write(dir.join("graphelier_run.py"), GRAPHELIER_RUN_PY).unwrap();
+        let o = Command::new("python3").arg(dir.join("graphelier_run.py")).arg("defaults").output().unwrap();
         let py = json::parse(&String::from_utf8_lossy(&o.stdout)).expect("defaults prints JSON");
         let rust = project::cfg_json(&project::cfg_from(&Value::Obj(vec![])));
         let Value::Obj(fields) = rust else { panic!() };
@@ -810,7 +810,7 @@ except ValueError as error:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Bad answer fields, approval of a tool the agent does not use, a fallback model that is not one: Relay and the
+    /// Bad answer fields, approval of a tool the agent does not use, a fallback model that is not one: Graphelier and the
     /// runtime's `validate` say the same.
     #[test]
     fn agent_setting_mistakes_read_the_same_in_relay_and_the_runtime() {
@@ -982,7 +982,7 @@ except ValueError as error:
         let dir = folder(&g, "mcp-secret");
         let manifest = dir.join(crate::projectdir::MANIFEST);
         let text = std::fs::read_to_string(&manifest).unwrap();
-        // Relay never writes such a file: this is one edited by hand
+        // Graphelier never writes such a file: this is one edited by hand
         std::fs::write(&manifest, text.replace("Bearer $TOKEN_VALUE", "Bearer abc$def").replace("example.test/mcp?page=1", "me:pw@example.test/mcp")).unwrap();
         let v = run(&dir, &["validate", "--mock"], &[]);
         assert_eq!(v.code, 2, "{}", v.stdout);
@@ -1002,7 +1002,7 @@ except ValueError as error:
         let types = ["str", "list[str]", "Optional[int] | None", "Annotated[list, operator.add]", "Annotated[int, 'note']", "Literal['a', -1]", "Callable[[str], None]", "tuple[int, ...]", "open", "list['x()']", "'str'", "int()", "os.system", "operator.__class__", "Annotated['x', add_messages]", "lambda: 1"];
         let script = "import importlib.util, json, sys\ns = importlib.util.spec_from_file_location('r', sys.argv[1]); r = importlib.util.module_from_spec(s); s.loader.exec_module(r)\nprint(''.join('1' if r.type_allowed(t) else '0' for t in json.loads(sys.argv[2])))";
         let json = crate::json::Value::Arr(types.iter().map(|t| crate::json::string(t)).collect());
-        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/relay_run.py");
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/graphelier_run.py");
         let out = std::process::Command::new(py).args(["-B", "-c", script]).arg(runtime).arg(crate::json::to_string_pretty(&json)).output().unwrap();
         let ours: String = types.iter().map(|t| if crate::model::type_allowed(t) { '1' } else { '0' }).collect();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), ours, "{}", String::from_utf8_lossy(&out.stderr));

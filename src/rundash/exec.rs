@@ -1,6 +1,6 @@
 //! Run a provider program: one JSON request on stdin, one JSON answer on stdout. Used for Langfuse today; the same
 //! contract is what custom providers will speak. No shell, a time limit, a size cap, secrets only through the
-//! environment, and everything that comes back is scrubbed before Relay keeps it.
+//! environment, and everything that comes back is scrubbed before Graphelier keeps it.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};

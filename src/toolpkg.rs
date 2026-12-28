@@ -5,12 +5,12 @@
 //! the library (`ToolDef::origin`, name still equal to the library id) are not written into the generated code or built
 //! from the definition: they are imported from `graphelier_tools`. Everything else (tools made in the workflow, renamed
 //! copies, the built-ins) stays inline. The workflow keeps its snapshot of every tool either way, so switching back to
-//! *Embed* never loses code. `from_package` is the one rule; `tools/relay_run.py` (`package_tool`) applies the same one.
+//! *Embed* never loses code. `from_package` is the one rule; `tools/graphelier_run.py` (`package_tool`) applies the same one.
 //!
 //! The package holds **every** tool of the library, one module each, plus `__version__` (`0.<sum of revisions>.0`, so it
 //! goes up whenever any tool is saved) and `VERSIONS` (id -> revision). A workflow needs at least the sum of the
 //! revisions its copies were taken at, which is what `requirements` pins (`graphelier-tools>=0.N.0`).
-//! Relay publishes nothing: *Build tool package…* writes the folder, the user publishes it (git tag, internal index).
+//! Graphelier publishes nothing: *Build tool package…* writes the folder, the user publishes it (git tag, internal index).
 //! Local runs build it into a temporary folder and put that on `PYTHONPATH`, so nothing has to be installed.
 
 use std::collections::BTreeMap;
@@ -36,7 +36,7 @@ pub fn usable_id(id: &str) -> bool {
     c.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && c.all(|c| c.is_ascii_alphanumeric() || c == '_') && !id.starts_with("__") && !KEYWORDS.contains(&id)
 }
 
-/// Does this tool of a workflow come from the package in Package mode? The same rule is in `relay_run.py`.
+/// Does this tool of a workflow come from the package in Package mode? The same rule is in `graphelier_run.py`.
 pub fn from_package(g: &Graph, t: &ToolDef) -> bool {
     // a tool that reads the workflow state stays inline: a packaged copy would have its own, never-set state variable
     // an async tool too: its sync wrapper (`_sync_also`) is part of the module that defines it, not of the package

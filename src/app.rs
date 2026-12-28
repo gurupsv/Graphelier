@@ -69,7 +69,7 @@ pub struct App {
     pub docs: Vec<Doc>,
     pub active: usize,
     /// Environment variables for every run (stored in the per-user settings file).
-    /// Relay's per-user settings (`settings.json`); the Global variables of State & tools are the Default profile's.
+    /// Graphelier's per-user settings (`settings.json`); the Global variables of State & tools are the Default profile's.
     pub config: crate::config::Config,
     /// The profile this tab runs with (id; the one chosen last when the tab was opened). Session only.
     pub profile: String,
@@ -129,15 +129,15 @@ pub struct App {
     pub pending: Option<Pending>,
     /// The user chose to discard unsaved changes and quit: the next close request goes through.
     pub quit_confirmed: bool,
-    /// Where the project (`*.relay.json`) is saved, once it has been.
+    /// Where the project (`*.graphelier.json`) is saved, once it has been.
     pub project_path: Option<PathBuf>,
-    /// Where a graph built in Relay is exported (asked once, then remembered).
+    /// Where a graph built in Graphelier is exported (asked once, then remembered).
     pub export_path: Option<PathBuf>,
     /// The project folder this workflow lives in (see `folder.rs`); `project_path` then names its manifest.
     pub folder: Option<crate::folder::Folder>,
-    /// The single `*.relay.json` this workflow lives in, when it has no folder (see `folder.rs`).
+    /// The single `*.graphelier.json` this workflow lives in, when it has no folder (see `folder.rs`).
     pub file: Option<crate::folder::WorkflowFile>,
-    /// Files edited outside Relay that this tab cannot simply reload, mostly because of unsaved changes (waiting for a
+    /// Files edited outside Graphelier that this tab cannot simply reload, mostly because of unsaved changes (waiting for a
     /// choice).
     pub external: Option<Vec<String>>,
     /// The drop-down under the Open / Export button, and the button it hangs from.
@@ -249,7 +249,7 @@ impl App {
     }
 
     /// The variables a local run gets, by name: the profile's, overridden by the workflow's own (an empty value
-    /// there means "not set here"). The process environment Relay runs in is the layer below, and is not copied.
+    /// there means "not set here"). The process environment Graphelier runs in is the layer below, and is not copied.
     pub fn effective_env(&self) -> Vec<(String, String)> {
         self.effective_env_for(&self.profile_id())
     }
@@ -274,7 +274,7 @@ impl App {
         self.unsaved = true;
     }
 
-    /// Open `path` (Python or a Relay project) in a tab.
+    /// Open `path` (Python or a Graphelier project) in a tab.
     pub fn request_import(&mut self, path: PathBuf, now: f64) {
         self.import_file(&path, now);
     }
@@ -308,7 +308,7 @@ impl App {
         self.show_toast("New workflow. Drag blocks from the library, then connect them.", now);
     }
 
-    /// Open a file: a Relay project (`.json`) or LangGraph Python.
+    /// Open a file: a Graphelier project (`.json`) or LangGraph Python.
     pub fn import_file(&mut self, path: &Path, now: f64) {
         // A project's manifest counts as its folder: the next Open shows the folder's neighbours.
         let opened = if Self::is_project_path(path) { crate::projectdir::folder_of(path) } else { path.to_path_buf() };
@@ -363,7 +363,7 @@ impl App {
         }
     }
 
-    /// Brings the untouched copies of Relay's templates in the open workflow up to the current revision (see
+    /// Brings the untouched copies of Graphelier's templates in the open workflow up to the current revision (see
     /// `tooltpl::refresh`), marks the tab unsaved when something changed (the file on disk is not touched until Save, so
     /// `git diff` shows what moved) and returns the text a toast appends.
     pub fn refresh_starter_tools(&mut self, now: f64) -> String {
@@ -372,7 +372,7 @@ impl App {
             return String::new();
         }
         self.mark_dirty(now);
-        format!(" · updated {} to Relay's current templates (unsaved)", crate::tooltpl::describe(&done))
+        format!(" · updated {} to Graphelier's current templates (unsaved)", crate::tooltpl::describe(&done))
     }
 
     /// Save the project. `ask` always shows the file dialog (Save as).
@@ -386,7 +386,7 @@ impl App {
         let path = match (&self.project_path, ask) {
             (Some(p), false) => p.clone(),
             _ => {
-                let mut dlg = rfd::FileDialog::new().add_filter("Relay workflow", &["json"]).set_title("Save workflow");
+                let mut dlg = rfd::FileDialog::new().add_filter("Graphelier workflow", &["json"]).set_title("Save workflow");
                 dlg = dlg.set_file_name(format!("{}.graphelier.json", crate::export::slug(&self.workflow_name)));
                 if let Some(dir) = self.project_path.as_ref().and_then(|p| p.parent()) {
                     dlg = dlg.set_directory(dir);
@@ -444,7 +444,7 @@ impl App {
         }
         let shown = plan.path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
         let msg = match crate::safefs::write_atomic(&plan.path, plan.code.as_bytes(), None) {
-            // Not a save: the exported module is not what Relay reopens as this workflow, so `unsaved` stays.
+            // Not a save: the exported module is not what Graphelier reopens as this workflow, so `unsaved` stays.
             Ok(()) => {
                 let dir = plan.path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(String::new(), |d| format!(" in {}", d.display()));
                 if plan.note.is_empty() {
@@ -513,9 +513,9 @@ impl App {
     pub fn pick_and_import(&mut self, now: f64) {
         if let Some(path) = rfd::FileDialog::new()
             .set_directory(self.open_start_dir())
-            .add_filter("Workflows (LangGraph .py or Relay .json)", &["py", "json"])
+            .add_filter("Workflows (LangGraph .py or Graphelier .json)", &["py", "json"])
             .add_filter("Python", &["py"])
-            .add_filter("Relay workflow", &["json"])
+            .add_filter("Graphelier workflow", &["json"])
             .set_title("Open workflow")
             .pick_file()
         {
@@ -870,7 +870,7 @@ impl App {
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop_overlay")));
             painter.rect_filled(canvas, 0.0, pal().primary_soft.gamma_multiply(0.85));
             painter.rect_stroke(canvas.shrink(14.0), cr(12.0), Stroke::new(2.0, pal().primary), egui::StrokeKind::Inside);
-            text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py, a Relay .json or a project folder to open it", 16.0, W::Bold, false, pal().primary);
+            text(&painter, canvas.center(), Align2::CENTER_CENTER, "Drop a LangGraph .py, a Graphelier .json or a project folder to open it", 16.0, W::Bold, false, pal().primary);
         }
         // Undo / redo: everything the panels changed this frame is compared with the last recorded state.
         let busy = ui.input(|i| i.pointer.any_down());
@@ -882,11 +882,11 @@ impl App {
     }
 }
 
-/// The window's title: the workflow in front, then the app, e.g. "Dev pipeline · Relay".
+/// The window's title: the workflow in front, then the app, e.g. "Dev pipeline · Graphelier".
 fn window_title(workflow: &str) -> String {
     match workflow.trim() {
-        "" => "Relay".to_string(),
-        name => format!("{name} · Relay"),
+        "" => "Graphelier".to_string(),
+        name => format!("{name} · Graphelier"),
     }
 }
 
@@ -938,7 +938,7 @@ impl App {
         let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
         egui::Modal::new(Id::unique("quit_confirm")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Quit Relay?").size(16.0).strong().semi(ui));
+            ui.label(egui::RichText::new("Quit Graphelier?").size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label("These workflows have changes that haven't been saved:");
             for title in titles.iter().take(SHOWN) {
@@ -1185,7 +1185,7 @@ mod smoke_tests {
         texts
     }
 
-    /// The New dialog, the Open / Export drop-downs and the "changed outside Relay" question render without clashes.
+    /// The New dialog, the Open / Export drop-downs and the "changed outside Graphelier" question render without clashes.
     #[test]
     fn the_open_dialogs_start_where_something_was_opened_last() {
         let mut app = demo();
@@ -1209,7 +1209,7 @@ mod smoke_tests {
         assert!(list.contains("langgraph") && list.contains("langchain") && !list.contains('#'), "{list}");
         app.open_settings(Some(crate::settings_tab::Page::Python));
         let t = window_texts(&mut app, Tab::Graph);
-        assert!(t.iter().any(|x| x.contains("Relay's environment") || x.contains("RELAY'S ENVIRONMENT")), "{t:?}");
+        assert!(t.iter().any(|x| x.contains("Graphelier's environment") || x.contains("GRAPHELIER'S ENVIRONMENT")), "{t:?}");
         let dir = crate::safefs::test_dir().join("smoke-venv");
         app.use_venv(&dir, 0.0);
         app.use_venv(&dir, 0.0);
@@ -1251,7 +1251,7 @@ mod smoke_tests {
         std::fs::write(&file, crate::project::to_json(&one.graph, "Renamed outside", "W")).unwrap();
         window_texts(&mut one, Tab::Graph);
         let t = window_texts(&mut one, Tab::Graph);
-        assert!(has(&t, "single.relay.json changed outside Relay") && has(&t, "Reload from disk") && has(&t, "Keep my changes") && !has(&t, "Review changes…"), "{t:?}");
+        assert!(has(&t, "single.relay.json changed outside Graphelier") && has(&t, "Reload from disk") && has(&t, "Keep my changes") && !has(&t, "Review changes…"), "{t:?}");
         // the side-by-side comparison: a change both sides made differently is a conflict that blocks Apply
         app.external = None;
         app.graph.settings.recursion_limit = 31;
@@ -1652,12 +1652,12 @@ mod smoke_tests {
             let sent = window_frame(app, &ctx, false, vec![]).0;
             sent.into_iter().filter_map(|c| if let egui::ViewportCommand::Title(t) = c { Some(t) } else { None }).collect()
         };
-        assert_eq!(titles(&mut app), ["Untitled workflow · Relay"]);
+        assert_eq!(titles(&mut app), ["Untitled workflow · Graphelier"]);
         assert!(titles(&mut app).is_empty(), "an unchanged title is not sent again");
         app.workflow_name = "Dev pipeline".into();
-        assert_eq!(titles(&mut app), ["Dev pipeline · Relay"], "a rename is followed");
+        assert_eq!(titles(&mut app), ["Dev pipeline · Graphelier"], "a rename is followed");
         app.workflow_name = "  ".into();
-        assert_eq!(titles(&mut app), ["Relay"], "no name, no separator");
+        assert_eq!(titles(&mut app), ["Graphelier"], "no name, no separator");
     }
 
     #[test]
@@ -2404,7 +2404,7 @@ mod smoke_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The in-app Run builds the graph with the runtime that CI runs (`relay_run.py`), from the workflow as it is on
+    /// The in-app Run builds the graph with the runtime that CI runs (`graphelier_run.py`), from the workflow as it is on
     /// screen, unsaved edits included; the run log says so.
     #[test]
     fn the_in_app_run_uses_the_runtime_and_the_unsaved_workflow() {
@@ -2444,7 +2444,7 @@ mod smoke_tests {
         let dir = crate::safefs::test_dir().join("export-unsaved");
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Built in Relay: the .py is not the project, so closing the tab must still ask.
+        // Built in Graphelier: the .py is not the project, so closing the tab must still ask.
         let mut app = App::new();
         app.mark_dirty(0.0);
         app.export_path = Some(dir.join("built.py"));

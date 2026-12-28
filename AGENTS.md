@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents (and humans) working on **Relay**, a native Rust desktop app that is a visual editor for
+Guidance for coding agents (and humans) working on **Graphelier** (called Relay before), a native Rust desktop app that is a visual editor for
 LangGraph (Python) workflows. It implements the Figma design *Relay · Agentic Workflow IDE* (file key
 `u1BasMlWhDbQQ427a1qaA5`, node `2:2`, frame 1440×920) and can import and export LangGraph code.
 
@@ -11,13 +11,13 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 
 | | |
 | --- | --- |
-| Language / edition | Rust 2021 (binary crate `relay`, no library target) |
+| Language / edition | Rust 2021 (binary crate `grelay`, no library target) |
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native file dialogs). Nothing else: the Python parser and JSON are hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
 | Test | `cargo test` (headless UI smoke tests; real Python runs when `langgraph` is installed, otherwise skipped silently) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
-| Headless | `relay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--check-tools`, `--update-tools` |
+| Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--check-tools`, `--update-tools` |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
 | CI | none: run the checks below yourself |
 
@@ -27,7 +27,7 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 * Import / export code changed: `python tools/check_langgraph.py` exits 0 (needs `pip install langgraph` and
   `cargo build`). It cannot load `fixtures/workflow_object.py`, which targets a custom framework: pass the other files
   explicitly.
-* Code generation or `tools/relay_run.py` changed: `python tools/check_authoring.py` exits 0.
+* Code generation or `tools/graphelier_run.py` changed: `python tools/check_authoring.py` exits 0.
 * Behaviour changed: update the page under `docs/guide/` or `docs/reference/`, and the file under `docs/agents/` that
   describes it. Change `README.md` only when the product summary, quick start, comparison or status changes: keep it short. A user-visible feature
   also gets its entry in `docs/USER_FEATURES.md` (the source for user documentation).
@@ -40,7 +40,7 @@ is real and still open), with why, what and where; remove the entry when it is d
 ## Hard rules
 
 Secrets and files:
-* **Never print `settings.json`**: it holds secrets. Use `relay --show-settings`.
+* **Never print `settings.json`**: it holds secrets. Use `grelay --show-settings`.
 * **Secret values never reach project files, exported Python, logs, history or toasts.** Everything from a run goes
   through `RunState::ingest` / `scrub`; a new source of text must too.
 * Never write a project, library or history file with `std::fs::write`: use `src/safefs.rs`. Read every project, library
@@ -67,7 +67,7 @@ Configuration comes from the environment, never from hardcoded defaults. For eve
 1. It has an environment variable (`LLM_*` for models and agents, `GRELAY_<TOOL>_*` for tools).
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
 3. Only tool output budgets may have a fallback (`env_limit`).
-4. The generator and `tools/relay_run.py` follow the same rule with the same error text, with a test for both.
+4. The generator and `tools/graphelier_run.py` follow the same rule with the same error text, with a test for both.
 5. Make it findable: `env::PRESETS`, an inspector hint, the schema description, a row in `docs/reference/environment.md`.
 
 Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
@@ -76,16 +76,16 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 
 | If you change | Also change |
 | --- | --- |
-| Node code in `nodegen.rs` / `export.rs`, or state inference in `model.rs` | the Python port in `tools/relay_run.py`; bump `RUNTIME_VERSION` and `projectdir::RUNTIME`, and `brand::Names::runtime` when old runners cannot run the definition |
-| A Python helper written by `nodegen.rs` | the same text in `relay_run.py` |
-| A validation rule in `model.rs` (`*_issues`) or `model::type_allowed` | `relay_run.py` (`*_problems`, `type_allowed`), same message text |
-| A `Kind` or `NodeCfg` setting | `schemas/relay.workflow.schema.json`, `project.rs` / `projectdir.rs` |
+| Node code in `nodegen.rs` / `export.rs`, or state inference in `model.rs` | the Python port in `tools/graphelier_run.py`; bump `RUNTIME_VERSION` and `projectdir::RUNTIME`, and `brand::Names::runtime` when old runners cannot run the definition |
+| A Python helper written by `nodegen.rs` | the same text in `graphelier_run.py` |
+| A validation rule in `model.rs` (`*_issues`) or `model::type_allowed` | `graphelier_run.py` (`*_problems`, `type_allowed`), same message text |
+| A `Kind` or `NodeCfg` setting | `schemas/graphelier.workflow.schema.json`, `project.rs` / `projectdir.rs` |
 | `Kind::label()` | `importer.rs` (`parse_marker`) |
-| `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `relay_run.py` |
-| Which tools Package mode imports (`toolpkg::from_package`) | `relay_run.from_package` |
+| `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `graphelier_run.py` |
+| Which tools Package mode imports (`toolpkg::from_package`) | `graphelier_run.from_package` |
 | A tool template (`tooltpl/`) | append a revision to `tooltpl::SHIPPED` (never edit a line); `tooltpl/check.py` |
-| A file name, format or `GRELAY_*` lookup | go through `brand.rs`, which accepts both names; the same table in `relay_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
-| A runner event | `RunState::apply_event` (`runview.rs`), the docstring of `relay_runner.py`, a test feeding the JSON line |
+| A file name, format or `GRELAY_*` lookup | go through `brand.rs`, which accepts both names; the same table in `graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
+| A runner event | `RunState::apply_event` (`runview.rs`), the docstring of `graphelier_runner.py`, a test feeding the JSON line |
 | A line or state change the run log shows | route it through an event, `note` or `intro`, or saved runs lose it |
 | Observability / tracing rules | `env::tracing` and the runner / runtime |
 
@@ -178,9 +178,9 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | --- | --- |
 | `build_production.sh` | release binaries and archives into `dist/` (notes below) |
 | `src/tooltpl/` | Python bodies of the tool templates |
-| `tools/relay_run.py` | standalone runtime shipped with every project |
-| `tools/relay_runner.py` | in-app run harness (JSON events) |
-| `tools/relay_obs_langfuse.py` | Langfuse source of the Run viewer |
+| `tools/graphelier_run.py` | standalone runtime shipped with every project |
+| `tools/graphelier_runner.py` | in-app run harness (JSON events) |
+| `tools/graphelier_obs_langfuse.py` | Langfuse source of the Run viewer |
 | `tools/check_langgraph.py`, `tools/check_authoring.py` | ground-truth checks against real LangGraph |
 | `fixtures/` | sample workflows used by tests (do not delete or rename; add new ones) |
 | `workflows/` | example workflows (`dev_pipeline.relay.json` is a test input) |

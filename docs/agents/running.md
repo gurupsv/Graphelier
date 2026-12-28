@@ -20,24 +20,24 @@ python -m venv .venv && .venv/bin/pip install langgraph
 ```
 
 **Decision (21 Dec 2026, plan item 4.4): pause, step, breakpoints and retry are IDE-only debugging tools; the runtime
-will not get them.** `relay_run.py` is for CI/CD and unattended runs, investigated through its log, `--events`,
+will not get them.** `graphelier_run.py` is for CI/CD and unattended runs, investigated through its log, `--events`,
 `--output`, the step summary and Langfuse traces (`docs/guide/running.md`, "Relay or the runner"; the project README's
 "Investigating a run" in `ci::readme`). Do not add a control protocol to it.
-`tools/relay_run.py`'s `run` command (what CI runs) **ignores pause / step / breakpoints by design**: it calls
+`tools/graphelier_run.py`'s `run` command (what CI runs) **ignores pause / step / breakpoints by design**: it calls
 `build_app(d, ignore_breakpoints=True)` and warns on stderr when a node has pause before / after (nobody is there to
 continue); only the generated `runner/graph.py` for LangGraph tooling (`ci.rs`) passes `ignore_breakpoints=False`.
-Pause, step and retry exist only in `tools/relay_runner.py` + `runview.rs` (the in-app run); human input in the runtime
+Pause, step and retry exist only in `tools/graphelier_runner.py` + `runview.rs` (the in-app run); human input in the runtime
 ends with exit code 3.
 **Durable checkpoints** (`CHECKPOINT_URL`): `_checkpointer(needed)` (`nodegen::CHECKPOINTER_HELPER`, the same text in
-`relay_run.py`, a `runtime` test compares them) returns an in-memory saver when the variable is unset and the graph
+`graphelier_run.py`, a `runtime` test compares them) returns an in-memory saver when the variable is unset and the graph
 needs one (`needs_checkpointer`), none when it needs none, `InMemorySaver` for `memory`, `SqliteSaver` for `sqlite:PATH`
 / `*.db`, `PostgresSaver` (`setup()` on start) for `postgresql://`; a missing package is an `ImportError` naming it, any
 other value a `ValueError` that names the scheme only (the URL may carry a password; the preset marks it secret).
-Generated modules always compile with `checkpointer=_checkpointer(True|False)`; `relay_run.py run` takes `--thread-id`
+Generated modules always compile with `checkpointer=_checkpointer(True|False)`; `graphelier_run.py run` takes `--thread-id`
 (default: a new uuid per run when the store is durable, printed as `thread id: ..`; `"relay"` otherwise) and `--resume`
 (`resume_command`: answers open questions through `--human`, or continues a run stopped between steps; refused without a
 durable store, without `--thread-id`, for an unknown or finished thread); the exit-3 message gives the resume command.
-**`tools/relay_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Relay's own runs never write checkpoints
+**`tools/graphelier_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Relay's own runs never write checkpoints
 (see "Pause and retry"). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
 `a_run_stopped_for_human_input_is_resumed_by_another_process` (set `GRELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
@@ -51,29 +51,29 @@ python-xlib's XTEST extension (`Xlib.ext.xtest.fake_input`; wheel = buttons 4/5)
 
 Running: `runview::start_run` validates (`issues()`), writes what runs and spawns the runner. **A graph built in Relay
 is run by the runtime**
-(`tools/relay_run.py`, the file CI runs): `write_module` writes the workflow on screen (unsaved edits included) as a
+(`tools/graphelier_run.py`, the file CI runs): `write_module` writes the workflow on screen (unsaved edits included) as a
 project folder in
 `<runtime_dir>/run/<slug>/` (`safefs::runtime_dir`, `projectdir::to_files`) plus `graphelier_app.py`, two lines that call
-`relay_run.build_app(load_definition(..))`; the run log
+`graphelier_run.build_app(load_definition(..))`; the run log
 has a "Runtime" line saying so (and when the folder's own `runner/graphelier_run.py` is another version). Imported graphs run
 their own code (next to the source).
 `GRELAY_RUN_MODE=codegen` in the environment Relay starts in brings back the generated module for built graphs (a way
 out, and what `export::langgraph_python` still serves for
-"Python module (.py)"). `tools/relay_runner.py` keeps only the GUI protocol (events, pause / step / retry, stdin) and
+"Python module (.py)"). `tools/graphelier_runner.py` keeps only the GUI protocol (events, pause / step / retry, stdin) and
 **imports the tracer, the offline model, the Responses API switch and Langfuse from
-`relay_run.py`**, which `runner::script_path` writes next to it; `relay_run.emit` is replaced by the runner's `emit`.
-There is one copy of those: change them in `relay_run.py` (and bump `RUNTIME_VERSION`).
+`graphelier_run.py`**, which `runner::script_path` writes next to it; `graphelier_run.emit` is replaced by the runner's `emit`.
+There is one copy of those: change them in `graphelier_run.py` (and bump `RUNTIME_VERSION`).
 The runner's module name for the runtime is the same in the process, so an in-app run always uses Relay's own copy of
 the runtime, never the folder's. The runner protocol (events `start`, `update`,
 `interrupt`, `breakpoint`, `checkpoint`, `paused`, `restart`, `done`, `error` and the detail events; replies as one line
 on stdin) is documented at the top of
-`tools/relay_runner.py`. `--mock`
+`tools/graphelier_runner.py`. `--mock`
 replaces `init_chat_model` with an offline fake: an LLM router picks its
 first route. Never run workflow code inside the editor process.
 
-**Custom events (4.3d)**: the runner and `relay_run.py run` stream `custom` mode and call
-`relay_run.custom_event(chunk)`,
-which emits `{event: "custom", data}` with `node` when the publisher is known (`relay_run.track_publishers`, called
+**Custom events (4.3d)**: the runner and `graphelier_run.py run` stream `custom` mode and call
+`graphelier_run.custom_event(chunk)`,
+which emits `{event: "custom", data}` with `node` when the publisher is known (`graphelier_run.track_publishers`, called
 before the workflow is loaded or built, so that parallel nodes' lines are assigned). An approval's `interrupt` event
 carries `calls: [{name, args}]`, which the Run tab answers with buttons (`App::answer_calls`). `get_stream_writer` is in the runtime's `exec_namespace` and an `IMPORTS` entry.
 `apply_event` writes an `event · …` Info line, attributed to the single running node (`activity`), else to none; unlike
@@ -82,7 +82,7 @@ carries `calls: [{name, args}]`, which the Run tab answers with buttons (`App::a
 `runner::tests::custom_events_of_a_node_reach_the_in_app_runner`,
 `runview::tests::custom_events_show_under_the_running_node_and_replay_from_a_saved_run`.
 **Streamed replies (4.3a)**:
-* `relay_runner.py` adds LangGraph's `messages` stream mode, unless `GRELAY_STREAM_TOKENS=0`. That makes models stream;
+* `graphelier_runner.py` adds LangGraph's `messages` stream mode, unless `GRELAY_STREAM_TOKENS=0`. That makes models stream;
   the
   loop ignores those chunks.
 * The runner sets `GRELAY_STREAM_TOKENS=0` when a guardrail names personal data (see "Guardrails" in model.md).
@@ -94,11 +94,11 @@ carries `calls: [{name, args}]`, which the Run tab answers with buttons (`App::a
 * The mock reports its model to tracers as `mock <model>` (`MockChat._identifying_params`); without a name Langfuse
   warns, and with the real one it would price mock calls.
 * The mock streams its answer in 4-character pieces (`MockChat._stream`).
-* `relay_run.py run` and generated modules never stream.
+* `graphelier_run.py run` and generated modules never stream.
 * Tests: `runner::tests::runs_the_authoring_demo_with_a_mock_model_and_human_reply` (pieces before `llm_end`, and none
   with
   the variable at 0) and `runview::tests::a_streamed_reply_shows_while_it_arrives_and_is_not_saved`.
-Run details: `relay_runner.py` always attaches a small callback handler (`make_tracer`) that emits `node_start`,
+Run details: `graphelier_runner.py` always attaches a small callback handler (`make_tracer`) that emits `node_start`,
 `node_end`, `node_error`, `llm_start/end/error` and `tool_start/end/error` events (format at the top of the
 script). Work is attributed to the **top-level** node it ran in (also for agents that run an inner graph).
 `RunState::apply_event` (runview.rs) turns them into `NodeRun::Running/Failed`, `activity` (what a running node is
@@ -122,7 +122,7 @@ failed call is open by default and never folds away; when a node ran more than `
 `KEEP_TURNS` fold into one "N earlier turns" row (`RunState::turns_all`, `turn_open` hold the user's choices; `fold_all`
 resets them). `RunLine::call` (`CallInfo`) keeps duration, tokens and model / tool name as numbers: use it, never parse
 titles.
-**Text sizes in events:** the tracer clips prompts, replies, tool input and output by `relay_run._event_chars`:
+**Text sizes in events:** the tracer clips prompts, replies, tool input and output by `graphelier_run._event_chars`:
 `GRELAY_EVENT_CHARS` (0 = whole), unset = 600 (system / user prompts 20 000), so CI logs stay small. `runview::run_env`
 sets 0 for Relay's runs unless the Environment sets it. Anything that draws a log text must cut it itself
 (`runlog::block`, `activity::block`).
@@ -176,12 +176,12 @@ their state; `node_filter` limits the
 log to one of them. **Responses API option** (Run tab -> Run options, `RunState::responses_api`, remembered in the tab's
 profile, as Mock / Live is): `start_run` adds `GRELAY_OPENAI_RESPONSES=1`
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list);
-`relay_runner.py`
+`graphelier_runner.py`
 `install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless
 the code sets it.
 Live runs only; models built another way (`ChatOpenAI(...)` directly) are not touched, and generated code stays free of
 it.
-**Pause and retry** (`relay_runner.py`, `runview.rs`): the runner streams LangGraph's `checkpoints` mode (a checkpointer
+**Pause and retry** (`graphelier_runner.py`, `runview.rs`): the runner streams LangGraph's `checkpoints` mode (a checkpointer
 is injected with `app.checkpointer = InMemorySaver()` when the graph has none; `GRELAY_CHECKPOINTS=0` or a LangGraph
 without that mode turns it off, and the `start` event says `controls`). Stdin lines starting with U+001E are JSON
 control commands (`pause`, `resume{step}`, `retry{checkpoint, step, env}`); every other line is a reply (`Handle::reply`
@@ -218,7 +218,7 @@ a missing field changes nothing. Every event carries `t` (seconds on the runner'
 lines and node durations show when the work happened, not when a frame read the pipe (a hidden window or a sleeping Mac
 used to show 0 s nodes). Add new event kinds there, with a test feeding JSON lines to `apply_event`.
 
-Tracing: `relay_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
+Tracing: `graphelier_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
 `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`GRELAY_LANGFUSE=0` disables it), and calls
 `get_client().flush()` after the last event (the process is short-lived). It degrades to a stderr message if the
 package is missing, never to a failed run. `langfuse_callbacks` first asks `server_problem` (a TCP connect, 3 s, skipped
@@ -232,7 +232,7 @@ Generated/exported code is deliberately free of Langfuse code.
 
 ### `src/runtime.rs`
 
-the standalone runtime that ships in every project folder: embeds `tools/relay_run.py` (`RELAY_RUN_PY`),
+the standalone runtime that ships in every project folder: embeds `tools/graphelier_run.py` (`GRAPHELIER_RUN_PY`),
 `runner_files(g)` (runner/graphelier_run.py +
 runner/requirements.txt: LangGraph, LangChain, the SQLite checkpointer and the providers of the models in use, subgraphs and fallback models included). The runtime
 is data-driven: it reads `graphelier.workflow.json` and builds the LangGraph at start-up (exit codes 0 ok / 1 failed / 2 bad
@@ -244,7 +244,7 @@ need
 
 ### `src/runner.rs`
 
-spawns tools/relay_runner.py (embedded with include_str!), JSON-lines events, stdin replies
+spawns tools/graphelier_runner.py (embedded with include_str!), JSON-lines events, stdin replies
 
 ### `src/runview.rs`
 
@@ -281,7 +281,7 @@ Run tab panes of phase 3: `timeline_view`, `compare_view`, `App::history_list` (
 
 The left pane: History and Run options (folded, `RunState::history_open` / `options_open`), the transcript and the
 composer. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
-and `relay_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
+and `graphelier_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
 `answer_cache`; `Settings::chat_input` / `chat_output` override both choices. A finished run becomes a `ChatTurn`
 (`archive_turn`, built from scrubbed data only) before `RunState` is replaced: `start_run`, `retry_from`, `open_past`.
 Memory between messages is the chat's too: `runreport::memory_key` /

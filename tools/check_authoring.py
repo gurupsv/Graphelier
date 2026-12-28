@@ -1,11 +1,11 @@
-"""Ground-truth check for workflows authored in Relay (needs `cargo build` and `pip install langgraph langchain`).
+"""Ground-truth check for workflows authored in Graphelier (needs `cargo build` and `pip install langgraph langchain`).
 
 For every fixtures/*.relay.json and workflows/*.relay.json project it
-  1. exports Python with `relay --export`,
+  1. exports Python with `grelay --export`,
   2. imports the module with real LangGraph and checks that it compiles and that the compiled graph's
      nodes and edges match the project,
-  3. runs it through tools/relay_runner.py with the offline mock model (answering human-input pauses),
-  4. parity with the standalone runtime: exports the same project as a folder (`relay --export-project`), builds the graph
+  3. runs it through tools/graphelier_runner.py with the offline mock model (answering human-input pauses),
+  4. parity with the standalone runtime: exports the same project as a folder (`grelay --export-project`), builds the graph
      with the folder's runner/graphelier_run.py and checks that it has the same State, nodes and edges as the generated module,
      then runs it with the mock model and checks that the same nodes ran in the same order with the same updates and the
      same final state.
@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RELAY = os.path.join(ROOT, "target", "debug", "relay")
+GRELAY = os.path.join(ROOT, "target", "debug", "grelay")
 failures = 0
 
 
@@ -34,9 +34,9 @@ def check(cond, msg):
 for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")) + glob.glob(os.path.join(ROOT, "workflows", "*.relay.json"))):
     proj = json.load(open(proj_path))
     name = os.path.basename(proj_path)
-    code = subprocess.run([RELAY, "--export", proj_path], capture_output=True, text=True)
-    check(code.returncode == 0, f"{name}: relay --export succeeds {code.stderr.strip()}")
-    tmp = tempfile.mkdtemp(prefix="relay-check-")
+    code = subprocess.run([GRELAY, "--export", proj_path], capture_output=True, text=True)
+    check(code.returncode == 0, f"{name}: grelay --export succeeds {code.stderr.strip()}")
+    tmp = tempfile.mkdtemp(prefix="graphelier-check-")
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)  # also when a check stops the script
     mod_path = os.path.join(tmp, "workflow.py")
     open(mod_path, "w").write(code.stdout)
@@ -91,7 +91,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
         os.makedirs(os.path.dirname(os.path.join(root, shared)), exist_ok=True)
         open(os.path.join(root, shared), "w").write("Follow the project's conventions.\n")
         run_env["GRELAY_PROJECT_DIR"] = root
-    p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "relay_runner.py"), mod_path, "--mock", "--input", json.dumps(state)],
+    p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "graphelier_runner.py"), mod_path, "--mock", "--input", json.dumps(state)],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=run_env)
     events = []
     for line in p.stdout:
@@ -106,23 +106,23 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
 
     # 4. the standalone runtime must agree with the generated module
     folder = os.path.join(tmp, "folder")
-    done = subprocess.run([RELAY, "--export-project", proj_path, folder], capture_output=True, text=True)
-    check(done.returncode == 0, f"{name}: relay --export-project succeeds {done.stderr.strip()}")
+    done = subprocess.run([GRELAY, "--export-project", proj_path, folder], capture_output=True, text=True)
+    check(done.returncode == 0, f"{name}: grelay --export-project succeeds {done.stderr.strip()}")
     sys.path.insert(0, os.path.join(folder, "runner"))
     sys.modules.pop("graphelier_run", None)
-    import graphelier_run as relay_run
+    import graphelier_run
     import typing
 
-    defn = relay_run.load_definition(folder)
-    problems = relay_run.problems_of(defn, check_env=False)
+    defn = graphelier_run.load_definition(folder)
+    problems = graphelier_run.problems_of(defn, check_env=False)
     check(not problems, f"{name}: the runtime finds no problems in the folder" + "".join(f"\n       {p}" for p in problems))
-    rt_app = relay_run.build_app(defn)
+    rt_app = graphelier_run.build_app(defn)
     rt_drawn = rt_app.get_graph()
     check(set(rt_drawn.nodes) == set(drawn.nodes), f"{name}: runtime graph has the same nodes ({set(rt_drawn.nodes) ^ set(drawn.nodes)})")
     check({(e.source, e.target, e.conditional) for e in rt_drawn.edges} == {(e.source, e.target, e.conditional) for e in drawn.edges},
           f"{name}: runtime graph has the same edges")
     want_hints = {k: repr(v) for k, v in typing.get_type_hints(mod.State, include_extras=True).items()}
-    got_hints = {k: repr(v) for k, v in typing.get_type_hints(relay_run.state_class(defn), include_extras=True).items()}
+    got_hints = {k: repr(v) for k, v in typing.get_type_hints(graphelier_run.state_class(defn), include_extras=True).items()}
     check(want_hints == got_hints, f"{name}: runtime State matches ({set(want_hints.items()) ^ set(got_hints.items())})")
     sys.path.remove(os.path.join(folder, "runner"))
 

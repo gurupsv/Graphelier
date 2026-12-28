@@ -2,7 +2,7 @@
 //!
 //! Two levels: the variables of the selected **profile** (today the Default one; stored in the settings file on
 //! this computer, see `config.rs`) and **workflow** variables (saved in the project file). A workflow
-//! variable overrides a profile one of the same name; both override the environment Relay itself was
+//! variable overrides a profile one of the same name; both override the environment Graphelier itself was
 //! started with. Variables marked *secret* are masked in the UI, never written to a project file
 //! and never written into exported Python (the generated code only *reads* `os.environ`).
 
@@ -73,7 +73,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 27] = [
 /// self-hosted instances (the SDK defaults to Langfuse Cloud).
 pub const LANGFUSE_VARS: [(&str, bool); 3] = [("LANGFUSE_PUBLIC_KEY", false), ("LANGFUSE_SECRET_KEY", true), ("LANGFUSE_BASE_URL", false)];
 
-/// Whether a run will be traced to Langfuse (decided by `tools/relay_runner.py` from the same variables).
+/// Whether a run will be traced to Langfuse (decided by `tools/graphelier_runner.py` from the same variables).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Tracing {
     /// No Langfuse variable is set.

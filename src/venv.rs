@@ -1,4 +1,4 @@
-//! Relay's own virtual environment (Settings > Python): `~/.graphelier/venv`, filled with the packages the open workflow
+//! Graphelier's own virtual environment (Settings > Python): `~/.graphelier/venv`, filled with the packages the open workflow
 //! needs, for local runs.
 //!
 //! Nothing happens without a click, and the page lists the packages first: installing one runs its code. The work is
@@ -64,7 +64,7 @@ pub fn package_name(line: &str) -> Option<String> {
 }
 
 /// The requirements file to install: the project's own lines (when it has a file), then what the workflow needs and
-/// the file does not name. The tool library package is left out: it is not on a package index, and Relay puts it on
+/// the file does not name. The tool library package is left out: it is not on a package index, and Graphelier puts it on
 /// `PYTHONPATH` for every local run.
 pub fn merge_requirements(file: Option<&str>, generated: &str, extra: &[&str]) -> String {
     let own = [crate::toolpkg::DIST, "relay-tools"];

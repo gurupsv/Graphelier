@@ -1,4 +1,4 @@
-//! Design tokens taken from the Figma frame "Relay · Agentic Workflow IDE" (node 2:2),
+//! Design tokens taken from the Figma frame "Graphelier · Agentic Workflow IDE" (node 2:2),
 //! plus small text-drawing helpers.
 
 use std::cell::Cell;
@@ -215,7 +215,7 @@ impl Appearance {
     }
 }
 
-/// How large the interface is drawn (Settings -> Appearance). It scales everything, not only the text: most of Relay
+/// How large the interface is drawn (Settings -> Appearance). It scales everything, not only the text: most of Graphelier
 /// is painted at fixed positions, which larger text alone would run over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextSize {
@@ -262,14 +262,14 @@ impl TextSize {
 /// Applies a size when the choice changes, from the next frame on. Not every frame, so that Cmd/Ctrl with + and -
 /// still zooms until another size is picked.
 pub fn apply_size(ctx: &Context, size: TextSize) {
-    let key = egui::Id::unique("relay_text_size");
+    let key = egui::Id::unique("graphelier_text_size");
     if ctx.data(|d| d.get_temp::<TextSize>(key)).unwrap_or_default() != size {
         ctx.set_zoom_factor(size.zoom());
         ctx.data_mut(|d| d.insert_temp(key, size));
     }
 }
 
-/// egui's own widgets (fields, menus, tooltips, scroll bars) in Relay's colours.
+/// egui's own widgets (fields, menus, tooltips, scroll bars) in Graphelier's colours.
 fn visuals(c: &Colors, dark: bool) -> Visuals {
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
     v.override_text_color = None;
@@ -290,7 +290,7 @@ fn visuals(c: &Colors, dark: bool) -> Visuals {
     v
 }
 
-/// Give egui both sets of visuals and the spacing Relay uses. Without a word from the system, Auto is light.
+/// Give egui both sets of visuals and the spacing Graphelier uses. Without a word from the system, Auto is light.
 /// The bundled faces (`assets/fonts`, SIL Open Font License): name and file.
 const FACES: [(&str, &[u8]); 7] = [
     ("inter", include_bytes!("../assets/fonts/Inter-Regular.ttf")),
@@ -326,7 +326,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// The family that draws weight `w`. Only call it during a frame. A context without Relay's fonts (a test that draws a
+/// The family that draws weight `w`. Only call it during a frame. A context without Graphelier's fonts (a test that draws a
 /// panel on its own) gets the regular family: egui panics on a family it does not know.
 pub fn family(ctx: &Context, w: W, mono: bool) -> FontFamily {
     let base = if mono { FontFamily::Monospace } else { FontFamily::Proportional };
@@ -378,7 +378,7 @@ fn install(ctx: &Context) {
 /// Call at the start of every frame: resolves the choice (live for Auto) and makes [`pal()`] and `ui` follow it.
 pub fn apply(ui: &mut Ui, choice: Appearance) {
     let ctx = ui.ctx().clone();
-    let installed = egui::Id::unique("relay_theme_installed");
+    let installed = egui::Id::unique("graphelier_theme_installed");
     if ctx.data(|d| d.get_temp::<bool>(installed)).is_none() {
         install(&ctx);
         ctx.data_mut(|d| d.insert_temp(installed, true));

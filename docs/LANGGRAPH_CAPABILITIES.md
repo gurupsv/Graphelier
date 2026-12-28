@@ -89,7 +89,7 @@ Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FE
 * **State keys are inferred** from everything a node reads or writes (output keys, `{state.x}`
   placeholders, rule conditions) and added to the generated `State` class, so a new user does not have
   to declare them first.
-* **Running uses the user's own Python** (`tools/relay_runner.py`, embedded in the binary): the app
+* **Running uses the user's own Python** (`tools/graphelier_runner.py`, embedded in the binary): the app
   never executes workflow code itself, a crash can't take the editor down, and the run uses the user's
   installed `langgraph` version. An offline mock model makes it possible to test the flow without keys.
 * **Validation before running.** The status bar and Run refuse graphs with unconnected outputs,

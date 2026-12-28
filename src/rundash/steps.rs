@@ -54,7 +54,7 @@ pub struct Step {
     pub blocks: Named,
 }
 
-/// `(name, value)` pairs: Relay's own names are fixed, a provider brings its own.
+/// `(name, value)` pairs: Graphelier's own names are fixed, a provider brings its own.
 pub type Named = Vec<(Cow<'static, str>, String)>;
 
 impl Step {

@@ -6,7 +6,7 @@
 //! * shapes: common key and token formats (`sk-…`, `ghp_…`, `Bearer …`), `password=…` style assignments,
 //!   JSON fields with a secret-looking name, and PEM private keys.
 //!
-//! This narrows what can leak, it cannot promise to catch every format. It only covers what Relay shows and
+//! This narrows what can leak, it cannot promise to catch every format. It only covers what Graphelier shows and
 //! stores: a tracing backend such as Langfuse receives its data straight from the Python process.
 
 use crate::env::EnvVar;
@@ -28,8 +28,8 @@ pub fn has_key_shape(s: &str) -> bool {
     prefixed_tokens(s) != s
 }
 
-/// Values of the process environment whose names say secret (`secret_name`): what a run inherits from the shell Relay
-/// was started from (a `From shell` cell, or a key exported in `.zshrc`) and can print without Relay having been told.
+/// Values of the process environment whose names say secret (`secret_name`): what a run inherits from the shell Graphelier
+/// was started from (a `From shell` cell, or a key exported in `.zshrc`) and can print without Graphelier having been told.
 pub fn environment_secrets() -> Vec<String> {
     std::env::vars().filter(|(k, v)| secret_name(k) && v.trim().len() >= 4).map(|(_, v)| v).collect()
 }

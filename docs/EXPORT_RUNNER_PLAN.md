@@ -1,6 +1,6 @@
 # Plan: workflow project folders and a standalone runner
 
-Status: decisions in section 9 are settled (2026-12-20). **All five phases are implemented** (`runview::write_module`, `src/ci.rs`, `src/folder.rs`, `src/projectdir.rs`, `schemas/relay.workflow.schema.json`, `src/runtime.rs`, `tools/relay_run.py`, `relay --export-project / --validate-project / --export <dir>`); nothing is open except the unchecked items listed under phase 5.
+Status: decisions in section 9 are settled (2026-12-20). **All five phases are implemented** (`runview::write_module`, `src/ci.rs`, `src/folder.rs`, `src/projectdir.rs`, `schemas/graphelier.workflow.schema.json`, `src/runtime.rs`, `tools/graphelier_run.py`, `grelay --export-project / --validate-project / --export <dir>`); nothing is open except the unchecked items listed under phase 5.
 
 ## 1. Goal
 
@@ -15,9 +15,9 @@ Status: decisions in section 9 are settled (2026-12-20). **All five phases are i
 | --- | --- | --- |
 | A Relay-authored workflow is already saved as one JSON file, `*.relay.json` (format `relay-workflow` v1). It is the source of truth for such graphs. | `src/project.rs` | The definition format exists; it needs to become hand-editable and runner-readable, not invented. |
 | That file is not hand-editable: `dev_pipeline.relay.json` is 180 KB, of which ~170 KB is Python tool source and prompts inside escaped JSON strings (`run_shell` alone is 26 KB; prompts total 43 KB). X/Y canvas positions are mixed in with logic. | `workflows/dev_pipeline.relay.json` | PR diffs are unreadable and every canvas drag changes the file. Text must move to real files; layout must be separate. |
-| Python is produced by Rust codegen (`nodegen.rs`, `export.rs::langgraph_python`), written to a temp file on every Run, then executed by `tools/relay_runner.py`. | `runview.rs::write_module`, `runner.rs` | The only complete description of node behaviour is Rust string templates. A Python runner must reproduce the same behaviour (see §6, parity). |
+| Python is produced by Rust codegen (`nodegen.rs`, `export.rs::langgraph_python`), written to a temp file on every Run, then executed by `tools/graphelier_runner.py`. | `runview.rs::write_module`, `runner.rs` | The only complete description of node behaviour is Rust string templates. A Python runner must reproduce the same behaviour (see §6, parity). |
 | Generated code is deliberately free of Relay and Langfuse code and reads configuration only from `os.environ`. | `AGENTS.md` §3, `nodegen.rs` | Keep: the runner must also take every tunable from the environment, no hard-coded defaults. |
-| `relay_runner.py` is built for the GUI: JSON events on stdout, human replies and pause/retry commands on stdin, `--serve` keeps the process alive. | `tools/relay_runner.py` | CI needs a different front end: no stdin, exit codes, readable log, job summary, result file. The event stream and tracer can be reused. |
+| `graphelier_runner.py` is built for the GUI: JSON events on stdout, human replies and pause/retry commands on stdin, `--serve` keeps the process alive. | `tools/graphelier_runner.py` | CI needs a different front end: no stdin, exit codes, readable log, job summary, result file. The event stream and tracer can be reused. |
 | Secrets are never written to project files, exported Python or logs; `.env.example` generation exists (`env::example_file`). | `src/env.rs`, `scrub.rs` | In CI secrets arrive as environment variables from the CI secret store. The folder lists names only. |
 | Imported graphs (from `.py`) carry `Provenance` and no function bodies; Save says "structure only". | `app.rs::save_project` | They cannot become a runner folder; their code already is Python. Scope: **Relay-authored workflows only** (section 9, decision 4). |
 | Run history is already written to `<project dir>/.relay/runs`, `RELAY_PROJECT_DIR` defaults to the project dir. | `runview.rs::project_dir`, `history.rs` | A workflow folder fits this model with no change: the folder is the project dir. |
@@ -28,7 +28,7 @@ Status: decisions in section 9 are settled (2026-12-20). **All five phases are i
 
 **A. Export a generated `workflow.py`, keep the JSON beside it (cheapest).** Runs in CI today. But editing the JSON by hand does nothing until Relay regenerates the Python, and editing the Python cannot flow back. Two sources of truth. Rejected for goal 2.
 
-**B. Definition-driven runner (recommended).** The folder holds the definition (JSON) plus `prompts/`, `nodes/`, `tools/` files. One Python file, `relay_run.py`, builds the `StateGraph` from the definition at start-up and runs it. Hand edits take effect on the next run; Relay reads the same files. This is what you proposed. Cost: node semantics now exist twice (Rust codegen, Python runtime). Mitigated by parity tests and by phase 5 (the app's own Run uses the runtime too, leaving codegen only for "export plain LangGraph").
+**B. Definition-driven runner (recommended).** The folder holds the definition (JSON) plus `prompts/`, `nodes/`, `tools/` files. One Python file, `graphelier_run.py`, builds the `StateGraph` from the definition at start-up and runs it. Hand edits take effect on the next run; Relay reads the same files. This is what you proposed. Cost: node semantics now exist twice (Rust codegen, Python runtime). Mitigated by parity tests and by phase 5 (the app's own Run uses the runtime too, leaving codegen only for "export plain LangGraph").
 
 **C. Runner generates Python, then imports it.** Needs a Python port of all of `nodegen.rs`. Same duplication as B with more indirection. Rejected.
 
@@ -49,7 +49,7 @@ my-workflow/
   tools/
     run_shell.py             body of each workflow tool; signature, description, returns stay in the definition
   runner/
-    relay_run.py             the runtime, vendored, version-stamped (header + "runtime" in the definition)
+    graphelier_run.py             the runtime, vendored, version-stamped (header + "runtime" in the definition)
     requirements.txt         langgraph, langchain, provider packages for the models in use
   .github/workflows/<slug>.yml   optional, see §7 (only if the folder is inside a git repo)
   .env.example               names only (exists: env::example_file)
@@ -78,12 +78,12 @@ Details that matter:
 - **Nodes are addressed by `ident`, not the numeric id.** Ids are an in-app detail (`Provenance` and canvas refs use them); hand-written edges must be readable. The loader assigns ids at load time. `start` / `end` are reserved names. Edge `kind` (`static` default, `join`, `dynamic`) and `port` (rule index) stay.
 - **Deterministic output.** Fixed key order, trailing newline, files written only when content changed, text files normalised to LF. A canvas drag changes only `relay.layout.json`.
 - **Secrets never appear** (existing rule): the definition lists names; values come from the environment.
-- **Backward compatibility.** `from_json` for v1 stays; opening a v1 file offers "Convert to project folder…". Add a CLI `relay --export-project in.relay.json out_dir` for scripts and for migrating `workflows/dev_pipeline.relay.json`.
+- **Backward compatibility.** `from_json` for v1 stays; opening a v1 file offers "Convert to project folder…". Add a CLI `grelay --export-project in.relay.json out_dir` for scripts and for migrating `workflows/dev_pipeline.relay.json`.
 - **Validation without Relay.** `python runner/relay_run.py validate` checks the schema, unknown idents, missing files, unreachable nodes, routes without a default, tools referenced but not defined, missing env names. It reuses the rules of `Graph::issues()` (port them; the status-bar list is the spec).
 
 ## 5. The runner (`runner/relay_run.py`)
 
-One file, standard library plus `langgraph` / `langchain` (and `pyyaml` only if YAML is supported). Source of truth in this repo: `tools/relay_run.py`, embedded into the binary with `include_str!` exactly like `relay_runner.py` today and stamped with a runtime version.
+One file, standard library plus `langgraph` / `langchain` (and `pyyaml` only if YAML is supported). Source of truth in this repo: `tools/graphelier_run.py`, embedded into the binary with `include_str!` exactly like `graphelier_runner.py` today and stamped with a runtime version.
 
 ```
 python runner/relay_run.py run relay.workflow.json [--input '{"request": "..."}' | --input-file in.json]
@@ -100,14 +100,14 @@ Behaviour:
 - **Environment only**: no defaults injected. Unset model variable without a fallback is a clear error naming the variable.
 - **CI behaviour**: human nodes cannot wait on stdin. Policy `--human fail` (default: exit code 3 with the question printed), `file:` (answers keyed by node ident / answer key), or `default` (empty). Breakpoints (`pause_before/after`) are ignored with a warning in CI mode, since there is nobody to continue.
 - **Output**: human-readable log on stderr (node start / end, model and tool one-liners, tokens, secrets scrubbed using the same rules as `scrub.rs`), final state to `--output` or stdout, `GITHUB_STEP_SUMMARY` appended when set (nodes run, time, tokens, final state excerpt; the 1 MiB limit is respected, see [job summaries](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands)), `::error::` annotations on failure. Exit codes: 0 ok, 1 workflow error, 2 bad definition / usage, 3 human input needed, 4 timeout.
-- **Reuse**: the tracer, mock model, Langfuse handler and Responses-API wrapper from `relay_runner.py` move into a shared section of `relay_run.py`; `relay_runner.py` keeps its GUI protocol and imports nothing new. (Open question: merge both into one file with two front ends, which is cleaner but makes the runner embedded in the app larger. Recommended: one file, `--protocol gui|cli`.)
+- **Reuse**: the tracer, mock model, Langfuse handler and Responses-API wrapper from `graphelier_runner.py` move into a shared section of `graphelier_run.py`; `graphelier_runner.py` keeps its GUI protocol and imports nothing new. (Open question: merge both into one file with two front ends, which is cleaner but makes the runner embedded in the app larger. Recommended: one file, `--protocol gui|cli`.)
 - **Trust model**: the definition contains code that is executed. That is the same trust as running a Python repo, and the README must say it. In CI do not give secrets to jobs triggered by pull requests from forks.
 
 ### Parity is the main risk
 
 Two implementations of node behaviour will drift unless forced together:
 
-1. `tools/check_authoring.py` already exports every `fixtures/*.relay.json` and `workflows/*.relay.json`, compiles them with real LangGraph and runs them with the mock model. Extend it: for each project also run `relay_run.py` on the exported folder with `--mock`, and compare **node execution order, final state and compiled graph edges** with the codegen run.
+1. `tools/check_authoring.py` already exports every `fixtures/*.relay.json` and `workflows/*.relay.json`, compiles them with real LangGraph and runs them with the mock model. Extend it: for each project also run `graphelier_run.py` on the exported folder with `--mock`, and compare **node execution order, final state and compiled graph edges** with the codegen run.
 2. Add Rust tests (`runner::tests` style, real Python) for the folder round trip: project → folder → project is identical (graph equality, ignoring ids), and folder → hand edit → project shows the edit.
 3. Phase 5 removes the problem for execution (see §8).
 
@@ -140,11 +140,11 @@ Two implementations of node behaviour will drift unless forced together:
 | # | Deliverable | Main files | Done when |
 | --- | --- | --- | --- |
 | 0 | Spec + decisions below; commit the current working tree first so the work starts from a clean base | this file | open decisions answered |
-| 1 | **Folder format** (done): `projectdir.rs` (`to_files` / `from_files`, ident-addressed edges, deterministic writer, v1 loader kept), JSON Schema, `relay --export-project`, `relay --validate-project` | `project.rs`, new `projectdir.rs`, `main.rs`, `model.rs` (ident lookup) | `dev_pipeline` converts, re-imports to an equal graph, diff of an edit is one line; unit tests for key order, missing files, bad idents |
-| 2 | **Runtime** (done): `tools/relay_run.py` (`run` / `validate` / `graph`), shared pieces extracted from `relay_runner.py`, exit codes, summary, human policy | `tools/`, `runner.rs` (embedding), `check_authoring.py` | parity check passes for every fixture and workflow, tracebacks show real file lines, `--mock` run has no network |
+| 1 | **Folder format** (done): `projectdir.rs` (`to_files` / `from_files`, ident-addressed edges, deterministic writer, v1 loader kept), JSON Schema, `grelay --export-project`, `grelay --validate-project` | `project.rs`, new `projectdir.rs`, `main.rs`, `model.rs` (ident lookup) | `dev_pipeline` converts, re-imports to an equal graph, diff of an edit is one line; unit tests for key order, missing files, bad idents |
+| 2 | **Runtime** (done): `tools/graphelier_run.py` (`run` / `validate` / `graph`), shared pieces extracted from `graphelier_runner.py`, exit codes, summary, human policy | `tools/`, `runner.rs` (embedding), `check_authoring.py` | parity check passes for every fixture and workflow, tracebacks show real file lines, `--mock` run has no network |
 | 3 | **Folder in the app** (done): `ProjectRef`, Open/Save for folders, New workflow dialog, Export menu, Update runner, external-edit detection | `app.rs`, `docs.rs`, `chrome.rs`, `env.rs` (`Prefs`), smoke tests | create → build → save → edit a prompt file externally → reload shows it; unsaved-edit conflict card works |
 | 4 | **CI + docs** (done, not yet run on GitHub): workflow template, `requirements.txt` derivation from providers in use, README and `docs/` page, `.env.example`, AGENTS.md update | `export.rs` or new `ci.rs`, docs | a throw-away GitHub repo runs the smoke job green and the manual job with a real key |
-| 5 | **One execution path** (done, differently from this row: see below) (optional but recommended): the in-app Run for folder projects spawns `relay_run.py --protocol gui`, so what you test is what CI runs. Codegen stays only for "Python module (.py)" and imported graphs. | `runview.rs::write_module`, `runner.rs` | the full run/pause/retry test suite passes on the runtime |
+| 5 | **One execution path** (done, differently from this row: see below) (optional but recommended): the in-app Run for folder projects spawns `graphelier_run.py --protocol gui`, so what you test is what CI runs. Codegen stays only for "Python module (.py)" and imported graphs. | `runview.rs::write_module`, `runner.rs` | the full run/pause/retry test suite passes on the runtime |
 
 Order matters: phase 2 can start as soon as the schema is frozen at the end of phase 1; phase 3 needs both.
 
@@ -153,7 +153,7 @@ Rough size, to set expectations: phase 1 about 700 lines of Rust plus tests, pha
 ## 9. Decisions (settled)
 
 1. **Format:** JSON only in v1; YAML later if needed (the Python runtime may read it first, Relay would need a reader).
-2. **Runtime delivery:** `relay_run.py` is vendored into each folder (`runner/relay_run.py`). Every change to it bumps its version (`RUNTIME_VERSION` in the file, `projectdir::RUNTIME` in Relay); a definition records the oldest runtime it works with (`"runtime"`), and the runtime refuses a newer one. "Update runner" refreshes the vendored copy.
+2. **Runtime delivery:** `graphelier_run.py` is vendored into each folder (`runner/relay_run.py`). Every change to it bumps its version (`RUNTIME_VERSION` in the file, `projectdir::RUNTIME` in Relay); a definition records the oldest runtime it works with (`"runtime"`), and the runtime refuses a newer one. "Update runner" refreshes the vendored copy.
 3. **Tool files:** body-only (`tools/<name>.py`), signature, description and return type stay in the definition.
 4. **Imported `.py` graphs:** out of scope (already Python). `to_files` refuses them with a clear message.
 5. **Human-input nodes in CI:** fail by default (exit code 3, question printed); an answers file is the opt-in.
@@ -161,9 +161,9 @@ Rough size, to set expectations: phase 1 about 700 lines of Rust plus tests, pha
 
 ### One execution path, phase 5
 
-- **How, differently from the row above:** `relay_runner.py` stays the GUI front end (events, pause / step / retry, stdin) and does not get a `--protocol gui` twin inside `relay_run.py`. Instead the in-app Run points it at a two-line module (`relay_app.py`) that builds the graph with `relay_run.build_app` from the definition of the workflow on screen, written as a project folder into the temp folder. Everything the runner already does (checkpoints, pause, step, retry, human replies, breakpoints, node badges, history) therefore works unchanged on the runtime's graph, and only the code that makes the graph moved. A fork inside the Python would have had two copies of the control loop.
-- **Deleted:** the tracer, offline model, Responses-API switch and Langfuse hook of `relay_runner.py` (about 260 lines). `relay_runner.py` imports them from `relay_run.py`, which Relay writes next to it; the tracer there is the richer one (system / user prompts of the first model call), so CI's `--events` carry them too.
-- **Which runtime:** always Relay's own copy (the module name `relay_run` is one per process); the run log says when the folder's `runner/relay_run.py` is another version or missing.
+- **How, differently from the row above:** `graphelier_runner.py` stays the GUI front end (events, pause / step / retry, stdin) and does not get a `--protocol gui` twin inside `graphelier_run.py`. Instead the in-app Run points it at a two-line module (`relay_app.py`) that builds the graph with `graphelier_run.build_app` from the definition of the workflow on screen, written as a project folder into the temp folder. Everything the runner already does (checkpoints, pause, step, retry, human replies, breakpoints, node badges, history) therefore works unchanged on the runtime's graph, and only the code that makes the graph moved. A fork inside the Python would have had two copies of the control loop.
+- **Deleted:** the tracer, offline model, Responses-API switch and Langfuse hook of `graphelier_runner.py` (about 260 lines). `graphelier_runner.py` imports them from `graphelier_run.py`, which Relay writes next to it; the tracer there is the richer one (system / user prompts of the first model call), so CI's `--events` carry them too.
+- **Which runtime:** always Relay's own copy (the module name `graphelier_run` is one per process); the run log says when the folder's `runner/relay_run.py` is another version or missing.
 - **Codegen stays** for imported graphs, *Python module (.py)* export, and as a way out: `RELAY_RUN_MODE=codegen`. The parity check (`tools/check_authoring.py`) keeps the two honest.
 - **Definition `runtime` is 3** (it was 2): a folder saved by this Relay needs a runner of version 3, so older exported runners ask for *Update runner*.
 - **Not done:** the runtime still reads `RELAY_PROJECT_DIR` from the environment only; the generated module is not removed.
@@ -175,29 +175,29 @@ Rough size, to set expectations: phase 1 about 700 lines of Rust plus tests, pha
 - **Where the YAML goes:** `<repository root>/.github/workflows/<slug>.yml`, root = nearest parent with `.git`; with none, the project folder is taken as the root. A subfolder project gets `working-directory`, `paths` filter and prefixed cache / artifact paths.
 - **Secrets and variables** (`ci::needs`): variables marked secret and the API key of each provider in use are secrets; model names taken from `$VAR` without a value and non-secret variables without a value are repository variables. What only the machine Relay runs on has does not count. A missing secret arrives as an empty string and fails `run` with the runner's "is not set" message.
 - **Injection:** the form input reaches the shell only as `$WORKFLOW_INPUT`; a test fails when a `run:` line contains `${{`. `pull_request` runs only `smoke`, with `contents: read` and no secrets.
-- **`langgraph.json`:** `dependencies: ["./runner"]`, `graphs: {slug: "./runner/graph.py:graph"}`, `env: ".env"`; `graph.py` builds the graph with `relay_run.build_app` and sets `checkpointer = None` (the server persists). A test builds the graph from it with real LangGraph; `langgraph dev` itself was not run (the CLI is not installed here).
+- **`langgraph.json`:** `dependencies: ["./runner"]`, `graphs: {slug: "./runner/graph.py:graph"}`, `env: ".env"`; `graph.py` builds the graph with `graphelier_run.build_app` and sets `checkpointer = None` (the server persists). A test builds the graph from it with real LangGraph; `langgraph dev` itself was not run (the CLI is not installed here).
 - **Not verified:** the workflow has not run on GitHub; its YAML parses (PyYAML) and has the expected jobs. Action versions pinned: checkout v4, setup-python v5, upload-artifact v4.
 
 ### App details fixed during phase 3
 
 - **`project_path` names the manifest** of a folder project, with `App::folder` beside it, instead of a new `ProjectRef` type: everything that already used `project_path` (run history, `RELAY_PROJECT_DIR`, "already open" check) works unchanged.
 - **New** opens a dialog (name, location, *Create project folder* / *Without a folder*). The folder is `<location>/<slug>`, must not exist or be empty, and gets the definition, layout and the runner. **Save** of a tab with no folder asks for one (an empty folder is used as it is, a non-empty one gets a subfolder); **Shift+Save** saves into another folder. Imported `.py` graphs and `.relay.json` tabs keep their old save.
-- **Export** is a drop-down: *Runner project (folder)…* (or *Save and update runner in <folder>* and *Save a copy…* when the tab has a folder), *Python module (.py)*. Update replaces `relay_run.py` and writes `requirements.txt` only when missing (the user may have pinned versions); a differing file is reported in the toast. Opening a folder with an older or missing runner says so.
+- **Export** is a drop-down: *Runner project (folder)…* (or *Save and update runner in <folder>* and *Save a copy…* when the tab has a folder), *Python module (.py)*. Update replaces `graphelier_run.py` and writes `requirements.txt` only when missing (the user may have pinned versions); a differing file is reported in the toast. Opening a folder with an older or missing runner says so.
 - **Outside edits:** polled once a second against the text of every file read or written (size and time first, then content, so a `touch` is ignored). Clean tab: reloads, keeps selection and view. Unsaved tab: modal with *Review changes…* / *Reload from disk* / *Keep my changes* (keep makes the next Save write this tab's version). *Review changes…* is a three-way comparison (`src/merge.rs`: baseline, this tab, disk) shown side by side per change: changes only one side made are taken from that side by default, changes both sides made differently are conflicts that must be chosen before *Apply*; Apply makes the combination the open workflow (unsaved when it differs from the disk) and Save writes it. A file that fails to parse is reported once and the open version stays. Save refuses while an outside edit is unanswered.
 - **Not done on purpose:** the recent-location is kept for the session only (not in `Prefs`); background tabs are checked when they come to the front; drag-and-drop of a folder opens it; no file-system notify dependency (polling keeps the app dependency-light).
 
 ### Runtime details fixed during phase 2
 
-- **The workflow file is a required argument** (`relay_run.py run|validate|graph relay.workflow.json`); there is no discovery. Every variable the workflow needs comes from the environment of the process that starts it and reaches the workflow's code through `os.environ`; a listed secret that is not set, or a missing model name or provider key, stops `run` / `validate` (except `--mock`); a listed non-secret without a value is a warning.
+- **The workflow file is a required argument** (`graphelier_run.py run|validate|graph relay.workflow.json`); there is no discovery. Every variable the workflow needs comes from the environment of the process that starts it and reaches the workflow's code through `os.environ`; a listed secret that is not set, or a missing model name or provider key, stops `run` / `validate` (except `--mock`); a listed non-secret without a value is a warning.
 - **Runtime version 2** (every change of the file bumps `RUNTIME_VERSION`, and `projectdir::RUNTIME` with it).
 - **One file**, `runner/relay_run.py`, stdlib only until it runs: `validate` and `graph` work without LangGraph installed. `run` needs `runner/requirements.txt` (written from the providers of the models in use).
 - **Built-in tools** (`bash`, `codegraph`) an agent uses are written into the folder as ordinary tools (what "Customize…" makes), so the runtime has no built-ins of its own and the folder is reproducible when Relay later changes them. A reloaded workflow therefore lists them under tools.
 - **Environment:** the process environment wins; non-secret values of the definition's `env` table fill in what is not set. `RELAY_PROJECT_DIR` is not set by the runtime: the file tools work in the current folder, which in CI is the checkout. In `--mock` the runtime sets unset model variables to `mock:offline` (as Relay's Run does).
 - **Human answers file:** `{"<node name>": answer}`, or keyed by the node's answer key, or `"*"` for any. `--human default` answers with an empty string. Pause before / after are ignored with a warning.
 - **State:** the runtime infers undeclared state keys exactly like `Graph::all_state_fields` (so a prompt that mentions `{state.x}` just works) and starts a run from empty values of every key, then `--input-file`, `--input`, `--set`.
-- **Output:** final state as JSON on stdout (or `--output`), log on stderr, `--events` writes the same JSON-line events as `relay_runner.py`, secrets are scrubbed from all of them, `GITHUB_STEP_SUMMARY` gets a table, `::error::` annotation on failure.
+- **Output:** final state as JSON on stdout (or `--output`), log on stderr, `--events` writes the same JSON-line events as `graphelier_runner.py`, secrets are scrubbed from all of them, `GITHUB_STEP_SUMMARY` gets a table, `::error::` annotation on failure.
 - **Tracebacks** point at the user's own files and lines (`nodes/x.py`, `tools/y.py`); `validate` finds syntax errors there without running anything.
-- The tracer, mock model, Responses-API wrapper and Langfuse hook live only here: `relay_runner.py` imports them (phase 5).
+- The tracer, mock model, Responses-API wrapper and Langfuse hook live only here: `graphelier_runner.py` imports them (phase 5).
 - Parity: `tools/check_authoring.py` section 4 and `runtime::tests`.
 
 ### Format details fixed during phase 1 (these differ slightly from the sketch in section 4)

@@ -1,11 +1,11 @@
 //! Which Python interpreter a run uses, and why.
 //!
-//! The setting is a text: empty or `auto` lets Relay look for a virtual environment (`.venv` or `venv`) in the
+//! The setting is a text: empty or `auto` lets Graphelier look for a virtual environment (`.venv` or `venv`) in the
 //! project folder and, failing that, in the folders above it (a workflow saved in `workflows/` of a repository whose
 //! `.venv` sits at the top); an id from the interpreter list (settings) stands for that entry's path; anything
 //! else is used as typed. Nothing here starts a process: finding and naming an interpreter only looks at files.
 //!
-//! The folder searched is the project's, never the folder Relay was launched from: started from the Dock that is
+//! The folder searched is the project's, never the folder Graphelier was launched from: started from the Dock that is
 //! `/`, which used to make every run fall back to `python3` whatever the project had.
 
 use std::path::{Path, PathBuf};
@@ -150,7 +150,7 @@ pub fn detect(home: Option<&Path>, path_var: Option<&std::ffi::OsStr>, project_d
 pub struct Report {
     /// Python's version, empty when the interpreter could not be run.
     pub version: String,
-    /// The packages Relay's runs use, with their version when installed.
+    /// The packages Graphelier's runs use, with their version when installed.
     pub packages: Vec<(String, Option<String>)>,
     /// Why it could not be checked.
     pub error: Option<String>,
@@ -206,7 +206,7 @@ fn run_check(python: &str, dir: &Path) -> Report {
     use std::io::Read;
     use std::process::{Command, Stdio};
     // The file at this path may come with a cloned project (`.venv/bin/python`), and checking it is not running a
-    // workflow: it gets what an interpreter needs to start, never the keys Relay's own environment may hold.
+    // workflow: it gets what an interpreter needs to start, never the keys Graphelier's own environment may hold.
     let mut cmd = Command::new(python);
     cmd.env_clear().envs(CHECK_ENV.iter().filter_map(|k| std::env::var_os(k).map(|v| (*k, v))));
     let mut child = match cmd.args(["-E", "-c", CHECK_SCRIPT]).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {

@@ -1,8 +1,8 @@
 [package]
-name = "relay"
+name = "grelay"
 version = "0.1.0"
 edition = "2021"
-description = "Relay · Agentic Workflow IDE — a native Rust (egui) implementation of the Figma design"
+description = "Graphelier · Agentic Workflow IDE — a native Rust (egui) implementation of the Figma design"
 
 [dependencies]
 eframe = "0.38.1"

@@ -101,7 +101,7 @@ only, copied by `build_production.sh`) are generated: change `assets/icon/make.p
 
 ### Window title
 
-`app::sync_title`, at the end of `App::app_ui`, names the workflow in front ("Dev pipeline · Relay"). It sends
+`app::sync_title`, at the end of `App::app_ui`, names the workflow in front ("Dev pipeline · Graphelier"). It sends
 `ViewportCommand::Title` only when the text changed, because every viewport command asks for another frame. Test:
 `app::smoke_tests::the_window_title_names_the_workflow_in_front`.
 

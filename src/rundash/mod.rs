@@ -214,7 +214,7 @@ impl App {
     /// The Langfuse source for the workflow in front: the tab's Python and the variables the script reads.
     fn langfuse_source(&self) -> LangfuseSource {
         let configured: Vec<(String, String)> = self.effective_env_for(&self.langfuse_profile_id()).into_iter().filter(|(k, _)| k.starts_with("LANGFUSE_") || NET_VARS.contains(&k.as_str())).collect();
-        // What the shell Relay started from provides counts too (the lowest layer of a run's environment).
+        // What the shell Graphelier started from provides counts too (the lowest layer of a run's environment).
         let env = langfuse::script_env(configured, &|k| std::env::var(k).ok());
         LangfuseSource { python: self.run_python().path, env, scrub: crate::scrub::Scrubber::new(crate::scrub::secret_values(&self.config.scrub_vars(), &self.graph.env)), workflow: self.workflow_name.clone() }
     }

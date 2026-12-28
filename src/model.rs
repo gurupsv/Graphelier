@@ -20,7 +20,7 @@ pub enum Kind {
     UpdateState,
     /// Pauses the run (`interrupt`) and waits for a person's reply.
     Human,
-    /// Runs another Relay project folder as one step (`NodeCfg::subgraph`).
+    /// Runs another Graphelier project folder as one step (`NodeCfg::subgraph`).
     Subgraph,
     /// One model call over `state.messages`: with `ToolNode` and a Conditional it is an agent loop drawn out.
     Model,
@@ -331,7 +331,7 @@ pub struct NodeCfg {
 /// these a type may be `enum:one|two`, and any type may end in `?` (the model may leave the field out).
 pub const ANSWER_TYPES: [&str; 7] = ["str", "int", "float", "bool", "list[str]", "object", "list[object]"];
 
-/// What is wrong with a node's tool choice and provider arguments, without the node's name (`relay_run.py`
+/// What is wrong with a node's tool choice and provider arguments, without the node's name (`graphelier_run.py`
 /// `option_problems`: same texts).
 fn option_problems(c: &NodeCfg) -> Vec<String> {
     let mut out = vec![];
@@ -371,7 +371,7 @@ fn secret_key(v: &crate::json::Value) -> Option<String> {
     }
 }
 
-/// What is wrong with a node's answer fields, without the node's name (`relay_run.py` `answer_problems`: same texts).
+/// What is wrong with a node's answer fields, without the node's name (`graphelier_run.py` `answer_problems`: same texts).
 fn answer_field_problems(fields: &[(String, String, String)]) -> Vec<String> {
     let mut out = vec![];
     let base = |t: &str| t.trim().trim_end_matches('?').to_string();
@@ -578,7 +578,7 @@ impl ToolDef {
         Some(format!("Tool “{}” has an older, unsafe version of “{preset}” ({risk}): {fix}", self.name))
     }
 
-    /// Problems of the tool options (same texts as `relay_run.py` `tool_problems`).
+    /// Problems of the tool options (same texts as `graphelier_run.py` `tool_problems`).
     pub fn option_problems(&self) -> Vec<String> {
         let mut out = vec![];
         let names: Option<Vec<String>> = crate::toolparams::parse(&self.params).map(|rows| rows.into_iter().map(|r| r.name.trim().to_string()).collect());
@@ -618,13 +618,13 @@ pub struct ToolOrigin {
 }
 
 impl ToolOrigin {
-    /// The copy is of one of Relay's own templates, not of a tool in the user's library.
+    /// The copy is of one of Graphelier's own templates, not of a tool in the user's library.
     pub fn is_starter(&self) -> bool {
         crate::brand::starter_name(&self.library).is_some()
     }
 }
 
-/// Largest `recursion_limit` a workflow may set: the runtime (`tools/relay_run.py`) clamps to the same bound.
+/// Largest `recursion_limit` a workflow may set: the runtime (`tools/graphelier_run.py`) clamps to the same bound.
 pub const MAX_RECURSION_LIMIT: u32 = 10_000;
 
 /// Graph-level options.
@@ -633,14 +633,14 @@ pub struct Settings {
     /// Compile with an in-memory checkpointer (needed for human input, breakpoints and memory).
     pub checkpointer: bool,
     /// Maximum supersteps per run (LangGraph's `recursion_limit`); guards loops. Between 1 and
-    /// `MAX_RECURSION_LIMIT`, the range `tools/relay_run.py` accepts.
+    /// `MAX_RECURSION_LIMIT`, the range `tools/graphelier_run.py` accepts.
     pub recursion_limit: u32,
     /// Free-form description, written to the module docstring.
     pub description: String,
     /// Model for agents and LLM routers that don't set their own (see `DEFAULT_MODEL_SPEC`).
     pub default_model: String,
     /// Package mode (phase 5): tools that came from the tool library are imported from the `graphelier_tools` package
-    /// (`pip install graphelier-tools`, or built by Relay and put on `PYTHONPATH` for local runs) instead of being written
+    /// (`pip install graphelier-tools`, or built by Graphelier and put on `PYTHONPATH` for local runs) instead of being written
     /// into the code. Saved as `"tool_source": "package"`; absent means the code is embedded.
     pub package_tools: bool,
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
@@ -688,7 +688,7 @@ pub struct Node {
     pub kind: Kind,
     /// Editable display name.
     pub name: String,
-    /// Code identifier: the function and LangGraph node name. Editable for nodes created in Relay.
+    /// Code identifier: the function and LangGraph node name. Editable for nodes created in Graphelier.
     pub ident: String,
     /// Top-left of the card in canvas ("world") coordinates.
     pub pos: Pos2,
@@ -833,7 +833,7 @@ const PY_RESERVED: [&str; 40] = [
 ];
 
 /// Type text for the `messages` field (LangGraph's message list reducer).
-/// What LangChain's `PIIMiddleware` detects and does (`relay_run.py` has the same lists).
+/// What LangChain's `PIIMiddleware` detects and does (`graphelier_run.py` has the same lists).
 pub const PII_TYPES: [&str; 5] = ["email", "credit_card", "ip", "mac_address", "url"];
 pub const PII_STRATEGIES: [&str; 4] = ["redact", "mask", "hash", "block"];
 
@@ -849,13 +849,13 @@ pub fn is_py_ident(s: &str) -> bool {
         && !PY_RESERVED[..35].contains(&s)
 }
 
-/// Names a state field's type may use, next to `operator.<name>`: what the runtime (`relay_run.TYPE_NAMES`) knows.
+/// Names a state field's type may use, next to `operator.<name>`: what the runtime (`graphelier_run.TYPE_NAMES`) knows.
 const TYPE_NAMES: [&str; 24] = ["str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "None", "Any", "Optional", "Union", "List", "Dict", "Sequence", "Literal", "Tuple", "Set", "Callable", "AnyMessage", "RemainingSteps"];
 
 /// Is `t` plainly a type? A state type is Python that runs when the graph is built, so it may hold names, `[..]`,
 /// `|` and constants, never a call. A string is only allowed where typing does not evaluate it: in `Literal[..]` and
 /// as the extra text of `Annotated[type, ..]` (anywhere else it is a forward reference, which is evaluated). The same
-/// rule as `relay_run.type_allowed`.
+/// rule as `graphelier_run.type_allowed`.
 pub fn type_allowed(t: &str) -> bool {
     let t = t.trim();
     if t.is_empty() {
@@ -999,7 +999,7 @@ pub fn base_type(t: &str) -> &str {
 
 /// The state keys every `return {...}` of a tool's `code` (a function body) names: those the node certainly writes.
 /// A `return` of anything else (a variable, a call) could be any keys, so then none are known. Returns of functions
-/// defined inside the code are not the node's. `tools/relay_run.py` `returned_keys` is the same rule.
+/// defined inside the code are not the node's. `tools/graphelier_run.py` `returned_keys` is the same rule.
 pub fn returned_keys(code: &str) -> Vec<String> {
     use crate::pysrc::{lex, logical_lines, parse_expr, Expr, Tok};
     let toks = lex(code);
@@ -1037,7 +1037,7 @@ pub fn has_reducer(t: &str) -> bool {
     t.starts_with("Annotated[") && base_type(t) != t.trim_start_matches("Annotated[").trim_end_matches(']').trim()
 }
 
-/// A shared instructions file is named relative to the project folder (`relay_run.py` `problems_of` has the same text).
+/// A shared instructions file is named relative to the project folder (`graphelier_run.py` `problems_of` has the same text).
 pub fn shared_file_issue(path: &str) -> Option<String> {
     let p = path.trim().replace('\\', "/");
     let outside = p.starts_with('/') || p.get(1..2) == Some(":") || p.split('/').any(|s| s == "..");
@@ -1062,9 +1062,9 @@ pub fn state_refs(text: &str) -> Vec<String> {
     keys
 }
 
-/// What is wrong with a rule condition or update value written in the inspector, when Relay can tell without
+/// What is wrong with a rule condition or update value written in the inspector, when Graphelier can tell without
 /// Python: empty, unbalanced brackets, an unterminated string, a statement (`x = 1`, two lines) instead of one
-/// expression. `None` does not prove it is valid Python; the runtime compiles it before a run (`relay_run.py validate`).
+/// expression. `None` does not prove it is valid Python; the runtime compiles it before a run (`graphelier_run.py validate`).
 pub fn expr_problem(expr: &str) -> Option<&'static str> {
     let e = expr.trim();
     if e.is_empty() {
@@ -1130,7 +1130,7 @@ fn is_arithmetic(expr: &str) -> bool {
     !e.starts_with(['"', '\'']) && e.contains(|c: char| c.is_ascii_digit()) && e.contains(['+', '-', '*', '/', '%'])
 }
 
-/// A best-guess Python type for the value of an expression (used for keys Relay adds by itself;
+/// A best-guess Python type for the value of an expression (used for keys Graphelier adds by itself;
 /// a field declared on the State & tools tab always wins).
 pub fn infer_type(expr: &str) -> &'static str {
     let e = expr.trim();
@@ -1319,7 +1319,7 @@ impl Graph {
         name
     }
 
-    /// Whether the node's code lives in the imported Python source (so Relay must not rewrite it).
+    /// Whether the node's code lives in the imported Python source (so Graphelier must not rewrite it).
     pub fn is_imported(&self, id: NodeId) -> bool {
         self.provenance
             .as_ref()
@@ -1603,7 +1603,7 @@ impl Graph {
     }
 
     /// A branch goes to a node, and in LangGraph a router is not one: the graph is not built, or (`commands`) the run
-    /// stops there without an error. `relay_run.py` `router_target_problems` has the same text.
+    /// stops there without an error. `graphelier_run.py` `router_target_problems` has the same text.
     fn router_target_issues(&self, n: &Node, out: &mut Vec<String>) {
         if n.kind != Kind::Conditional && !n.commands() {
             return;
@@ -1615,7 +1615,7 @@ impl Graph {
         }
     }
 
-    /// The state keys a node built in Relay writes, as far as Relay can tell (a tool's code: `returned_keys`).
+    /// The state keys a node built in Graphelier writes, as far as Graphelier can tell (a tool's code: `returned_keys`).
     pub fn node_writes(&self, n: &Node) -> Vec<String> {
         if self.is_imported(n.id) || self.is_helper(n) {
             return vec![];
@@ -1663,7 +1663,7 @@ impl Graph {
     }
 
     /// Checks of a map router (`Node::maps`): its keys, its two branches, and that what its workers write can take
-    /// one write per item (a reducer). `tools/relay_run.py` `map_problems` has the same rules and texts.
+    /// one write per item (a reducer). `tools/graphelier_run.py` `map_problems` has the same rules and texts.
     fn map_issues(&self, n: &Node, out: &mut Vec<String>) {
         let (list, item) = (n.cfg.map_over.trim(), n.cfg.map_as.trim());
         for (what, k) in [("list key", list), ("item key", item)] {
@@ -1709,7 +1709,7 @@ impl Graph {
     /// LangGraph runs the targets of a fan-out (a node with edges to several nodes) in the same step, and their
     /// successors in step after step. This follows every fan-out step by step (a join target waits for all its sources; a
     /// router's destinations stay on the router's branch, as only one of them runs) and returns each key two nodes of
-    /// different branches write in the same step, with their positions in `nodes`. `tools/relay_run.py` `_side_by_side`
+    /// different branches write in the same step, with their positions in `nodes`. `tools/graphelier_run.py` `_side_by_side`
     /// is the same walk.
     fn side_by_side(&self) -> Vec<(String, usize, usize)> {
         let index = |id: NodeId| self.nodes.iter().position(|n| n.id == id).unwrap_or(usize::MAX);
@@ -1771,7 +1771,7 @@ impl Graph {
     }
 
     /// Checks of a router that hands out tasks (`Node::sends_tasks`): its key, and that what its nodes write can take
-    /// one write per task. `tools/relay_run.py` `send_problems` has the same rules and texts.
+    /// one write per task. `tools/graphelier_run.py` `send_problems` has the same rules and texts.
     fn send_issues(&self, n: &Node, out: &mut Vec<String>) {
         let key = n.cfg.router_send.trim();
         if !is_py_ident(key) {
@@ -1794,7 +1794,7 @@ impl Graph {
     }
 
     /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Trimming
-    /// replaces the whole list, so such a node never trims: it would lose the others' messages. `tools/relay_run.py`
+    /// replaces the whole list, so such a node never trims: it would lose the others' messages. `tools/graphelier_run.py`
     /// `_history_beside` is the same rule.
     pub fn writes_history_beside(&self, id: NodeId) -> bool {
         let messages = |n: &Node| self.node_writes(n).iter().any(|k| k == "messages");
@@ -1806,7 +1806,7 @@ impl Graph {
 
     /// Two nodes on different branches that write one key in the same step make LangGraph stop with `InvalidUpdateError`
     /// unless the key has a reducer; and one that trims the message history would lose the other's messages.
-    /// `tools/relay_run.py` `parallel_write_problems` has the same rules and texts.
+    /// `tools/graphelier_run.py` `parallel_write_problems` has the same rules and texts.
     fn parallel_write_issues(&self, out: &mut Vec<String>) {
         let types = self.all_state_fields();
         let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
@@ -1829,11 +1829,11 @@ impl Graph {
         }
     }
 
-    /// Checks of a node built in Relay that `issues()` adds: the state keys it writes are Python names (the
+    /// Checks of a node built in Graphelier that `issues()` adds: the state keys it writes are Python names (the
     /// generated `State` class declares them), a rule-based router's default branch is last and only last
     /// (the generator returns the last branch unconditionally, so a condition there would be ignored), and
     /// its conditions and update expressions are single, complete Python expressions.
-    /// `tools/relay_run.py` `problems_of` reports the same, with Python's own syntax check for expressions.
+    /// `tools/graphelier_run.py` `problems_of` reports the same, with Python's own syntax check for expressions.
     fn guardrail_issues(&self, n: &Node, out: &mut Vec<String>) {
         let c = &n.cfg;
         for t in c.pii_types.iter().map(|t| t.trim()) {
@@ -1850,7 +1850,7 @@ impl Graph {
     fn node_key_and_rule_issues(&self, n: &Node, out: &mut Vec<String>) {
         let c = &n.cfg;
         if n.code_routes() {
-            // `relay_run.py` `goto_problems` has the same text
+            // `graphelier_run.py` `goto_problems` has the same text
             let odd = |e: &Edge| e.kind == EdgeKind::Join || self.node(e.to).is_some_and(|t| t.kind == Kind::Conditional);
             if self.edges.iter().any(|e| e.from == n.id && odd(e)) {
                 out.push(format!("{}: its code picks the next node, so it cannot connect to a router or a join", n.name));
@@ -1860,7 +1860,7 @@ impl Graph {
             out.push(format!("{} has no subgraph project", n.name));
         }
         if n.kind == Kind::ToolNode {
-            // `relay_run.py` `tool_node_problems` has the same texts
+            // `graphelier_run.py` `tool_node_problems` has the same texts
             if c.tools.is_empty() {
                 out.push(format!("{}: has no tools to run", n.name));
             }
@@ -1868,7 +1868,7 @@ impl Graph {
         if n.kind.takes_tools() && n.kind != Kind::ToolNode {
             self.guardrail_issues(n, out);
         }
-        // approval and fallback models: `relay_run.py` `approval_problems` / `fallback_problems` have the same texts
+        // approval and fallback models: `graphelier_run.py` `approval_problems` / `fallback_problems` have the same texts
         if matches!(n.kind, Kind::Agent | Kind::ToolNode) {
             for t in c.approve_tools.iter().map(|t| t.trim()) {
                 if !c.tools.iter().any(|x| x.trim() == t) {
@@ -1981,9 +1981,9 @@ impl Graph {
         }
     }
 
-    /// An agent's handoffs name other nodes built in Relay (not Start or End, not itself), each once.
-    /// `tools/relay_run.py` `handoff_problems` has the same rules and texts.
-    /// Retry, cache and error-handler settings; `relay_run.py` `reliability_problems` has the same texts.
+    /// An agent's handoffs name other nodes built in Graphelier (not Start or End, not itself), each once.
+    /// `tools/graphelier_run.py` `handoff_problems` has the same rules and texts.
+    /// Retry, cache and error-handler settings; `graphelier_run.py` `reliability_problems` has the same texts.
     fn reliability_issues(&self, n: &Node, out: &mut Vec<String>) {
         let c = &n.cfg;
         let details = c.retry_initial > 0.0 || c.retry_backoff > 0.0 || c.retry_max_interval > 0.0 || c.retry_no_jitter || !c.retry_on.is_empty();
@@ -2059,7 +2059,7 @@ impl Graph {
     }
 
     /// An asked agent that is not part of the graph: no edges, and no handoff or "on failure" leads to it. It exists
-    /// only as a tool. `relay_run.py` `is_helper` is the same rule.
+    /// only as a tool. `graphelier_run.py` `is_helper` is the same rule.
     pub fn is_helper(&self, n: &Node) -> bool {
         self.is_asked(n)
             && !self.edges.iter().any(|e| e.from == n.id || e.to == n.id)
@@ -2081,7 +2081,7 @@ impl Graph {
         })
     }
 
-    /// Sub-agent mistakes of agent `n`, as a caller and as an asked agent; `relay_run.py` `subagent_problems` has the
+    /// Sub-agent mistakes of agent `n`, as a caller and as an asked agent; `graphelier_run.py` `subagent_problems` has the
     /// same rules and texts.
     fn subagent_issues(&self, n: &Node, out: &mut Vec<String>) {
         let mut seen: Vec<&str> = vec![];
@@ -2234,7 +2234,7 @@ impl Graph {
         c
     }
 
-    /// Names of the variables model references read (`$VAR`), for nodes built in Relay.
+    /// Names of the variables model references read (`$VAR`), for nodes built in Graphelier.
     pub fn model_vars(&self) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         let mut add = |spec: &str| {
@@ -2256,7 +2256,7 @@ impl Graph {
     }
 
     /// Environment variables that real model calls will probably need but that are not set
-    /// anywhere (workflow, global, or the environment Relay was started in).
+    /// anywhere (workflow, global, or the environment Graphelier was started in).
     pub fn missing_env(&self, global: &[EnvVar]) -> Vec<String> {
         let merged = env::merge(global, &self.env);
         let lookup = |k: &str| merged.iter().find(|(n, _)| crate::brand::same_var(n, k)).map(|(_, v)| v.clone()).or_else(|| crate::brand::shell(k));
@@ -2564,7 +2564,7 @@ impl Graph {
     /// a number when the workflow already has a tool of that name. Returns the name used.
     pub fn add_tool_preset(&mut self, preset: &str) -> String {
         let mut t = ToolDef::preset(preset);
-        t.origin = crate::tooltpl::origin_of(&t.name); // one of Relay's templates: the copy remembers which version it is
+        t.origin = crate::tooltpl::origin_of(&t.name); // one of Graphelier's templates: the copy remembers which version it is
         let base = t.name.clone();
         let mut k = 2;
         while self.tools.iter().any(|x| x.name == t.name) {
@@ -2764,7 +2764,7 @@ pub fn subgraph_dir(base: Option<&std::path::Path>, path: &str) -> std::path::Pa
 }
 
 /// The file that defines the workflow a subgraph path leads to: a project folder's manifest, or a single-file
-/// `.relay.json` workflow.
+/// `.graphelier.json` workflow.
 pub fn subgraph_manifest(base: Option<&std::path::Path>, path: &str) -> Option<std::path::PathBuf> {
     if path.trim().is_empty() {
         return None;
@@ -2851,9 +2851,9 @@ mod tests {
 
     #[test]
     fn the_recursion_limit_bound_is_the_runtimes() {
-        // tools/relay_run.py clamps the value to this same bound (parity, AGENTS §4.2)
-        let py = include_str!("../tools/relay_run.py");
-        assert!(py.contains(&format!("min({MAX_RECURSION_LIMIT}, int(s.get(\"recursion_limit\"")), "relay_run.py clamps recursion_limit to {MAX_RECURSION_LIMIT}");
+        // tools/graphelier_run.py clamps the value to this same bound (parity, AGENTS §4.2)
+        let py = include_str!("../tools/graphelier_run.py");
+        assert!(py.contains(&format!("min({MAX_RECURSION_LIMIT}, int(s.get(\"recursion_limit\"")), "graphelier_run.py clamps recursion_limit to {MAX_RECURSION_LIMIT}");
     }
 
     #[test]
@@ -3098,7 +3098,7 @@ mod tests {
         }
         assert!(has(&g, "“Left” and “Right” run in parallel and both write “total”"), "{:?}", g.issues());
         g.node_mut(right).unwrap().cfg.code = "return compute(state)".into();
-        assert!(g.issues().is_empty(), "keys Relay cannot tell are not reported: {:?}", g.issues());
+        assert!(g.issues().is_empty(), "keys Graphelier cannot tell are not reported: {:?}", g.issues());
     }
 
     #[test]

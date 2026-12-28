@@ -1,6 +1,6 @@
 //! Colours of the Run viewer. They come from a `Palette`, never from `theme::pal()`, so the tab has a dark and a light
-//! variant of its own (which one follows Relay's appearance setting).
-//! The dark variant follows the Figma design for the viewer; the light one reuses Relay's own colours.
+//! variant of its own (which one follows Graphelier's appearance setting).
+//! The dark variant follows the Figma design for the viewer; the light one reuses Graphelier's own colours.
 
 use egui::Color32;
 

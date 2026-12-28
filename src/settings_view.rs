@@ -88,7 +88,7 @@ impl App {
             kit::hint(ui, "Maximum steps per run: stops runaway loops (LangGraph's default is 25).");
         });
         if self.graph.provenance.is_some() {
-            kit::hint(ui, "This graph was opened from Python: these settings apply to nodes and graphs built in Relay; the original compile() call is kept as is.");
+            kit::hint(ui, "This graph was opened from Python: these settings apply to nodes and graphs built in Graphelier; the original compile() call is kept as is.");
         }
         changed
     }
@@ -148,7 +148,7 @@ impl App {
         use crate::config::Source;
         kit::separator(ui);
         kit::section(ui, "Variables this workflow uses");
-        kit::hint(ui, "What a real run needs from its environment: the variables above plus the keys and model names the agents imply. Production, CI or a server supplies its own values (Relay's profiles are for local runs); this list is what it has to set. Declare a variable to give it a description and mark it optional; secret values are never saved or exported.");
+        kit::hint(ui, "What a real run needs from its environment: the variables above plus the keys and model names the agents imply. Production, CI or a server supplies its own values (Graphelier's profiles are for local runs); this list is what it has to set. Declare a variable to give it a description and mark it optional; secret values are never saved or exported.");
         let used = crate::ci::contract(&self.graph);
         if used.is_empty() {
             kit::hint(ui, "This workflow reads no environment variables yet.");
@@ -245,8 +245,8 @@ impl App {
     fn observability_section(&mut self, ui: &mut Ui) {
         kit::separator(ui);
         kit::section(ui, "Observability");
-        kit::hint(ui, "Runs started from Relay are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Relay. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_BASE_URL (or the older LANGFUSE_HOST) for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
-        kit::hint(ui, "Only runs from Relay are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. GRELAY_LANGFUSE=0 switches tracing off without removing the keys.");
+        kit::hint(ui, "Runs started from Graphelier are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Graphelier. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_BASE_URL (or the older LANGFUSE_HOST) for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
+        kit::hint(ui, "Only runs from Graphelier are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. GRELAY_LANGFUSE=0 switches tracing off without removing the keys.");
         ui.add_space(4.0);
         let (text, color) = tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
         ui.label(RichText::new(text).size(12.0).color(color));
@@ -256,7 +256,7 @@ impl App {
     fn env_section(&mut self, ui: &mut Ui) -> bool {
         kit::separator(ui);
         kit::section(ui, "Environment");
-        kit::hint(ui, "Set for the Python process of every run started from Relay. Workflow variables override global ones of the same name; both override the environment Relay was started from. Secret values are masked, are never saved in the project file and never appear in exported code (the code only reads os.environ).");
+        kit::hint(ui, "Set for the Python process of every run started from Graphelier. Workflow variables override global ones of the same name; both override the environment Graphelier was started from. Secret values are masked, are never saved in the project file and never appear in exported code (the code only reads os.environ).");
         ui.add_space(4.0);
         let mut changed = false;
 

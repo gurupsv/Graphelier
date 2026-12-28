@@ -1,7 +1,7 @@
 # Building release binaries
 
 `build_production.sh` builds optimised, stripped binaries and packages them into `dist/`
-(`relay-<version>-<platform>.zip` or `.tar.gz`, and a `SHA256SUMS` file).
+(`grelay-<version>-<platform>.zip` or `.tar.gz`, and a `SHA256SUMS` file).
 
 ```bash
 ./build_production.sh
@@ -10,7 +10,7 @@
 | Command | What it builds |
 | --- | --- |
 | `./build_production.sh` | This machine's platform |
-| `./build_production.sh macos` | `Relay.app`, universal (arm64 + x86_64), ad-hoc signed, zipped |
+| `./build_production.sh macos` | `Graphelier.app`, universal (arm64 + x86_64), ad-hoc signed, zipped |
 | `./build_production.sh linux windows` | linux-x64, linux-arm64, windows-x64, windows-arm64 |
 | `./build_production.sh --install-deps all` | Everything, installing missing build tools first |
 | `./build_production.sh --help` | Lists targets, options and environment variables |

@@ -395,7 +395,7 @@ impl App {
                     });
                 });
                 let facts = match m.outcome {
-                    Outcome::Interrupted => "interrupted: Relay was closed during the run".to_string(),
+                    Outcome::Interrupted => "interrupted: Graphelier was closed during the run".to_string(),
                     o => format!("{} · {} · {} model / {} tool calls · {} in / {} out", o.name(), secs(m.seconds), m.llm_calls, m.tool_calls, tokens(m.tokens_in), tokens(m.tokens_out)),
                 };
                 ui.label(RichText::new(facts).size(10.5).color(pal().muted));

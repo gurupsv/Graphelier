@@ -238,7 +238,7 @@ user publishes it however they like (git tag, internal index); Relay does not pu
 snapshot is always kept, switching between Embed and Package never loses code.
 
 I read "imported by the main runner and shared with the workflow during execution" as **the exported module imports
-the package**. I rejected the other reading, `relay_runner.py` injecting tools into a module that does not mention
+the package**. I rejected the other reading, `graphelier_runner.py` injecting tools into a module that does not mention
 them: the same file would behave differently under Relay and under CI, which breaks the "what you export is what runs"
 property. Tell me if you meant the injection.
 
@@ -253,7 +253,7 @@ copy's name is not its library id). A workflow saved before origins existed is l
 is marked unsaved and the toast says what moved ("code_calls v1 → v2 … (unsaved)"); nothing is written until Save, so `git diff` shows the change and closing without saving
 undoes it. Never refreshed: an edited copy (it keeps its *Update* / *Show changes* buttons), a detached one, a library tool (manual *Update* only), and a copy taken at a
 higher revision than this Relay has. The loaders (`from_json`, `from_files`) and the command-line modes do not refresh, they only read. `toolsync.rs` does the same for saved workflows
-without a window: `relay --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `relay --update-tools PATH...` (untouched copies of Relay's templates, and of library
+without a window: `grelay --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `grelay --update-tools PATH...` (untouched copies of Relay's templates, and of library
 tools when their source is found; only the files that change are written), and `Config::projects` (workflows opened or saved here) feeds the *Workflows* section of the Tool library page with
 *Update* and *Update all*. Library tools are updated only by these explicit actions, never when a workflow opens. All four steps of this plan are built.
 

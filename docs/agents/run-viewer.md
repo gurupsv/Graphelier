@@ -40,7 +40,7 @@ through the same `detail_of` as the screen; `App::export_activity` writes it wit
 sends them as `run.steps` (`contract.rs` documents the shape; newest `MAX_STEPS` 5000 kept, `dropped` shown). Not built:
 the design's agent filter (`docs/ACTIVITY_VIEWER_DESIGN.md`). Tests `app::smoke_tests::the_activity_view_*`.
 
-**Langfuse (phase B, done)**: `langfuse.rs` `LangfuseSource` runs `tools/relay_obs_langfuse.py` (embedded with
+**Langfuse (phase B, done)**: `langfuse.rs` `LangfuseSource` runs `tools/graphelier_obs_langfuse.py` (embedded with
 `include_str!`, standard library only) as `python -I -c <script>` on the tab's interpreter (`App::run_python`);
 `exec.rs` `call` speaks the **provider contract** (one JSON request on stdin, one JSON answer on stdout, a 45 s limit, 8
 MB cap, no shell, answer parsed then scrubbed with `Scrubber::value`; keys and `LANGFUSE_BASE_URL` (`langfuse::script_env` fills it from `LANGFUSE_HOST` too) only through the
@@ -48,7 +48,7 @@ environment, which is just the `LANGFUSE_*` and proxy variables of the workflow 
 documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
 **All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename; each tag is asked for in a request of its own and the answers are merged):
-`relay_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Relay passes `GRELAY_WORKFLOW`
+`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Relay passes `GRELAY_WORKFLOW`
 (`runview::run_env`) so imported graphs get it too. The script maps LangGraph spans to passes (children of the root
 span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
 makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level

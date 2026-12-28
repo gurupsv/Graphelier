@@ -22,7 +22,7 @@ and merges only), or that writes the chosen output key.
 * The chat lives **in the Run tab's left pane**, not in a new tab or window, so the reply and the log show side by side.
 * History and the run options start **collapsed**; the chat takes the room.
 * The chat fills one key of the input JSON. `RunState::input` stays what a run starts with, so the runner protocol and
-  `tools/relay_run.py` do not change.
+  `tools/graphelier_run.py` do not change.
 * Each message is **a new run** with no memory of the earlier ones (phase 2 changes this, section 8).
 
 Not chosen: a separate chat panel (a third column does not fit beside the log at 1440 px), and removing History in
@@ -130,10 +130,10 @@ type. It stays for pause / Step / Continue.
 | `src/runview.rs` | transcript entries on `RunState`, kept by `reset` and `keep_settings_of`; open state of the headers |
 | `src/runreport.rs` | `final_output`, input key choice (pure, no egui) |
 | `src/model.rs`, `projectdir.rs`, `project.rs` | `Settings::chat_input`, `chat_output` (absent = automatic) |
-| `schemas/relay.workflow.schema.json` | the two settings (`additionalProperties` is false) |
+| `schemas/graphelier.workflow.schema.json` | the two settings (`additionalProperties` is false) |
 | `README.md`, `docs/USER_FEATURES.md`, `docs/agents/running.md`, `ui.md` | describe it |
 
-* **Runtime:** `relay_run.py` reads only the settings it knows, as with `layout`, so no `RUNTIME_VERSION` bump. Confirm
+* **Runtime:** `graphelier_run.py` reads only the settings it knows, as with `layout`, so no `RUNTIME_VERSION` bump. Confirm
   with a test that `validate` accepts a project with both keys.
 * **Secrets:** entries are built from scrubbed data (`results`, the saved input). A live request is passed through
   `RunState::scrub` before it becomes an entry, like any new source of text.

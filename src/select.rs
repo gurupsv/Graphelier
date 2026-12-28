@@ -26,9 +26,9 @@ impl Clip {
         self.nodes.len()
     }
 
-    /// What goes on the system clipboard, so that the paste shortcut reaches Relay and other text is not mistaken for it.
+    /// What goes on the system clipboard, so that the paste shortcut reaches Graphelier and other text is not mistaken for it.
     pub fn marker(&self) -> String {
-        format!("Relay nodes: {}", self.nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(", "))
+        format!("Graphelier nodes: {}", self.nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(", "))
     }
 }
 

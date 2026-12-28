@@ -12,7 +12,7 @@ project file, never a secret value), `merge`, `$VAR|fallback` model refs, tracin
 
 **Two names** (`src/brand.rs`): `GRELAY_X` and `RELAY_X` are one variable. The new name wins within a layer, and a higher layer
 wins whichever name it uses (`put_layer`: `merge`, `App::effective_env`). Compare names with `same_var`, read the shell with
-`brand::shell`. A started process gets both names (`brand::both`); `relay_run.alias_env` does the same on import, for the
+`brand::shell`. A started process gets both names (`brand::both`); `graphelier_run.alias_env` does the same on import, for the
 definition's defaults and for a retry. Exported modules have no alias: generated code and the tool
 templates (`setting` in `prelude.py`) ask for the new name, then the old. Stored names are never rewritten unasked: a row with
 an old name offers *Rename* (`brand::renamed`).

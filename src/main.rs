@@ -1,4 +1,4 @@
-//! Relay · Agentic Workflow IDE — native Rust implementation of the Figma design.
+//! Graphelier · Agentic Workflow IDE — native Rust implementation of the Figma design.
 
 mod app;
 mod appicon;
@@ -64,7 +64,7 @@ mod theme;
 mod tooltpl;
 mod ui_kit;
 
-/// `relay --dump file.py` prints the imported graph without opening a window (used by the tests
+/// `grelay --dump file.py` prints the imported graph without opening a window (used by the tests
 /// and handy for checking what the importer understood).
 fn dump(path: &std::path::Path) -> Result<(), String> {
     use model::{EdgeKind, Kind};
@@ -107,17 +107,17 @@ fn dump(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `relay --show-settings` prints the settings file without secret values.
-/// `relay --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
-/// `relay --export-project in.relay.json out_dir` turns a single-file project into a project folder;
-/// `relay --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
+/// `grelay --show-settings` prints the settings file without secret values.
+/// `grelay --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
+/// `grelay --export-project in.graphelier.json out_dir` turns a single-file project into a project folder;
+/// `grelay --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
 fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
     let cmd = args.get(1)?.to_str()?;
     let path = |i: usize| args.get(i).map(std::path::PathBuf::from);
     match cmd {
         "--export-project" => {
             let (Some(input), Some(out)) = (path(2), path(3)) else {
-                eprintln!("usage: relay --export-project file.relay.json out_dir");
+                eprintln!("usage: grelay --export-project file.graphelier.json out_dir");
                 return Some(2);
             };
             Some(match export_project(&input, &out) {
@@ -139,7 +139,7 @@ fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
         "--check-tools" | "--update-tools" => Some(toolsync::run_cli(cmd == "--update-tools", &args[2..])),
         "--validate-project" => {
             let Some(p) = path(2) else {
-                eprintln!("usage: relay --validate-project dir");
+                eprintln!("usage: grelay --validate-project dir");
                 return Some(2);
             };
             Some(match projectdir::read_dir(&projectdir::folder_of(&p)) {
@@ -165,7 +165,7 @@ fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<Stri
     let text = safefs::read_text(input).map_err(|e| format!("couldn't read {}: {e}", input.display()))?;
     let loaded = project::from_json(&text)?;
     if projectdir::is_project(out) {
-        return Err(format!("{} already holds a Relay project", out.display()));
+        return Err(format!("{} already holds a Graphelier project", out.display()));
     }
     let files = projectdir::to_files(&loaded.graph, &loaded.name, loaded.workspace.as_deref().unwrap_or(""))?;
     // Prove the copy is complete before anything is written: reading it back must give the same module.
@@ -183,9 +183,9 @@ fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<Stri
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "--export") {
-        // `relay --export file.py`: print the code Export would write (for checking round trips).
+        // `grelay --export file.py`: print the code Export would write (for checking round trips).
         let Some(path) = args.get(2) else {
-            eprintln!("usage: relay --export file.py");
+            eprintln!("usage: grelay --export file.py");
             std::process::exit(2);
         };
         let path = std::path::Path::new(path);
@@ -203,7 +203,7 @@ fn main() -> eframe::Result {
             }
         }
         if path.extension().is_some_and(|e| e == "json") {
-            // A Relay project: print the module generated from it.
+            // A Graphelier project: print the module generated from it.
             let loaded = safefs::read_text(path).map_err(|e| e.to_string()).and_then(|t| project::from_json(&t));
             match loaded {
                 Ok(l) => {
@@ -237,7 +237,7 @@ fn main() -> eframe::Result {
     }
     if args.get(1).is_some_and(|a| a == "--dump") {
         let Some(path) = args.get(2) else {
-            eprintln!("usage: relay --dump file.py");
+            eprintln!("usage: grelay --dump file.py");
             std::process::exit(2);
         };
         if let Err(e) = dump(std::path::Path::new(path)) {
@@ -253,7 +253,7 @@ fn main() -> eframe::Result {
         eprintln!("warning: {e}");
     }
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Relay") // the first frame adds the workflow's name (`app::sync_title`)
+        .with_title("Graphelier") // the first frame adds the workflow's name (`app::sync_title`)
         .with_inner_size([1440.0, 920.0])
         .with_min_inner_size([1100.0, 640.0]);
     // Without this eframe shows its own icon. The appearance is not known yet: the first frame corrects it.
@@ -272,7 +272,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Relay",
+        "Graphelier",
         options,
         Box::new(|cc| {
             // Before the first frame, so that it already has the heavier families.
@@ -282,7 +282,7 @@ fn main() -> eframe::Result {
             app.tell_about_folder(moved, 0.0);
             // Also before the first frame: opening a file fits the graph to the window, in points of the chosen size.
             theme::apply_size(&cc.egui_ctx, app.config.text_size);
-            // `relay path/to/graph.py` opens that file straight away.
+            // `grelay path/to/graph.py` opens that file straight away.
             if let Some(path) = std::env::args_os().nth(1) {
                 app.import_file(std::path::Path::new(&path), 0.0);
             }

@@ -1,7 +1,7 @@
 # Run viewer: the full activity view
 
 Status: all four steps of section 9 are built (`src/rundash/activity.rs`, `steps.rs`, `contract.rs`,
-`tools/relay_obs_langfuse.py`; runtime 36). The agent filter drawn in section 2 is not built. Export is a Markdown file of the whole run.
+`tools/graphelier_obs_langfuse.py`; runtime 36). The agent filter drawn in section 2 is not built. Export is a Markdown file of the whole run.
 Where the code differs from the text below: a step carries `figures` and `blocks` as lists of named texts in place of
 the fixed fields of section 7, running calls come from `RunState::in_flight`, list and detail sit side by side from
 900 px, and a run file past 64 MB has a hard stop at 78 MB.
@@ -102,7 +102,7 @@ Step { id, pass, parent, kind: Model | Tool | Waiting | Error | Event | Output,
 
 ## 8. The limit on "as much as possible"
 
-The tracer (`tools/relay_run.py`) clips the model reply, the last message, tool input and tool output to **600
+The tracer (`tools/graphelier_run.py`) clips the model reply, the last message, tool input and tool output to **600
 characters**, and the result line is cut at 6,000. System and user prompts keep 20,000. So today a detail pane can only
 show the start of most texts, and saved runs do not hold the rest.
 

@@ -53,8 +53,8 @@ fn py_float(x: f64) -> String {
     if x.fract() == 0.0 { format!("{x:.1}") } else { format!("{x}") }
 }
 
-/// `retry_policy=..`, `cache_policy=..`, `defer=True`, `error_handler=..` of a node written by Relay (`NodeCfg`
-/// reliability settings); `relay_run.py` `build_app` passes the same options.
+/// `retry_policy=..`, `cache_policy=..`, `defer=True`, `error_handler=..` of a node written by Graphelier (`NodeCfg`
+/// reliability settings); `graphelier_run.py` `build_app` passes the same options.
 fn reliability_args(g: &Graph, n: &Node) -> String {
     let c = &n.cfg;
     let mut out = String::new();
@@ -95,7 +95,7 @@ fn reliability_args(g: &Graph, n: &Node) -> String {
     out
 }
 
-/// `add_node` arguments for a node written by Relay: `"ident", ident[, retry_policy=..][, destinations=..]`.
+/// `add_node` arguments for a node written by Graphelier: `"ident", ident[, retry_policy=..][, destinations=..]`.
 fn add_node_args(g: &Graph, n: &Node, func: &str) -> String {
     let retry = reliability_args(g, n);
     // async code and a timeout run through `_bounded` (the graph stays synchronous)
@@ -105,7 +105,7 @@ fn add_node_args(g: &Graph, n: &Node, func: &str) -> String {
         (true, false) => format!("_bounded({func})"),
         _ => func.to_string(),
     };
-    // where a node may send the run besides its edges (agent handoffs): LangGraph draws them, Relay's importer reads them
+    // where a node may send the run besides its edges (agent handoffs): LangGraph draws them, Graphelier's importer reads them
     let handoffs: Vec<String> = n.cfg.handoffs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()).map(py_str).collect();
     let destinations = match handoffs.as_slice() {
         _ if n.kind != Kind::Agent => String::new(),
@@ -178,8 +178,8 @@ fn wiring_lines(
 }
 
 /// The path_map keys of a router, per branch: `(branch, [(key, destination)])`. A branch with one destination keeps its
-/// name as the key (the form Relay always wrote); one with several gets `branch:destination` keys, since a path_map key
-/// names one node. A branch with no destination has none. `tools/relay_run.py` `branch_keys` is the same rule.
+/// name as the key (the form Graphelier always wrote); one with several gets `branch:destination` keys, since a path_map key
+/// names one node. A branch with no destination has none. `tools/graphelier_run.py` `branch_keys` is the same rule.
 pub fn branch_keys(g: &Graph, router: &Node) -> Vec<(String, Vec<(String, NodeId)>)> {
     router
         .rules
@@ -222,7 +222,7 @@ pub fn needs_checkpointer(g: &Graph) -> bool {
     g.settings.checkpointer || g.nodes.iter().any(|n| n.kind == Kind::Human || n.cfg.pause_before || n.cfg.pause_after || (matches!(n.kind, Kind::Agent | Kind::ToolNode) && !n.cfg.approve_tools.is_empty()))
 }
 
-/// Does a node written by Relay cache its results (`NodeCfg::cache`)? Then the graph compiles with `cache=_node_cache()`.
+/// Does a node written by Graphelier cache its results (`NodeCfg::cache`)? Then the graph compiles with `cache=_node_cache()`.
 pub fn uses_cache(g: &Graph) -> bool {
     g.nodes.iter().any(|n| n.cfg.cache && !g.is_imported(n.id) && !matches!(n.kind, Kind::Start | Kind::End | Kind::Conditional))
 }
@@ -520,7 +520,7 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
     }
 
     let mut edits: Vec<(usize, usize, String)> = vec![];
-    // a cached node of Relay's needs a cache on the source's own compile()
+    // a cached node of Graphelier's needs a cache on the source's own compile()
     let mut compile_args = String::new();
     if uses_cache(g) {
         let calls = compile_calls(&p.source, &p.builder);

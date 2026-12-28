@@ -33,10 +33,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P45. Rename Relay to Graphelier
 * **Why:** another app already uses the name Relay. Trademark registers have not been searched for Graphelier.
-* **What:** phases 4 to 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
-  exported files keep working. Phases 0 to 3 are done: both names are read, new files get the
+* **What:** phases 5 and 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
+  exported files keep working. Phases 0 to 4 are done: both names are read, new files get the
   new ones, the frozen samples are in `fixtures/legacy_relay/`. The app moves
-  `~/.relay` to `~/.graphelier` when it first opens. The app itself still has the old name.
+  `~/.relay` to `~/.graphelier` when it first opens. Left: the command
+  that converts an old project, the prose of the documents, and the macOS app id (`BUNDLE_ID` in `build_production.sh`), which
+  is still `com.relay.workflow-ide` because it needs a domain the owner controls.
 * **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
 ## 2. Unverified paths
@@ -44,7 +46,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ### P5. Postgres checkpoints
 * **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run.
 * **What:** run the resume test with `GRELAY_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
-* **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/relay_run.py`.
+* **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P6. LangGraph Server: `dev` and `build`
 * **Why:** neither has been run. A built image may leave out `graphelier.workflow.json`, which is outside the one dependency
@@ -66,18 +68,18 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** state keys a run was given (and the request typed in the Run tab, saved as typed), LangSmith traces, text the
   user's own code prints, and routers with no setting of their own. Decide whether to redact input on entry. No way to
   add your own middleware.
-* **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/relay_run.py`, `src/runview.rs`, `src/scrub.rs`.
+* **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/graphelier_run.py`, `src/runview.rs`, `src/scrub.rs`.
 
 ### P8. Trim history by token count
 * **Why:** only a message count is offered. Also, a node beside another history writer never trims; trimming there
   would need a reducer that accepts removing an already removed message.
 * **What:** a token limit for `_trim_history`.
-* **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/relay_run.py`, `src/inspector.rs`.
+* **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`.
 
 ### P30. MCP: no OAuth, no sampling
 * **Why:** servers that need a sign-in flow, or that ask the client's model for text, do not work.
 * **What:** OAuth for http servers, sampling. Also reopen a kept session after the server dies.
-* **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/relay_run.py`.
+* **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P34. Hand-written `Send` / `Command` in imported code
 * **Why:** it imports as dashed, display-only edges and cannot be edited in Relay (graphs built in Relay can use a Tool
@@ -106,7 +108,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.
-* **Where:** `env::tracing`, `tools/relay_runner.py`, `tools/relay_run.py`, `src/export.rs`.
+* **Where:** `env::tracing`, `tools/graphelier_runner.py`, `tools/graphelier_run.py`, `src/export.rs`.
 
 ### P43. Agent tools: what the scan fixes did not try
 * **Why:** the Windows branches (folder lock, `taskkill`) have never run.
@@ -141,7 +143,7 @@ Larger items, not started unless said.
 
 | Id | What | Why | Where | Done when |
 | --- | --- | --- | --- | --- |
-| P14 | Input, output and context schemas | State is only `TypedDict`; a run cannot limit what it accepts or returns | `src/model.rs`, `src/settings_view.rs`, `src/nodegen.rs`, `tools/relay_run.py`, schema | A run returns only the output keys; a node and a tool read a context value; private keys stay internal. |
+| P14 | Input, output and context schemas | State is only `TypedDict`; a run cannot limit what it accepts or returns | `src/model.rs`, `src/settings_view.rs`, `src/nodegen.rs`, `tools/graphelier_run.py`, schema | A run returns only the output keys; a node and a tool read a context value; private keys stay internal. |
 | P15 | Long-term memory (`BaseStore`) | Nothing is remembered across threads | same, plus `src/inspector.rs` | A value put in one run is read in another; exported module and runtime agree. |
 | P16 | Multiple interrupts, editing state before resume | One `interrupt()` per node, no review or edit | `src/inspector.rs`, `src/nodegen.rs`, `src/runview.rs` | Two concurrent interrupts are resumed by id or order, in the app and the runtime. |
 | P17 | Fork a saved run from an earlier step | Retry works only while the run's process lives | `src/history.rs`, `src/runview.rs`, `src/runpanes.rs` | A saved run is reopened, forked from an earlier step with edited state, and finishes. Saved checkpoints hold raw state, so the no-checkpoints-on-disk rule must be settled first. |
@@ -150,13 +152,14 @@ Larger items, not started unless said.
 | P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
 | P49 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, new `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
 | P23 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |
-| P56 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/relay_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
+| P56 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/graphelier_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
 | P57 | Downloads that install without building | The README asks for Rust and a source build, no release is published, and the macOS app is not notarised, so a downloaded copy is stopped by Gatekeeper. Needs P2, an Apple Developer ID, and preferably the rename (P45) first | `build_production.sh` (`package_app`), `docs/building.md`, `README.md`, release workflow | A notarised macOS app and a Linux archive can be downloaded from a release page and opened without Rust. Windows is offered only once it has been tested. |
 | P58 | AI help to create or change a workflow from a description | Every block is placed and filled in by hand; LangSmith Studio and LangConfig draft agents from a description | New module, `src/projectdir.rs`, `schemas/`, `src/app.rs` | A description gives a proposed graph that passes validation and is shown as a change to accept or reject, with undo; model settings come from `LLM_*`; no secret value is sent. |
 | P59 | VS Code integration | Relay is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Relay from the editor. |
-| P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/relay_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
-| P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/relay_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
+| P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
+| P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/graphelier_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
 | P62 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
+| P63 | Workflow title under the canvas buttons | With Large text, or in a small window, a long workflow title runs under *Align to grid* (seen with WeatherHelper at Large). `ui_tests::no_screen_paints_text_over_text` leaves the canvas out, so it does not notice | `src/canvas.rs`, `src/ui_tests.rs` | The title is shortened before the buttons, and the layout test covers it. |
 
 ## Accepted limits (not pending)
 

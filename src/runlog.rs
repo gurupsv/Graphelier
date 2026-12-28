@@ -1185,7 +1185,7 @@ impl App {
 
     /// The "Run options" section of the left pane.
     pub(crate) fn run_options(&mut self, ui: &mut Ui) {
-        kit::hint(ui, "Switch to Live (top right) to call the real models; Relay remembers your choice. API keys and base URLs come from the Environment section of the State & tools tab (workflow and global variables), then from the shell that launched Relay.");
+        kit::hint(ui, "Switch to Live (top right) to call the real models; Graphelier remembers your choice. API keys and base URLs come from the Environment section of the State & tools tab (workflow and global variables), then from the shell that launched Graphelier.");
         let n_env = self.effective_env().len();
         kit::hint(ui, &format!("{n_env} environment variable{} will be set for this run.", if n_env == 1 { "" } else { "s" }));
         let (trace_text, trace_color) = crate::settings_view::tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
@@ -1451,7 +1451,7 @@ mod tests {
         r.started = Some(100.0);
         r.status = RunStatus::Running;
         r.set_intro_summary("offline mock model".into());
-        r.push_intro("Starting", "/tmp/relay-run/demo.py · offline mock model");
+        r.push_intro("Starting", "/tmp/graphelier-run/demo.py · offline mock model");
         r.push_intro("Environment", "2 variables set for this run: A, B");
         feed(&mut r, 100.0, r#"{"event":"start","graph":"app"}"#);
         for (i, t) in [(1, 101.0), (2, 110.0)] {
@@ -2165,7 +2165,7 @@ mod tests {
         run.past_stale = false;
         run.history_open = true;
         let t = strings(run);
-        for want in ["History (2)", "2 h ago · Mock", "1 d ago · Live", "finished · 4.5s · 2 model / 1 tool calls · 51.6k in / 900 out", "interrupted: Relay was closed during the run", "Open", "Compare"] {
+        for want in ["History (2)", "2 h ago · Mock", "1 d ago · Live", "finished · 4.5s · 2 model / 1 tool calls · 51.6k in / 900 out", "interrupted: Graphelier was closed during the run", "Open", "Compare"] {
             assert!(t.iter().any(|x| x == want), "{want} missing: {t:?}");
         }
     }

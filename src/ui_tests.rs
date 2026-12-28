@@ -263,7 +263,7 @@ fn copy_cut_paste_duplicate_and_delete_from_the_keyboard() {
     let marker = w.copied.clone().expect("something went on the clipboard");
     let count = w.app.graph.nodes.len();
     w.send(Event::Paste("some other text".into()));
-    assert_eq!(w.app.graph.nodes.len(), count, "only Relay's own copy pastes nodes");
+    assert_eq!(w.app.graph.nodes.len(), count, "only Graphelier's own copy pastes nodes");
     w.send(Event::Paste(marker.clone()));
     assert_eq!(w.app.graph.nodes.len(), count + 1);
     w.key(Key::D, Modifiers::COMMAND);
@@ -537,6 +537,7 @@ fn no_screen_paints_text_over_text() {
         let mut app = App::new();
         let text = std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap();
         app.graph = crate::project::from_json(&text).unwrap().graph;
+        app.graph.settings.version = "2026.12.28-rc1".into(); // the longest line of the top bar
         app
     };
     let mut screens: Vec<(String, SetUp)> = vec![];
@@ -737,7 +738,7 @@ fn every_symbol_in_the_code_has_a_glyph() {
                 let escaped = line.split("\\u{").skip(1).filter_map(|p| u32::from_str_radix(p.split('}').next()?, 16).ok()).filter_map(char::from_u32);
                 for c in line.chars().chain(escaped).filter(|c| !c.is_ascii() && !c.is_control()) {
                     let (p, m) = ctx.fonts_mut(|f| (f.has_glyph(&egui::FontId::proportional(12.0), c), f.has_glyph(&egui::FontId::monospace(12.0), c)));
-                    // U+FFFD is what a broken escape decodes to (`json.rs`), not a symbol Relay chose
+                    // U+FFFD is what a broken escape decodes to (`json.rs`), not a symbol Graphelier chose
                     if !(p && m) && c != '\u{fffd}' {
                         missing.entry(c).or_insert_with(Vec::new).push(format!("{}:{}", file.file_name().unwrap().to_string_lossy(), n + 1));
                     }

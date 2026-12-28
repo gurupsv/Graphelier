@@ -1,4 +1,4 @@
-//! The files around a project folder that make it usable outside Relay: `README.md`, `.env.example`, `.gitignore`,
+//! The files around a project folder that make it usable outside Graphelier: `README.md`, `.env.example`, `.gitignore`,
 //! a GitHub Actions workflow and an optional `langgraph.json`. Pure text builders plus two path helpers; `folder.rs`
 //! decides when to write them. Every one of them is written only when it is missing: the user owns them from then on.
 
@@ -43,7 +43,7 @@ pub fn needs(g: &Graph) -> Needs {
             push(&mut n.vars, name);
         }
     }
-    // What the definition itself sets counts, what the machine Relay runs on has does not.
+    // What the definition itself sets counts, what the machine Graphelier runs on has does not.
     let lookup = |k: &str| g.env.iter().find(|e| e.name.trim() == k && !e.is_secret() && !e.value.is_empty()).map(|e| e.value.clone());
     for node in g.nodes.iter().filter(|n| !g.is_imported(n.id)) {
         let spec = match node.kind {

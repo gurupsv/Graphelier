@@ -1,9 +1,9 @@
-//! Safe file writes, shared by every place Relay saves something next to files it does not control.
+//! Safe file writes, shared by every place Graphelier saves something next to files it does not control.
 //!
 //! Three rules, each closing a way for a crafted folder (a cloned repository, a shared project) to make a Save write
 //! somewhere else:
 //! * the temporary file has a random name and is created with `create_new` (O_EXCL), which never follows a link,
-//!   so a link planted under the old fixed `.name.relay-tmp` / `name.json.tmp` names leads nowhere;
+//!   so a link planted under the old fixed `.name.graphelier-tmp` / `name.json.tmp` names leads nowhere;
 //! * the final step is a rename, which replaces a link instead of writing through it;
 //! * a folder inside a project (`tools/`, `prompts/`...) that is a link is only used when it still leads inside the
 //!   project (`contained`), and nothing is created or removed through one that leads out.
@@ -42,7 +42,7 @@ fn create_new(path: &Path, mode: Option<u32>) -> std::io::Result<std::fs::File> 
 /// `mode`: permissions of a new file (unix); `None` keeps the mode of the file it replaces, else the default.
 pub fn write_atomic(path: &Path, content: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!(".{name}.{}.relay-tmp", unique()));
+    let tmp = path.with_file_name(format!(".{name}.{}.graphelier-tmp", unique()));
     #[cfg(unix)]
     let keep = {
         use std::os::unix::fs::PermissionsExt;
@@ -136,7 +136,7 @@ pub fn runtime_dir() -> std::io::Result<PathBuf> {
     let base = std::env::temp_dir();
     #[cfg(test)]
     let base = test_dir();
-    let dir = base.join(format!("relay-{}", unique()));
+    let dir = base.join(format!("graphelier-{}", unique()));
     let mut b = std::fs::DirBuilder::new(); // not recursive: an existing path is an error, never adopted
     #[cfg(unix)]
     {
@@ -165,7 +165,7 @@ pub fn remove_runtime_dir() {
 pub fn test_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<(PathBuf, Option<std::process::Child>)> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("relay-test-{}", unique()));
+        let dir = std::env::temp_dir().join(format!("graphelier-test-{}", unique()));
         std::fs::create_dir(&dir).unwrap();
         let guard = remove_when_we_end(&dir);
         (dir, guard)
@@ -207,7 +207,7 @@ pub fn read_text_within(path: &Path, limit: u64) -> std::io::Result<String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(std::io::Error::other(format!("the file is larger than the {} MB Relay reads", limit >> 20)));
+        return Err(std::io::Error::other(format!("the file is larger than the {} MB Graphelier reads", limit >> 20)));
     }
     String::from_utf8(bytes).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
 }
@@ -335,12 +335,12 @@ mod tests {
         let d = dir("atomic");
         let victim = d.join("victim.txt");
         std::fs::write(&victim, "mine").unwrap();
-        std::os::unix::fs::symlink(&victim, d.join(".a.txt.relay-tmp")).unwrap();
+        std::os::unix::fs::symlink(&victim, d.join(".a.txt.graphelier-tmp")).unwrap();
         std::os::unix::fs::symlink(&victim, d.join("a.txt")).unwrap();
         write_atomic(&d.join("a.txt"), b"new", None).unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
         assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "new");
-        assert!(write_new(&d.join(".a.txt.relay-tmp"), b"x", None).is_err());
+        assert!(write_new(&d.join(".a.txt.graphelier-tmp"), b"x", None).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

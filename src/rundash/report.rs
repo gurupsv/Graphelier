@@ -125,7 +125,7 @@ pub struct RunReport {
     pub live: bool,
     /// What happened inside the passes (empty when the source does not say).
     pub steps: Vec<Step>,
-    /// What Relay noted before the run began: `(title, text)`.
+    /// What Graphelier noted before the run began: `(title, text)`.
     pub intro: Vec<(String, String)>,
     /// The state the run ended with: `(readable, JSON)`.
     pub final_state: Option<(String, String)>,

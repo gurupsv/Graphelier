@@ -132,7 +132,7 @@ pub fn same_var(a: &str, b: &str) -> bool {
 }
 
 /// The value of `name` in one place that may hold it under either name: the new name wins, then the old one; an empty
-/// value only counts when the other name has none. `relay_run.alias_env` is the same rule.
+/// value only counts when the other name has none. `graphelier_run.alias_env` is the same rule.
 pub fn lookup(name: &str, get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let Some(other) = twin(name) else { return get(name) };
     let (new, old) = if name.starts_with(NEW_VAR) { (get(name), get(&other)) } else { (get(&other), get(name)) };

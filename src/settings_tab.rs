@@ -2,7 +2,7 @@
 //!
 //! Pages (phase 1 of `docs/SETTINGS_WINDOW_DESIGN.md`): General (where the settings file is, reveal, export
 //! without secrets, reset), Python (the interpreter list, detect, verify), Run (auto-stop), New workflows
-//! (what a new workflow starts with) and Files (everything Relay keeps for the user). Edits apply at once and are
+//! (what a new workflow starts with) and Files (everything Graphelier keeps for the user). Edits apply at once and are
 //! written to the settings file (`config.rs`) as they are made; nothing here ever shows a secret value.
 
 use std::collections::HashMap;
@@ -50,7 +50,7 @@ impl Page {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Page::General => "Where Relay keeps your settings on this computer.",
+            Page::General => "Where Graphelier keeps your settings on this computer.",
             Page::Appearance => "Colours and size of the interface.",
             Page::Profiles => "The variables, keys and run settings of each setup you run with locally.",
             Page::Tools => "Tools you keep on this computer, with versions, to use in any workflow.",
@@ -58,7 +58,7 @@ impl Page {
             Page::Python => "Which Python runs your workflows, and whether it has what they need.",
             Page::Run => "How runs behave on this computer.",
             Page::NewWorkflows => "What a new workflow starts with.",
-            Page::Files => "Every file and folder Relay keeps for you.",
+            Page::Files => "Every file and folder Graphelier keeps for you.",
         }
     }
 }
@@ -97,10 +97,10 @@ pub struct SettingsState {
     reset_confirm: bool,
     pub prof: crate::profiles::ProfileUi,
     pub share: crate::sharepage::ShareUi,
-    /// The installation into Relay's own environment: running, or the last one of this session.
+    /// The installation into Graphelier's own environment: running, or the last one of this session.
     venv: Option<crate::venv::Job>,
     venv_result: Option<Result<(), String>>,
-    /// The Python to make the environment with; empty = the one Relay finds.
+    /// The Python to make the environment with; empty = the one Graphelier finds.
     venv_base: String,
 }
 
@@ -232,7 +232,7 @@ impl App {
                 }
             }
         });
-        kit::hint(ui, "Auto follows your system's light or dark setting, also while Relay is open. The Run viewer follows the same choice.");
+        kit::hint(ui, "Auto follows your system's light or dark setting, also while Graphelier is open. The Run viewer follows the same choice.");
         kit::separator(ui);
         kit::section(ui, "Text size");
         ui.horizontal(|ui| {
@@ -419,7 +419,7 @@ impl App {
         if add {
             self.add_interpreter(now);
         }
-        kit::hint(ui, "A full path (…/bin/python) or a command on PATH (python3.12). Relay installs packages into its own environment (above) only, never into these.");
+        kit::hint(ui, "A full path (…/bin/python) or a command on PATH (python3.12). Graphelier installs packages into its own environment (above) only, never into these.");
 
         kit::separator(ui);
         kit::section(ui, "Detect");
@@ -451,7 +451,7 @@ impl App {
         }
     }
 
-    // ---- Relay's own environment ----------------------------------------------------------------
+    // ---- Graphelier's own environment ----------------------------------------------------------------
 
     /// The requirements of the open workflow, and where they come from: the project's `runner/requirements.txt` when
     /// it has one, completed with what the workflow's models, tools and variables need.
@@ -483,7 +483,7 @@ impl App {
     }
 
     fn venv_ui(&mut self, ui: &mut Ui, now: f64) {
-        kit::section(ui, "Relay's environment");
+        kit::section(ui, "Graphelier's environment");
         let Some(dir) = crate::venv::default_dir() else {
             kit::hint(ui, "No home folder was found on this system.");
             return;
@@ -576,12 +576,12 @@ impl App {
         let path = crate::venv::python_in(dir).display().to_string();
         let id = match self.config.interpreters.iter().find(|i| i.path == path) {
             Some(i) => i.id.clone(),
-            None => self.config.add_interpreter("Relay environment", &path),
+            None => self.config.add_interpreter("Graphelier environment", &path),
         };
         self.settings_tab.checks.remove(&path);
         self.set_profile_interpreter(Some(id), now);
         let profile = self.config.profile(&self.profile_id()).map_or_else(String::new, |p| p.name.clone());
-        self.show_toast(format!("Packages installed. Profile “{profile}” now runs with Relay's environment."), now);
+        self.show_toast(format!("Packages installed. Profile “{profile}” now runs with Graphelier's environment."), now);
     }
 
     /// The folder a run of the open workflow looks for a `.venv` in.
@@ -663,7 +663,7 @@ impl App {
             self.config.defaults.default_model = Some(model).filter(|m| !m.trim().is_empty());
             changed = true;
         }
-        kit::hint(ui, &format!("Empty uses Relay's own: {}. “$LLM_MODEL|anthropic:claude-sonnet-5-5” reads the name from the LLM_MODEL variable and falls back to the part after |.", crate::model::DEFAULT_MODEL_SPEC));
+        kit::hint(ui, &format!("Empty uses Graphelier's own: {}. “$LLM_MODEL|anthropic:claude-sonnet-5-5” reads the name from the LLM_MODEL variable and falls back to the part after |.", crate::model::DEFAULT_MODEL_SPEC));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             kit::label(ui, "Recursion limit");
@@ -680,7 +680,7 @@ impl App {
             changed = true;
         }
         ui.add_space(6.0);
-        if kit::small_button(ui, "Use Relay's defaults", "Forget these three choices") {
+        if kit::small_button(ui, "Use Graphelier's defaults", "Forget these three choices") {
             self.config.defaults = crate::config::NewWorkflow::default();
             changed = true;
         }
@@ -733,7 +733,7 @@ impl App {
         kit::hint(ui, "Nothing here is read from your own folders except the project folders of the open workflows (their run history, in a hidden .graphelier or .relay folder). Delete runs from the Run tab's History; the other files are rebuilt when needed.");
     }
 
-    /// What Relay keeps: the settings file, the history of every open project, and the scratch folders of runs.
+    /// What Graphelier keeps: the settings file, the history of every open project, and the scratch folders of runs.
     fn collect_files(&self) -> Vec<FileRow> {
         let mut rows: Vec<FileRow> = vec![];
         if let Some(p) = crate::config::settings_path() {
@@ -743,7 +743,7 @@ impl App {
             rows.push(file_row(d.join("runs"), "Run history of workflows that are not saved anywhere"));
         }
         if let Some(d) = crate::venv::default_dir() {
-            rows.push(file_row(d, "Relay's Python environment"));
+            rows.push(file_row(d, "Graphelier's Python environment"));
         }
         for (i, d) in self.library.dirs.iter().enumerate() {
             rows.push(file_row(d.clone(), if i == 0 { "Tool library (one file per tool)" } else { "Tool library folder you added" }));
@@ -757,7 +757,7 @@ impl App {
             }
         }
         if let Ok(dir) = crate::safefs::runtime_dir() {
-            rows.push(file_row(dir, "Runner scripts and workflows written for a run (private, removed when Relay closes)"));
+            rows.push(file_row(dir, "Runner scripts and workflows written for a run (private, removed when Graphelier closes)"));
         }
         rows
     }
@@ -1024,7 +1024,7 @@ mod tests {
         // a file that is not a share file is reported, not applied
         std::fs::write(&file, "{}").unwrap();
         b.read_share(0.0);
-        assert!(b.settings_tab.share.preview.is_none() && b.settings_tab.share.error.as_deref().is_some_and(|e| e.contains("not a Relay share file")));
+        assert!(b.settings_tab.share.preview.is_none() && b.settings_tab.share.error.as_deref().is_some_and(|e| e.contains("not a Graphelier share file")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1117,7 +1117,7 @@ mod tests {
         assert_eq!((app.graph.settings.default_model.as_str(), app.graph.settings.recursion_limit), ("openai:gpt-5", 60));
         assert_eq!(app.docs[0].graph.settings, old, "an open workflow keeps its own settings");
         app.config.defaults = crate::config::NewWorkflow::default();
-        assert_eq!(app.new_graph().settings, crate::model::Settings::default(), "unset means Relay's own defaults");
+        assert_eq!(app.new_graph().settings, crate::model::Settings::default(), "unset means Graphelier's own defaults");
         app.open_settings(Some(Page::NewWorkflows));
         let t = page_texts(&mut app);
         assert!(has(&t, "Default model") && has(&t, "Recursion limit"), "{t:?}");

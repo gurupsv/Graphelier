@@ -1,6 +1,6 @@
 //! Sharing tools and MCP servers inside a team (Settings > Team sharing).
 //!
-//! A **share file** (`relay-share.json`, `format: relay-share`) holds library tools (the same fields as a library
+//! A **share file** (`graphelier-share.json`, `format: graphelier-share`) holds library tools (the same fields as a library
 //! file, plus the tool's `id`) and MCP servers. One person exports, the others import; keep the file in a shared
 //! folder or a repository and import it again to sync. Pure data and files, no UI.
 //!
@@ -167,11 +167,11 @@ fn clean_server(s: &McpServer, notes: &mut Vec<String>) -> McpServer {
 pub fn parse(text: &str) -> Result<Bundle, String> {
     let v = json::parse(text).map_err(|e| format!("not valid JSON ({e})"))?;
     if !crate::brand::is_format(&v.s("format"), "share") {
-        return Err(format!("not a Relay share file (its format should be “{FORMAT}”)"));
+        return Err(format!("not a Graphelier share file (its format should be “{FORMAT}”)"));
     }
     let version = v.f("version", 0.0) as u32;
     if version == 0 || version > VERSION {
-        return Err(format!("this share file is version {version}; this Relay reads version {VERSION} and older. Update Relay"));
+        return Err(format!("this share file is version {version}; this Graphelier reads version {VERSION} and older. Update Graphelier"));
     }
     let mut b = Bundle::default();
     for (i, t) in v.get("tools").map_or(&[][..], Value::arr).iter().enumerate() {
@@ -511,7 +511,7 @@ mod tests {
     #[test]
     fn files_that_are_not_share_files_are_refused_with_a_reason() {
         assert!(parse("nope").unwrap_err().contains("not valid JSON"));
-        assert!(parse("{\"format\": \"relay-tool\"}").unwrap_err().contains("not a Relay share file"));
+        assert!(parse("{\"format\": \"relay-tool\"}").unwrap_err().contains("not a Graphelier share file"));
         assert!(parse(&format!("{{\"format\": \"{FORMAT}\", \"version\": 9}}")).unwrap_err().contains("version 9"));
         let b = parse(&format!("{{\"format\": \"{FORMAT}\", \"version\": 1, \"tools\": [{{\"code\": \"x\"}}], \"mcp_servers\": [{{}}]}}")).unwrap();
         assert!(b.tools.is_empty() && b.servers.is_empty());

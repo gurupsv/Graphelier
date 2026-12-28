@@ -73,7 +73,7 @@ def alias_env(env):
     return env
 
 
-alias_env(os.environ)  # on import: relay_runner.py and runner/graph.py never reach main()
+alias_env(os.environ)  # on import: graphelier_runner.py and runner/graph.py never reach main()
 
 # Keep the real stdout for the result; anything the workflow prints goes to stderr.
 _out = sys.stdout
@@ -91,7 +91,7 @@ class DefinitionError(Exception):
 # ================================================================================================
 
 # What a node setting is when the definition leaves it out (src/model.rs NodeCfg::default + project.rs cfg_from;
-# `relay_run.py defaults` prints this and a Rust test compares it).
+# `graphelier_run.py defaults` prints this and a Rust test compares it).
 CFG_DEFAULTS = {
     "model": "",
     "system_prompt": "",
@@ -3571,7 +3571,7 @@ def track_publishers():
     say. Call before the workflow's code is loaded: it keeps the function it imports."""
     import langgraph.config as config
 
-    if getattr(config.get_stream_writer, "relay_tracked", False):
+    if getattr(config.get_stream_writer, "graphelier_tracked", False):
         return
     original = config.get_stream_writer
 
@@ -3587,7 +3587,7 @@ def track_publishers():
 
         return tracked
 
-    get_stream_writer.relay_tracked = True
+    get_stream_writer.graphelier_tracked = True
     config.get_stream_writer = get_stream_writer
 
 
@@ -3834,7 +3834,7 @@ def install_mock_llm():
 
         @property
         def _llm_type(self) -> str:
-            return "relay-mock"
+            return "graphelier-mock"
 
         @property
         def _identifying_params(self) -> dict:
@@ -4267,7 +4267,7 @@ def cmd_run(args):
         if args.resume and not args.thread_id:
             raise DefinitionError("--resume needs --thread-id (the id an earlier run printed)")
         # a durable store and no id: a new thread per run (a fixed id would make every run continue the same thread)
-        thread = args.thread_id or (uuid.uuid4().hex if durable else "relay")
+        thread = args.thread_id or (uuid.uuid4().hex if durable else "graphelier")
         if durable:
             rep.say(f"thread id: {thread}", always=True)
         config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": thread}}

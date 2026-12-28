@@ -1,12 +1,12 @@
 //! MCP servers as a tool source (plan item 2.7): a workflow lists servers, an agent enables one with the tool entry
 //! `mcp:<server>` and gets every tool the server offers (or the ones the server's `tools` list keeps). The tools are
-//! listed when the agent is first built (LangChain's MCP adapters, `langchain-mcp-adapters`) and wrapped so Relay's
-//! synchronous nodes can call them (`nodegen::MCP_HELPER`, the same text in `tools/relay_run.py`).
+//! listed when the agent is first built (LangChain's MCP adapters, `langchain-mcp-adapters`) and wrapped so Graphelier's
+//! synchronous nodes can call them (`nodegen::MCP_HELPER`, the same text in `tools/graphelier_run.py`).
 //!
 //! Secrets never live here: a stdio server gets the **names** of the variables passed on to it, an HTTP server's
 //! header values may name variables (`Bearer $GITHUB_TOKEN`), expanded from the run's environment when it starts.
 //! A literal secret in a header or in the URL is a problem that stops a run (`problems`, the same rule in
-//! `relay_run.py`), and [`McpServer::cleaned`] keeps it out of everything that is written: project and settings
+//! `graphelier_run.py`), and [`McpServer::cleaned`] keeps it out of everything that is written: project and settings
 //! files, the share file and generated Python.
 
 use crate::json::{obj, string, Value};
@@ -16,14 +16,14 @@ use crate::nodegen::py_str;
 /// The prefix of an agent's tool entry that enables a server: `mcp:github`.
 pub const PREFIX: &str = "mcp:";
 
-/// How Relay talks to the server.
+/// How Graphelier talks to the server.
 pub const TRANSPORTS: &[&str] = &["stdio", "http"];
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct McpServer {
     /// What agents use (`mcp:<name>`); a Python name.
     pub name: String,
-    /// `stdio` (Relay starts `command args`) or `http` (streamable HTTP at `url`).
+    /// `stdio` (Graphelier starts `command args`) or `http` (streamable HTTP at `url`).
     pub transport: String,
     pub command: String,
     pub args: Vec<String>,

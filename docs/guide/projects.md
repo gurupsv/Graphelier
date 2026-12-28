@@ -167,12 +167,12 @@ The server brings its own persistence.
 
 | Command | What it does |
 | --- | --- |
-| `relay FILE` | Opens a `.py` or `.graphelier.json` file. |
-| `relay --dump file.py` | Prints what the importer understood. |
-| `relay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.graphelier.json` or a project folder. |
-| `relay --export-project file.graphelier.json DIR` | Turns a single-file workflow into a project folder. |
-| `relay --validate-project DIR` | Checks a project folder. |
-| `relay --check-tools`, `relay --update-tools` | Finds or updates outdated tools: see [Tool library](tools.md#tool-library). |
-| `relay --show-settings` | Prints the settings without secret values. |
+| `grelay FILE` | Opens a `.py` or `.graphelier.json` file. |
+| `grelay --dump file.py` | Prints what the importer understood. |
+| `grelay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.graphelier.json` or a project folder. |
+| `grelay --export-project file.graphelier.json DIR` | Turns a single-file workflow into a project folder. |
+| `grelay --validate-project DIR` | Checks a project folder. |
+| `grelay --check-tools`, `grelay --update-tools` | Finds or updates outdated tools: see [Tool library](tools.md#tool-library). |
+| `grelay --show-settings` | Prints the settings without secret values. |
 
-From source, put `cargo run --release --` in place of `relay`.
+From source, put `cargo run --release --` in place of `grelay`.

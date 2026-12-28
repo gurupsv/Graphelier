@@ -61,7 +61,7 @@ def ask_researcher(task: str) -> str:
 ```
 
 The caller runs inside `_tools_see(state)` (the existing state-reading mechanism).
-`tools/relay_run.py` does the same in `agent_node`. Callees are built before callers.
+`tools/graphelier_run.py` does the same in `agent_node`. Callees are built before callers.
 
 ## Checks (same text in `issues()` and `problems_of`)
 
@@ -92,11 +92,11 @@ the log nests them under the `ask_*` call. Older logs without the field look as 
 ## Work order
 
 1. Model, checks, schema, project files (`model.rs`, `projectdir.rs`).
-2. Generator and runtime, with a `RUNTIME_VERSION` bump (`nodegen.rs`, `export.rs`, `relay_run.py`).
+2. Generator and runtime, with a `RUNTIME_VERSION` bump (`nodegen.rs`, `export.rs`, `graphelier_run.py`).
    The mock model calls an `ask_*` tool that the prompt names, as for handoffs. Test both paths with
    real LangGraph, and run `tools/check_authoring.py`.
 3. Inspector list and canvas line (`inspector.rs`, `canvas.rs`).
-4. Nested run log (`relay_run.py` tracer, `runview.rs`, `runturn.rs`).
+4. Nested run log (`graphelier_run.py` tracer, `runview.rs`, `runturn.rs`).
 
 Steps 1 to 3 give a usable feature; step 4 makes it pleasant to debug.
 

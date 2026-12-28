@@ -420,7 +420,7 @@ its prompts*. **List tools** starts or contacts the server and lets you tick the
 **Settings > Tool library:** tools kept on this computer, versioned. A workflow gets a **copy** whose card shows whether
 it is current, edited or behind (*Update*, *Save to library*, *Revert*, *Show changes*, *Detach*). *Tool source:
 Package (graphelier_tools)* imports them from a package (*Build tool package…*). *Workflows* updates outdated copies.
-Command line: `relay --check-tools PATH...` (exit 1 when outdated), `relay --update-tools PATH...`, `--library DIR`.
+Command line: `grelay --check-tools PATH...` (exit 1 when outdated), `grelay --update-tools PATH...`, `--library DIR`.
 Relay's starter tools are versioned too: untouched copies update on open (unsaved until you save); edited ones are
 never replaced without a click.
 
@@ -433,7 +433,7 @@ No secret values are written. Tool code and server arguments are exported as wri
 ## Environment variables, profiles, settings
 
 **State & tools > Environment:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
-The settings file holds keys as plain text: do not share it; `relay --show-settings` prints it without secrets.
+The settings file holds keys as plain text: do not share it; `grelay --show-settings` prints it without secrets.
 **Variables this workflow uses:** descriptions, *optional* marks, *Check against profile*, copy `.env.example`,
 `requirements.txt` or a CI `env:` block.
 **Profiles** (Settings > Profiles): per-setup values (a value, *Same as Default*, *From shell*, *Not set*), Mock or Live,
@@ -448,7 +448,7 @@ the files Relay keeps.
 ## Python used for runs
 
 Automatic: a `.venv` or `venv` in the project folder or up to four above, else `python3`; override per tab under
-Run > Options. **Relay's environment** (Settings > Python) creates `~/.graphelier/venv`: review the package list, then
+Run > Options. **Graphelier's environment** (Settings > Python) creates `~/.graphelier/venv`: review the package list, then
 *Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
 
 ## Running a workflow
@@ -539,7 +539,7 @@ What cannot be mapped is listed in *Import notes*.
 
 ## Command line
 
-`relay [file.py]`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--show-settings`,
+`grelay [file.py]`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--show-settings`,
 `--check-tools`, `--update-tools`.
 
 ## Installing and building

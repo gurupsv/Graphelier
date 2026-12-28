@@ -1,6 +1,6 @@
 //! Runs a generated LangGraph module in a Python child process and streams its events back.
 //!
-//! The child is `tools/relay_runner.py` (embedded in the binary). It prints one JSON event per
+//! The child is `tools/graphelier_runner.py` (embedded in the binary). It prints one JSON event per
 //! line on stdout; the workflow's own prints go to stderr. Human input is sent back on stdin.
 
 use std::io::{BufRead, BufReader, Write};
@@ -11,7 +11,7 @@ use std::thread;
 
 use crate::json::{self, Value};
 
-const RUNNER_PY: &str = include_str!("../tools/relay_runner.py");
+const RUNNER_PY: &str = include_str!("../tools/graphelier_runner.py");
 
 pub enum Msg {
     /// A parsed event from the runner's stdout.
@@ -31,7 +31,7 @@ pub struct Handle {
     killed: bool,
 }
 
-/// Lines on the runner's stdin that start with this character are control commands (see `tools/relay_runner.py`);
+/// Lines on the runner's stdin that start with this character are control commands (see `tools/graphelier_runner.py`);
 /// every other line is a reply. Replies never contain it.
 const CTL: char = '\u{1e}';
 
@@ -46,7 +46,7 @@ pub fn script_dir() -> Result<PathBuf, String> {
 
 fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
     let path = dir.join(name);
-    // Other runs (other tabs, other Relay windows) may be starting from this file: leave it alone when it is
+    // Other runs (other tabs, other Graphelier windows) may be starting from this file: leave it alone when it is
     // current, and replace it in one step otherwise, so nobody reads half a script.
     if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
         return Ok(path);
@@ -55,13 +55,13 @@ fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Write `relay_run.py` (the runtime, which the runner imports for the tracer and the offline model, and which
-/// builds the graph of a project) and `relay_runner.py`; returns the runner's path.
+/// Write `graphelier_run.py` (the runtime, which the runner imports for the tracer and the offline model, and which
+/// builds the graph of a project) and `graphelier_runner.py`; returns the runner's path.
 fn script_path() -> Result<PathBuf, String> {
     let dir = script_dir()?;
     crate::safefs::private_dir(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
-    write_script(&dir, "relay_run.py", crate::runtime::RELAY_RUN_PY)?;
-    write_script(&dir, "relay_runner.py", RUNNER_PY)
+    write_script(&dir, "graphelier_run.py", crate::runtime::GRAPHELIER_RUN_PY)?;
+    write_script(&dir, "graphelier_runner.py", RUNNER_PY)
 }
 
 impl Handle {
@@ -429,7 +429,7 @@ mod tests {
         let script = r#"
 import socket, sys, threading, time
 sys.path.insert(0, "tools")
-import relay_run as r
+import graphelier_run as r
 
 s = socket.create_server(("127.0.0.1", 0))
 here = f"http://127.0.0.1:{s.getsockname()[1]}/v1"
@@ -543,12 +543,12 @@ assert r.server_problem("http://192.0.2.1:1") is None
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 import loop_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "rt"))
 out = []
-for name, app in (("gen", loop_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+for name, app in (("gen", loop_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     for keep in ("", "3"):
         os.environ["LLM_HISTORY_MESSAGES"] = keep
         final = app.invoke({}, {"recursion_limit": 12, "configurable": {"thread_id": name + keep}})
@@ -643,10 +643,10 @@ class Fake(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=msg)])
 
 chat_models.init_chat_model = lambda *a, **k: Fake()
-import relay_run
+import graphelier_run
 import drawn_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
-for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "rt"))
+for app in (drawn_mod.app, graphelier_run.build_app(d, ignore_breakpoints=True)):
     final = app.invoke({}, {"configurable": {"thread_id": "t"}})
     print(",".join(m.type for m in final["messages"]), final["reply"])
 "##;
@@ -755,8 +755,8 @@ class Fake(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=msg)])
 
 chat_models.init_chat_model = lambda model, **k: Fake(name_=model.split(":")[-1], **{a: v for a, v in k.items() if a == "max_retries"})
-import relay_run
-runtime = lambda tag: relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], tag)), ignore_breakpoints=True)
+import graphelier_run
+runtime = lambda tag: graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], tag)), ignore_breakpoints=True)
 def module(tag):
     sys.modules.pop("retry_" + tag, None)  # the models are made once per module
     return importlib.import_module("retry_" + tag).app
@@ -788,7 +788,7 @@ for label, tag, env, failing in (
 fail.clear()
 fail.update(summary=(2, APIError))
 calls.clear()
-print("summary:", relay_run._summarization(lambda: Fake(name_="summary"), 10, 2)[0]._create_summary([HumanMessage("x")]), len(calls))
+print("summary:", graphelier_run._summarization(lambda: Fake(name_="summary"), 10, 2)[0]._create_summary([HumanMessage("x")]), len(calls))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
         let mut cmd = Command::new(&py);
@@ -864,17 +864,17 @@ class Fake(BaseChatModel):
 
 chat_models.init_chat_model = lambda *a, **k: Fake()
 generated = {tag: importlib.import_module("loop_" + tag).app for tag in ("tools", "model")}
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 from langgraph.types import Command
 out = {}
 for tag in ("tools", "model"):
-    apps = (generated[tag], relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)), ignore_breakpoints=True))
+    apps = (generated[tag], graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)), ignore_breakpoints=True))
     for i, app in enumerate(apps):
         for reply in ("yes", "not now"):
             cfg = {"configurable": {"thread_id": f"{tag}{i}{reply}"}}
             asked = [x.value for chunk in app.stream({"input": "cats"}, cfg, stream_mode="updates") for x in chunk.get("__interrupt__", ())]
-            final = app.invoke(Command(resume=relay_run.approval_answer(asked[0], reply)), cfg)
+            final = app.invoke(Command(resume=graphelier_run.approval_answer(asked[0], reply)), cfg)
             out.setdefault(f"{tag} {reply}", []).append([len(asked), [str(m.content) for m in final["messages"] if m.type == "tool"], final["reply"]])
 
 from langchain_core.messages import HumanMessage
@@ -884,7 +884,7 @@ class Short(Fake):
 
 old = [HumanMessage("old " * 400, id="1"), AIMessage("older answer " * 400, id="2"), HumanMessage("recent", id="3"), AIMessage("recent answer", id="4")]
 for keep in (0, 2):
-    step = relay_run._model_step({"messages": old}, Short(), "", "now", "reply", [], keep, 0, relay_run._summarization(lambda: Short(), 50, 2))
+    step = graphelier_run._model_step({"messages": old}, Short(), "", "now", "reply", [], keep, 0, graphelier_run._summarization(lambda: Short(), 50, 2))
     out[f"summary {keep}"] = [type(m).__name__ + ":" + ("kept" if "older answer" in str(m.content) else "gone") for m in step["messages"]]
 print(json.dumps(out))
 "##;
@@ -967,8 +967,8 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 os.environ["GRELAY_PROJECT_DIR"] = os.path.join(sys.argv[1], "project")
 import shared_mod
 from langchain_core.callbacks import BaseCallbackHandler
@@ -979,20 +979,20 @@ class Seen(BaseCallbackHandler):
     def on_chat_model_start(self, serialized, messages, **kwargs):
         self.systems.add("".join(m.content for m in messages[0] if m.type == "system"))
 
-d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
-for app in (shared_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "rt"))
+for app in (shared_mod.app, graphelier_run.build_app(d, ignore_breakpoints=True)):
     seen = Seen()
     app.invoke({}, {"callbacks": [seen]})
     print(json.dumps(sorted(seen.systems)))
 for bad in ("missing.md", "../outside.md", ".env"):
-    for helper in (shared_mod._with_shared, relay_run._with_shared):
+    for helper in (shared_mod._with_shared, graphelier_run._with_shared):
         try:
             helper("own", bad)
         except ValueError as e:
             print(str(e).split(" in /")[0].split(" folder /")[0])
 os.environ["LLM_SHARED_PROMPT_FILE"] = "AGENTS.md"
-print(json.dumps(relay_run._with_shared("own")))
-print(relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], "rt_outside")), check_env=False)[0])
+print(json.dumps(graphelier_run._with_shared("own")))
+print(graphelier_run.problems_of(graphelier_run.load_definition(os.path.join(sys.argv[1], "rt_outside")), check_env=False)[0])
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
         let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_SHARED_PROMPT_FILE").stdin(Stdio::null()).output().unwrap();
@@ -1036,7 +1036,7 @@ print(relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], 
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run, guard_mod
+import graphelier_run, guard_mod
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
@@ -1048,7 +1048,7 @@ class Model(GenericFakeChatModel):
         return super()._generate(messages, *a, **k)
 
 out = {}
-for name, module in (("gen", guard_mod), ("rt", relay_run)):
+for name, module in (("gen", guard_mod), ("rt", graphelier_run)):
     seen.clear()
     model = Model(messages=iter([AIMessage(content="write to boss@corp.com"), AIMessage(content="ok")]))
     agent = create_agent(model, middleware=module._guardrails(["email"]))
@@ -1121,28 +1121,28 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 import beside_mod
 from langchain_core.messages import AIMessage, HumanMessage
 
 os.environ["LLM_HISTORY_MESSAGES"] = "2"
 history = [HumanMessage("one"), AIMessage("two")]
-d = relay_run.load_definition(os.path.join(sys.argv[1], "rt"))
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "rt"))
 out = {}
-for name, app in (("gen", beside_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+for name, app in (("gen", beside_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     state = app.invoke({"input": "mail me@corp.com", "messages": history}, {"configurable": {"thread_id": name}})
     texts = [str(m.content) for m in state["messages"]]
     out[name] = [len(texts), sum("me@corp.com" in t for t in texts), sum("[REDACTED_EMAIL]" in t for t in texts) > 0]
 
-guards = relay_run._guardrails(["email"])
+guards = graphelier_run._guardrails(["email"])
 call = AIMessage("", tool_calls=[{"name": "send", "args": {"to": ["a@corp.com"], "n": 1}, "id": "1"}])
-out["args"] = relay_run._guard([call], guards)[0].tool_calls[0]["args"]["to"][0]
-scrub = relay_run.Scrubber.from_environment(d)
+out["args"] = graphelier_run._guard([call], guards)[0].tool_calls[0]["args"]["to"][0]
+scrub = graphelier_run.Scrubber.from_environment(d)
 out["log"] = scrub.obj({"text": "from me@corp.com"})["text"]
-out["plain"] = relay_run.Scrubber([]).clean("from me@corp.com")
+out["plain"] = graphelier_run.Scrubber([]).clean("from me@corp.com")
 codes = json.load(open(os.path.join(sys.argv[1], "codes.json")))
-out["keys"] = [",".join(relay_run.returned_keys(c)) for c in codes]
+out["keys"] = [",".join(graphelier_run.returned_keys(c)) for c in codes]
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -1160,11 +1160,11 @@ print(json.dumps(out))
         assert_eq!(v.s("plain"), "from me@corp.com", "no guardrail, nothing is removed: {v:?}");
         let keys: Vec<&str> = v.get("keys").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
         let rust: Vec<String> = codes.iter().map(|c| crate::model::returned_keys(c).join(",")).collect();
-        assert_eq!(keys, rust, "Python reads returned keys like Relay");
+        assert_eq!(keys, rust, "Python reads returned keys like Graphelier");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `fetch_url` reads http and https only: `file:` would put Relay's settings (API keys) into the conversation.
+    /// `fetch_url` reads http and https only: `file:` would put Graphelier's settings (API keys) into the conversation.
     #[test]
     fn fetch_url_refuses_every_scheme_but_http_and_https() {
         let Some(py) = python() else { return };
@@ -1251,7 +1251,7 @@ server.shutdown()
 import importlib, json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 
 def made(name):
     m = importlib.import_module(name)
@@ -1268,8 +1268,8 @@ out = {"unset": made("from_env")}
 os.environ["LLM_REASONING_EFFORT"] = " High "
 out["env"] = made("from_env")
 out["own"] = made("own")
-out["runtime_env"] = relay_run._llm_options().get("reasoning_effort")
-out["runtime_own"] = relay_run._llm_options("low").get("reasoning_effort")
+out["runtime_env"] = graphelier_run._llm_options().get("reasoning_effort")
+out["runtime_own"] = graphelier_run._llm_options("low").get("reasoning_effort")
 os.environ["LLM_REASONING_EFFORT"] = "turbo"
 try:
     made("from_env")
@@ -1408,7 +1408,7 @@ import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
 import clear_env as m
-import relay_run
+import graphelier_run
 
 def shape(edits):
     if not edits:
@@ -1417,7 +1417,7 @@ def shape(edits):
     return [e.keep, e.trigger]
 
 out = {}
-for who, fn in (("gen", m._context_edits), ("rt", relay_run._context_edits)):
+for who, fn in (("gen", m._context_edits), ("rt", graphelier_run._context_edits)):
     os.environ.pop("LLM_KEEP_TOOL_RESULTS", None); os.environ.pop("LLM_CLEAR_AFTER", None)
     out[who + "_unset"] = shape(fn(0, 0))
     os.environ["LLM_KEEP_TOOL_RESULTS"] = "4"; os.environ["LLM_CLEAR_AFTER"] = "12345"
@@ -1440,7 +1440,7 @@ def history():
     return msgs
 
 os.environ["LLM_KEEP_TOOL_RESULTS"] = "1"; os.environ["LLM_CLEAR_AFTER"] = "1"
-for who, fn in (("gen", m._context_edits), ("rt", relay_run._context_edits)):
+for who, fn in (("gen", m._context_edits), ("rt", graphelier_run._context_edits)):
     for label, value in (("off", ""), ("on", "1")):
         os.environ["LLM_CLEAR_TOOL_INPUTS"] = value
         msgs = history()
@@ -1502,9 +1502,9 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
 import status_mod as m
-import relay_run
+import graphelier_run
 cases = ["STATUS: pass\nall good", "**STATUS:** pass_needs_seam", "intro\n## Verdict: Approve", "status - pass", "", None]
-fn = relay_run.exec_namespace()["_status"]
+fn = graphelier_run.exec_namespace()["_status"]
 print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in cases],
                   "route": [m.verdict({"report": "STATUS: pass"}), m.verdict({"report": "STATUS: pass_needs_seam"}), m.verdict({"report": ""})]}))
 "##;
@@ -1566,20 +1566,20 @@ print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in ca
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run, plain_mod, summed_mod
+import graphelier_run, plain_mod, summed_mod
 out = {}
 try:
     plain_mod.app.invoke({"total": 0})
     out["plain"] = "ran"
 except Exception as e:
     out["plain"] = type(e).__name__
-plain = relay_run.load_definition(os.path.join(sys.argv[1], "plain_rt"))
-out["problems"] = [p for p in relay_run.problems_of(plain, check_env=False) if "parallel" in p]
-summed = relay_run.load_definition(os.path.join(sys.argv[1], "summed_rt"))
-start = relay_run.default_input(summed)
+plain = graphelier_run.load_definition(os.path.join(sys.argv[1], "plain_rt"))
+out["problems"] = [p for p in graphelier_run.problems_of(plain, check_env=False) if "parallel" in p]
+summed = graphelier_run.load_definition(os.path.join(sys.argv[1], "summed_rt"))
+start = graphelier_run.default_input(summed)
 out["start"] = start["total"]
 out["gen"] = summed_mod.app.invoke({"total": 0})["total"]
-out["rt"] = relay_run.build_app(summed, ignore_breakpoints=True).invoke(start)["total"]
+out["rt"] = graphelier_run.build_app(summed, ignore_breakpoints=True).invoke(start)["total"]
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -1588,7 +1588,7 @@ print(json.dumps(out))
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
         assert_eq!(v.s("plain"), "InvalidUpdateError", "LangGraph itself refuses the parallel write: {v:?}");
         let problems: Vec<&str> = v.get("problems").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
-        assert_eq!(problems, [rust_issue.as_str()], "the runtime says exactly what Relay says");
+        assert_eq!(problems, [rust_issue.as_str()], "the runtime says exactly what Graphelier says");
         assert_eq!(v.get("start").and_then(Value::num), Some(0.0));
         assert_eq!(v.get("gen").and_then(Value::num), Some(3.0), "{v:?}");
         assert_eq!(v.get("rt").and_then(Value::num), Some(3.0), "{v:?}");
@@ -1641,9 +1641,9 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run, fan_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "fan_rt"))
-rt = relay_run.build_app(d, ignore_breakpoints=True)
+import graphelier_run, fan_mod
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "fan_rt"))
+rt = graphelier_run.build_app(d, ignore_breakpoints=True)
 done = lambda s: sorted(k for k in ("left_done", "right_done", "solo_done") if s.get(k) is True)  # noqa: E731
 out = {}
 for name, app in (("gen", fan_mod.app), ("rt", rt)):
@@ -1654,7 +1654,7 @@ for name, app in (("gen", fan_mod.app), ("rt", rt)):
                 by_step.setdefault(ev["step"], []).append(ev["payload"]["name"])
         steps = list(by_step.values())
         out[f"{name}_{word}"] = {"done": done(app.invoke({"input": word})), "steps": steps}
-out["problems"] = relay_run.problems_of(d, check_env=False)
+out["problems"] = graphelier_run.problems_of(d, check_env=False)
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -1677,7 +1677,7 @@ print(json.dumps(out))
 
     /// Map-reduce: a "for each item" router runs its worker once per item of the list, all in one superstep, and the
     /// reducer collects every result; an empty list takes the default branch. The generated module and the runtime agree,
-    /// and the runtime reports a missing reducer with Relay's text. Also run end to end with `relay_run.py run --mock`.
+    /// and the runtime reports a missing reducer with Graphelier's text. Also run end to end with `graphelier_run.py run --mock`.
     #[test]
     fn a_map_router_runs_its_worker_once_per_item_in_parallel() {
         let Some(py) = python() else { return };
@@ -1703,9 +1703,9 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run, map_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "map_rt"))
-rt = relay_run.build_app(d, ignore_breakpoints=True)
+import graphelier_run, map_mod
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "map_rt"))
+rt = graphelier_run.build_app(d, ignore_breakpoints=True)
 out = {}
 for name, app in (("gen", map_mod.app), ("rt", rt)):
     by_step = {}
@@ -1715,7 +1715,7 @@ for name, app in (("gen", map_mod.app), ("rt", rt)):
     full = app.invoke({"docs": ["a", "b", "c"]})
     empty = app.invoke({"docs": []})
     out[name] = {"results": sorted(full["results"]), "steps": list(by_step.values()), "empty": [empty.get("empty"), empty.get("results")]}
-out["problems"] = relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], "bad_rt")), check_env=False)
+out["problems"] = graphelier_run.problems_of(graphelier_run.load_definition(os.path.join(sys.argv[1], "bad_rt")), check_env=False)
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -1732,11 +1732,11 @@ print(json.dumps(out))
             assert_eq!(empty[0].bool(), Some(true), "{name}: an empty list takes the default branch: {v:?}");
         }
         let problems = strs(v.get("problems").unwrap());
-        assert_eq!(problems, [rust_issue.as_str()], "the runtime says what Relay says");
+        assert_eq!(problems, [rust_issue.as_str()], "the runtime says what Graphelier says");
 
         // the CLI a CI job runs: mock mode, the list from --set
         let o = Command::new(&py)
-            .arg(tools.join("relay_run.py"))
+            .arg(tools.join("graphelier_run.py"))
             .args(["run", "--mock", "--quiet", "--input", r#"{"docs": ["x", "y"]}"#])
             .arg(dir.join("map_rt").join(crate::projectdir::MANIFEST))
             .env_remove("CHECKPOINT_URL")
@@ -1777,12 +1777,12 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()  # before the module imports init_chat_model
+import graphelier_run
+graphelier_run.install_mock_llm()  # before the module imports init_chat_model
 import cmd_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "cmd_rt"))
-out = {"problems": relay_run.problems_of(d, check_env=False)}
-for name, app in (("gen", cmd_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "cmd_rt"))
+out = {"problems": graphelier_run.problems_of(d, check_env=False)}
+for name, app in (("gen", cmd_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     order = []
     for chunk in app.stream({"n": 0, "log": "", "topic": "rivers"}, stream_mode="updates"):
         order += list(chunk)
@@ -1805,7 +1805,7 @@ print(json.dumps(out))
         }
         // what CI runs: the runtime's CLI with the mock model
         let o = Command::new(&py)
-            .arg(tools.join("relay_run.py"))
+            .arg(tools.join("graphelier_run.py"))
             .args(["run", "--mock", "--quiet", "--input", r#"{"n": 0, "log": "", "topic": "x"}"#, "--events"])
             .arg(dir.join("events.jsonl"))
             .arg(dir.join("cmd_rt").join(crate::projectdir::MANIFEST))
@@ -1826,7 +1826,7 @@ print(json.dumps(out))
 
     /// Agent as a tool, in the generated module and the runtime: “Lead” asks “Researcher” (only asked, so not a node of
     /// the graph), which asks “Checker” (also the node after Lead). Only the answers come back; a helper writes no state.
-    /// The checks have the same texts in Relay and the runtime.
+    /// The checks have the same texts in Graphelier and the runtime.
     #[test]
     fn agents_ask_other_agents_as_tools_in_the_module_and_the_runtime() {
         use crate::model::{Graph, Kind};
@@ -1885,8 +1885,8 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 import ask_mod
 from langchain_core.callbacks import BaseCallbackHandler
 
@@ -1896,10 +1896,10 @@ class Tools(BaseCallbackHandler):
     def on_tool_start(self, serialized, input_str, **kwargs):
         self.seen.append(serialized.get("name"))
 
-d = relay_run.load_definition(os.path.join(sys.argv[1], "ask_rt"))
-bad = relay_run.load_definition(os.path.join(sys.argv[1], "ask_bad"))
-out = {"problems": relay_run.problems_of(d, check_env=False), "bad": relay_run.problems_of(bad, check_env=False)}
-for name, app in (("gen", ask_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "ask_rt"))
+bad = graphelier_run.load_definition(os.path.join(sys.argv[1], "ask_bad"))
+out = {"problems": graphelier_run.problems_of(d, check_env=False), "bad": graphelier_run.problems_of(bad, check_env=False)}
+for name, app in (("gen", ask_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     t = Tools()
     final = app.invoke({"topic": "rivers"}, {"callbacks": [t]})
     out[name] = {"tools": t.seen, "keys": sorted(k for k, v in final.items() if v), "summary": final.get("summary", "")}
@@ -1926,7 +1926,7 @@ print(json.dumps(out))
         }
         // the events nest: what a sub-agent does carries its name and the id of the call that runs it
         let o = Command::new(&py)
-            .arg(tools.join("relay_run.py"))
+            .arg(tools.join("graphelier_run.py"))
             .args(["run", "--mock", "--quiet", "--input", r#"{"topic": "x"}"#, "--events"])
             .arg(dir.join("events.jsonl"))
             .arg(dir.join("ask_rt").join(crate::projectdir::MANIFEST))
@@ -2010,12 +2010,12 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 import router_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
 out = {}
-for name, app in (("gen", router_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+for name, app in (("gen", router_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     ran = []
     for step in app.stream({"input": "a late parcel and a double charge"}, stream_mode="updates"):
         ran.extend(step)
@@ -2091,14 +2091,14 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 from langgraph.types import Command
 import order_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
 out = {}
 order_mod.place_order.metadata = {"relay_approval": True}  # the mock calls only marked tools (the runtime marks its own)
-for name, app in (("gen", order_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+for name, app in (("gen", order_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     config = {"configurable": {"thread_id": name}}
     app.invoke({"input": "two lamps"}, config)
     end = app.invoke(Command(resume={"decisions": [{"type": "approve"}]}), config)
@@ -2219,11 +2219,11 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 import route_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
 out = {}
-for name, app in (("gen", route_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+for name, app in (("gen", route_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
     out[name] = sorted(app.invoke({"docs": []})["results"])
 print(json.dumps(out))
 "##;
@@ -2286,9 +2286,9 @@ app.run()
         let script = r##"
 import ast, json, sys
 sys.path.insert(0, sys.argv[1])
-import relay_run
-tools = {t.name: t for t in relay_run._mcp_tools("t", ast.literal_eval(sys.argv[2]))}
-kept = {t.name: t for t in relay_run._mcp_tools("k", ast.literal_eval(sys.argv[3]))}
+import graphelier_run
+tools = {t.name: t for t in graphelier_run._mcp_tools("t", ast.literal_eval(sys.argv[2]))}
+kept = {t.name: t for t in graphelier_run._mcp_tools("k", ast.literal_eval(sys.argv[3]))}
 print(json.dumps({
     "names": sorted(tools),
     "fresh": [tools["count"].invoke({}), tools["count"].invoke({})],
@@ -2317,7 +2317,7 @@ print(json.dumps({
         let script = r##"
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
-import relay_run
+import graphelier_run
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -2338,10 +2338,10 @@ def replies():
     return iter([AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "1"}]), AIMessage(content="done")])
 
 out = {}
-agent = create_agent(Model(messages=replies()), tools=[lookup], middleware=relay_run._tool_options("required", False))
+agent = create_agent(Model(messages=replies()), tools=[lookup], middleware=graphelier_run._tool_options("required", False))
 agent.invoke({"messages": [("user", "go")]})
 out["agent"], seen = seen, []
-loop = relay_run._bind_tools(Model(messages=replies()), [lookup], "lookup", None)
+loop = graphelier_run._bind_tools(Model(messages=replies()), [lookup], "lookup", None)
 from langchain_core.messages import HumanMessage, ToolMessage
 first = loop.invoke([HumanMessage("go")])
 assert loop.invoke([HumanMessage("go"), first, ToolMessage("found", tool_call_id="1")]).content == "done"
@@ -2349,9 +2349,9 @@ out["loop_binds"] = seen
 os.environ["LLM_TOOL_CHOICE"] = "none"
 os.environ["LLM_PARALLEL_TOOL_CALLS"] = "1"
 os.environ["LLM_MODEL_ARGS"] = '{"presence_penalty": 1, "user": "env"}'
-out["env"] = list(relay_run._tool_settings())
-out["args"] = relay_run._llm_options()
-out["own"] = relay_run._llm_options(extra='{"user": "node"}')
+out["env"] = list(graphelier_run._tool_settings())
+out["args"] = graphelier_run._llm_options()
+out["own"] = graphelier_run._llm_options(extra='{"user": "node"}')
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -2424,10 +2424,10 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 import as_mod
-d = relay_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "as_rt"))
 history = []
 for i in range(8):
     history += [("user", f"question {i}: " + "words " * 40), ("ai", f"answer {i}: " + "words " * 40)]
@@ -2437,7 +2437,7 @@ for setting in ("", "60"):
         os.environ["LLM_SUMMARIZE_AFTER"] = setting
     else:
         os.environ.pop("LLM_SUMMARIZE_AFTER", None)
-    for name, app in (("gen", as_mod.app), ("rt", relay_run.build_app(d, ignore_breakpoints=True))):
+    for name, app in (("gen", as_mod.app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
         if name == "gen":
             as_mod._chat_agent.cache_clear()  # the agent is built once; the variable is read when it is built
         final = app.invoke({"input": "rate this", "messages": history})
@@ -2449,7 +2449,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 def turn(i):
     return [AIMessage(content="", tool_calls=[{"name": "read", "args": {}, "id": f"c{i}"}]), ToolMessage(content="x" * 25000, tool_call_id=f"c{i}")]
-for name, module in (("gen", as_mod), ("rt", relay_run)):
+for name, module in (("gen", as_mod), ("rt", graphelier_run)):
     replies = iter([AIMessage(content=f"SUMMARY {n}") for n in range(3)] + [AIMessage(content="")])
     middleware = module._summarization(lambda: GenericFakeChatModel(messages=replies), 100, 4)[0]
     messages, kept, next_id = [HumanMessage(content="THE TASK")], [], 0
@@ -2467,7 +2467,7 @@ for name, module in (("gen", as_mod), ("rt", relay_run)):
 # the size that counts is what the model was sent (old results cleared), not the whole history
 def used(tokens):
     return AIMessage(content="", tool_calls=[{"name": "read", "args": {}, "id": "u"}], usage_metadata={"input_tokens": tokens, "output_tokens": 0, "total_tokens": tokens})
-for name, module in (("gen", as_mod), ("rt", relay_run)):
+for name, module in (("gen", as_mod), ("rt", graphelier_run)):
     seen = []
     class Recording(GenericFakeChatModel):
         def _generate(self, messages, *args, **kwargs):
@@ -2571,16 +2571,16 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 from langgraph.types import Command
 out = {}
-app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
+app = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
 for i, reply in enumerate(["yes", '{"args": {"query": "dogs"}}', "not now"]):
     cfg = {"configurable": {"thread_id": f"t{i}"}}
     asked = [i.value for chunk in app.stream({"input": "cats"}, cfg, stream_mode="updates") for i in chunk.get("__interrupt__", ())]
-    final = app.invoke(Command(resume=relay_run.approval_answer(asked[0], reply)), cfg)
-    out[reply[:3]] = {"approval": relay_run.is_approval(asked[0]), "text": relay_run.approval_text(asked[0]), "reply": final["reply"]}
+    final = app.invoke(Command(resume=graphelier_run.approval_answer(asked[0], reply)), cfg)
+    out[reply[:3]] = {"approval": graphelier_run.is_approval(asked[0]), "text": graphelier_run.approval_text(asked[0]), "reply": final["reply"]}
 import ap_mod
 cfg = {"configurable": {"thread_id": "gen"}}
 out["gen"] = ap_mod.app.invoke({"input": "cats"}, cfg)["reply"]
@@ -2603,7 +2603,7 @@ print(json.dumps(out))
         // the CLI: no answer = exit 3 with the question; an answers file approves
         let cli = |extra: &[&str]| {
             let mut c = Command::new(&py);
-            c.arg(tools.join("relay_run.py")).args(["run", "--mock", "--set", "input=cats"]).args(extra).arg(project.join(crate::projectdir::MANIFEST));
+            c.arg(tools.join("graphelier_run.py")).args(["run", "--mock", "--set", "input=cats"]).args(extra).arg(project.join(crate::projectdir::MANIFEST));
             c.env_remove("CHECKPOINT_URL").env_remove("LLM_FALLBACK_MODELS").stdin(Stdio::null()).output().unwrap()
         };
         let stop = cli(&[]);
@@ -2616,11 +2616,11 @@ print(json.dumps(out))
         assert!(String::from_utf8_lossy(&ok.stdout).contains("found [mock query]"), "{}", String::from_utf8_lossy(&ok.stdout));
 
         // the in-app runner, on the runtime as the app runs it
-        let shim = dir.join("relay_app.py");
+        let shim = dir.join("graphelier_app.py");
         std::fs::write(
             &shim,
             format!(
-                "import sys\nsys.path.insert(0, {:?})\nimport relay_run\napp = relay_run.build_app(relay_run.load_definition({:?}))\n",
+                "import sys\nsys.path.insert(0, {:?})\nimport graphelier_run\napp = graphelier_run.build_app(graphelier_run.load_definition({:?}))\n",
                 crate::runner::script_dir().unwrap().display().to_string(),
                 project.join(crate::projectdir::MANIFEST).display().to_string()
             ),
@@ -2679,7 +2679,7 @@ print(json.dumps(out))
 import importlib, json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 import langchain.chat_models as chat_models
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -2701,7 +2701,7 @@ class TwoCalls(BaseChatModel):
 chat_models.init_chat_model = lambda *a, **k: TwoCalls()
 
 def ask(tag):
-    app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)))
+    app = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)))
     gen = importlib.import_module("tl_" + tag)
     cfg = {"configurable": {"thread_id": tag}}
     return [app.invoke({"input": "x"}, cfg)["reply"], gen.app.invoke({"input": "x"}, cfg)["reply"]]
@@ -2736,8 +2736,8 @@ print(json.dumps(out))
         let script = r##"
 import json, sys, time
 sys.path.insert(0, sys.argv[1])
-import relay_run
-relay_run.track_publishers()
+import graphelier_run
+graphelier_run.track_publishers()
 from typing import TypedDict
 from langgraph.config import get_stream_writer
 from langgraph.graph import StateGraph, START, END
@@ -2761,9 +2761,9 @@ for n in ("left", "right"):
     g.add_edge(START, n)
     g.add_edge(n, END)
 seen = []
-relay_run.emit = lambda **e: seen.append([e.get("node", ""), e["data"] if isinstance(e["data"], str) else "same"])
+graphelier_run.emit = lambda **e: seen.append([e.get("node", ""), e["data"] if isinstance(e["data"], str) else "same"])
 for chunk in g.compile().stream({}, stream_mode="custom"):
-    relay_run.custom_event(chunk)
+    graphelier_run.custom_event(chunk)
 print(json.dumps(sorted(seen)))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -2812,8 +2812,8 @@ print(json.dumps(sorted(seen)))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
-relay_run.install_mock_llm()
+import graphelier_run
+graphelier_run.install_mock_llm()
 import langchain.chat_models as chat_models
 seen = []
 mock = chat_models.init_chat_model
@@ -2827,11 +2827,11 @@ out = {}
 def ask(app, thread):
     cfg = {"configurable": {"thread_id": thread}}
     asked = [i.value for chunk in app.stream({"input": "cats"}, cfg, stream_mode="updates") for i in chunk.get("__interrupt__", ())]
-    return app.invoke(Command(resume=relay_run.approval_answer(asked[0], "yes")), cfg)["reply"] if asked else None
+    return app.invoke(Command(resume=graphelier_run.approval_answer(asked[0], "yes")), cfg)["reply"] if asked else None
 for tag in ("own", "env"):
     if tag == "env":
         os.environ["LLM_MAX_MODEL_CALLS"] = "1"
-    app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)), ignore_breakpoints=True)
+    app = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "rt_" + tag)), ignore_breakpoints=True)
     out["rt_" + tag] = ask(app, tag)
 os.environ.pop("LLM_MAX_MODEL_CALLS")
 import lim_own
@@ -2932,7 +2932,7 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 def twice(app, log):
     os.environ["GRELAY_TEST_LOG"] = os.path.join(sys.argv[1], log)
     cfg = {"configurable": {"thread_id": "t"}}
@@ -2941,7 +2941,7 @@ def twice(app, log):
     return {"state": first, "log": open(os.environ["GRELAY_TEST_LOG"]).read().split()}
 import reliable_mod
 out = {"gen": twice(reliable_mod.app, "gen.log")}
-out["rt"] = twice(relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project"))), "rt.log")
+out["rt"] = twice(graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project"))), "rt.log")
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -3019,14 +3019,14 @@ print(json.dumps(out))
 import json, os, sys, time
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 def timed(app):
     t = time.monotonic()
     state = app.invoke({"topic": "news"}, {"configurable": {"thread_id": "t"}})
     return {"state": state, "secs": time.monotonic() - t}
 import timeouts_mod
 out = {"gen": timed(timeouts_mod.app)}
-out["rt"] = timed(relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project"))))
+out["rt"] = timed(graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project"))))
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -3111,16 +3111,16 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 import parent_mod
 out = {"gen": parent_mod.app.invoke({"topic": "hi"})}
-out["rt"] = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "parent"))).invoke({"topic": "hi"})
+out["rt"] = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "parent"))).invoke({"topic": "hi"})
 import single_mod
 out["single_gen"] = single_mod.app.invoke({"topic": "hi"})
-out["single_rt"] = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "single"))).invoke({"topic": "hi"})
+out["single_rt"] = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "single"))).invoke({"topic": "hi"})
 try:
-    relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "loop")))
-except relay_run.DefinitionError as e:
+    graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "loop")))
+except graphelier_run.DefinitionError as e:
     out["cycle"] = str(e)
 print(json.dumps(out))
 "##;
@@ -3131,7 +3131,7 @@ print(json.dumps(out))
         let v = json::parse(&text).unwrap();
         // a run in the app reports the child's node as a step of the subgraph node
         let out = Command::new(&py)
-            .arg(tools.join("relay_runner.py"))
+            .arg(tools.join("graphelier_runner.py"))
             .arg(dir.join("parent_mod.py"))
             .args(["--input", "{\"topic\": \"hi\"}"])
             .env_remove("CHECKPOINT_URL")
@@ -3228,15 +3228,15 @@ class Scripted(BaseChatModel):
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=messages[-1].content))])
 chat_models.init_chat_model = lambda *a, **k: Scripted()
-import relay_run
+import graphelier_run
 import mcp_mod
 out = {"gen": mcp_mod.app.invoke({}, {"configurable": {"thread_id": "g"}})["reply"]}
-relay_run._MCP_LISTED.clear()
-app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
+graphelier_run._MCP_LISTED.clear()
+app = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
 out["rt"] = app.invoke({})["reply"]
 out["bound"] = bound
 import mcp_ask
-ask_rt = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project_ask")), ignore_breakpoints=True)
+ask_rt = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project_ask")), ignore_breakpoints=True)
 out["asked"] = []
 for i, a in enumerate((mcp_ask.app, ask_rt)):
     for chunk in a.stream({}, {"configurable": {"thread_id": f"ask{i}"}}, stream_mode="updates"):
@@ -3245,7 +3245,7 @@ server = {"transport": "stdio", "command": sys.executable, "args": [sys.argv[3]]
 out["late"] = []
 for seconds in ("0.001", "soon"):
     os.environ["GRELAY_MCP_TIMEOUT"] = seconds
-    for make in (mcp_mod._mcp_tools, relay_run._mcp_tools):
+    for make in (mcp_mod._mcp_tools, graphelier_run._mcp_tools):
         try:
             make("late", server)
         except (TimeoutError, ValueError) as e:
@@ -3321,7 +3321,7 @@ print(json.dumps(out))
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 prompts, schemas = [], []
 class Structured:
     def __init__(self, schema):
@@ -3337,13 +3337,13 @@ class Fake:
 import route_mod
 route_mod.init_chat_model = lambda *a, **k: Fake()
 out = {"gen": route_mod.app.invoke({"input": "x"})["picked"]}
-d = relay_run.load_definition(os.path.join(sys.argv[1], "project"))
-real = relay_run.new_chat_model
-relay_run.new_chat_model = lambda *a, **k: Fake()
-out["rt"] = relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"]
-relay_run.new_chat_model = real
-relay_run.install_mock_llm()
-out["mock"] = relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"]
+d = graphelier_run.load_definition(os.path.join(sys.argv[1], "project"))
+real = graphelier_run.new_chat_model
+graphelier_run.new_chat_model = lambda *a, **k: Fake()
+out["rt"] = graphelier_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"]
+graphelier_run.new_chat_model = real
+graphelier_run.install_mock_llm()
+out["mock"] = graphelier_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"]
 out["prompts"] = prompts
 out["enum"] = schemas[0]["properties"]["route"]["enum"]
 print(json.dumps(out))
@@ -3452,10 +3452,10 @@ class Scripted(BaseChatModel):
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=calls))])
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=" | ".join(m.content for m in messages if m.type == "tool")))])
 chat_models.init_chat_model = lambda *a, **k: Scripted()
-import relay_run
+import graphelier_run
 import opt_mod
 out = {"gen": opt_mod.app.invoke({"city": "Oslo"}, {"configurable": {"thread_id": "g"}})["reply"]}
-app = relay_run.build_app(relay_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
+app = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project")), ignore_breakpoints=True)
 out["rt"] = app.invoke({"city": "Oslo"})["reply"]
 out["schema"] = schemas["where_am_i"]
 print(json.dumps(out))
@@ -3505,7 +3505,7 @@ print(json.dumps(out))
         let script = r##"
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
-import relay_run as r
+import graphelier_run as r
 def kind(url, needed):
     if url is None:
         os.environ.pop("CHECKPOINT_URL", None)
@@ -3547,7 +3547,7 @@ print(json.dumps(out))
     }
 
     /// With a durable CHECKPOINT_URL a run that stops at a human question (exit code 3) is saved, and another process
-    /// finishes it: `relay_run.py run --thread-id ID --resume --human file:answers.json`, and the generated module the
+    /// finishes it: `graphelier_run.py run --thread-id ID --resume --human file:answers.json`, and the generated module the
     /// same way with `Command(resume=..)` on the same thread. Without a durable store, --resume is refused.
     #[test]
     fn a_run_stopped_for_human_input_is_resumed_by_another_process() {
@@ -3563,7 +3563,7 @@ print(json.dumps(out))
         }
         std::fs::write(dir.join("approve_mod.py"), crate::export::langgraph_python(&g, "Approve")).unwrap();
         std::fs::write(dir.join("answers.json"), r#"{"approve": "yes"}"#).unwrap();
-        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/relay_run.py");
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/graphelier_run.py");
         let workflow = rt.join(crate::projectdir::MANIFEST);
         let run = |extra: &[&str], url: Option<&str>| {
             let mut c = Command::new(&py);
@@ -3682,7 +3682,7 @@ else:
 import contextlib, importlib, io, json, os, sys, types
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
-import relay_run
+import graphelier_run
 
 class Fake:
     reply = ""
@@ -3699,11 +3699,11 @@ def gen(module):
     return run
 
 def rt(module):
-    d = relay_run.load_definition(os.path.join(sys.argv[1], module + "_rt"))
+    d = graphelier_run.load_definition(os.path.join(sys.argv[1], module + "_rt"))
     seen = []
-    relay_run.new_chat_model = lambda spec, temperature=None, reasoning="", own=None: seen.append(temperature) or Fake()
+    graphelier_run.new_chat_model = lambda spec, temperature=None, reasoning="", own=None: seen.append(temperature) or Fake()
     def run():
-        return relay_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"], seen[-1]
+        return graphelier_run.build_app(d, ignore_breakpoints=True).invoke({"input": "x"})["picked"], seen[-1]
     return run
 
 def routed(run, reply):
@@ -3805,11 +3805,11 @@ import resume_mod as m
 def gen_patch(f):
     m.init_chat_model = f
 out = {"gen": visits(m.shell_helper, gen_patch)}
-import relay_run
-d = relay_run.load_definition(sys.argv[3])
+import graphelier_run
+d = graphelier_run.load_definition(sys.argv[3])
 def rt_patch(f):
-    relay_run.new_chat_model = lambda *a, **k: f()
-app = relay_run.build_app(d, ignore_breakpoints=True)
+    graphelier_run.new_chat_model = lambda *a, **k: f()
+app = graphelier_run.build_app(d, ignore_breakpoints=True)
 node = app.builder.nodes["shell_helper"].runnable
 out["rt"] = visits(lambda s: node.invoke(s), rt_patch)
 print(json.dumps(out))

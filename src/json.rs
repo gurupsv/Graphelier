@@ -1,4 +1,4 @@
-//! A tiny dependency-free JSON reader/writer. Used for project files (`*.relay.json`) and for the
+//! A tiny dependency-free JSON reader/writer. Used for project files (`*.graphelier.json`) and for the
 //! event lines the Python runner prints. It never panics on bad input (depth is capped).
 
 use std::fmt::Write;

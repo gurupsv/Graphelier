@@ -24,7 +24,7 @@ pub enum ToolAct {
     SaveToLibrary,
     /// Forget the origin: an ordinary tool again.
     Detach,
-    /// Link a tool that carries the name of one of Relay's templates but differs from every shipped version to that
+    /// Link a tool that carries the name of one of Graphelier's templates but differs from every shipped version to that
     /// template, to see the differences and be able to take its current version.
     LinkStarter,
     /// Show or hide the comparison.
@@ -65,7 +65,7 @@ pub struct ScanCache {
 }
 
 /// The environment variables a tool's code reads (`os.environ["X"]`, `os.environ.get("X")`, `os.getenv("X")`),
-/// without Relay's own `RELAY_*` settings, which have defaults.
+/// without Graphelier's own `GRELAY_*` settings, which have defaults.
 pub fn infer_requires(code: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for marker in ["os.environ[", "os.environ.get(", "os.getenv("] {
@@ -82,24 +82,24 @@ pub fn infer_requires(code: &str) -> Vec<String> {
     out
 }
 
-/// "Relay's" for a copy of one of Relay's templates, "the library's" for one of the user's library.
+/// "Graphelier's" for a copy of one of Graphelier's templates, "the library's" for one of the user's library.
 fn whose(starter: bool) -> &'static str {
     if starter {
-        "Relay's"
+        "Graphelier's"
     } else {
         "the library's"
     }
 }
 
 fn state_line(st: &State, v: u32, starter: bool) -> (String, egui::Color32) {
-    let from = if starter { "Relay's starter tool" } else { "the library" };
+    let from = if starter { "Graphelier's starter tool" } else { "the library" };
     match st {
         State::UpToDate => (format!("from {from}, v{v}, up to date"), pal().success),
         State::NewerInLibrary(n) => (format!("from {from} v{v}: v{n} is available"), pal().glyph_amber),
         State::EditedHere => (format!("from {from} v{v}, edited here"), pal().primary),
-        State::BothChanged(n) if starter => (format!("{from}: edited here or older than any shipped version, and Relay is at v{n}"), pal().danger),
+        State::BothChanged(n) if starter => (format!("{from}: edited here or older than any shipped version, and Graphelier is at v{n}"), pal().danger),
         State::BothChanged(n) => (format!("from {from} v{v}: edited here, and the library is at v{n}"), pal().danger),
-        State::NotFound if starter => (format!("{from} v{v}: this Relay does not have it, it works as an ordinary tool"), pal().muted),
+        State::NotFound if starter => (format!("{from} v{v}: this Graphelier does not have it, it works as an ordinary tool"), pal().muted),
         State::NotFound => (format!("from {from} v{v}: not found on this computer, it works as an ordinary tool"), pal().muted),
     }
 }
@@ -108,7 +108,7 @@ fn state_line(st: &State, v: u32, starter: bool) -> (String, egui::Color32) {
 pub fn short_note(t: &ToolDef, lib: &Library) -> Option<String> {
     Some(match toollib::state(t, lib)? {
         State::UpToDate => return None,
-        State::NewerInLibrary(n) if t.origin.as_ref().is_some_and(|o| o.is_starter()) => format!("v{n} in Relay"),
+        State::NewerInLibrary(n) if t.origin.as_ref().is_some_and(|o| o.is_starter()) => format!("v{n} in Graphelier"),
         State::NewerInLibrary(n) => format!("v{n} in the library"),
         State::EditedHere => "edited, differs from the library".to_string(),
         State::BothChanged(_) => "edited, and the library changed".to_string(),
@@ -120,7 +120,7 @@ pub fn short_note(t: &ToolDef, lib: &Library) -> Option<String> {
 pub fn row_ui(ui: &mut Ui, t: &ToolDef, lib: &Library, diff_open: bool) -> Vec<ToolAct> {
     let mut acts = vec![];
     let Some(o) = &t.origin else {
-        if crate::tooltpl::starter_named(&t.name).is_some() && kit::small_button(ui, "Link to Relay's template", "This tool has the name of one of Relay's starter tools but differs from every version Relay shipped: link it to see the differences and to be able to take Relay's current version") {
+        if crate::tooltpl::starter_named(&t.name).is_some() && kit::small_button(ui, "Link to Graphelier's template", "This tool has the name of one of Graphelier's starter tools but differs from every version Graphelier shipped: link it to see the differences and to be able to take Graphelier's current version") {
             acts.push(ToolAct::LinkStarter);
         }
         if kit::small_button(ui, "Save to library", "Keep a copy of this tool in the library on this computer, to use in other workflows") {
@@ -134,7 +134,7 @@ pub fn row_ui(ui: &mut Ui, t: &ToolDef, lib: &Library, diff_open: bool) -> Vec<T
     let (text, color) = state_line(&st, o.version, starter);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(text).size(11.0).color(color));
-        // a template of Relay is not in the library: saving makes a library tool of this name, at v1
+        // a template of Graphelier is not in the library: saving makes a library tool of this name, at v1
         let next = if starter { 1 } else { lib.get(&o.library).map_or(0, |e| e.revision + 1) };
         match &st {
             State::UpToDate => {}
@@ -164,14 +164,14 @@ pub fn row_ui(ui: &mut Ui, t: &ToolDef, lib: &Library, diff_open: bool) -> Vec<T
         if !matches!(st, State::UpToDate | State::NotFound) && kit::small_button(ui, if diff_open { "Hide changes" } else { "Show changes" }, &format!("Compare this copy with {who} current version")) {
             acts.push(ToolAct::ToggleDiff);
         }
-        if kit::small_button(ui, "Detach", if starter { "Forget Relay's template: this becomes an ordinary tool of the workflow" } else { "Forget the library: this becomes an ordinary tool of the workflow" }) {
+        if kit::small_button(ui, "Detach", if starter { "Forget Graphelier's template: this becomes an ordinary tool of the workflow" } else { "Forget the library: this becomes an ordinary tool of the workflow" }) {
             acts.push(ToolAct::Detach);
         }
     });
     if diff_open {
         if let Some(entry) = toollib::source(lib, &o.library) {
             let lines = toollib::diff(&toollib::flat(&entry.def), &toollib::flat(t));
-            kit::hint(ui, if starter { "- only in Relay's template · + only in this copy" } else { "- only in the library · + only in this copy" });
+            kit::hint(ui, if starter { "- only in Graphelier's template · + only in this copy" } else { "- only in the library · + only in this copy" });
             kit::card(ui, |ui| {
                 for (c, l) in lines.iter().take(80) {
                     let color = match c {
@@ -301,12 +301,12 @@ impl App {
                 self.mark_dirty(now);
             }
             ToolAct::LinkStarter => {
-                // an unknown base: the copy counts as edited and Relay's version as newer, so both buttons and the diff appear
+                // an unknown base: the copy counts as edited and Graphelier's version as newer, so both buttons and the diff appear
                 if let Some(s) = crate::tooltpl::starter_named(&t.name) {
                     self.graph.tools[i].origin = Some(crate::model::ToolOrigin { library: format!("{}{}", crate::tooltpl::SOURCE_PREFIX, t.name), version: 1, hash: String::new() });
                     self.tool_ui.diff.insert(t.name.clone());
                     self.mark_dirty(now);
-                    self.show_toast(format!("{} is linked to Relay's template (now v{}): compare, then take Relay's version or keep yours", t.name, s.rev), now);
+                    self.show_toast(format!("{} is linked to Graphelier's template (now v{}): compare, then take Graphelier's version or keep yours", t.name, s.rev), now);
                 }
             }
             ToolAct::TakeLibrary => {
@@ -320,7 +320,7 @@ impl App {
                 self.show_toast(format!("{} is now {} v{}", t.name, whose(entry.starter), entry.revision), now);
             }
             ToolAct::SaveToLibrary => {
-                // a copy of one of Relay's templates is saved as a library tool of its own name
+                // a copy of one of Graphelier's templates is saved as a library tool of its own name
                 let id = t.origin.as_ref().filter(|o| !o.is_starter()).map_or_else(|| t.name.clone(), |o| o.library.clone());
                 if t.origin.as_ref().is_none_or(|o| o.is_starter()) && self.library.get(&id).is_some() {
                     self.show_toast(format!("The library already has a tool called {id}: rename this one, or edit that one in Settings > Tool library"), now);
@@ -465,7 +465,7 @@ impl App {
         // Starter tools
         kit::separator(ui);
         kit::section(ui, "Starter tools");
-        kit::hint(ui, "Ready-made tools that come with Relay (read-only here). Duplicate one to make it yours, with a version of its own.");
+        kit::hint(ui, "Ready-made tools that come with Graphelier (read-only here). Duplicate one to make it yours, with a version of its own.");
         let mut starters: Vec<(String, ToolDef)> = vec![];
         for label in ToolDef::PRESETS.iter().skip(1).chain(ToolDef::PROJECT_PRESETS.iter()).chain(ToolDef::CODE_PRESETS.iter()) {
             let d = ToolDef::preset(label);
@@ -494,7 +494,7 @@ impl App {
         kit::separator(ui);
         kit::section(ui, "Tool package");
         let ok = self.library.tools.iter().filter(|t| toolpkg::usable_id(&t.id)).count();
-        kit::hint(ui, &format!("The library as a Python package ({} {}, {ok} tool{}) that workflows in Package mode import from. Relay writes the folder; publishing it (git tag, your package index) is yours. Local runs build their own copy, so nothing has to be installed on this computer.", toolpkg::DIST, toolpkg::version(&self.library.tools), if ok == 1 { "" } else { "s" }));
+        kit::hint(ui, &format!("The library as a Python package ({} {}, {ok} tool{}) that workflows in Package mode import from. Graphelier writes the folder; publishing it (git tag, your package index) is yours. Local runs build their own copy, so nothing has to be installed on this computer.", toolpkg::DIST, toolpkg::version(&self.library.tools), if ok == 1 { "" } else { "s" }));
         if kit::button(ui, "Build tool package…", false, false) && ok > 0 {
             if let Some(dir) = rfd::FileDialog::new().set_title("Where to write the graphelier-tools package").pick_folder() {
                 let target = dir.join(toolpkg::DIST);
@@ -510,7 +510,7 @@ impl App {
         kit::section(ui, "Library folders");
         match self.library.dirs.first() {
             Some(d) => kit::hint(ui, &format!("Saves go to {}. A folder can live in git: add it below and keep the tool files there.", d.display())),
-            None => kit::hint(ui, "No settings folder was found on this system: the library lives in memory until Relay closes."),
+            None => kit::hint(ui, "No settings folder was found on this system: the library lives in memory until Graphelier closes."),
         }
         let mut remove: Option<usize> = None;
         for (i, f) in self.config.tool_folders.clone().iter().enumerate() {
@@ -549,11 +549,11 @@ impl App {
         }
     }
 
-    /// The *Workflows* section: the saved workflows Relay knows about and how their tool copies stand.
+    /// The *Workflows* section: the saved workflows Graphelier knows about and how their tool copies stand.
     fn workflows_card(&mut self, ui: &mut Ui, now: f64) {
         kit::separator(ui);
         kit::section(ui, "Workflows");
-        kit::hint(ui, "The saved workflows you opened or saved here. A tool copy nobody edited can be brought up to the current version of its source (Relay's starter tools, or your library) in one click; an edited copy is never touched. The same from a terminal or in CI: relay --check-tools PATH, relay --update-tools PATH.");
+        kit::hint(ui, "The saved workflows you opened or saved here. A tool copy nobody edited can be brought up to the current version of its source (Graphelier's starter tools, or your library) in one click; an edited copy is never touched. The same from a terminal or in CI: grelay --check-tools PATH, grelay --update-tools PATH.");
         let rows = self.tool_ui.scan.as_ref().map(|c| c.rows.clone()).unwrap_or_default();
         let ready: Vec<std::path::PathBuf> = rows.iter().filter(|r| !r.open && r.scan.as_ref().is_ok_and(|s| s.updatable() > 0)).map(|r| r.path.clone()).collect();
         let count: usize = rows.iter().filter(|r| !r.open).filter_map(|r| r.scan.as_ref().ok()).map(Scan::updatable).sum();
@@ -630,7 +630,7 @@ impl App {
             self.save_config(now);
         }
         if add {
-            if let Some(dir) = rfd::FileDialog::new().set_title("Find Relay workflows in a folder").pick_folder() {
+            if let Some(dir) = rfd::FileDialog::new().set_title("Find Graphelier workflows in a folder").pick_folder() {
                 let found = toolsync::find(&dir);
                 let mut n = 0;
                 for p in found.iter().rev() {
@@ -640,7 +640,7 @@ impl App {
                 if n > 0 {
                     self.save_config(now);
                 }
-                self.show_toast(if found.is_empty() { format!("No Relay workflow found in {}", dir.display()) } else { format!("{} workflow{} found in {}", found.len(), if found.len() == 1 { "" } else { "s" }, dir.display()) }, now);
+                self.show_toast(if found.is_empty() { format!("No Graphelier workflow found in {}", dir.display()) } else { format!("{} workflow{} found in {}", found.len(), if found.len() == 1 { "" } else { "s" }, dir.display()) }, now);
             }
         }
         if refresh {
@@ -767,7 +767,7 @@ mod tests {
         let name = app.graph.add_tool_preset("Run shell");
         assert_eq!(app.graph.add_tool_preset("Current time"), "current_time");
         let now = crate::tooltpl::starter("graphelier:run_shell").unwrap();
-        let o = app.graph.tools[0].origin.clone().expect("a template of Relay is linked");
+        let o = app.graph.tools[0].origin.clone().expect("a template of Graphelier is linked");
         assert_eq!((name.as_str(), o.library.as_str(), o.version, o.hash.as_str()), ("run_shell", "graphelier:run_shell", now.rev, now.hash.as_str()));
         assert!(app.graph.tools[1].origin.is_none(), "a one-off preset is not a template");
         assert_eq!(toollib::state(&app.graph.tools[0], &app.library), Some(State::UpToDate));
@@ -783,7 +783,7 @@ mod tests {
         app.graph.tools[0].origin.as_mut().unwrap().hash = toollib::hash(&app.graph.tools[0]);
         app.graph.tools[0].origin.as_mut().unwrap().version = 1;
         assert_eq!(toollib::state(&app.graph.tools[0], &app.library), Some(State::NewerInLibrary(now.rev)));
-        assert_eq!(short_note(&app.graph.tools[0], &app.library), Some(format!("v{} in Relay", now.rev)));
+        assert_eq!(short_note(&app.graph.tools[0], &app.library), Some(format!("v{} in Graphelier", now.rev)));
         app.tool_act(0, ToolAct::TakeLibrary, 0.0);
         assert_eq!(app.graph.tools[0], current, "updated to the template, name kept");
         // edited here: Revert takes the template again; saving keeps it as a library tool of its own
@@ -793,12 +793,12 @@ mod tests {
         assert_eq!(toollib::state(&app.graph.tools[0], &app.library), Some(State::EditedHere));
         app.tool_act(0, ToolAct::SaveToLibrary, 0.0);
         let saved = app.graph.tools[0].origin.clone().unwrap();
-        assert_eq!((saved.library.as_str(), saved.version), ("run_shell", 1), "a library tool now, not a link to Relay");
+        assert_eq!((saved.library.as_str(), saved.version), ("run_shell", 1), "a library tool now, not a link to Graphelier");
         assert!(app.library.get("run_shell").unwrap().def.code.ends_with("# mine"));
         app.graph.tools[2].code.push_str("\n# mine too");
         app.tool_act(2, ToolAct::TakeLibrary, 0.0);
         assert_eq!(app.graph.tools[2].code, current.code);
-        // a tool that has Relay's name but matches no shipped version: link it, compare, take Relay's
+        // a tool that has Graphelier's name but matches no shipped version: link it, compare, take Graphelier's
         app.graph.tools.push(ToolDef { code: "return 'my own run_shell'".into(), ..current.clone() });
         let k = app.graph.tools.len() - 1;
         app.graph.tools[k].origin = None;
@@ -808,7 +808,7 @@ mod tests {
         assert!(app.tool_ui.diff.contains("run_shell"), "the comparison opens");
         app.tool_act(k, ToolAct::TakeLibrary, 0.0);
         assert_eq!(toollib::state(&app.graph.tools[k], &app.library), Some(State::UpToDate));
-        // from a Relay that does not know the template (a newer one wrote the file): an ordinary tool
+        // from a Graphelier that does not know the template (a newer one wrote the file): an ordinary tool
         app.graph.tools[k].origin.as_mut().unwrap().library = "relay:from_the_future".into();
         assert_eq!(toollib::state(&app.graph.tools[k], &app.library), Some(State::NotFound));
     }
