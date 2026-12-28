@@ -5,7 +5,7 @@
 //! They are distilled from the tool set of a coding-agent framework by Relay's own author (a repository-sandboxed
 //! `build_tools`), so the MIT License covers them too. Each one is a plain `ToolDef`: a single Python function body with no imports of
 //! its own framework, so the exported workflow stays standalone and the user can edit the code in
-//! State & tools. What was kept: the sandbox (everything resolves inside `RELAY_PROJECT_DIR`, `.git` and
+//! State & tools. What was kept: the sandbox (everything resolves inside `GRELAY_PROJECT_DIR`, `.git` and
 //! secrets files are refused), output caps with a hint on how to continue, "did you mean" hints for
 //! wrong paths, a diff that includes new files without touching the real index, and an editor with
 //! text, line and insert modes that catches stale line numbers, tolerates a wrong indentation, keeps
@@ -54,9 +54,9 @@ fn compose(parts: &[&str]) -> String {
     out
 }
 
-/// Start of `ToolOrigin::library` for a tool that is a copy of one of these templates (`relay:run_shell`). The origin then
+/// Start of `ToolOrigin::library` for a tool that is a copy of one of these templates (`graphelier:run_shell`, `relay:run_shell` in files from before the rename). The origin then
 /// is Relay itself instead of a folder of the user's tool library, and the same states and buttons apply (`toollib::source`).
-pub const SOURCE_PREFIX: &str = "relay:";
+pub const SOURCE_PREFIX: &str = "graphelier:";
 
 /// Every version of every template Relay has shipped: (tool name, revision, `toollib::hash` of that version). A name's highest
 /// revision is the template as it is now. **Change a template and `the_shipped_table_matches_the_templates` fails** until a
@@ -172,6 +172,18 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_node", 8, "10089bf3a1d92713"),
     ("code_calls", 9, "1363a89083e5b8f6"),
     ("code_tests", 9, "330a6135e77d5b4e"),
+    ("list_dir", 7, "e1b60a32746453f9"),
+    ("read_file", 10, "d683a5aae88d9b10"),
+    ("grep", 8, "370b5655ec64c27a"),
+    ("git_diff", 11, "8ab685be9833967e"),
+    ("edit_file", 11, "0167769d95bedf6b"),
+    ("write_file", 6, "95c0658241b6cdfe"),
+    ("run_shell", 19, "597fde57405c2a78"),
+    ("code_explore", 10, "f0cca91788539e2c"),
+    ("code_search", 10, "db4329c7ca7a7c52"),
+    ("code_node", 9, "ee5606a7d86565bb"),
+    ("code_calls", 10, "f4a9a1389801cec2"),
+    ("code_tests", 10, "e7af58e50803cb76"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -204,7 +216,7 @@ pub fn unprotected(g: &crate::model::Graph, config_dir: Option<&std::path::Path>
     g.tools.iter().filter(|t| old(&t.code) && used(&t.name)).map(|t| t.name.clone()).collect()
 }
 
-/// The template an origin id (`relay:run_shell`) names.
+/// The template an origin id (`graphelier:run_shell`) names.
 pub fn starter(id: &str) -> Option<&'static Starter> {
     let name = crate::brand::starter_name(id)?;
     starters().iter().find(|s| s.def.name == name)
@@ -253,7 +265,7 @@ pub fn origin_of(name: &str) -> Option<ToolOrigin> {
 }
 
 /// Links the tools of a workflow that have no origin and are, byte for byte, a version Relay shipped (a workflow saved
-/// before tools had an origin): they get `relay:<name>` with that revision, so they can be told apart from edited copies
+/// before tools had an origin): they get `graphelier:<name>` with that revision, so they can be told apart from edited copies
 /// and updated. An edited copy is left alone. Returns how many were linked.
 pub fn adopt(tools: &mut [ToolDef]) -> usize {
     let mut n = 0;
@@ -316,13 +328,13 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Read file" => t(
             "read_file",
-            "Read a project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path). To read several places in ONE call, pass `ranges` instead of start_line / end_line: up to 8 entries, each `path`, `path:start` or `path:start-end`, of one file or several (with `path` given, `start-end` alone means that file). Each comes under a `=== entry ===` heading and they share one size limit; what did not fit is listed so you can ask for it.",
+            "Read a project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the GRELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path). To read several places in ONE call, pass `ranges` instead of start_line / end_line: up to 8 entries, each `path`, `path:start` or `path:start-end`, of one file or several (with `path` given, `start-end` alone means that file). Each comes under a `=== entry ===` heading and they share one size limit; what did not fit is listed so you can ask for it.",
             "path: str = \"\", start_line: int = 1, end_line: int = 0, ranges: list[str] | None = None",
             compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/read_file.py")]),
         ),
         "Search files (grep)" => t(
             "grep",
-            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files, secrets files and other git worktrees of the project (other branches) are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
+            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files, secrets files and other git worktrees of the project (other branches) are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the GRELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
             "pattern: str, path: str = \".\", glob: str = \"*\", context: int = 0",
             compose(&[PRELUDE, READ_ROOTS, WORKTREE, FINDER, include_str!("tooltpl/grep.py")]),
         ),
@@ -413,10 +425,10 @@ mod tests {
         let mut tools = vec![now.clone(), ToolDef { code: format!("{}\n# mine", now.code), name: "run_shell_2".into(), ..now.clone() }, ToolDef { code: format!("{}\n# mine", now.code), ..template("Read file").unwrap() }];
         assert_eq!(adopt(&mut tools), 1);
         let o = tools[0].origin.clone().expect("linked");
-        assert_eq!((o.library.as_str(), o.version, o.hash.as_str()), ("relay:run_shell", starter("relay:run_shell").unwrap().rev, starter("relay:run_shell").unwrap().hash.as_str()));
+        assert_eq!((o.library.as_str(), o.version, o.hash.as_str()), ("graphelier:run_shell", starter("graphelier:run_shell").unwrap().rev, starter("graphelier:run_shell").unwrap().hash.as_str()));
         assert!(tools[1].origin.is_none() && tools[2].origin.is_none(), "renamed or edited copies are not guessed at");
         assert_eq!(origin_of("run_shell"), Some(o));
-        assert!(origin_of("current_time").is_none() && starter("relay:nope").is_none() && starter("run_shell").is_none());
+        assert!(origin_of("current_time").is_none() && starter("graphelier:nope").is_none() && starter("run_shell").is_none());
     }
 
     #[test]
@@ -442,10 +454,10 @@ mod tests {
         let mut tools = vec![untouched, edited.clone(), newer.clone(), current.clone(), unknown.clone(), library.clone(), ToolDef { origin: None, ..now.clone() }];
         let before = tools.clone();
         let done = refresh(&mut tools);
-        let rev = starter("relay:code_explore").unwrap().rev;
+        let rev = starter("graphelier:code_explore").unwrap().rev;
         assert_eq!(done, vec![Refreshed { name: "code_explore_2".into(), from: 1, to: rev }]);
         assert_eq!(describe(&done), format!("code_explore_2 v1 → v{rev}"));
-        assert_eq!((tools[0].name.as_str(), tools[0].code.as_str(), tools[0].origin.clone()), ("code_explore_2", now.code.as_str(), origin_of("code_explore")));
+        assert_eq!((tools[0].name.as_str(), tools[0].code.as_str(), tools[0].origin.clone()), ("code_explore_2", now.code.as_str(), origin_of("code_explore").map(|o| ToolOrigin { library: "relay:code_explore".into(), ..o })), "the origin keeps the name the project has");
         assert_eq!(tools[0].description, now.description);
         assert_eq!(&tools[1..], &before[1..], "an edited, newer, current, unknown, library or unlinked copy is left alone");
         assert!(refresh(&mut tools).is_empty(), "a second pass finds nothing to do");
@@ -459,7 +471,7 @@ mod tests {
             assert!(is_py_ident(&t.name), "{}", t.name);
             assert!(!t.description.contains('\n') && !t.description.contains("\"\"\"") && !t.description.ends_with('"'), "{}: the description goes into a docstring", t.name);
             assert!(!t.params.trim().is_empty() && t.returns == "str", "{}", t.name);
-            assert!(t.code.contains("RELAY_PROJECT_DIR"), "{}: works in the project directory like the built-in tools", t.name);
+            assert!(t.code.contains("GRELAY_PROJECT_DIR"), "{}: works in the project directory like the built-in tools", t.name);
             assert!(t.code.contains("def run():") && t.code.trim_end().ends_with("return f\"error: {type(e).__name__}: {e}\""), "{}: failures are returned, never raised", t.name);
             assert!(t.code.lines().all(|l| !l.starts_with('\t')), "{}: spaces only", t.name);
         }
@@ -485,7 +497,7 @@ mod tests {
         assert_eq!(g.tools.len(), 13);
         assert_eq!(g.tools[12].name, "read_file_2");
         g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into()];
-        assert!(g.agents_use_project_dir(), "a project tool needs RELAY_PROJECT_DIR");
+        assert!(g.agents_use_project_dir(), "a project tool needs GRELAY_PROJECT_DIR");
         assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string()]);
         g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into(), "edit_file".into()];
         assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string(), "edit_file".into()]);

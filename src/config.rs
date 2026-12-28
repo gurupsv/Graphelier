@@ -1,4 +1,4 @@
-//! Relay's per-user settings file: `settings.json` in `config_dir()` (`RELAY_CONFIG_DIR` overrides it), readable by
+//! Relay's per-user settings file: `settings.json` in `config_dir()` (`GRELAY_CONFIG_DIR` overrides it), readable by
 //! the current user only (mode 0600), because it holds secret values.
 //!
 //! **Version 2** (see `docs/SETTINGS_WINDOW_DESIGN.md`): a list of *profiles*.
@@ -842,7 +842,7 @@ fn cell_to(c: Option<&Cell>) -> Vec<(&'static str, Value)> {
 
 // ---- the file ----------------------------------------------------------------------------------
 
-/// Folder for Relay's per-user settings: `~/.relay` on every system (`RELAY_CONFIG_DIR` overrides it). Tests have
+/// Folder for Relay's per-user settings: `~/.relay` on every system (`GRELAY_CONFIG_DIR` overrides it). Tests have
 /// none unless they set the override, so that they never read or write the developer's own settings.
 ///
 /// Earlier builds used the system's application folder ([`old_config_dir`]). It is still used while it holds the
@@ -861,7 +861,7 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
-/// The settings folder the user names: `GRELAY_CONFIG_DIR`, else `RELAY_CONFIG_DIR`.
+/// The settings folder the user names: `GRELAY_CONFIG_DIR`, else its old name `RELAY_CONFIG_DIR`.
 fn config_override() -> Option<PathBuf> {
     ["GRELAY_CONFIG_DIR", "RELAY_CONFIG_DIR"].iter().find_map(|k| std::env::var_os(k).filter(|d| !d.is_empty())).map(PathBuf::from)
 }
@@ -1172,11 +1172,11 @@ mod tests {
 
     #[test]
     fn the_flat_settings_file_of_earlier_versions_becomes_the_default_profile() {
-        let old = r#"{ "env": [{"name":"OPENAI_API_KEY","value":"sk-1","secret":true},{"name":"RELAY_PROJECT_DIR","value":"/p","secret":false},{"name":"EMPTY","value":"","secret":false}],
+        let old = r#"{ "env": [{"name":"OPENAI_API_KEY","value":"sk-1","secret":true},{"name":"GRELAY_PROJECT_DIR","value":"/p","secret":false},{"name":"EMPTY","value":"","secret":false}],
                        "run_mock": false, "loop_stop": 5, "responses_api": true }"#;
         let c = Config::from_json(&json::parse(old).unwrap());
         assert_eq!(c.profiles.len(), 1);
-        assert_eq!(c.defs.iter().map(|d| (d.name.as_str(), d.secret, d.required)).collect::<Vec<_>>(), vec![("OPENAI_API_KEY", true, false), ("RELAY_PROJECT_DIR", false, false), ("EMPTY", false, false)]);
+        assert_eq!(c.defs.iter().map(|d| (d.name.as_str(), d.secret, d.required)).collect::<Vec<_>>(), vec![("OPENAI_API_KEY", true, false), ("GRELAY_PROJECT_DIR", false, false), ("EMPTY", false, false)]);
         assert_eq!(c.cell(DEFAULT_ID, "OPENAI_API_KEY"), Some(&Cell::Value("sk-1".into())));
         assert_eq!(c.cell(DEFAULT_ID, "EMPTY"), None, "an empty value was Not set");
         assert_eq!((c.mode_of(DEFAULT_ID), c.responses_api_of(DEFAULT_ID), c.loop_stop), (false, true, Some(5)));

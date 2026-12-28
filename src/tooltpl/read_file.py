@@ -5,11 +5,11 @@ def read_one(name, start, end, budget):
         return f"error: file not found: {name}." + missing(target), 0, False
     if os.path.isdir(target):
         return f"error: {name} is a folder, not a file. It has: {entries(target)}", 0, False
-    largest, line_chars = env_limit("RELAY_READ_FILE_MAX_BYTES", 20_000_000), env_limit("RELAY_READ_FILE_LINE_CHARS", 2000)
+    largest, line_chars = env_limit("GRELAY_READ_FILE_MAX_BYTES", 20_000_000), env_limit("GRELAY_READ_FILE_LINE_CHARS", 2000)
     if os.path.getsize(target) > largest:
         return f"error: {name} is larger than {largest} bytes; search it with a grep tool instead", 0, False
     first = max(start, 1)
-    window, most = env_limit("RELAY_READ_FILE_LINES", 300), env_limit("RELAY_READ_FILE_MAX_LINES", 400)
+    window, most = env_limit("GRELAY_READ_FILE_LINES", 300), env_limit("GRELAY_READ_FILE_MAX_LINES", 400)
     stop = first + window - 1 if end == 0 else end if end > 0 else first + most - 1
     stop = min(stop, first + most - 1)
     if stop < first:
@@ -65,14 +65,14 @@ def wanted(entry):
 
 
 def run():
-    budget = env_limit("RELAY_READ_FILE_CHARS", 19000)
+    budget = env_limit("GRELAY_READ_FILE_CHARS", 19000)
     if not ranges:
         if not path.strip():
             return "error: give `path`, or `ranges`"
         return read_one(path, start_line, end_line, budget)[0]
     if start_line != 1 or end_line != 0:
         return "error: with `ranges`, put the line numbers into each entry (path:start-end), not into start_line / end_line"
-    most = env_limit("RELAY_READ_FILE_RANGES", 8)
+    most = env_limit("GRELAY_READ_FILE_RANGES", 8)
     shown, skipped, full = [], list(ranges[most:]), False
     for entry in ranges[:most]:
         if full or budget <= 0:

@@ -40,10 +40,10 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
 | Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |
 | Async tools (`async def` + `@tool`) | Tools that await async clients | Tool option "Async body" | **Done** (agents call them through a synchronous entry) |
-| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `RELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
+| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `GRELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
 | Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (Relay runs, the project runner, and an exported module whose workflow declares the key) | **Done** |
-| Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.relay.py` | **Done** (see [the import guide](guide/import-export.md)) |
+| Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.graphelier.py` | **Done** (see [the import guide](guide/import-export.md)) |
 | `Command(goto=…, update=…)` | A node decides the next node and updates state at once | An Update-state node with "Pick the next node here": branches with conditions, one output each; agent handoffs (`transfer_to_<node>` tools, `Command.PARENT`); imported code shows them as dashed edges | **Yes** (hand-written `Command` code stays display-only) |
 | `Send(node, payload)` map-reduce | Dynamic parallel fan-out over a list | A Conditional in "Once for each item of a list" mode: list key, item key, first branch = workers, default = empty list; the payload is the whole state plus the item | **Yes** |
 | Subgraphs (a compiled graph as a node) | Reuse and nest workflows | "Subgraph" block running another project folder, with key mapping; embedded in exported Python, loaded by the runtime; compiled subgraphs recognised on import | **Done** (the run log shows its steps; checkpoints of a subgraph are not separately namespaced) |
@@ -67,7 +67,7 @@ Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FE
 
 | Feature | What it gives |
 | --- | --- |
-| Project folders + standalone runtime | A workflow as text files, run without Relay (`runner/relay_run.py`), with optional GitHub Actions and `langgraph.json` |
+| Project folders + standalone runtime | A workflow as text files, run without Relay (`runner/graphelier_run.py`), with optional GitHub Actions and `langgraph.json` |
 | Pause, step, retry | Debugging an in-app run (IDE only; the standalone runtime ignores them) |
 | Run history, timeline, compare, Run viewer | Saved runs to inspect and measure against each other |
 | Profiles and environment | Per-setup variables, secrets, Mock / Live and Python |
@@ -82,7 +82,7 @@ Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FE
   `create_agent(init_chat_model(...))` inside a node function, so every LangChain provider works and
   the code is what a person would write.
 * **The project is the source of truth for graphs built in Relay** (a project folder; older
-  single `*.relay.json` files still open). Python is generated from it. For graphs *imported* from Python, the Python stays the source of truth and Relay
+  single `*.graphelier.json` files still open). Python is generated from it. For graphs *imported* from Python, the Python stays the source of truth and Relay
   only patches the wiring (unchanged behaviour).
 * **A decision block is a router function between two nodes**, as before. It now has two modes: rules
   (Python conditions over `state.key`) or a model that must answer with a branch name.
@@ -112,4 +112,4 @@ loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / conte
 * Guardrails do not cover state keys, LangSmith traces or what the user's own code prints.
 * A drawn agent loop (Model / Tool node) has fewer options than an AI agent.
 * Undo / redo covers the graph only and is not saved with the project; saving an imported graph as
-  `.relay.json` stores the structure only.
+  `.graphelier.json` stores the structure only.

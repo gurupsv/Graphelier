@@ -92,9 +92,9 @@ impl App {
             self.save_project(false, now);
         }
         let exp_tip = if self.graph.provenance.is_some() {
-            "Export LangGraph code next to the imported file (a .relay.py copy; the original is never overwritten)"
+            "Export LangGraph code next to the imported file (a .graphelier.py copy; the original is never overwritten)"
         } else {
-            "Export a runner project for CI (a folder with the workflow and relay_run.py), or a LangGraph Python module"
+            "Export a runner project for CI (a folder with the workflow and its runner), or a LangGraph Python module"
         };
         if ghost(ui, exp, "export", Icon::Export, "Export", exp_tip) {
             self.toggle_menu(crate::folder::Menu::Export, exp);

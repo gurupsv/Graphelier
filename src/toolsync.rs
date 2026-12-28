@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub tool: String,
-    /// The origin id: `relay:run_shell` or a library tool.
+    /// The origin id: `graphelier:run_shell` or a library tool.
     pub origin: String,
     pub state: State,
 }
@@ -117,7 +117,7 @@ fn load(path: &Path) -> Result<Wf, String> {
         let l = project::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(Wf { target: Target::File(path.to_path_buf()), name: l.name, workspace: l.workspace.unwrap_or_default(), graph: l.graph });
     }
-    Err(format!("{} is not a Relay project (a folder with {} or a .relay.json file)", path.display(), brand::WRITE.manifest))
+    Err(format!("{} is not a Relay project (a folder with {} or a .graphelier.json file)", path.display(), brand::WRITE.manifest))
 }
 
 /// The linked tools of `g` and where each stands.
@@ -169,7 +169,7 @@ pub fn update(path: &Path, lib: &Library) -> Result<Updated, String> {
                 written = projectdir::write_dir(dir, &changed, &Default::default())?.written;
             }
             (Target::File(file), _) => {
-                let text = project::to_json(&wf.graph, &wf.name, &wf.workspace);
+                let text = brand::keep_formats(project::to_json(&wf.graph, &wf.name, &wf.workspace), file);
                 crate::safefs::write_atomic(file, text.as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", file.display()))?;
                 written.push(file.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string());
             }
@@ -354,7 +354,7 @@ mod tests {
             let u = update(target, &lib).unwrap();
             let names: Vec<_> = u.changes.iter().map(|c| c.tool.as_str()).collect();
             assert_eq!(names, ["code_explore", "code_calls", "code_tests"], "{}", target.display());
-            assert!(u.changes.iter().all(|c| c.from == 1 && c.to == crate::tooltpl::rev(&c.tool) && c.to > 1 && c.origin.starts_with("relay:")), "{:?}", u.changes);
+            assert!(u.changes.iter().all(|c| c.from == 1 && c.to == crate::tooltpl::rev(&c.tool) && c.to > 1 && c.origin.starts_with("graphelier:")), "{:?}", u.changes);
             assert!(!u.written.is_empty());
             assert_eq!(u.after.outdated(), 1, "only the edited copy still has a newer version");
             // what is on disk now says the same, and a second update has nothing to do and writes nothing

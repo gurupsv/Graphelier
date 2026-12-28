@@ -1,6 +1,6 @@
-"""Relay Run viewer provider for Langfuse (standard library only).
+"""Graphelier Run viewer provider for Langfuse (standard library only).
 
-Relay starts this script with the workflow's Python (`python -I -c <this file>`), writes one JSON request to stdin and
+Graphelier starts this script with the workflow's Python (`python -I -c <this file>`), writes one JSON request to stdin and
 reads one JSON answer from stdout. The keys and the address come from the environment, never from the command line:
 LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL.
 
@@ -16,7 +16,8 @@ Answers
   any failure -> {"error": "what went wrong"} and exit code 1
 
 `status` is one of completed, failed, running, stopped, unknown. Everything but the id and the status may be left out.
-Traces of a workflow carry the tag `relay-workflow:<name>` (written by relay_run.py).
+Traces of a workflow carry the tag `graphelier-workflow:<name>` (written by the runtime), older ones
+`relay-workflow:<name>`: both are listed.
 
 Two server APIs are read. `/api/public/traces` first; a Langfuse v4 server in events-only mode has removed it and says
 so, and then everything comes from `/api/public/v2/observations`, where a trace is its observations and the root one
@@ -31,10 +32,10 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-TAG_PREFIX = "relay-workflow:"
+TAG_PREFIXES = ("graphelier-workflow:", "relay-workflow:")  # as written now, and before Relay became Graphelier
 TIMEOUT = 20
 TEXT_CAP = 4000
-# The steps of one trace: Relay reads at most 8 MB, so the texts share a budget and the longest ones are cut.
+# The steps of one trace: Graphelier reads at most 8 MB, so the texts share a budget and the longest ones are cut.
 MAX_STEPS = 2000
 STEP_TEXT_CAP = 20000
 STEP_BUDGET = 2_000_000
@@ -326,9 +327,9 @@ def observations(wanted, **query):
     return rows
 
 
-def roots_as_traces(tag, limit, start):
+def roots_as_traces(tags, limit, start):
     """The newest traces, from their root observations, shaped like the rows of `/api/public/traces`."""
-    flt = json.dumps([{"type": "arrayOptions", "column": "tags", "operator": "any of", "value": [tag]}]) if tag else None
+    flt = json.dumps([{"type": "arrayOptions", "column": "tags", "operator": "any of", "value": tags}]) if tags else None
     roots = observations(limit, fields="core,basic,metrics,trace_context", isRootObservation="true", limit=limit, fromStartTime=start, filter=flt)
     traces = {}
     for o in roots:
@@ -349,13 +350,18 @@ def trace_from_observations(trace_id):
 
 
 def list_runs(req):
-    tag = (TAG_PREFIX + req["workflow"]) if req.get("workflow") else None
+    tags = [p + req["workflow"] for p in TAG_PREFIXES] if req.get("workflow") else []
     limit = max(1, min(int(req.get("limit") or 50), 100))
     start = iso(req["from"]) if req.get("from") else None
     try:
-        traces = api("traces", missing="Langfuse has no traces API at this address (HTTP 404)", limit=limit, orderBy="timestamp.desc", tags=tag, fromTimestamp=start).get("data", [])
+        # one request per tag: several tags in one request mean "all of them"
+        found = {}
+        for tag in tags or [None]:
+            for t in api("traces", missing="Langfuse has no traces API at this address (HTTP 404)", limit=limit, orderBy="timestamp.desc", tags=tag, fromTimestamp=start).get("data", []):
+                found.setdefault(t.get("id"), t)
+        traces = sorted(found.values(), key=lambda t: parse_time(t.get("timestamp")) or 0, reverse=True)[:limit]
     except EventsOnly:
-        traces = roots_as_traces(tag, limit, start)
+        traces = roots_as_traces(tags, limit, start)
     runs = []
     for t in traces:
         unix = parse_time(t.get("timestamp"))

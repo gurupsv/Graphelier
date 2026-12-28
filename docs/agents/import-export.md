@@ -73,12 +73,13 @@ internals.
   last, which is replaced by the regenerated wiring; stubs for new nodes and routers are inserted at
   `defs_at` (before the builder code, so names exist). Only routers whose `rules` differ from
   `RouterSrc.rules` are rewritten (opaque routers whose rules reference the original function are kept
-  and a `<ident>_relay` function is added). Existing nodes reuse the original `add_node` argument text.
+  and a `<ident>_graphelier` function is added). Existing nodes reuse the original `add_node` argument text.
   Unchanged `add_conditional_edges` calls keep their original "no path_map" form (`had_map`).
-  The output file is always `<stem>.relay.py` next to the source; **the imported file is never
+  The output file is always `<stem>.graphelier.py` next to the source (an existing
+  `<stem>.relay.py` keeps its name); **the imported file is never
   written**.
 * If `Provenance.blocker` is set (chained statement, calls in loops/ifs, wiring before the
-  constructor), `append` keeps the file as is and appends `relay_graph` / `relay_app` (only for
+  constructor), `append` keeps the file as is and appends `graphelier_graph` / `graphelier_app` (only for
   module-level plain-name builders); otherwise it falls back to `langgraph_python` and says so in
   `Plan.note`.
 * `EdgeKind::Dynamic` edges are skipped; `Join` edges are grouped into `add_edge([..], to)`.

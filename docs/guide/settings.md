@@ -43,7 +43,7 @@ snapshot of another. *Share with all profiles* moves a profile's own variable to
 a profile from a file. A profile also sets Mock or Live, the Responses API and a Python.
 
 **Which value wins:** the workflow's own value, then the profile's, then the environment Relay was started from. *Effective
-environment* shows the result and where each value comes from, with secrets masked. `RELAY_PROJECT_DIR` belongs to the
+environment* shows the result and where each value comes from, with secrets masked. `GRELAY_PROJECT_DIR` belongs to the
 workflow, not to a profile.
 
 A real run warns about required variables that are not set. The Run log and History name the profile.
@@ -83,7 +83,7 @@ open workflow needs and selects it. Press it again to add what another workflow 
 ## Where Relay keeps its files
 
 Settings, the tool library, the history of unsaved workflows and Relay's Python environment live in `~/.relay` on every
-system (on Windows `~` is your user folder). `RELAY_CONFIG_DIR` moves the settings elsewhere.
+system (on Windows `~` is your user folder). `GRELAY_CONFIG_DIR` moves the settings elsewhere.
 
 > [!WARNING]
 > `~/.relay/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use

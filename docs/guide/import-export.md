@@ -44,7 +44,7 @@ a warning.
 
 ## Exporting an imported graph
 
-Export writes `<name>.relay.py` next to the original. It patches your source instead of regenerating it:
+Export writes `<name>.graphelier.py` next to the original. It patches your source instead of regenerating it:
 
 - **Kept byte for byte:** imports, the state class, node function bodies and helpers.
 - **Rewritten:** the statements that build the graph (`add_node`, `add_edge`, `add_conditional_edges` and similar), and
@@ -53,7 +53,7 @@ Export writes `<name>.relay.py` next to the original. It patches your source ins
 - **Lost:** comments between the graph-building statements.
 
 If the graph-building code can't be edited in place, because it is one chained statement or sits inside a loop or `if`, the
-original code is kept and the new graph is appended as `relay_app`.
+original code is kept and the new graph is appended as `graphelier_app`.
 
 ## How this is checked
 

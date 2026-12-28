@@ -9,8 +9,8 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 cargo run --release -- fixtures/command_routing.py     # open a file at startup
 cargo run -- --dump fixtures/react_agent.py            # print nodes/edges the importer found
 cargo run -- --export fixtures/react_agent.py          # print the code Export would write (path on stderr)
-cargo run -- --export fixtures/x.relay.json            # same for a project: file, folder or manifest
-cargo run -- --export-project in.relay.json out_dir    # single file -> project folder
+cargo run -- --export fixtures/x.graphelier.json            # same for a project: file, folder or manifest
+cargo run -- --export-project in.graphelier.json out_dir    # single file -> project folder
 cargo run -- --validate-project dir                    # list what is wrong with a project folder
 cargo run -- --check-tools [--library DIR]... PATH...  # linked tools out of date? (--update-tools updates them)
 cargo test
@@ -39,7 +39,7 @@ Generated modules always compile with `checkpointer=_checkpointer(True|False)`; 
 durable store, without `--thread-id`, for an unknown or finished thread); the exit-3 message gives the resume command.
 **`tools/relay_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Relay's own runs never write checkpoints
 (see "Pause and retry"). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
-`a_run_stopped_for_human_input_is_resumed_by_another_process` (set `RELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
+`a_run_stopped_for_human_input_is_resumed_by_another_process` (set `GRELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
 
 `--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
@@ -53,11 +53,11 @@ Running: `runview::start_run` validates (`issues()`), writes what runs and spawn
 is run by the runtime**
 (`tools/relay_run.py`, the file CI runs): `write_module` writes the workflow on screen (unsaved edits included) as a
 project folder in
-`<runtime_dir>/run/<slug>/` (`safefs::runtime_dir`, `projectdir::to_files`) plus `relay_app.py`, two lines that call
+`<runtime_dir>/run/<slug>/` (`safefs::runtime_dir`, `projectdir::to_files`) plus `graphelier_app.py`, two lines that call
 `relay_run.build_app(load_definition(..))`; the run log
-has a "Runtime" line saying so (and when the folder's own `runner/relay_run.py` is another version). Imported graphs run
+has a "Runtime" line saying so (and when the folder's own `runner/graphelier_run.py` is another version). Imported graphs run
 their own code (next to the source).
-`RELAY_RUN_MODE=codegen` in the environment Relay starts in brings back the generated module for built graphs (a way
+`GRELAY_RUN_MODE=codegen` in the environment Relay starts in brings back the generated module for built graphs (a way
 out, and what `export::langgraph_python` still serves for
 "Python module (.py)"). `tools/relay_runner.py` keeps only the GUI protocol (events, pause / step / retry, stdin) and
 **imports the tracer, the offline model, the Responses API switch and Langfuse from
@@ -82,10 +82,10 @@ carries `calls: [{name, args}]`, which the Run tab answers with buttons (`App::a
 `runner::tests::custom_events_of_a_node_reach_the_in_app_runner`,
 `runview::tests::custom_events_show_under_the_running_node_and_replay_from_a_saved_run`.
 **Streamed replies (4.3a)**:
-* `relay_runner.py` adds LangGraph's `messages` stream mode, unless `RELAY_STREAM_TOKENS=0`. That makes models stream;
+* `relay_runner.py` adds LangGraph's `messages` stream mode, unless `GRELAY_STREAM_TOKENS=0`. That makes models stream;
   the
   loop ignores those chunks.
-* The runner sets `RELAY_STREAM_TOKENS=0` when a guardrail names personal data (see "Guardrails" in model.md).
+* The runner sets `GRELAY_STREAM_TOKENS=0` when a guardrail names personal data (see "Guardrails" in model.md).
 * The tracer's `on_llm_new_token` batches pieces (12 characters or a newline) into `llm_token {node, text}` events.
 * `RunState::streaming` holds each node's text so far: re-scrubbed as a whole after every piece, the last `STREAM_KEEP`
   characters kept. `llm_start` / `llm_end` / `llm_error` and `reset` clear it.
@@ -123,7 +123,7 @@ failed call is open by default and never folds away; when a node ran more than `
 resets them). `RunLine::call` (`CallInfo`) keeps duration, tokens and model / tool name as numbers: use it, never parse
 titles.
 **Text sizes in events:** the tracer clips prompts, replies, tool input and output by `relay_run._event_chars`:
-`RELAY_EVENT_CHARS` (0 = whole), unset = 600 (system / user prompts 20 000), so CI logs stay small. `runview::run_env`
+`GRELAY_EVENT_CHARS` (0 = whole), unset = 600 (system / user prompts 20 000), so CI logs stay small. `runview::run_env`
 sets 0 for Relay's runs unless the Environment sets it. Anything that draws a log text must cut it itself
 (`runlog::block`, `activity::block`).
 Everything from the runner goes through `RunState::ingest` (`scrub.rs`) before `apply_event`: **never log a secret**.
@@ -174,7 +174,7 @@ old tool results cleared";
 has `tokens_cached`; the Input tokens tile shows the cached share. `RunState::rail` lists the workflow's nodes with
 their state; `node_filter` limits the
 log to one of them. **Responses API option** (Run tab -> Run options, `RunState::responses_api`, remembered in the tab's
-profile, as Mock / Live is): `start_run` adds `RELAY_OPENAI_RESPONSES=1`
+profile, as Mock / Live is): `start_run` adds `GRELAY_OPENAI_RESPONSES=1`
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list);
 `relay_runner.py`
 `install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless
@@ -182,7 +182,7 @@ the code sets it.
 Live runs only; models built another way (`ChatOpenAI(...)` directly) are not touched, and generated code stays free of
 it.
 **Pause and retry** (`relay_runner.py`, `runview.rs`): the runner streams LangGraph's `checkpoints` mode (a checkpointer
-is injected with `app.checkpointer = InMemorySaver()` when the graph has none; `RELAY_CHECKPOINTS=0` or a LangGraph
+is injected with `app.checkpointer = InMemorySaver()` when the graph has none; `GRELAY_CHECKPOINTS=0` or a LangGraph
 without that mode turns it off, and the `start` event says `controls`). Stdin lines starting with U+001E are JSON
 control commands (`pause`, `resume{step}`, `retry{checkpoint, step, env}`); every other line is a reply (`Handle::reply`
 strips U+001E). A `Control` thread reads stdin so `pause` works while a node runs; the main thread holds *between*
@@ -219,7 +219,7 @@ lines and node durations show when the work happened, not when a frame read the 
 used to show 0 s nodes). Add new event kinds there, with a test feeding JSON lines to `apply_event`.
 
 Tracing: `relay_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
-`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`RELAY_LANGFUSE=0` disables it), and calls
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`GRELAY_LANGFUSE=0` disables it), and calls
 `get_client().flush()` after the last event (the process is short-lived). It degrades to a stderr message if the
 package is missing, never to a failed run. `langfuse_callbacks` first asks `server_problem` (a TCP connect, 3 s, skipped
 behind a proxy): when nothing accepts the connection it says so and the run is not traced. `warn_unreachable_models`
@@ -233,9 +233,9 @@ Generated/exported code is deliberately free of Langfuse code.
 ### `src/runtime.rs`
 
 the standalone runtime that ships in every project folder: embeds `tools/relay_run.py` (`RELAY_RUN_PY`),
-`runner_files(g)` (runner/relay_run.py +
+`runner_files(g)` (runner/graphelier_run.py +
 runner/requirements.txt: LangGraph, LangChain, the SQLite checkpointer and the providers of the models in use, subgraphs and fallback models included). The runtime
-is data-driven: it reads `relay.workflow.json` and builds the LangGraph at start-up (exit codes 0 ok / 1 failed / 2 bad
+is data-driven: it reads `graphelier.workflow.json` and builds the LangGraph at start-up (exit codes 0 ok / 1 failed / 2 bad
 definition / 3 human input needed / 4 timeout; `run`, `validate`, `graph`). Its node semantics are a Python port of
 `nodegen.rs` / `export.rs` / the state inference of `model.rs`: **change one, change the other**,
 `tools/check_authoring.py` (section 4, runtime parity) fails when they drift. Bump `RUNTIME_VERSION` in the file

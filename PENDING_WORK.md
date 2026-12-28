@@ -33,20 +33,21 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P45. Rename Relay to Graphelier
 * **Why:** another app already uses the name Relay. Trademark registers have not been searched for Graphelier.
-* **What:** phases 2 to 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
-  exported files keep working. Phases 0 (frozen samples in `fixtures/legacy_relay/`) and 1 (both names are read) are
-  done; the old names are still written.
+* **What:** phases 3 to 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
+  exported files keep working. Phases 0 to 2 are done: both names are read, new files get the
+  new ones, the frozen samples are in `fixtures/legacy_relay/`. The settings folder, the run history and the app itself still
+  have the old name.
 * **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints
 * **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run.
-* **What:** run the resume test with `RELAY_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
+* **What:** run the resume test with `GRELAY_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
 * **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/relay_run.py`.
 
 ### P6. LangGraph Server: `dev` and `build`
-* **Why:** neither has been run. A built image may leave out `relay.workflow.json`, which is outside the one dependency
+* **Why:** neither has been run. A built image may leave out `graphelier.workflow.json`, which is outside the one dependency
   folder (`./runner`), so the server would fail to load the graph.
 * **What:** install `langgraph-cli`, run both, fix the generated `langgraph.json`. Then decide on auth, store and
   durable checkpointer settings.
@@ -96,7 +97,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `CACHE_HELPER`, `tool_def`, `ASK_ROUTE_HELPER` in `src/nodegen.rs`.
 
 ### P55. Compare changes of a single-file workflow
-* **Why:** with unsaved changes, an outside edit of a `*.relay.json` offers only one side or the other; a project folder has
+* **Why:** with unsaved changes, an outside edit of a `*.graphelier.json` offers only one side or the other; a project folder has
   **Review changes…**.
 * **What:** compare through `projectdir::to_files` of both versions (prompts and code are single long lines in the file
   itself), then `from_files`. Decide what happens to names a folder does not accept (`imported_graphs_and_duplicate_names…`).
@@ -130,7 +131,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 ### P52. "Exports byte-identically" is not true for every import
 * **Why:** `AGENTS.md` (Hard rules) and `docs/USER_FEATURES.md` say an untouched import exports byte for byte. Of the 18
   samples in `fixtures/`, 11 do. `chained.py` and `function_builder.py` get their wiring rewritten, three get the graph
-  appended as `relay_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
+  appended as `graphelier_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
 * **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
 

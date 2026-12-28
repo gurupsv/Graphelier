@@ -10,7 +10,7 @@ use crate::env;
 use crate::json::{self, num, obj, string, Value};
 use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, ToolDef};
 
-pub const FORMAT: &str = "relay-workflow";
+pub const FORMAT: &str = "graphelier-workflow";
 pub const VERSION: u32 = 1;
 
 pub struct Loaded {

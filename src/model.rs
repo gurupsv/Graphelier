@@ -639,8 +639,8 @@ pub struct Settings {
     pub description: String,
     /// Model for agents and LLM routers that don't set their own (see `DEFAULT_MODEL_SPEC`).
     pub default_model: String,
-    /// Package mode (phase 5): tools that came from the tool library are imported from the `relay_tools` package
-    /// (`pip install relay-tools`, or built by Relay and put on `PYTHONPATH` for local runs) instead of being written
+    /// Package mode (phase 5): tools that came from the tool library are imported from the `graphelier_tools` package
+    /// (`pip install graphelier-tools`, or built by Relay and put on `PYTHONPATH` for local runs) instead of being written
     /// into the code. Saved as `"tool_source": "package"`; absent means the code is embedded.
     pub package_tools: bool,
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
@@ -1545,7 +1545,7 @@ impl Graph {
             for (k, t) in &self.state_fields {
                 let k = k.trim();
                 if !type_allowed(t) {
-                    out.push(format!("State field “{k}” has a type Relay does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
+                    out.push(format!("State field “{k}” has a type Graphelier does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
                 }
                 if !is_py_ident(k) {
                     out.push(format!("State field “{k}” is not a valid Python name"));
@@ -1838,7 +1838,7 @@ impl Graph {
         let c = &n.cfg;
         for t in c.pii_types.iter().map(|t| t.trim()) {
             if !PII_TYPES.contains(&t) {
-                out.push(format!("{}: “{t}” is not a kind of personal data Relay can find; use one of {}", n.name, PII_TYPES.join(", ")));
+                out.push(format!("{}: “{t}” is not a kind of personal data Graphelier can find; use one of {}", n.name, PII_TYPES.join(", ")));
             }
         }
         let strategy = c.pii_strategy.trim();
@@ -2095,7 +2095,7 @@ impl Graph {
                 Some(_) => {}
             }
             if self.find_tool(&format!("ask_{s}")).is_some() {
-                out.push(format!("{}: the tool “ask_{s}” has the name Relay gives the sub-agent “{s}”", n.name));
+                out.push(format!("{}: the tool “ask_{s}” has the name Graphelier gives the sub-agent “{s}”", n.name));
             }
             seen.push(s);
         }
@@ -2531,7 +2531,7 @@ impl Graph {
 }
 
 /// Environment variable that tells the project tools which folder is the project directory.
-pub const PROJECT_DIR_VAR: &str = "RELAY_PROJECT_DIR";
+pub const PROJECT_DIR_VAR: &str = "GRELAY_PROJECT_DIR";
 
 impl Graph {
     /// Tool names an agent can enable.
@@ -2544,14 +2544,14 @@ impl Graph {
         self.tools.iter().find(|t| t.name == name).cloned()
     }
 
-    /// The tools an AI agent has switched on that work in the project directory (`RELAY_PROJECT_DIR`),
+    /// The tools an AI agent has switched on that work in the project directory (`GRELAY_PROJECT_DIR`),
     /// in `available_tools` order: any tool of the workflow
-    /// whose code reads that variable, such as the project file tools of the "+ Add tool…" menu.
+    /// whose code reads that variable (`GRELAY_PROJECT_DIR` or its old name), such as the project file tools of the "+ Add tool…" menu.
     pub fn project_dir_tools(&self) -> Vec<String> {
         self.available_tools()
             .into_iter()
             .filter(|name| self.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.contains(name)))
-            .filter(|name| self.find_tool(name).is_some_and(|t| t.code.contains(PROJECT_DIR_VAR)))
+            .filter(|name| self.find_tool(name).is_some_and(|t| t.code.contains("RELAY_PROJECT_DIR")))
             .collect()
     }
 
@@ -2609,7 +2609,7 @@ impl ToolDef {
             ),
             "Fetch a URL" => t(
                 "fetch_url",
-                "Download a web page or API response over http or https and return the first 4000 characters (RELAY_FETCH_URL_CHARS). Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
+                "Download a web page or API response over http or https and return the first 4000 characters (GRELAY_FETCH_URL_CHARS). Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
                 "url: str",
                 FETCH_URL_CODE,
             ),
@@ -2655,7 +2655,7 @@ if why:
     return f"error: {why}"
 try:
     with urllib.request.build_opener(Checked).open(url.strip(), timeout=10) as response:
-        size = os.environ.get("RELAY_FETCH_URL_CHARS", "").strip()
+        size = (os.environ.get("GRELAY_FETCH_URL_CHARS") or os.environ.get("RELAY_FETCH_URL_CHARS") or "").strip()
         return response.read(int(size) if size.isdecimal() and int(size) > 0 else 4000).decode("utf-8", "replace")
 except ValueError as e:
     return f"error: {e}""#;
@@ -3208,14 +3208,14 @@ mod tests {
         g.node_mut(a).unwrap().cfg.model = "openai:gpt-4o".into();
         let none = |_: &str| -> Vec<EnvVar> { vec![] };
         // Only meaningful when the test machine has no such key; clear the lookup by naming a fresh variable.
-        g.node_mut(a).unwrap().cfg.model = "$RELAY_TEST_MODEL_UNSET".into();
-        assert_eq!(g.missing_env(&none("")), vec!["RELAY_TEST_MODEL_UNSET (the model name; no fallback is set)".to_string()]);
-        let set = vec![EnvVar::new("RELAY_TEST_MODEL_UNSET", "no-provider-model", false)];
+        g.node_mut(a).unwrap().cfg.model = "$GRELAY_TEST_MODEL_UNSET".into();
+        assert_eq!(g.missing_env(&none("")), vec!["GRELAY_TEST_MODEL_UNSET (the model name; no fallback is set)".to_string()]);
+        let set = vec![EnvVar::new("GRELAY_TEST_MODEL_UNSET", "no-provider-model", false)];
         assert!(g.missing_env(&set).is_empty());
-        let set = vec![EnvVar::new("RELAY_TEST_MODEL_UNSET", "groq:llama", false)];
+        let set = vec![EnvVar::new("GRELAY_TEST_MODEL_UNSET", "groq:llama", false)];
         let missing = g.missing_env(&set);
         assert!(missing.is_empty() || missing == vec!["GROQ_API_KEY".to_string()], "{missing:?}");
-        assert_eq!(g.model_vars(), vec!["LLM_MODEL".to_string(), "RELAY_TEST_MODEL_UNSET".to_string()]);
+        assert_eq!(g.model_vars(), vec!["LLM_MODEL".to_string(), "GRELAY_TEST_MODEL_UNSET".to_string()]);
     }
 
     #[test]

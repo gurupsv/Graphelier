@@ -1,16 +1,16 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "relay.workflow.schema.json",
-  "title": "Relay workflow project",
-  "description": "The definition of a Relay workflow (relay-project, version 2). Written by Relay; safe to edit by hand. Long text lives in files next to this one and is referenced as {\"file\": \"prompts/x.md\"}.",
+  "$id": "graphelier.workflow.schema.json",
+  "title": "Graphelier workflow project",
+  "description": "The definition of a Graphelier workflow (graphelier-project, version 2). Written by Graphelier; safe to edit by hand. Long text lives in files next to this one and is referenced as {\"file\": \"prompts/x.md\"}.",
   "type": "object",
   "required": ["format", "version", "nodes", "edges"],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
-    "format": { "enum": ["relay-project", "graphelier-project"] },
+    "format": { "const": "graphelier-project" },
     "version": { "const": 2 },
-    "runtime": { "type": "integer", "minimum": 1, "description": "The oldest relay_run.py this definition works with." },
+    "runtime": { "type": "integer", "minimum": 1, "description": "The oldest graphelier_run.py this definition works with." },
     "name": { "type": "string" },
     "workspace": { "type": "string" },
     "settings": {
@@ -20,9 +20,9 @@
         "checkpointer": { "type": "boolean", "description": "Compile with an in-memory checkpointer (needed for human input and pauses)." },
         "recursion_limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most steps a run may take; guards loops." },
         "description": { "$ref": "#/$defs/text" },
-        "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the relay_tools package instead of being written into the code. Default (absent): embed." },
+        "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the graphelier_tools package instead of being written into the code. Default (absent): embed." },
         "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
-        "version": { "type": "string", "description": "The workflow's own version, such as 1.2.0, shown in Relay's top bar. Not the format version at the top of this file. Default (absent): none." },
+        "version": { "type": "string", "description": "The workflow's own version, such as 1.2.0, shown in Graphelier's top bar. Not the format version at the top of this file. Default (absent): none." },
         "chat_input": { "type": "string", "description": "State key the Run tab's chat writes the request into. Default (absent): a key no node writes." },
         "chat_output": { "type": "string", "description": "State key the Run tab's chat shows as the final output. Default (absent): the last text a node wrote." },
         "chat_memory": { "type": "string", "description": "What the Run tab's chat remembers between messages: off, or the state key that receives the earlier requests and answers. Default (absent): messages when the request goes there, else off." },
@@ -82,7 +82,7 @@
           "async": { "type": "boolean", "description": "The body is a coroutine (async def, may await); agents still call it like any tool." },
           "origin": {
             "type": "object",
-            "description": "The tool library entry this tool was copied from (Relay only; the runtime ignores it).",
+            "description": "The tool library entry this tool was copied from (Graphelier only; the runtime ignores it).",
             "required": ["library"],
             "additionalProperties": false,
             "properties": {
@@ -96,7 +96,7 @@
     },
     "mcp_servers": {
       "type": "array",
-      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. RELAY_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
+      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. GRELAY_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
       "items": {
         "type": "object",
         "required": ["name", "transport"],

@@ -27,7 +27,7 @@ tab, and a run keeps going while you work in another one. The window's title nam
 | Action | How |
 | --- | --- |
 | New workflow | `Ctrl/Cmd+N` or **+**. Give a name and a folder, or choose **Without a folder** for an untitled tab. |
-| Open | **Open** > **File…** or **Folder…**, `Ctrl/Cmd+O` (file), `Ctrl/Cmd+Shift+O` (folder), or drop a `.py` or `.relay.json` file on the window. |
+| Open | **Open** > **File…** or **Folder…**, `Ctrl/Cmd+O` (file), `Ctrl/Cmd+Shift+O` (folder), or drop a `.py` or `.graphelier.json` file on the window. |
 | Reopen a recent workflow | **Open** lists up to 10 by name; hover one for its path. |
 | Close | `Ctrl/Cmd+W` or **×**. Relay asks first when there are unsaved changes. |
 | Switch tabs | `Ctrl+Tab` / `Ctrl+Shift+Tab`. Drag a tab to reorder it. |
@@ -276,7 +276,7 @@ This is map-reduce with LangGraph's `Send`. Name the list's state key and the ke
 
 ## Subgraph
 
-A Subgraph runs another Relay project folder, or a single `.relay.json` file, as one step.
+A Subgraph runs another Relay project folder, or a single `.graphelier.json` file, as one step.
 
 - **Choosing it:** *Choose folder…* or *Choose file…*. The path is relative to this workflow's folder. Double-click the
   block, or use *Open in a tab*, to edit it.
@@ -339,7 +339,7 @@ Each node can switch it off.
 
 - It can be a file in the project folder, such as `AGENTS.md`, typed text, or both. `LLM_SHARED_PROMPT_FILE` can name the
   file instead.
-- The file is read when the workflow runs, relative to `RELAY_PROJECT_DIR`. Without that variable, Relay uses the
+- The file is read when the workflow runs, relative to `GRELAY_PROJECT_DIR`. Without that variable, Relay uses the
   workflow's folder, and runs outside Relay use the current folder.
 - A missing file stops the run.
 

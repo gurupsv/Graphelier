@@ -410,7 +410,7 @@ impl App {
         Ok(())
     }
 
-    /// Open a project folder (or its `relay.workflow.json`) in a tab.
+    /// Open a project folder (or its `graphelier.workflow.json`) in a tab.
     pub fn open_folder(&mut self, path: &Path, now: f64) {
         let dir = projectdir::folder_of(path);
         if let Some(i) = self.find_doc_by_path(&projectdir::manifest_in(&dir)) {
@@ -1277,7 +1277,7 @@ mod tests {
         app.create_project("Flow", &dir, Extras { ci: true, langgraph: true }, 0.0).unwrap();
         let yml = root.canonicalize().unwrap().join(".github/workflows/flow.yml");
         let text = std::fs::read_to_string(&yml).unwrap();
-        assert!(text.contains("working-directory: \"flow\"") && text.contains("relay.workflow.json --mock"), "{text}");
+        assert!(text.contains("working-directory: \"flow\"") && text.contains("graphelier.workflow.json --mock"), "{text}");
         assert!(dir.join("langgraph.json").is_file() && dir.join("runner/graph.py").is_file());
         // asking again keeps what is there
         std::fs::write(&yml, "# edited\n").unwrap();

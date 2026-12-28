@@ -75,9 +75,9 @@ Start at [AGENTS.md](../../AGENTS.md).
   not lead into a router or a join.
 * **Map worker input** (`NodeCfg::map_payload`): a dict expression over `item` and `state.x`, passed to `_send_each` as
   a lambda; the importer reads that form back.
-* **Subgraph steps**: `_subgraph_call` passes the child's node names as `relay_steps` metadata; the tracer emits
+* **Subgraph steps**: `_subgraph_call` passes the child's node names as `graphelier_steps` metadata; the tracer emits
   `step_start` / `step_end` / `step_error` under the parent node (`RunState::apply_event`).
-* **Subgraphs** (`Kind::Subgraph`, `NodeCfg::subgraph` = a project folder or a single `.relay.json` relative to
+* **Subgraphs** (`Kind::Subgraph`, `NodeCfg::subgraph` = a project folder or a single `.graphelier.json` relative to
   `Graph::base_dir` (`model::subgraph_manifest`, `nodegen::read_subgraph`),
   `subgraph_inputs` (its key, ours) /
   `subgraph_outputs` (ours, its key); none = the keys both workflows have, `nodegen::subgraph_keys` =
@@ -136,7 +136,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   design: `docs/SHARED_PROMPT_DESIGN.md`): agents, asked agents and Model nodes wrap their system prompt in
   `_with_shared` / `_system_messages` (`nodegen::SHARED_PROMPT_HELPER`, the same text in `relay_run.py`): the node's own, then the file
   (else `LLM_SHARED_PROMPT_FILE`), then the typed text. The helper is in generated code even with nothing set, so
-  the variable works there too. `App::run_env` sets `RELAY_PROJECT_DIR` when `Graph::reads_shared_file`. Test:
+  the variable works there too. `App::run_env` sets `GRELAY_PROJECT_DIR` when `Graph::reads_shared_file`. Test:
   `runner::tests::shared_instructions_end_the_system_prompts_in_the_module_and_the_runtime`.
 * **Sub-agents** (`NodeCfg::subagents` on the caller, `ask_description` on the asked agent;
   `docs/AGENT_AS_TOOL_DESIGN.md`):
@@ -147,7 +147,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   Generated code reuses the `_<ident>_agent()` factory; the caller runs inside `_tools_see(state)`. Checks
   (`subagent_issues` / `subagent_problems`, same texts): no cycles; an asked agent has a description and no handoffs or
   "ask first" tools. `Graph::set_ident` keeps callers pointing at a renamed node. **Run log:** the `ask_*` tool carries
-  `metadata = {"relay_agent": ident}` (generated code and runtime), so the tracer adds `agent` and `via` (the ask call's
+  `metadata = {"graphelier_agent": ident}` (generated code and runtime), so the tracer adds `agent` and `via` (the ask call's
   id) to the `llm_*` / `tool_*` events below it; `CallInfo` keeps them, `runturn::nest` groups those lines and `runlog`
   draws them under the call (in an opened turn; flat below the group while the call still runs). Turns, their tokens and
   `llm_token` are the node's own: sub-agents do not stream, their cold prompt cache is not counted against the node, and
@@ -174,7 +174,7 @@ Start at [AGENTS.md](../../AGENTS.md).
 
 * **Environment (`src/env.rs`, `src/config.rs`)**: `Graph.env` (per workflow, in the project file) and `App.config`
   (`settings.json` in
-  `config::config_dir()`, override with `RELAY_CONFIG_DIR`; its Default profile holds the shared list of variables). The
+  `config::config_dir()`, override with `GRELAY_CONFIG_DIR`; its Default profile holds the shared list of variables). The
   layers of a local run, lowest to highest: the shell Relay was started from, the **profile the tab runs with**
   (`App::profile_vars`; a profile gives exactly what its cells say: another profile is *not* layered over Default), the
   workflow's own values (they win; an empty one means "not set here"). A profile's empty value is passed (it beats the
@@ -190,13 +190,13 @@ Start at [AGENTS.md](../../AGENTS.md).
   and generated code only read it (`os.environ`) and must not `setdefault` / inject a value for it. If a
   tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
   or the run log's status line) instead of baking it in. The only variables Relay itself sets are its own
-  `RELAY_*` plumbing (`RELAY_PROJECT_DIR`, `RELAY_OPENAI_RESPONSES`, ...), which are not user configuration.
+  `GRELAY_*` plumbing (`GRELAY_PROJECT_DIR`, `GRELAY_OPENAI_RESPONSES`, ...), which are not user configuration.
   **Every new knob follows this pattern (framework design language; check it in review):**
   1. *Each tunable of the framework has an environment variable.* Model-call and agent behaviour use `LLM_*`
      (`LLM_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_REASONING_EFFORT`,
-     `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER`); tool templates use `RELAY_<TOOL>_*` (`RELAY_SHELL_*`,
-     `RELAY_READ_FILE_*`, `RELAY_GREP_*`, `RELAY_GIT_DIFF_*`,
-     `RELAY_LIST_DIR_*`, `RELAY_CODEGRAPH_*`, `RELAY_FETCH_URL_CHARS`, `RELAY_MCP_TIMEOUT`). A number written into the runtime, the generator or a template
+     `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER`); tool templates use `GRELAY_<TOOL>_*` (`GRELAY_SHELL_*`,
+     `GRELAY_READ_FILE_*`, `GRELAY_GREP_*`, `GRELAY_GIT_DIFF_*`,
+     `GRELAY_LIST_DIR_*`, `GRELAY_CODEGRAPH_*`, `GRELAY_FETCH_URL_CHARS`, `GRELAY_MCP_TIMEOUT`). A number written into the runtime, the generator or a template
      that changes what a run does is a bug.
   2. *Precedence: the node's own setting, then the variable, then nothing.* A per-node field (`NodeCfg`) uses an "unset"
      value (0 / empty) that means "from the
@@ -204,7 +204,7 @@ Start at [AGENTS.md](../../AGENTS.md).
      its own default: never a Relay default.
   3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a
      fallback in the template, read through
-     `env_limit("RELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
+     `env_limit("GRELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
      comment / README. Nothing else gets a fallback.
   4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/relay_run.py` read the same variables
      with the same precedence and the same
@@ -340,7 +340,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   anything else = reject with the reply as reason, empty = "not approved") are used by `relay_run.py run` (`--human`)
   and
   `tools/relay_runner.py` (in-app reply), never written into generated modules. The runtime marks such tools (`metadata`
-  `relay_approval`, on a copy) so the mock model calls the first one once. Test (fallback and approval, runtime, module,
+  `graphelier_approval`, on a copy) so the mock model calls the first one once. Test (fallback and approval, runtime, module,
   CLI,
   in-app runner): `runner::tests::a_failing_model_falls_back_and_a_tool_call_waits_for_approval`.
 * **Summarising** (`NodeCfg::summarize_after` / `summarize_keep`; 0 = `LLM_SUMMARIZE_AFTER` / `LLM_SUMMARIZE_KEEP`,
@@ -421,7 +421,7 @@ keys given to a run are left alone.
 
 Outside the model, `relay_run.Scrubber` redacts the named kinds (LangChain's detectors, always `redact`) from the log,
 events, summary and result, and `langfuse_callbacks` passes it as the Langfuse `mask`. Kinds come from
-`LLM_PII_TYPES`, the definition's nodes, and `RELAY_PII_REDACT`, which the app sets for the runner from the graph
+`LLM_PII_TYPES`, the definition's nodes, and `GRELAY_PII_REDACT`, which the app sets for the runner from the graph
 (`runview.rs`; internal, not a user setting). The runner then turns token streaming off: a redactor cannot check
 pieces. Test: `runner::tests::guarded_state_and_log_parallel_history_and_returned_keys`.
 

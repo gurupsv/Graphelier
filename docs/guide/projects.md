@@ -22,14 +22,17 @@ How a workflow is stored, and how to run it without Relay.
 
 | Path | What it is |
 | --- | --- |
-| `relay.workflow.json` | The workflow: settings, state, tools, nodes and edges. Nodes are addressed by name. |
-| `relay.layout.json` | Block positions only. |
+| `graphelier.workflow.json` | The workflow: settings, state, tools, nodes and edges. Nodes are addressed by name. |
+| `graphelier.layout.json` | Block positions only. |
 | `prompts/`, `nodes/`, `tools/` | Prompts, notes and Python code, one file each. |
-| `runner/relay_run.py` | A single-file runner that needs no Relay. |
+| `runner/graphelier_run.py` | A single-file runner that needs no Relay. |
 | `runner/requirements.txt` | The Python packages the workflow needs. Written only when missing. |
 | `README.md`, `.env.example`, `.gitignore` | Written once for a new folder, then yours. `.env.example` holds names only. |
 
-Older single `.relay.json` files still open and save as that one file.
+A project made before these names keeps the ones it has (`relay.workflow.json`, `relay.layout.json`, `runner/relay_run.py`), so
+its CI commands stay the same. Use those names wherever this page shows the new ones.
+
+Older single `.graphelier.json` files still open and save as that one file.
 
 **Export > Save and update runner** replaces the runner with the one your version of Relay carries.
 
@@ -47,7 +50,7 @@ changes, it asks:
 If a file cannot be loaded, for example because an edit is half finished, Relay says so and keeps the open version.
 **Save** then asks the same question instead of writing over the file.
 
-A workflow opened from a single `.relay.json` file is watched the same way, without **Review changes…**. If the file
+A workflow opened from a single `.graphelier.json` file is watched the same way, without **Review changes…**. If the file
 changed and Relay has not loaded it yet, **Save** does not write over it: a tab without unsaved changes reloads, any
 other asks. A tab imported from Python does not reload by itself, because that would drop its link to the source; it asks
 when you save.
@@ -61,7 +64,7 @@ pip install -r runner/requirements.txt
 ```
 
 ```bash
-python runner/relay_run.py run relay.workflow.json --mock
+python runner/graphelier_run.py run graphelier.workflow.json --mock
 ```
 
 Drop `--mock` to call real models. Every variable the workflow needs comes from the environment.
@@ -91,7 +94,7 @@ Useful options of `run`:
 | `3` | A human answer is needed |
 | `4` | Timeout |
 
-These runs log 600 characters of each text unless `RELAY_EVENT_CHARS` says otherwise (0 = everything).
+These runs log 600 characters of each text unless `GRELAY_EVENT_CHARS` says otherwise (0 = everything).
 
 ## Human input in unattended runs
 
@@ -115,7 +118,7 @@ A Postgres address holds a password, so mark the variable secret. **Postgres sup
 The run prints its thread id, a new one each time unless you pass `--thread-id`. To continue:
 
 ```bash
-python runner/relay_run.py run relay.workflow.json --thread-id ID --resume --human file:answers.json
+python runner/graphelier_run.py run graphelier.workflow.json --thread-id ID --resume --human file:answers.json
 ```
 
 An exported Python module reads the same variable and takes a thread id as its second argument. Runs started in Relay
@@ -144,7 +147,7 @@ An existing file is never overwritten.
 
 > [!CAUTION]
 > This path has not been tested yet, neither `langgraph dev` nor `langgraph build`. A built image may also leave out
-> `relay.workflow.json`, which sits outside `runner/`.
+> `graphelier.workflow.json`, which sits outside `runner/`.
 
 *Export > Add langgraph.json* adds the file LangGraph's own server reads. It needs Python 3.11 or newer.
 
@@ -164,10 +167,10 @@ The server brings its own persistence.
 
 | Command | What it does |
 | --- | --- |
-| `relay FILE` | Opens a `.py` or `.relay.json` file. |
+| `relay FILE` | Opens a `.py` or `.graphelier.json` file. |
 | `relay --dump file.py` | Prints what the importer understood. |
-| `relay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.relay.json` or a project folder. |
-| `relay --export-project file.relay.json DIR` | Turns a single-file workflow into a project folder. |
+| `relay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.graphelier.json` or a project folder. |
+| `relay --export-project file.graphelier.json DIR` | Turns a single-file workflow into a project folder. |
 | `relay --validate-project DIR` | Checks a project folder. |
 | `relay --check-tools`, `relay --update-tools` | Finds or updates outdated tools: see [Tool library](tools.md#tool-library). |
 | `relay --show-settings` | Prints the settings without secret values. |

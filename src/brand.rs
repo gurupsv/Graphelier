@@ -1,5 +1,6 @@
-//! The names other people's files and environments hold: as Relay wrote them, and as Graphelier will. Both are read
-//! everywhere; what is written is still the old set (`WRITE`). See `docs/RENAME_PLAN.md`.
+//! The names other people's files and environments hold: as Graphelier writes them, and as it did when it was called
+//! Relay. Both are read everywhere. New files get the new names (`WRITE`); a file or folder that has old ones keeps them.
+//! See `docs/RENAME_PLAN.md`.
 //!
 //! `grelay` contains `relay`: compare whole names, never with a plain `contains`.
 
@@ -44,7 +45,7 @@ pub static GRAPHELIER: Names = Names {
 };
 
 /// What a new project folder gets.
-pub static WRITE: &Names = &RELAY;
+pub static WRITE: &Names = &GRAPHELIER;
 
 /// Both sets, the one that wins first.
 pub static ALL: [&Names; 2] = [&GRAPHELIER, &RELAY];
@@ -66,6 +67,14 @@ pub fn is_format(found: &str, kind: &str) -> bool {
     ["graphelier-", "relay-"].iter().any(|p| found.strip_prefix(p) == Some(kind))
 }
 
+/// JSON text about to replace the file at `path`: when that file has the old format names (`relay-..`), so does the result.
+/// An older build, or a runner in a CI job, may still read it.
+pub fn keep_formats(text: String, path: &Path) -> String {
+    let old = crate::safefs::read_text(path).ok().and_then(|t| crate::json::parse(&t).ok()).is_some_and(|v| v.s("format").starts_with("relay-"));
+    // inside a string the quotes are escaped, so this only finds real keys
+    if old { text.replace("\"format\": \"graphelier-", "\"format\": \"relay-") } else { text }
+}
+
 /// File names of a workflow kept in one file.
 pub fn is_single_file(name: &str) -> bool {
     name.ends_with(".relay.json") || name.ends_with(".graphelier.json")
@@ -73,7 +82,7 @@ pub fn is_single_file(name: &str) -> bool {
 
 /// The template an origin id names: `relay:run_shell` or `graphelier:run_shell`.
 pub fn starter_name(id: &str) -> Option<&str> {
-    id.strip_prefix(crate::tooltpl::SOURCE_PREFIX).or_else(|| id.strip_prefix("graphelier:"))
+    id.strip_prefix(crate::tooltpl::SOURCE_PREFIX).or_else(|| id.strip_prefix("relay:"))
 }
 
 // ---- environment variables ------------------------------------------------------------------------
@@ -92,6 +101,11 @@ pub fn twin(name: &str) -> Option<String> {
         return Some(format!("{OLD_VAR}{rest}"));
     }
     name.strip_prefix(OLD_VAR).map(|rest| format!("{NEW_VAR}{rest}"))
+}
+
+/// The name to use now when `name` is an old one, for the notice next to it. It still works and is never changed unasked.
+pub fn renamed(name: &str) -> Option<String> {
+    name.strip_prefix(OLD_VAR).filter(|rest| !rest.is_empty()).map(|rest| format!("{NEW_VAR}{rest}"))
 }
 
 /// Do both names mean the same variable?
@@ -162,6 +176,7 @@ mod tests {
             assert_eq!(find(&[("X", "other")], name), None);
         }
         assert!(twin("GRELAY_X").as_deref() == Some("RELAY_X") && twin("MY_RELAY_X").is_none() && twin("LLM_MODEL").is_none());
+        assert!(renamed("RELAY_X").as_deref() == Some("GRELAY_X") && renamed("GRELAY_X").is_none() && renamed("RELAY_").is_none());
     }
 
     #[test]

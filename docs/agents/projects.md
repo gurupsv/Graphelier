@@ -7,15 +7,17 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 
 | | `project.rs` | `projectdir.rs` |
 | --- | --- | --- |
-| Format | single `*.relay.json` (v1) | folder `relay-project` v2: `relay.workflow.json`, `relay.layout.json`, `prompts/`, `notes/`, `nodes/`, `tools/`, schema |
+| Format | single `*.graphelier.json` (v1) | folder `graphelier-project` v2: `graphelier.workflow.json`, `graphelier.layout.json`, `prompts/`, `notes/`, `nodes/`, `tools/`, schema |
 | Used by | tabs opened from a single file, `--dump` / CLI, fixture tests | New, Open folder, Save, the external-change watcher, merge (`folder.rs`) |
 | Imported graphs | still saved as the single file | refused |
 
 **Two sets of names** (`src/brand.rs`, `docs/RENAME_PLAN.md`). A folder uses `relay.*` or `graphelier.*` names (`Names`: manifest,
 layout, schema, runner, formats). `projectdir::read_dir` finds the set from the manifest (`Opened::names`; both present: the new
 one, with a warning), `Folder::names` keeps it, and Save, merge, the runner update, CI files and `toolsync` write that set, so
-no file is renamed. `to_files` and new folders use `brand::WRITE` (still the old set); `to_files_as` takes a set. `runtime` in the
-manifest is the set's `Names::runtime`, or the newest when a variable is called `GRELAY_*`: old runners do not know that name.
+no file is renamed. `to_files` and new folders use `brand::WRITE` (the new set); `to_files_as` takes a set. A single file, a library tool and a
+share file keep the `format` they have (`brand::keep_formats`); new ones get the new format. `runtime` in the
+manifest is the set's `Names::runtime`, or at least 55 when a variable is called `GRELAY_*` or a
+subgraph has the new formats: older runners know neither. The schema file is the embedded one with the names of the set.
 
 ## Document tabs (`src/docs.rs`)
 
@@ -40,20 +42,20 @@ manifest is the set's `Names::runtime`, or the newest when a variable is called 
 
 ### `src/project.rs`
 
-The legacy single-file `*.relay.json` reader / writer (format v1). Where each format is used: the table above.
+The legacy single-file `*.graphelier.json` reader / writer (format v1). Where each format is used: the table above.
 
 ### `src/projectdir.rs`
 
-project folder (`relay-project` v2; a `{"file": ..}` reference may only point into `prompts/` `notes/` `nodes/` `tools/`
+project folder (`graphelier-project` v2; a `{"file": ..}` reference may only point into `prompts/` `notes/` `nodes/` `tools/`
 or `description.md`, nothing hidden, no key files (`check_ref`, same rule in `relay_run.py`); `owned_of` = only the
 files Relay itself would write are ever deleted by a Save, a file a manifest merely refers to under another name is read
 but never owned): `to_files` / `from_files` (pure, map of relative path -> text), `read_dir` / `write_dir`, `problems`.
-Definition `relay.workflow.json` (nodes addressed by ident), `relay.layout.json` (positions only), text in `prompts/`
+Definition `graphelier.workflow.json` (nodes addressed by ident), `graphelier.layout.json` (positions only), text in `prompts/`
 `notes/` `nodes/` `tools/` files, schema `schemas/relay.workflow.schema.json` (embedded;
 `projectdir::tests::the_schema_knows_every_kind_and_setting` fails when a node kind or `NodeCfg` setting is added
 without it). Imported graphs are refused.
 
-CLI: `relay --export-project in.relay.json out_dir`, `relay --validate-project dir`, `relay --export dir`. Plan and
+CLI: `relay --export-project in.graphelier.json out_dir`, `relay --validate-project dir`, `relay --export dir`. Plan and
 decisions: `docs/EXPORT_RUNNER_PLAN.md`
 
 ### `src/folder.rs`
@@ -73,7 +75,7 @@ them the open workflow with the disk as the new baseline, and leaves it unsaved 
 writes it); a file that does not parse is reported once and the open version stays; **Save never writes over an unseen
 outside edit**: `write_folder` compares the text of every baseline file with the disk (`Folder::unseen`; line endings and
 deleted files do not count) and asks when an edit is left that could not be loaded. Only files in `owned` are ever deleted. Imported (`provenance`) graphs and tabs opened from a single
-`.relay.json` still save as that file.
+`.graphelier.json` still save as that file.
 
 A tab bound to such a file has `App::file` (`WorkflowFile`: the path and the text the user has `seen`) instead of `folder`.
 `watch_file` is its `watch_folder`, with the same reload / question but no comparison. `may_write_file` guards every

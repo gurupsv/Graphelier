@@ -45,7 +45,7 @@ Secrets and files:
   through `RunState::ingest` / `scrub`; a new source of text must too.
 * Never write a project, library or history file with `std::fs::write`: use `src/safefs.rs`. Read every project, library
   or import file with `safefs::read_text`.
-* **Never write to an imported source file.** Export writes `<stem>.relay.py`.
+* **Never write to an imported source file.** Export writes `<stem>.graphelier.py`.
 * Save never writes over an outside edit the user has not seen.
 
 Running user code:
@@ -64,7 +64,7 @@ Code:
 * Keep the app dependency-light: no Python-parsing or serialization crate without a strong reason.
 
 Configuration comes from the environment, never from hardcoded defaults. For every new knob:
-1. It has an environment variable (`LLM_*` for models and agents, `RELAY_<TOOL>_*` for tools).
+1. It has an environment variable (`LLM_*` for models and agents, `GRELAY_<TOOL>_*` for tools).
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
 3. Only tool output budgets may have a fallback (`env_limit`).
 4. The generator and `tools/relay_run.py` follow the same rule with the same error text, with a test for both.
@@ -84,7 +84,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `relay_run.py` |
 | Which tools Package mode imports (`toolpkg::from_package`) | `relay_run.from_package` |
 | A tool template (`tooltpl/`) | append a revision to `tooltpl::SHIPPED` (never edit a line); `tooltpl/check.py` |
-| A file name, format or `RELAY_*` lookup | go through `brand.rs`, which accepts both names; the same table in `relay_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
+| A file name, format or `GRELAY_*` lookup | go through `brand.rs`, which accepts both names; the same table in `relay_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
 | A runner event | `RunState::apply_event` (`runview.rs`), the docstring of `relay_runner.py`, a test feeding the JSON line |
 | A line or state change the run log shows | route it through an event, `note` or `intro`, or saved runs lose it |
 | Observability / tracing rules | `env::tracing` and the runner / runtime |
@@ -122,7 +122,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `route.rs` | edge routing around cards |
 | `export.rs` | graph -> LangGraph Python (new module or patch) |
 | `runtime.rs` | embeds the standalone runtime |
-| `project.rs` | single-file `*.relay.json` (legacy) |
+| `project.rs` | single-file `*.graphelier.json` (legacy) |
 | `projectdir.rs` | project folder format |
 | `folder.rs` | project folders in the app, Open / Export menus, disk watcher (folders and single files) |
 | `examples.rs` | the built-in example workflows offered when the recent list is empty |
@@ -142,7 +142,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `toollib.rs` | tool library |
 | `toolpage.rs` | tool library page |
 | `toolsync.rs` | updating linked tools in saved workflows |
-| `toolpkg.rs` | the library as the `relay_tools` package |
+| `toolpkg.rs` | the library as the `graphelier_tools` package |
 | `toolparams.rs` | parameter rows of a tool |
 | `share.rs` | team share file |
 | `sharepage.rs` | Team sharing page |
@@ -157,7 +157,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `history.rs` | run history on disk |
 | `scrub.rs` | secret removal |
 | `rundash/` | Run viewer: `mod`, `view`, `report`, `source`, `local`, `langfuse`, `exec`, `contract`, `activity`, `steps`, `palette` |
-| `brand.rs` | old (Relay) and new (Graphelier) file names, formats and variable names; both are read |
+| `brand.rs` | old (Relay) and new (Graphelier) file names, formats and variable names; both are read, new files get the new ones |
 | `canvas.rs` | canvas, edges, minimap, zoom |
 | `library.rs` | node library panel |
 | `inspector.rs` | node inspector |
@@ -215,6 +215,6 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
 
 ## Working agreements
 
-* Do not commit `target/`, `*.relay.py` or archives.
+* Do not commit `target/`, `*.graphelier.py`, `*.relay.py` or archives.
 * Keep commit messages and the user guides up to date when behaviour changes. Update this file when you change module
   responsibilities, invariants or commands; keep it short and put detail in `docs/agents/`.

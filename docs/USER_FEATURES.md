@@ -133,7 +133,7 @@ run input and no step may write it. The limit is *Recursion limit* on the State 
 `.db`) or a `postgresql://` address. The run prints its thread id. To continue:
 
 ```bash
-python runner/relay_run.py run relay.workflow.json --thread-id ID --resume --human file:answers.json
+python runner/graphelier_run.py run graphelier.workflow.json --thread-id ID --resume --human file:answers.json
 ```
 
 The exported module reads the same variable and takes the thread id as its second argument.
@@ -150,7 +150,7 @@ Postgres needs `langgraph-checkpoint-postgres` and `psycopg[binary]`.
 **Langfuse.** Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (and `LANGFUSE_BASE_URL`, or the older `LANGFUSE_HOST`, if self-hosted; the Run viewer's Langfuse source needs one of them, Langfuse Cloud included) and install
 `langfuse`. Runs from Relay and from a project's runner are traced. An exported `.py` traces only when the workflow
 declares `LANGFUSE_PUBLIC_KEY` in Environment and the file is run as a script; code that imports `app` passes its own
-callbacks. `RELAY_LANGFUSE=0` turns tracing off.
+callbacks. `GRELAY_LANGFUSE=0` turns tracing off.
 
 **Unreachable servers.** When a run starts, Relay and a project's runner check that something answers at the Langfuse
 address and at the model address in `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL`. The log names one that doesn't answer. Without Langfuse
@@ -175,7 +175,7 @@ langgraph dev
 Needs Python 3.11 or newer (the file asks for 3.12). The server brings its own persistence.
 
 **Verified.** Neither `langgraph dev` nor `langgraph build` has been run. A built image may leave out
-`relay.workflow.json`; check before documenting deployment.
+`graphelier.workflow.json`; check before documenting deployment.
 
 ## Importing graphs with `compile()` options and builder loops
 
@@ -297,7 +297,7 @@ rules: the node's own system prompt comes first, then the text of a **File** in 
 * `{state.key}` is not replaced in the file or the text.
 * The file is read at the first model call of a run, not by the editor. It must be inside the project folder and must
   not be a secrets file. Missing or refused, the run stops with an error naming it.
-* The path starts at `RELAY_PROJECT_DIR` (Environment, else the shell). Unset, runs from Relay use the saved
+* The path starts at `GRELAY_PROJECT_DIR` (Environment, else the shell). Unset, runs from Relay use the saved
   workflow's folder and runs outside it the current folder. **State & tools** says where it looked. `LLM_SHARED_PROMPT_FILE` names a file
   for workflows that set none.
 * Do not use a file you do not trust: models follow what it says, and the text appears in the run log.
@@ -362,7 +362,7 @@ dropping on its port), which run in parallel.
 
 **Update state** can *Pick the next node here*: conditions are checked on the state before the update.
 **Human input** pauses the run and asks in the Run tab (checkpointer required, set up for you).
-**Subgraph:** *Choose folder…* or *Choose file…* (a project folder or one `.relay.json`, relative to this workflow);
+**Subgraph:** *Choose folder…* or *Choose file…* (a project folder or one `.graphelier.json`, relative to this workflow);
 double-click the block to open it. The run log shows its steps. *Passed in* / *Taken back* map keys; with
 no rows, shared keys go both ways. Exported Python embeds it; the runner loads the folder at run start. Ship the folder
 with the project. `requirements.txt` lists what subgraphs need too; an existing one is kept, so add new packages to it.
@@ -388,28 +388,28 @@ link-local (cloud metadata) addresses are refused, redirects included. A workflo
 preset is flagged in the notes card when opened: remove the tool and add it again. So is an older copy of the removed
 **Calculator** preset, which had no limit on number size.
 **Ready-made** (*+ Add tool…*): List directory, Read file, Search files, Git diff, Edit file, Write file (inside the
-project folder, secrets and `.git` refused; Read file takes several files or line ranges in one call with `ranges`; Git diff continues a cut-off answer from `start_line`, so a large change can be read whole, and leaves out a file with more than `RELAY_GIT_DIFF_LINES` changed
+project folder, secrets and `.git` refused; Read file takes several files or line ranges in one call with `ranges`; Git diff continues a cut-off answer from `start_line`, so a large change can be read whole, and leaves out a file with more than `GRELAY_GIT_DIFF_LINES` changed
 lines and names it); **Run shell** (a policy that refuses network, privileged and destructive commands, `.git` paths,
 a recursive search that would read `.git` or secrets files,
-`ps eww` / `ps auxe` / `ps -E` and `/proc/*/environ`; `RELAY_SHELL_*` variables tune it; a command repeated with no file changed is not run again, also when only the names of its temporary files differ; a guard rail, not a sandbox;
+`ps eww` / `ps auxe` / `ps -E` and `/proc/*/environ`; `GRELAY_SHELL_*` variables tune it; a command repeated with no file changed is not run again, also when only the names of its temporary files differ; a guard rail, not a sandbox;
 committed secrets still show in git history); **Code graph** tools (need `codegraph`;
 a missing index is built on first use, kept out of git).
-**Read folders:** `RELAY_READ_ROOTS` (absolute or `~` paths, separated like `PATH`) lets Read file and Search files also
+**Read folders:** `GRELAY_READ_ROOTS` (absolute or `~` paths, separated like `PATH`) lets Read file and Search files also
 read folders outside the project, such as dependency sources. Unset by default; never writable; secrets stay refused.
-**Output budgets** have overridable defaults: `RELAY_READ_FILE_LINES` 300, `RELAY_READ_FILE_MAX_LINES` 400,
-`RELAY_READ_FILE_CHARS` 19000, `RELAY_GREP_CHARS` 7700, `RELAY_GIT_DIFF_CHARS` 8000, `RELAY_GIT_DIFF_LINES` 3000,
-`RELAY_LIST_DIR_ENTRIES` 300.
-Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS` 200, `RELAY_GREP_TIMEOUT` 30 (seconds),
-`RELAY_READ_FILE_LINE_CHARS` 2000, `RELAY_READ_FILE_MAX_BYTES` 20000000, `RELAY_READ_FILE_RANGES` 8, `RELAY_GIT_DIFF_SUMMARY_CHARS` 1500,
-`RELAY_FETCH_URL_CHARS` 4000, `RELAY_SHELL_LINE_CHARS` 1500, `RELAY_CODEGRAPH_MAX_FILES` 5.
+**Output budgets** have overridable defaults: `GRELAY_READ_FILE_LINES` 300, `GRELAY_READ_FILE_MAX_LINES` 400,
+`GRELAY_READ_FILE_CHARS` 19000, `GRELAY_GREP_CHARS` 7700, `GRELAY_GIT_DIFF_CHARS` 8000, `GRELAY_GIT_DIFF_LINES` 3000,
+`GRELAY_LIST_DIR_ENTRIES` 300.
+Also: `GRELAY_LIST_DIR_CHARS` 8000, `GRELAY_GREP_HITS` 60, `GRELAY_GREP_LINE_CHARS` 200, `GRELAY_GREP_TIMEOUT` 30 (seconds),
+`GRELAY_READ_FILE_LINE_CHARS` 2000, `GRELAY_READ_FILE_MAX_BYTES` 20000000, `GRELAY_READ_FILE_RANGES` 8, `GRELAY_GIT_DIFF_SUMMARY_CHARS` 1500,
+`GRELAY_FETCH_URL_CHARS` 4000, `GRELAY_SHELL_LINE_CHARS` 1500, `GRELAY_CODEGRAPH_MAX_FILES` 5.
 
 **Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
-source code. Search files leaves out other git worktrees inside the project (another branch's files), and List directory marks them. Edit file can make several text replacements, in one file or in several, in one call (`edits`); a file gets all of its edits or none, a file that fails does not hold back the others, and the answer says which edits to send again. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`RELAY_SHELL_SAME_FAILURE`, 4). `RELAY_SHELL_TEST_TIMEOUT` (seconds, unset = off) limits a run of selected tests however long the agent asks for: tests that hang are stopped, with every process they started, and the agent is told to find what they wait for. Dev pipeline sets it to 120, and `RELAY_SHELL_MAX_TIMEOUT` to 300 for every other command.
+source code. Search files leaves out other git worktrees inside the project (another branch's files), and List directory marks them. Edit file can make several text replacements, in one file or in several, in one call (`edits`); a file gets all of its edits or none, a file that fails does not hold back the others, and the answer says which edits to send again. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `GRELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`GRELAY_SHELL_SAME_FAILURE`, 4). `GRELAY_SHELL_TEST_TIMEOUT` (seconds, unset = off) limits a run of selected tests however long the agent asks for: tests that hang are stopped, with every process they started, and the agent is told to find what they wait for. Dev pipeline sets it to 120, and `GRELAY_SHELL_MAX_TIMEOUT` to 300 for every other command.
 
 ## MCP servers
 
 State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). An agent
-enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. `RELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, no limit. Secrets stay
+enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. `GRELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, no limit. Secrets stay
 out of the project: name the variables a command gets; write `$VAR` in an HTTP header.
 
 Per server: *Keep one session for the run* (servers that keep state), *Let agents read its resources*, *Let agents use
@@ -419,7 +419,7 @@ its prompts*. **List tools** starts or contacts the server and lets you tick the
 
 **Settings > Tool library:** tools kept on this computer, versioned. A workflow gets a **copy** whose card shows whether
 it is current, edited or behind (*Update*, *Save to library*, *Revert*, *Show changes*, *Detach*). *Tool source:
-Package (relay_tools)* imports them from a package (*Build tool package…*). *Workflows* updates outdated copies.
+Package (graphelier_tools)* imports them from a package (*Build tool package…*). *Workflows* updates outdated copies.
 Command line: `relay --check-tools PATH...` (exit 1 when outdated), `relay --update-tools PATH...`, `--library DIR`.
 Relay's starter tools are versioned too: untouched copies update on open (unsaved until you save); edited ones are
 never replaced without a click.
@@ -427,7 +427,7 @@ never replaced without a click.
 ## Team sharing
 
 **Settings > Team sharing:** an MCP library for this computer; **Export** ticked tools and servers to
-`relay-share.json`; **Import** with a preview (new / same / differs / can't import; *Replace mine*, *Keep both*).
+`graphelier-share.json`; **Import** with a preview (new / same / differs / can't import; *Replace mine*, *Keep both*).
 No secret values are written. Tool code and server arguments are exported as written: review them first.
 
 ## Environment variables, profiles, settings
@@ -440,7 +440,7 @@ The settings file holds keys as plain text: do not share it; `relay --show-setti
 Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *Runs with* and its tooltip explains what a
 profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
 Relay started from. *Effective environment* and *Import a .env file…* are there too. The file is `~/.relay/settings.json` on every system (an older
-settings folder is moved there at first start); `RELAY_CONFIG_DIR` moves it.
+settings folder is moved there at first start); `GRELAY_CONFIG_DIR` moves it.
 Secret values never reach project files or exported Python.
 **Settings tab** also has: the appearance (theme and text size), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
 the files Relay keeps.
@@ -481,7 +481,7 @@ open. Live text needs a model that streams (not Mock). It is off while a guardra
 One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
 search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip (calls, total run time, tokens, context size); a warning when a node repeats itself
 (the same tool call, or one that differs only in numbers or temporary file names and returns the same result) or a call is unusually slow (*Auto-stop on repeats*: 5, 8, 12 or 20). The canvas marks the running, finished and failed
-nodes. Replies stream while being written (`RELAY_STREAM_TOKENS=0` turns it off). A Python step can report progress with
+nodes. Replies stream while being written (`GRELAY_STREAM_TOKENS=0` turns it off). A Python step can report progress with
 `get_stream_writer()`. Secrets are masked in all output.
 
 ## Run viewer, history, timeline, compare
@@ -493,40 +493,40 @@ which profile's address and keys are used (the tab's profile until you pick one;
 Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched.
 **History** (folded on the left until clicked): the last 30 runs, in `.relay/runs` next to the project (scrubbed, ignored by git): *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
-`RELAY_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
+`GRELAY_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
 
 ## Pause, step, retry
 
 **Pause** holds before the next step; **Step**, **Continue**; *Pause after each step*. *Retry from here* re-runs from the
 state before a node, reading your edits, while that run's process is alive (not for runs from an earlier session;
-same Mock / Live mode). `RELAY_CHECKPOINTS=0` turns Pause and Retry off. IDE only.
+same Mock / Live mode). `GRELAY_CHECKPOINTS=0` turns Pause and Retry off. IDE only.
 
 ## Saving: project folders
 
-**Save** writes `relay.workflow.json`, `relay.layout.json`, `prompts/`, `nodes/`, `tools/` and `runner/relay_run.py`;
+**Save** writes `graphelier.workflow.json`, `graphelier.layout.json`, `prompts/`, `nodes/`, `tools/` and `runner/graphelier_run.py`;
 a new folder also gets `README.md`, `.env.example` and `.gitignore` (written once). Outside edits are noticed within a
 second; with unsaved changes, **Review changes…** merges side by side, or *Reload from disk* / *Keep my changes*.
-`.relay.json` single files still open and save, and are watched the same way (*Reload from disk* / *Keep my changes*, no
+`.graphelier.json` single files still open and save, and are watched the same way (*Reload from disk* / *Keep my changes*, no
 side-by-side merge); **Save** never writes over an edit of the file you have not seen.
 
 ## Running outside Relay (CI, servers)
 
 ```bash
-python runner/relay_run.py run relay.workflow.json
+python runner/graphelier_run.py run graphelier.workflow.json
 ```
 
 Also `validate` and `graph`. No Relay install needed; variables come from the environment. Human input needs
 `--human file:answers.json` or `default`, else exit code 3. `--events`, `--output`, `$GITHUB_STEP_SUMMARY`. No pause,
 step, breakpoints or retry. *Export > Save and update runner* refreshes the runner.
 **GitHub Actions** (New dialog or Export): a `smoke` job (mock model, no secrets) and a manual `run` job.
-Relay runs use the same runner code; `RELAY_RUN_MODE=codegen` runs the generated module instead.
+Relay runs use the same runner code; `GRELAY_RUN_MODE=codegen` runs the generated module instead.
 
 ## Export to Python
 
-A graph built in Relay: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.relay.py`
+A graph built in Relay: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.graphelier.py`
 beside the original, which is never changed. Only wiring statements (and routers you edited) are rewritten, new nodes
 get stubs; comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is
-appended as `relay_app`. An untouched import exports byte for byte.
+appended as `graphelier_app`. An untouched import exports byte for byte.
 
 ## Importing Python
 

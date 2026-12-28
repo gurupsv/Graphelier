@@ -51,8 +51,8 @@ def cli(*args, cap=9000, timeout=60):
     """Answer of a read-only codegraph query over the project's index. A missing index is built first (`codegraph init`, kept
     out of git). An existing one is brought up to date (an incremental sync, well under a second for a few changed files):
     edits made by other tools would otherwise give wrong answers."""
-    cap = env_limit("RELAY_CODEGRAPH_CHARS", cap)
-    timeout = env_limit("RELAY_CODEGRAPH_TIMEOUT", timeout)  # seconds for the query (fallback: this template's)
+    cap = env_limit("GRELAY_CODEGRAPH_CHARS", cap)
+    timeout = env_limit("GRELAY_CODEGRAPH_TIMEOUT", timeout)  # seconds for the query (fallback: this template's)
     exe = shutil.which("codegraph") or shutil.which("codegraph", path="/opt/homebrew/bin:/usr/local/bin")
     if not exe:
         return "error: the codegraph command is not installed on this computer. Use grep and read_file instead."
@@ -62,7 +62,7 @@ def cli(*args, cap=9000, timeout=60):
     if not os.path.isfile(database):
         with locked(root):  # parallel calls: the first builds the index, the others wait for it
             if not os.path.isfile(database):
-                code, out = exec_cli(exe, ["init", "--local-only", "-y", root], env_limit("RELAY_CODEGRAPH_SYNC_TIMEOUT", 600))
+                code, out = exec_cli(exe, ["init", "--local-only", "-y", root], env_limit("GRELAY_CODEGRAPH_SYNC_TIMEOUT", 600))
                 if code != 0 or not os.path.isfile(database):
                     return f"error: {root} has no CodeGraph index and `codegraph init` failed (exit code {code}): {out[-600:]}\nUse grep and read_file instead."
                 note = "[note: this project had no CodeGraph index, so one was built with `codegraph init`]\n"
@@ -70,7 +70,7 @@ def cli(*args, cap=9000, timeout=60):
         synced = sys.__dict__.setdefault("_relay_codegraph_synced", {})  # per process: the files as they were at the last sync
         state = tree_state()  # taken before the sync, so that a change made during it is synced next time
         if state is None or synced.get(root) != state:
-            code, out = exec_cli(exe, ["sync", root], env_limit("RELAY_CODEGRAPH_SYNC_TIMEOUT", 120))
+            code, out = exec_cli(exe, ["sync", root], env_limit("GRELAY_CODEGRAPH_SYNC_TIMEOUT", 120))
             if code != 0:
                 note += f"[note: the index could not be brought up to date ({out[:200]}); results may be out of date]\n"
             else:

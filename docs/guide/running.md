@@ -30,7 +30,7 @@ Python is chosen, and how Relay can create an environment for you.
 - **Live** calls real models with your API keys. Relay remembers your choice.
 
 A run in Relay uses the workflow on screen, unsaved edits included, and the same runner code that CI uses. Set
-`RELAY_RUN_MODE=codegen` in the environment Relay starts in to run the generated Python module instead.
+`GRELAY_RUN_MODE=codegen` in the environment Relay starts in to run the generated Python module instead.
 
 *Use Responses API* (Run options, Live only) makes OpenAI and Azure OpenAI models created with `init_chat_model` use
 OpenAI's Responses API. Code that builds `ChatOpenAI(...)` itself is unchanged.
@@ -87,7 +87,7 @@ longer than usual. *Auto-stop on repeats* (Settings > Run) can end the run after
 
 - It is cleaned of secrets like the rest of the log and is not saved in history; the finished answer is.
 - Streaming happens only in Relay's own runs.
-- Set `RELAY_STREAM_TOKENS=0` in the environment Relay starts in to turn it off. Do this for an OpenAI-compatible server
+- Set `GRELAY_STREAM_TOKENS=0` in the environment Relay starts in to turn it off. Do this for an OpenAI-compatible server
   on a custom base URL: LangChain does not ask such servers for token usage while streaming, so token figures would read 0.
 
 **Progress from your own code.** A Python step or tool can publish progress:
@@ -114,7 +114,7 @@ and private keys are replaced by `••••••`.
 
 **Limits of retry.** It needs the run's Python process, which stays alive until you start another run, open a saved run or
 close the tab. It must use the same Mock or Live mode. All steps' states are kept in memory meanwhile;
-`RELAY_CHECKPOINTS=0` turns Pause and Retry off.
+`GRELAY_CHECKPOINTS=0` turns Pause and Retry off.
 
 ## Run viewer and activity
 
@@ -156,7 +156,7 @@ its texts cut to 600 characters.
 
 **Langfuse.** Run `pip install langfuse` in the Python you run with, then set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
 `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`). The Run viewer needs the address for Langfuse Cloud too. Nodes, model
-calls and tool calls are then traced. `RELAY_LANGFUSE=0` turns it off.
+calls and tool calls are then traced. `GRELAY_LANGFUSE=0` turns it off.
 
 - A project folder's runner traces too.
 - If nothing answers at the Langfuse address when a run starts, the log says so and that run isn't traced.
@@ -168,7 +168,7 @@ itself. Relay does not remove secrets from LangSmith traces.
 
 ## Relay or the runner: which does what
 
-| | Relay (the app) | `runner/relay_run.py` (CI, scripts, servers) |
+| | Relay (the app) | `runner/graphelier_run.py` (CI, scripts, servers) |
 | --- | --- | --- |
 | Purpose | Build and debug | Run unattended, the same way every time |
 | Pause, step, breakpoints | Yes | No: ignored, with a note on stderr |

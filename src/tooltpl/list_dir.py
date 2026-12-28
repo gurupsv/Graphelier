@@ -10,8 +10,8 @@ def run():
     rows = [r + "  (another git worktree: a different branch, not part of this project's files)" if r.endswith("/") and other_worktree(os.path.join(target, r[:-1])) else r for r in rows]
     if not rows:
         return "(empty folder)"
-    most = env_limit("RELAY_LIST_DIR_ENTRIES", 300)
+    most = env_limit("GRELAY_LIST_DIR_ENTRIES", 300)
     shown = "\n".join(rows[:most])
     if len(rows) > most:
         shown += f"\n...[{len(rows) - most} more entries: list a narrower folder]"
-    return clip(shown, env_limit("RELAY_LIST_DIR_CHARS", 8000))
+    return clip(shown, env_limit("GRELAY_LIST_DIR_CHARS", 8000))

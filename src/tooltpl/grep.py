@@ -88,8 +88,8 @@ def run():
                 return True
         return False
 
-    max_hits, line_chars = env_limit("RELAY_GREP_HITS", 60), env_limit("RELAY_GREP_LINE_CHARS", 200)
-    timeout = env_limit("RELAY_GREP_TIMEOUT", 30)
+    max_hits, line_chars = env_limit("GRELAY_GREP_HITS", 60), env_limit("GRELAY_GREP_LINE_CHARS", 200)
+    timeout = env_limit("GRELAY_GREP_TIMEOUT", 30)
     repeats = bool(re.search(r"[*+{]", fixed))
 
     def search(base, budget, ctx, seconds):
@@ -183,7 +183,7 @@ def run():
             child.close()
         return out, hits, stop, seen, kept, secret, skipped, worktrees
 
-    out, hits, stop, seen, kept, secret, skipped, worktrees = search(start, env_limit("RELAY_GREP_CHARS", 7700), wide, timeout)
+    out, hits, stop, seen, kept, secret, skipped, worktrees = search(start, env_limit("GRELAY_GREP_CHARS", 7700), wide, timeout)
     left_out = []
     if skipped:
         left_out.append(f"({skipped} lock, minified or oversized files not searched; grep one by its path to include it)")

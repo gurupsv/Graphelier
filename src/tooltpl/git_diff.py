@@ -68,7 +68,7 @@ def run():
     names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout.split("\0")
     left_out = [":(exclude)*.pyc", ":(exclude)**/__pycache__/**"] + [f":(exclude,literal){n}" for n in names if n and (is_secret(n.rsplit("/", 1)[-1]) or in_secret_folder(n) or is_settings(os.path.join(root, n)))]
     flags = ["--no-ext-diff", "--no-textconv", "--relative"]
-    lines = env_limit("RELAY_GIT_DIFF_LINES", 3000)
+    lines = env_limit("GRELAY_GIT_DIFF_LINES", 3000)
 
     def huge(what, specs, exclude, env):
         """Files whose change has more changed lines than `lines`: their diff is not fetched whole (a new 50 MB log would all
@@ -106,7 +106,7 @@ def run():
             has_head = git("rev-parse", "--verify", "-q", "HEAD").returncode == 0
             what = ["diff", "HEAD" if has_head else empty_tree]
         big = [] if stat or paths else huge(what, specs, left_out, env)  # asked for by path: shown, capped like any other
-        budget = env_limit("RELAY_GIT_DIFF_CHARS", 8000)
+        budget = env_limit("GRELAY_GIT_DIFF_CHARS", 8000)
         first = max(1, start_line)  # the line of the output this answer starts at: a cut answer is continued from there
         code, out, total, errors = capped(budget, *what, *flags, *(["--stat"] if stat else []), "--", *specs, *left_out, *[f":(exclude,literal){p}" for p in big], env=env, skip=first - 1)
         if code != 0:
@@ -119,7 +119,7 @@ def run():
         if total > budget and not stat:
             out += note
             # the list of changed files comes with the first part only
-            summary = "" if first > 1 else git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:env_limit("RELAY_GIT_DIFF_SUMMARY_CHARS", 1500)]
+            summary = "" if first > 1 else git(*what, *flags, "--stat", "--", *specs, *left_out, env=env).stdout.rstrip()[:env_limit("GRELAY_GIT_DIFF_SUMMARY_CHARS", 1500)]
             keep = max(0, budget - len(summary) - 200)
             cut = out.rfind("\n", 0, keep)
             keep = cut if cut > keep // 2 else keep  # end on a line boundary when one is near

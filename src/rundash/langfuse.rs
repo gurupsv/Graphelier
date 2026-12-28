@@ -1,7 +1,7 @@
 //! Langfuse as a source: Relay runs `tools/relay_obs_langfuse.py` (embedded, standard library only) with the tab's
 //! Python and speaks the provider contract (`contract.rs`) with it. The keys and the address reach it through the
 //! environment only; what comes back is scrubbed (`exec.rs`). Langfuse traces are matched to a workflow by the tag
-//! `relay-workflow:<name>` that `relay_run.py` puts on every trace it makes.
+//! `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename) that `relay_run.py` puts on every trace it makes.
 
 use std::process::Command;
 
@@ -164,9 +164,12 @@ mod tests {
     #[test]
     fn traces_are_listed_by_workflow_tag_and_read_into_a_report() {
         let Some(py) = python() else { return };
-        let (host, server) = fake_server(2, |line| {
-            let list = r#"{"data":[{"id":"t1","timestamp":"2026-12-21T12:00:00.000Z","name":"LangGraph","latency":42.5}],"meta":{}}"#;
-            (200, if line.contains("/traces/t1") { TRACE.to_string() } else { list.to_string() })
+        let (host, server) = fake_server(3, |line| {
+            // t1 has both tags; t0, traced before the rename, only the old one
+            let t1 = r#"{"id":"t1","timestamp":"2026-12-21T12:00:00.000Z","name":"LangGraph","latency":42.5}"#;
+            let t0 = r#"{"id":"t0","timestamp":"2026-12-21T11:00:00.000Z","name":"LangGraph","latency":1.0}"#;
+            let old = if line.contains("tags=relay-workflow") { format!("{t0},") } else { String::new() };
+            (200, if line.contains("/traces/t1") { TRACE.to_string() } else { format!(r#"{{"data":[{old}{t1}],"meta":{{}}}}"#) })
         });
         let src = LangfuseSource {
             python: py,
@@ -176,7 +179,7 @@ mod tests {
         };
         assert_eq!(src.status(), SourceStatus::Ready);
         let list = src.list(&Query { from_unix: Some(1_797_850_000), workflow: Some("my wf".into()) }).expect("lists");
-        assert_eq!((list.len(), list[0].id.as_str(), list[0].unix), (1, "t1", 1_797_854_400));
+        assert_eq!((list.len(), list[0].id.as_str(), list[0].unix, list[1].id.as_str()), (2, "t1", 1_797_854_400, "t0"), "both tags, each trace once, newest first");
         let r = src.load("t1").expect("loads");
         assert_eq!((r.title.as_str(), r.status, r.passes.len(), r.tool_calls, r.model_calls), ("Fix the login", Status::Failed, 2, Some(1), Some(1)));
         assert_eq!((r.passes[0].agent.as_str(), r.passes[0].input, r.passes[0].cached, r.passes[1].result), ("developer", Some(700), Some(600), PassResult::Failed));
@@ -190,7 +193,8 @@ mod tests {
         assert!(block(0, "System prompt").is_some_and(|t| t.starts_with("Be careful") && !t.contains("sk-test-secret")), "scrubbed");
         assert!(r.steps[1].figures.iter().any(|(n, v)| n == "Exit code" && v == "1"));
         let seen = server.join().expect("server");
-        assert!(seen[0].contains("fromTimestamp=2026-12-") && seen[0].contains("tags=relay-workflow%3Amy+wf"), "{}", seen[0]);
+        assert!(seen[0].contains("fromTimestamp=2026-12-") && seen[0].contains("tags=graphelier-workflow%3Amy+wf"), "{}", seen[0]);
+        assert!(seen[1].contains("tags=relay-workflow%3Amy+wf"), "{}", seen[1]);
         // base64 of pk-test:sk-test-secret
         assert!(seen[0].contains("Basic cGstdGVzdDpzay10ZXN0LXNlY3JldA=="), "{}", seen[0]);
     }
@@ -232,7 +236,7 @@ mod tests {
         assert!(r.steps[0].blocks.iter().any(|(l, t)| l == "Reply" && t == "Done"), "{:?}", r.steps[0].blocks);
         assert!(r.link.as_deref().is_some_and(|l| l.ends_with("/project/p1/traces/t1")), "{:?}", r.link);
         let seen = server.join().expect("server");
-        assert!(seen[1].contains("isRootObservation=true") && seen[1].contains("fromStartTime=2026-12-") && seen[1].contains("relay-workflow%3Awf"), "{}", seen[1]);
+        assert!(seen[1].contains("isRootObservation=true") && seen[1].contains("fromStartTime=2026-12-") && seen[1].contains("graphelier-workflow%3Awf") && seen[1].contains("%22relay-workflow%3Awf"), "{}", seen[1]);
         assert!(seen[4].contains("cursor=next"), "{}", seen[4]);
     }
 

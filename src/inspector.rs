@@ -1118,7 +1118,7 @@ impl App {
         let mut changed = false;
         let base = self.graph.base_dir.clone();
         let c = &mut self.graph.nodes[idx].cfg;
-        changed |= kit::field(ui, "Project folder or .relay.json file it runs (relative to this workflow's folder)", &mut c.subgraph, true);
+        changed |= kit::field(ui, "Project folder or single workflow file (.graphelier.json) it runs (relative to this workflow's folder)", &mut c.subgraph, true);
         let dir = crate::model::subgraph_dir(base.as_deref(), &c.subgraph);
         let found = crate::model::subgraph_manifest(base.as_deref(), &c.subgraph);
         ui.horizontal_wrapped(|ui| {
@@ -1129,7 +1129,7 @@ impl App {
                     changed = true;
                 }
             }
-            if kit::small_button(ui, "Choose file…", "Pick a single-file .relay.json workflow") {
+            if kit::small_button(ui, "Choose file…", "Pick a workflow kept in one file (.graphelier.json or .relay.json)") {
                 let start = base.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
                 if let Some(picked) = rfd::FileDialog::new().set_title("The workflow this step runs").set_directory(&start).add_filter("Relay workflow", &["json"]).pick_file() {
                     c.subgraph = crate::model::relative_to(base.as_deref(), &picked);

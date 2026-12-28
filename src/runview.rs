@@ -358,7 +358,7 @@ pub enum RunView {
 }
 
 /// Set for the runner only, from the graph (not a setting of the user's).
-const PII_REDACT_VAR: &str = "RELAY_PII_REDACT";
+const PII_REDACT_VAR: &str = "GRELAY_PII_REDACT";
 
 /// One tool call that waits for approval.
 #[derive(Clone, Debug)]
@@ -1600,7 +1600,7 @@ impl App {
     ///
     /// A graph built here is run by the runtime (`tools/relay_run.py`, the file a project folder carries for CI):
     /// the current workflow, unsaved edits included, is written as a project folder under the temp folder, with a
-    /// two-line module that builds the graph from it. Imported graphs run their own code. Setting `RELAY_RUN_MODE=codegen`
+    /// two-line module that builds the graph from it. Imported graphs run their own code. Setting `GRELAY_RUN_MODE=codegen`
     /// in the environment Relay starts in brings back the generated module (a way out should the two ever differ).
     /// The `String` is a line for the run log about which of the two it is.
     fn write_module(&mut self, now: f64) -> Option<(PathBuf, export::Plan, String)> {
@@ -1609,8 +1609,8 @@ impl App {
         let mut how = String::new();
         if self.graph.provenance.is_none() {
             let slug = export::slug(&self.workflow_name);
-            if brand::shell("RELAY_RUN_MODE").is_some_and(|m| m == "codegen") {
-                how = "generated Python module (RELAY_RUN_MODE=codegen)".to_string();
+            if brand::shell("GRELAY_RUN_MODE").is_some_and(|m| m == "codegen") {
+                how = "generated Python module (GRELAY_RUN_MODE=codegen)".to_string();
             } else {
                 match run_root().and_then(|dir| self.write_definition(&dir.join(&slug))) {
                     Ok(shim) => return Some((shim, plan, self.runtime_note())),
@@ -1648,7 +1648,7 @@ impl App {
         crate::projectdir::write_dir(dir, &files, &Default::default())?;
         let py = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
         let shim = format!(
-            "# Relay: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport relay_run\n\napp = relay_run.build_app(relay_run.load_definition(\"{}\"))\n",
+            "# Graphelier: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport relay_run\n\napp = relay_run.build_app(relay_run.load_definition(\"{}\"))\n",
             py(&crate::runner::script_dir()?),
             py(&dir.join(crate::brand::WRITE.manifest))
         );
@@ -1679,7 +1679,7 @@ impl App {
         crate::interp::resolve(&self.run.python, &self.config.interpreter_of(&self.profile_id()), &project_dir(self.project_path.as_deref(), source), &self.config.interpreters)
     }
 
-    /// `RELAY_PROJECT_DIR` as a run of this tab sees it, with where it is set: Environment (the profile, then the
+    /// `GRELAY_PROJECT_DIR` as a run of this tab sees it, with where it is set: Environment (the profile, then the
     /// workflow), else the shell Relay was started from. `None` when it is unset or empty: the run then gets
     /// `project_dir`. The run and the State & tools tab both decide by this.
     pub fn project_dir_setting(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, &'static str)> {
@@ -1722,12 +1722,12 @@ impl App {
             }
         }
         // Saved runs keep whole prompts, replies and tool results (the runtime clips them to 600 characters otherwise).
-        if !env.iter().any(|(k, _)| brand::same_var(k, "RELAY_EVENT_CHARS")) {
-            env.push(("RELAY_EVENT_CHARS".to_string(), "0".to_string()));
+        if !env.iter().any(|(k, _)| brand::same_var(k, "GRELAY_EVENT_CHARS")) {
+            env.push(("GRELAY_EVENT_CHARS".to_string(), "0".to_string()));
         }
         // Names the workflow on its Langfuse traces (tag `relay-workflow:<name>`), which the Run viewer filters by.
-        env.retain(|(k, _)| !brand::same_var(k, "RELAY_WORKFLOW"));
-        env.push(("RELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
+        env.retain(|(k, _)| !brand::same_var(k, "GRELAY_WORKFLOW"));
+        env.push(("GRELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
         // The kinds of personal data the nodes' guardrails name, so the runner keeps them out of the log and traces
         // too (it has the module, not the definition; LLM_PII_TYPES it reads itself).
         env.retain(|(k, _)| !brand::same_var(k, PII_REDACT_VAR));
@@ -1837,7 +1837,7 @@ impl App {
                     r.intro("OpenAI Responses API", "on: OpenAI models made with init_chat_model use use_responses_api=True (models the code builds another way are unchanged)");
                 }
                 if let Some(need) = crate::toolpkg::needed_version(&self.graph) {
-                    r.intro("Tool package", format!("{} tool{} imported from relay_tools (needs {} ≥ {need}); built from the library on this computer: {}", crate::toolpkg::package_tools(&self.graph).len(), if crate::toolpkg::package_tools(&self.graph).len() == 1 { "" } else { "s" }, crate::toolpkg::DIST, crate::toolpkg::version(&self.library.tools)));
+                    r.intro("Tool package", format!("{} tool{} imported from graphelier_tools (needs {} ≥ {need}); built from the library on this computer: {}", crate::toolpkg::package_tools(&self.graph).len(), if crate::toolpkg::package_tools(&self.graph).len() == 1 { "" } else { "s" }, crate::toolpkg::DIST, crate::toolpkg::version(&self.library.tools)));
                 }
                 if let Some(dir) = work_dir {
                     let tools = self.graph.project_dir_tools();
@@ -2012,7 +2012,7 @@ mod tests {
         let path = &env.iter().find(|(k, _)| k == "PYTHONPATH").unwrap().1;
         let dir = crate::toolpkg::run_dir().unwrap();
         assert!(path.starts_with(&dir.display().to_string()) && path.ends_with("/somewhere"), "{path}");
-        assert!(dir.join("relay_tools/shout.py").is_file());
+        assert!(dir.join("graphelier_tools/shout.py").is_file());
         assert_eq!(env.iter().filter(|(k, _)| k == "PYTHONPATH").count(), 1);
     }
 
@@ -2030,7 +2030,7 @@ mod tests {
         assert_eq!(told(&app).as_deref(), Some("/work/flows"));
     }
 
-    /// `RELAY_PROJECT_DIR` in Environment wins over the shell's; unset or empty means the default folder.
+    /// `GRELAY_PROJECT_DIR` in Environment wins over the shell's; unset or empty means the default folder.
     #[test]
     fn the_project_folder_comes_from_environment_then_the_shell() {
         let mut app = App::new();

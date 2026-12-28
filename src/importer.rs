@@ -2819,7 +2819,7 @@ a = A()
         i.graph.node_mut(id).unwrap().rules[0].expr = Some("state.n > 3".into());
         let p = i.graph.provenance.as_deref().unwrap();
         let out = export::patch(&i.graph, p).unwrap();
-        assert!(out.contains("def tools_condition_relay(") || out.contains("_relay("), "{out}");
+        assert!(out.contains("def tools_condition_graphelier(") || out.contains("_graphelier("), "{out}");
     }
 
     #[test]

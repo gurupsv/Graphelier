@@ -1,17 +1,23 @@
 import fnmatch
 import re
 
-# Every project tool works inside one folder: RELAY_PROJECT_DIR (Relay sets it to the folder of the saved
+
+def setting(name):
+    """An environment variable of these tools (GRELAY_...). Its earlier name, RELAY_..., still works."""
+    return os.environ.get(name) or os.environ.get(name[1:], "")
+
+
+# Every project tool works inside one folder: GRELAY_PROJECT_DIR (Graphelier sets it to the folder of the saved
 # workflow), else the folder the process runs in. This is a guard rail, not a security boundary.
-root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+root = os.path.realpath(setting("GRELAY_PROJECT_DIR") or os.getcwd())
 secret_names = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.p8", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account*.json")
 public_endings = (".example", ".sample", ".template", ".dist", ".defaults", ".pub", ".tmpl")
 skip_dirs = {".git", ".relay", ".graphelier", ".codegraph", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".idea", ".build", "DerivedData", "Pods"}
 
 
 def is_settings(full):
-    """True for Relay's own settings file (it holds API keys), wherever it is kept, and its temporary copies.
-    Relay is becoming Graphelier: the folders of both names count."""
+    """True for Graphelier's own settings file (it holds API keys), wherever it is kept, and its temporary copies.
+    The folders of its earlier name, Relay, count too."""
     full = os.path.realpath(full)
     if "settings.json" not in os.path.basename(full).lower():
         return False
@@ -59,7 +65,7 @@ def resolve(rel):
     if any(part.lower() == ".git" for part in relative(full).split("/")):
         raise ValueError(f"access to .git is not allowed: {rel}")
     if is_settings(full):
-        raise ValueError(f"{rel} is Relay's settings file (it holds API keys), so it is not read or written here")
+        raise ValueError(f"{rel} is Graphelier's settings file (it holds API keys), so it is not read or written here")
     if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))) or in_secret_folder(relative(full)):
         raise ValueError(f"{rel} looks like a secrets file (keys or credentials), so it is not read or written here. Use its template (for example .env.example) to learn the variable names")
     return full
@@ -68,7 +74,7 @@ def resolve(rel):
 def env_limit(name, fallback):
     """A size limit: the environment variable `name` (the workflow's Environment table) when it is a positive whole number,
     else this template's fallback. Every output budget of these tools goes through here, so none is fixed."""
-    raw = os.environ.get(name, "").strip().replace("_", "")
+    raw = setting(name).strip().replace("_", "")
     return int(raw) if raw.isdecimal() and int(raw) > 0 else fallback
 
 

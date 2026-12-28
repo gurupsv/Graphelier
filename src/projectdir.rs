@@ -2,9 +2,9 @@
 //!
 //! ```text
 //! my-workflow/
-//!   relay.workflow.json          the definition: settings, env names, state, tools, nodes, edges
-//!   relay.layout.json            canvas positions only (the runner never reads it)
-//!   relay.workflow.schema.json   JSON Schema for editors (written by Relay, not read back)
+//!   graphelier.workflow.json     the definition: settings, env names, state, tools, nodes, edges
+//!   graphelier.layout.json       canvas positions only (the runner never reads it)
+//!   graphelier.workflow.schema.json   JSON Schema for editors (written by Relay, not read back)
 //!   prompts/<ident>.system.md    long or multi-line text fields: system, prompt, router, question
 //!   notes/<ident>.md
 //!   nodes/<ident>.py             body of a Tool node
@@ -14,7 +14,7 @@
 //! Nodes are addressed by `ident` in edges (ids are an in-app detail). A text field in the definition is
 //! either a string or `{"file": "prompts/x.md"}`; the writer externalises everything multi-line or long, the
 //! reader accepts both anywhere. Output is deterministic (fixed key order, LF, one trailing newline per text
-//! file) so a canvas drag only changes `relay.layout.json` and a prompt edit only changes that prompt file.
+//! file) so a canvas drag only changes `graphelier.layout.json` and a prompt edit only changes that prompt file.
 //!
 //! `to_files` / `from_files` are pure (a map of relative path -> text), so they are testable without a disk;
 //! `read_dir` / `write_dir` are the thin file system layer. Secrets never appear: `env::to_json(.., false)`.
@@ -33,12 +33,12 @@ use crate::project::{self, Loaded};
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 55;
+pub const RUNTIME: u32 = 56;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
 #[cfg(test)]
-pub const MANIFEST: &str = "relay.workflow.json";
+pub const MANIFEST: &str = "graphelier.workflow.json";
 #[cfg(test)]
-pub const LAYOUT: &str = "relay.layout.json";
+pub const LAYOUT: &str = "graphelier.layout.json";
 const SCHEMA: &str = include_str!("../schemas/relay.workflow.schema.json");
 /// A text field longer than this (or with a line break) goes to its own file.
 const INLINE_MAX: usize = 100;
@@ -141,9 +141,24 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
     to_files_as(g, name, workspace, brand::WRITE)
 }
 
-/// The oldest runner this definition works with: an older one does not know the `GRELAY_` names of variables.
+/// The schema file of a folder that uses `names`.
+fn schema(names: &Names) -> String {
+    let new = &brand::GRAPHELIER;
+    SCHEMA.replace(new.schema, names.schema).replace(new.project_format, names.project_format).replace(new.runner_module, names.runner_module)
+}
+
+/// The oldest runner this definition works with: an older one knows neither the `GRELAY_` names of variables nor a
+/// subgraph saved under the new names.
 fn needed_runtime(g: &Graph, names: &Names) -> u32 {
-    if g.env.iter().any(|v| v.name.trim().starts_with("GRELAY_")) { RUNTIME } else { names.runtime }
+    let new_child = |path: &str| {
+        let at = crate::model::subgraph_dir(g.base_dir.as_deref(), path);
+        let dir = if brand::is_manifest(&at) { folder_of(&at) } else { at.clone() };
+        Names::in_dir(&dir) == Some(&brand::GRAPHELIER)
+            || (at.is_file() && crate::safefs::read_text(&at).ok().and_then(|t| json::parse(&t).ok()).is_some_and(|v| v.s("format").starts_with("graphelier-")))
+    };
+    let new = g.env.iter().any(|v| v.name.trim().starts_with("GRELAY_"))
+        || g.nodes.iter().any(|n| n.kind == Kind::Subgraph && !n.cfg.subgraph.trim().is_empty() && new_child(n.cfg.subgraph.trim()));
+    if new { names.runtime.max(brand::GRAPHELIER.runtime) } else { names.runtime }
 }
 
 /// `to_files` for a folder that uses `names`.
@@ -250,7 +265,7 @@ pub fn to_files_as(g: &Graph, name: &str, workspace: &str, names: &Names) -> Res
     ]);
     files.insert(names.manifest.into(), json::to_string_pretty(&manifest));
     files.insert(names.layout.into(), json::to_string_pretty(&layout));
-    files.insert(names.schema.into(), SCHEMA.to_string());
+    files.insert(names.schema.into(), schema(names));
     Ok(files)
 }
 
@@ -713,8 +728,8 @@ mod tests {
         assert!(err(&|f| {
             f.remove(MANIFEST);
         })
-        .contains("no relay.workflow.json"));
-        assert!(err(&|f| m(f, "\"relay-project\"", "\"other\"")).contains("not a Relay project"));
+        .contains("no graphelier.workflow.json"));
+        assert!(err(&|f| m(f, "\"graphelier-project\"", "\"other\"")).contains("not a Relay project"));
         assert!(err(&|f| m(f, "\"version\": 2", "\"version\": 9")).contains("unsupported project version 9"));
         assert!(err(&|f| m(f, &format!("\"runtime\": {}", brand::WRITE.runtime), "\"runtime\": 99")).contains("needs runtime 99"));
         assert!(err(&|f| m(f, "\"kind\": \"agent\"", "\"kind\": \"banana\"")).contains("banana"));

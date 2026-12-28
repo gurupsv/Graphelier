@@ -353,14 +353,14 @@ impl App {
                 self.graph.settings.package_tools = false;
                 changed = true;
             }
-            if kit::toggle_chip(ui, "Package (relay_tools)", self.graph.settings.package_tools) && !self.graph.settings.package_tools {
+            if kit::toggle_chip(ui, "Package (graphelier_tools)", self.graph.settings.package_tools) && !self.graph.settings.package_tools {
                 self.graph.settings.package_tools = true;
                 changed = true;
             }
         });
         if self.graph.settings.package_tools {
             let n = toolpkg::package_tools(&self.graph).len();
-            kit::hint(ui, &format!("{n} tool{} from the library {} imported from the relay_tools package instead of being written into the code (exports, CI and runs). Local runs build the package from your library; elsewhere it must be installed: Settings > Tool library > Build tool package. Tools made in this workflow, renamed copies and the built-ins stay inline.", if n == 1 { "" } else { "s" }, if n == 1 { "is" } else { "are" }));
+            kit::hint(ui, &format!("{n} tool{} from the library {} imported from the graphelier_tools package instead of being written into the code (exports, CI and runs). Local runs build the package from your library; elsewhere it must be installed: Settings > Tool library > Build tool package. Tools made in this workflow, renamed copies and the built-ins stay inline.", if n == 1 { "" } else { "s" }, if n == 1 { "is" } else { "are" }));
             for t in toolpkg::package_tools(&self.graph) {
                 match toollib::state(t, &self.library) {
                     Some(State::UpToDate) => {}
@@ -496,7 +496,7 @@ impl App {
         let ok = self.library.tools.iter().filter(|t| toolpkg::usable_id(&t.id)).count();
         kit::hint(ui, &format!("The library as a Python package ({} {}, {ok} tool{}) that workflows in Package mode import from. Relay writes the folder; publishing it (git tag, your package index) is yours. Local runs build their own copy, so nothing has to be installed on this computer.", toolpkg::DIST, toolpkg::version(&self.library.tools), if ok == 1 { "" } else { "s" }));
         if kit::button(ui, "Build tool package…", false, false) && ok > 0 {
-            if let Some(dir) = rfd::FileDialog::new().set_title("Where to write the relay-tools package").pick_folder() {
+            if let Some(dir) = rfd::FileDialog::new().set_title("Where to write the graphelier-tools package").pick_folder() {
                 let target = dir.join(toolpkg::DIST);
                 match toolpkg::write(&target, &toolpkg::files(&self.library.tools)) {
                     Ok(n) => self.show_toast(format!("Wrote {n} files to {}", target.display()), now),
@@ -714,7 +714,7 @@ mod tests {
 
     #[test]
     fn environment_variables_are_found_in_the_code_without_relays_own_settings() {
-        let code = "a = os.environ[\"PROJECT_TOKEN\"]\nb = os.environ.get('OTHER_VAR', '')\nc = os.getenv(\"PROJECT_TOKEN\")\nd = os.environ.get(\"RELAY_SHELL_TIMEOUT\")\ne = os.environ[name]\n";
+        let code = "a = os.environ[\"PROJECT_TOKEN\"]\nb = os.environ.get('OTHER_VAR', '')\nc = os.getenv(\"PROJECT_TOKEN\")\nd = os.environ.get(\"GRELAY_SHELL_TIMEOUT\")\ne = os.environ[name]\n";
         assert_eq!(infer_requires(code), vec!["PROJECT_TOKEN".to_string(), "OTHER_VAR".to_string()]);
         assert!(infer_requires("return 1").is_empty());
     }
@@ -766,14 +766,14 @@ mod tests {
         app.library = Library::load(vec![]);
         let name = app.graph.add_tool_preset("Run shell");
         assert_eq!(app.graph.add_tool_preset("Current time"), "current_time");
-        let now = crate::tooltpl::starter("relay:run_shell").unwrap();
+        let now = crate::tooltpl::starter("graphelier:run_shell").unwrap();
         let o = app.graph.tools[0].origin.clone().expect("a template of Relay is linked");
-        assert_eq!((name.as_str(), o.library.as_str(), o.version, o.hash.as_str()), ("run_shell", "relay:run_shell", now.rev, now.hash.as_str()));
+        assert_eq!((name.as_str(), o.library.as_str(), o.version, o.hash.as_str()), ("run_shell", "graphelier:run_shell", now.rev, now.hash.as_str()));
         assert!(app.graph.tools[1].origin.is_none(), "a one-off preset is not a template");
         assert_eq!(toollib::state(&app.graph.tools[0], &app.library), Some(State::UpToDate));
         // a second copy is numbered and keeps its link; Package mode leaves starter copies inline
         assert_eq!(app.graph.add_tool_preset("Run shell"), "run_shell_2");
-        assert_eq!(app.graph.tools[2].origin.as_ref().unwrap().library, "relay:run_shell");
+        assert_eq!(app.graph.tools[2].origin.as_ref().unwrap().library, "graphelier:run_shell");
         app.graph.settings.package_tools = true;
         assert!(toolpkg::package_tools(&app.graph).is_empty());
         app.graph.settings.package_tools = false;
@@ -906,7 +906,7 @@ mod tests {
         let t = page_texts(&mut app);
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         assert!(has(&t, "Workflows") && has(&t, "Update all (4)") && has(&t, "Pipeline") && has(&t, "4 out of date") && has(&t, "11 linked tools"), "{t:?}");
-        assert!(t.iter().any(|x| x.contains(&format!("code_explore: relay:code_explore has v{}", crate::tooltpl::rev("code_explore")))), "{t:?}");
+        assert!(t.iter().any(|x| x.contains(&format!("code_explore: graphelier:code_explore has v{}", crate::tooltpl::rev("code_explore")))), "{t:?}");
         assert!(t.iter().any(|x| x.contains("gone") && x.contains("couldn't")) || t.iter().any(|x| x.contains("gone")), "a missing workflow is listed with its path: {t:?}");
         // one click
         app.update_workflows(std::slice::from_ref(&dir), 1.0);
@@ -974,7 +974,7 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(texts.iter().any(|x| x == "from the library v1, edited here"), "{texts:?}");
-        assert!(texts.iter().any(|x| x == "Package (relay_tools)") && texts.iter().any(|x| x == "Embed code"), "{texts:?}");
+        assert!(texts.iter().any(|x| x == "Package (graphelier_tools)") && texts.iter().any(|x| x == "Embed code"), "{texts:?}");
         assert!(texts.iter().any(|x| x == "Save to library as v2") && texts.iter().any(|x| x == "Revert") && texts.iter().any(|x| x == "Detach"), "{texts:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }

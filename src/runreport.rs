@@ -348,7 +348,7 @@ impl RunState {
         let errors: Vec<Value> = self.lines.iter().filter(|l| l.kind == LineKind::Error).map(|l| obj(vec![("node", string(&l.node)), ("at_s", num(r3(l.at))), ("title", string(&l.title)), ("message", string(&l.body))])).collect();
         let state = self.final_json.as_deref().and_then(|t| json::parse(t).ok()).unwrap_or(Value::Null);
         let doc = obj(vec![
-            ("format", string("relay-trace/1")),
+            ("format", string("graphelier-trace/1")),
             ("workflow", string(workflow)),
             ("mode", string(if self.mock { "mock" } else { "live" })),
             ("outcome", string(sum.outcome)),
@@ -865,7 +865,7 @@ mod tests {
         r.final_json = Some(r#"{"poem":"roses"}"#.into());
         let t = r.trace_json("Demo", 130.0);
         let v = json::parse(&t).unwrap();
-        assert_eq!(v.s("format"), "relay-trace/1");
+        assert_eq!(v.s("format"), "graphelier-trace/1");
         assert_eq!((v.s("workflow").as_str(), v.s("mode").as_str(), v.s("outcome").as_str()), ("Demo", "mock", "failed"));
         assert_eq!(v.get("nodes").unwrap().arr().len(), 3, "writer twice and reviewer");
         assert_eq!(v.get("calls").unwrap().arr().len(), 4);

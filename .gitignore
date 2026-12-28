@@ -2,6 +2,8 @@
 /target/
 
 # Files Relay writes next to imported sources (never commit generated exports)
+*.graphelier.py
+*.graphelier.new.py
 *.relay.py
 *.relay.new.py
 

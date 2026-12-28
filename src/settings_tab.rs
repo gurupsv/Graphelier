@@ -247,7 +247,7 @@ impl App {
                 kit::hint(ui, "The export keeps names, non-secret values and choices, and leaves every secret value out. Share that one.");
             }
             None => {
-                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set RELAY_CONFIG_DIR to a folder you own.");
+                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set GRELAY_CONFIG_DIR to a folder you own.");
             }
         }
         kit::separator(ui);
@@ -273,7 +273,7 @@ impl App {
     }
 
     fn export_settings(&mut self, now: f64) {
-        let Some(dest) = rfd::FileDialog::new().set_title("Export settings without secrets").set_file_name("relay-settings.json").save_file() else { return };
+        let Some(dest) = rfd::FileDialog::new().set_title("Export settings without secrets").set_file_name("graphelier-settings.json").save_file() else { return };
         match write_without_secrets(&self.config, &dest) {
             Ok(()) => self.show_toast(format!("Exported to {} (secret values left out)", dest.display()), now),
             Err(e) => self.show_toast(format!("Couldn't export: {e}"), now),

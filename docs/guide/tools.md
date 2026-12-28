@@ -43,11 +43,11 @@ included. A workflow that still has an older copy of it, or of the removed **Cal
 | List directory | `list_dir` | |
 | Read file | `read_file` | Numbered lines in 300-line windows. `ranges` reads several files or ranges in one call. |
 | Search files (grep) | `grep` | Regular expressions, with globs and context. |
-| Git diff | `git_diff` | Uncommitted changes, including new files. A long answer says which `start_line` to continue from. A file with more than `RELAY_GIT_DIFF_LINES` changed lines is left out and named; ask for it with `paths=[...]`. |
+| Git diff | `git_diff` | Uncommitted changes, including new files. A long answer says which `start_line` to continue from. A file with more than `GRELAY_GIT_DIFF_LINES` changed lines is left out and named; ask for it with `paths=[...]`. |
 | Edit file | `edit_file` | Replaces text or lines, or inserts lines. `edits` makes several text replacements in one or more files in one call; a file gets all of its edits or none, and a file that fails does not hold back the others. Stale line numbers are refused. Writes are atomic; CRLF and permissions are kept. |
 | Write file | `write_file` | Creates or fully replaces a file. Replacing a long file with a fragment is refused unless `allow_shrink` is set. |
 
-**Where they work.** Inside the project directory: `RELAY_PROJECT_DIR`, or by default the folder of the saved workflow or
+**Where they work.** Inside the project directory: `GRELAY_PROJECT_DIR`, or by default the folder of the saved workflow or
 imported `.py`. Paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused. Failures come back to the
 model as `error: …` text.
 
@@ -58,20 +58,20 @@ older version of the same work. The grep tool leaves it out, List directory mark
 an agent doesn't mix that branch into its work. An agent can still read or search it by giving its path. Submodules are
 searched as before, and so is a project that is itself a worktree.
 
-**Reading other folders.** `RELAY_READ_ROOTS` names more folders that `read_file` and `grep` may read, such as dependency
+**Reading other folders.** `GRELAY_READ_ROOTS` names more folders that `read_file` and `grep` may read, such as dependency
 sources (`~/.cargo/registry/src`). Use absolute or `~` paths, separated like `PATH`. Writing tools never use them and
 secrets files stay refused.
 
 > [!WARNING]
-> What an agent reads is sent to the model provider. Name only source folders in `RELAY_READ_ROOTS`, never your home
+> What an agent reads is sent to the model provider. Name only source folders in `GRELAY_READ_ROOTS`, never your home
 > folder.
 
 ## Run shell and its policy
 
 **Run shell** (`run_shell`) runs a command in the project directory.
 
-**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks (`RELAY_SHELL_TIMEOUT`,
-`RELAY_SHELL_MAX_TIMEOUT`). Set `RELAY_SHELL_TEST_TIMEOUT` to limit a run of selected tests however long the agent asks
+**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks (`GRELAY_SHELL_TIMEOUT`,
+`GRELAY_SHELL_MAX_TIMEOUT`). Set `GRELAY_SHELL_TEST_TIMEOUT` to limit a run of selected tests however long the agent asks
 for: such a run normally takes seconds, so one that takes minutes hangs. Leave room for compiling.
 
 > [!WARNING]
@@ -102,7 +102,7 @@ for: such a run normally takes seconds, so one that takes minutes hangs. Leave r
 **Git history is not filtered.** A committed secret can still be shown by `git grep` or `git log -p`, so keep secrets out
 of the repository.
 
-The `RELAY_SHELL_*` variables tune the policy: see the
+The `GRELAY_SHELL_*` variables tune the policy: see the
 [environment reference](../reference/environment.md#shell-and-edit-tools).
 
 ## Code graph tools
@@ -139,7 +139,7 @@ contacts the server and shows what it offers, with a checkbox for each.
 **Secrets stay out of the project.** A stdio server gets only the variables you name, plus PATH and HOME. An http header
 may contain `$VAR` (`Authorization: Bearer $GITHUB_TOKEN`), read when the run starts.
 
-`RELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, there is no limit. OAuth sign-in and sampling are
+`GRELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, there is no limit. OAuth sign-in and sampling are
 not supported.
 
 ## Tool library
@@ -154,8 +154,8 @@ not supported.
 - A folder added under *Library folders* can live in git.
 - The ready-made tools appear as read-only *Starter tools*; duplicate one to make it yours.
 
-**Package mode.** With **Tool source** (State & tools) set to *Package (relay_tools)*, exports, CI and runs import library
-tools from a Python package instead of embedding their code. *Build tool package…* writes that package (`relay-tools`, one
+**Package mode.** With **Tool source** (State & tools) set to *Package (graphelier_tools)*, exports, CI and runs import library
+tools from a Python package instead of embedding their code. *Build tool package…* writes that package (`graphelier-tools`, one
 module per tool) for you to publish. Local runs build it themselves.
 
 **From a terminal or CI:**
@@ -165,7 +165,7 @@ relay --check-tools PATH...    # print outdated tools; exit 1 when there are any
 relay --update-tools PATH...   # replace untouched copies
 ```
 
-`PATH` is a project folder, a `.relay.json` file, or a folder to search. `--library DIR` adds a library folder.
+`PATH` is a project folder, a `.graphelier.json` file, or a folder to search. `--library DIR` adds a library folder.
 
 ## Updates to Relay's own tools
 
@@ -181,7 +181,7 @@ Relay's starter tools are versioned too.
 
 ## Team sharing
 
-**Settings > Team sharing** moves tools and MCP servers between people through one JSON file, `relay-share.json`. Keep it
+**Settings > Team sharing** moves tools and MCP servers between people through one JSON file, `graphelier-share.json`. Keep it
 in a folder or repository your team shares. The page also holds the **MCP servers on this computer**: *Save this
 workflow's servers here* and *Add to this workflow* copy servers in and out.
 

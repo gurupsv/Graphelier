@@ -209,7 +209,7 @@ impl Library {
         if let Some(dir) = self.dirs.first() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
             let path = dir.join(format!("{id}.json"));
-            crate::safefs::write_atomic(&path, json::to_string_pretty(&to_value(&t)).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+            crate::safefs::write_atomic(&path, crate::brand::keep_formats(json::to_string_pretty(&to_value(&t)), &path).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
         }
         match self.tools.iter_mut().find(|x| x.id == id) {
             Some(slot) => *slot = t.clone(),
@@ -253,7 +253,7 @@ fn is_ident(s: &str) -> bool {
 
 pub fn to_value(t: &LibTool) -> Value {
     obj(vec![
-        ("format", string("relay-tool")),
+        ("format", string("graphelier-tool")),
         ("revision", num(t.revision)),
         ("updated", num(t.updated as f64)),
         ("requires", Value::Arr(t.requires.iter().map(|r| string(r)).collect())),
@@ -314,7 +314,7 @@ pub enum State {
 }
 
 /// What a tool's origin names, as it is now: a tool of the library, or one of Relay's own templates
-/// (`relay:run_shell`, see `tooltpl::SOURCE_PREFIX`).
+/// (`graphelier:run_shell`, see `tooltpl::SOURCE_PREFIX`).
 #[derive(Clone, Debug)]
 pub struct Source {
     pub revision: u32,

@@ -106,7 +106,7 @@ Next: [build your first workflow](docs/guide/building-workflows.md#drawing-the-g
 A saved project includes a small runner, so it works on machines that don't have Relay:
 
 ```bash
-python runner/relay_run.py run relay.workflow.json --mock
+python runner/graphelier_run.py run graphelier.workflow.json --mock
 ```
 
 Relay runs workflows in a separate Python process, using your own Python and LangGraph version. A crash in a workflow does

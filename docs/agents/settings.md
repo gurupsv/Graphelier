@@ -13,7 +13,9 @@ project file, never a secret value), `merge`, `$VAR|fallback` model refs, tracin
 **Two names** (`src/brand.rs`): `GRELAY_X` and `RELAY_X` are one variable. The new name wins within a layer, and a higher layer
 wins whichever name it uses (`put_layer`: `merge`, `App::effective_env`). Compare names with `same_var`, read the shell with
 `brand::shell`. A started process gets both names (`brand::both`); `relay_run.alias_env` does the same on import, for the
-definition's defaults and for a retry. Exported modules have no alias. Stored names are never rewritten.
+definition's defaults and for a retry. Exported modules have no alias: generated code and the tool
+templates (`setting` in `prelude.py`) ask for the new name, then the old. Stored names are never rewritten unasked: a row with
+an old name offers *Rename* (`brand::renamed`).
 
 ### `src/config.rs`
 
@@ -46,7 +48,7 @@ the current one, `Config::active` is the one chosen last), `profile_id()` (falls
 Settings tab (`profiles_page`: profile chips with "n not set", Runs with, one card per variable with its state chips,
 own variables, add, Fill from Default, `.env` import = `import_dotenv`, delete with a second click, the *Effective
 environment* card that names the layer of each value and masks secrets, the migration notice and `move_to_workflow` for
-`PROJECT_SPECIFIC` variables such as `RELAY_PROJECT_DIR`). A profile chip next to Mock | Live in `chrome::run_controls`,
+`PROJECT_SPECIFIC` variables such as `GRELAY_PROJECT_DIR`). A profile chip next to Mock | Live in `chrome::run_controls`,
 with a "Runs with" label beside it and a hover tooltip that explains what a profile is and what "n not set" counts.
 `Meta.profile` (history) keeps the profile's **name** only; the run log has a "Profile" line and, for a Live run, a "Not
 set in this profile" note
@@ -74,7 +76,7 @@ polled each frame). The Models and History pages of the design are not built
 
 Relay's own environment `~/.relay/venv` (Settings > Python, *Create environment and use it*): `find_base` (versioned
 Pythons on `PATH` and Homebrew / MacPorts, as the Dock's `python3` is often too old), `merge_requirements` (the
-project's `runner/requirements.txt` plus what the open workflow needs; never `relay-tools`, which local runs get via
+project's `runner/requirements.txt` plus what the open workflow needs; never `graphelier-tools`, which local runs get via
 `PYTHONPATH`), `start` -> `Job` (thread: `-m venv` then `pip install -r`, no shell, run in `~/.relay`, never a project
 folder; secret-named variables removed; output in `~/.relay/venv-install.log`). UI and `poll_venv` / `use_venv` (lists
 the interpreter and selects it in the profile) are in `settings_tab.rs`.

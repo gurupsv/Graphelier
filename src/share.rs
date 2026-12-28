@@ -20,12 +20,12 @@ use crate::json::{self, num, obj, string, Value};
 use crate::mcp::{McpServer, Secret};
 use crate::toollib::{self, LibTool, Library};
 
-pub const FORMAT: &str = "relay-share";
+pub const FORMAT: &str = "graphelier-share";
 pub const VERSION: u32 = 1;
 /// Larger files are refused: a share file is a few kilobytes of text.
 pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// The name offered when exporting.
-pub const FILE_NAME: &str = "relay-share.json";
+pub const FILE_NAME: &str = "graphelier-share.json";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bundle {
@@ -205,7 +205,7 @@ pub fn read(path: &Path) -> Result<Bundle, String> {
 
 /// Write text to `path` through a temporary file, so a share folder never holds half a file.
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
-    crate::safefs::write_atomic(path, text.as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))
+    crate::safefs::write_atomic(path, crate::brand::keep_formats(text.to_string(), path).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

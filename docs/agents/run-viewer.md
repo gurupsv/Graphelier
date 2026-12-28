@@ -47,8 +47,8 @@ MB cap, no shell, answer parsed then scrubbed with `Scrubber::value`; keys and `
 environment, which is just the `LANGFUSE_*` and proxy variables of the workflow / profile / shell); `contract.rs`
 documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
-**All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `relay-workflow:<name>`:
-`relay_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Relay passes `RELAY_WORKFLOW`
+**All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename; each tag is asked for in a request of its own and the answers are merged):
+`relay_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Relay passes `GRELAY_WORKFLOW`
 (`runview::run_env`) so imported graphs get it too. The script maps LangGraph spans to passes (children of the root
 span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
 makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level

@@ -331,7 +331,7 @@ impl App {
                     for (label, names) in crate::env::PRESETS {
                         if ui.selectable_label(false, label).clicked() {
                             for (name, secret) in names {
-                                if self.config.def(name).is_none() {
+                                if !self.config.defs.iter().any(|d| crate::brand::same_var(&d.name, name)) {
                                     let _ = self.config.add_def(name, *secret, true, "");
                                 }
                             }
@@ -448,6 +448,14 @@ impl App {
                     }
                     if kit::small_button(ui, "Rename", "Renames it in every profile") {
                         self.settings_tab.prof.renaming = Some((name.to_string(), name.to_string()));
+                    }
+                    if let Some(new) = crate::brand::renamed(name).filter(|n| self.config.def(n).is_none()) {
+                        if kit::small_button(ui, &format!("Rename to {new}"), "The old name still works") {
+                            match self.config.rename_def(name, &new) {
+                                Ok(()) => changed = true,
+                                Err(e) => self.show_toast(e, now),
+                            }
+                        }
                     }
                     if kit::small_button(ui, "Remove", "Removes it from every profile") {
                         self.settings_tab.prof.confirm = Some(Confirm::Variable(name.to_string()));
@@ -786,16 +794,16 @@ mod tests {
     #[test]
     fn a_variable_of_one_workflow_moves_out_of_the_profiles() {
         let mut app = App::new();
-        app.config.set_default_vars(&[EnvVar::new("RELAY_PROJECT_DIR", "/work/proj", false), EnvVar::new("LLM_MODEL", "m", false)]);
+        app.config.set_default_vars(&[EnvVar::new("GRELAY_PROJECT_DIR", "/work/proj", false), EnvVar::new("LLM_MODEL", "m", false)]);
         app.config.from_v1 = true;
-        app.move_to_workflow("RELAY_PROJECT_DIR", 0.0);
-        assert!(app.config.def("RELAY_PROJECT_DIR").is_none() && app.config.def("LLM_MODEL").is_some());
-        assert!(app.graph.env.iter().any(|v| v.name == "RELAY_PROJECT_DIR" && v.value == "/work/proj"));
+        app.move_to_workflow("GRELAY_PROJECT_DIR", 0.0);
+        assert!(app.config.def("GRELAY_PROJECT_DIR").is_none() && app.config.def("LLM_MODEL").is_some());
+        assert!(app.graph.env.iter().any(|v| v.name == "GRELAY_PROJECT_DIR" && v.value == "/work/proj"));
         assert!(app.unsaved, "the workflow changed");
         // a value the workflow already has is kept
-        app.config.set_default_vars(&[EnvVar::new("RELAY_PROJECT_DIR", "/other", false)]);
-        app.move_to_workflow("RELAY_PROJECT_DIR", 0.0);
-        assert!(app.graph.env.iter().any(|v| v.name == "RELAY_PROJECT_DIR" && v.value == "/work/proj"));
+        app.config.set_default_vars(&[EnvVar::new("GRELAY_PROJECT_DIR", "/other", false)]);
+        app.move_to_workflow("GRELAY_PROJECT_DIR", 0.0);
+        assert!(app.graph.env.iter().any(|v| v.name == "GRELAY_PROJECT_DIR" && v.value == "/work/proj"));
     }
 
     #[test]
@@ -812,9 +820,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"env":[{"name":"RELAY_PROJECT_DIR","value":"/p","secret":false},{"name":"OPENAI_API_KEY","value":"sk-1","secret":true}],"run_mock":false}"#).unwrap();
+        std::fs::write(&path, r#"{"env":[{"name":"GRELAY_PROJECT_DIR","value":"/p","secret":false},{"name":"OPENAI_API_KEY","value":"sk-1","secret":true}],"run_mock":false}"#).unwrap();
         let mut c = config::load_from(&path);
-        assert!(c.from_v1 && c.def("RELAY_PROJECT_DIR").is_some());
+        assert!(c.from_v1 && c.def("GRELAY_PROJECT_DIR").is_some());
         config::save_to(&path, &c).unwrap();
         let mut again = config::load_from(&path);
         assert!(again.from_v1, "saving for another reason does not hide the notice");

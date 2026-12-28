@@ -378,7 +378,7 @@ impl App {
     /// Save the project. `ask` always shows the file dialog (Save as).
     pub fn save_project(&mut self, ask: bool, now: f64) {
         // A workflow built here lives in a project folder; an imported .py workflow and a workflow opened from a
-        // single .relay.json keep being saved as that file.
+        // single .json keep being saved as that file.
         let legacy_file = self.project_path.as_ref().is_some_and(|p| self.folder.is_none() && p.extension().is_some_and(|e| e == "json"));
         if self.graph.provenance.is_none() && (self.folder.is_some() || ask || !legacy_file) {
             return self.save_to_folder(ask, now);
@@ -387,14 +387,14 @@ impl App {
             (Some(p), false) => p.clone(),
             _ => {
                 let mut dlg = rfd::FileDialog::new().add_filter("Relay workflow", &["json"]).set_title("Save workflow");
-                dlg = dlg.set_file_name(format!("{}.relay.json", crate::export::slug(&self.workflow_name)));
+                dlg = dlg.set_file_name(format!("{}.graphelier.json", crate::export::slug(&self.workflow_name)));
                 if let Some(dir) = self.project_path.as_ref().and_then(|p| p.parent()) {
                     dlg = dlg.set_directory(dir);
                 }
                 let Some(mut p) = dlg.save_file() else { return };
                 if p.extension().is_none_or(|e| e != "json") {
                     let name = p.file_name().and_then(|f| f.to_str()).unwrap_or("workflow").to_string();
-                    p.set_file_name(format!("{name}.relay.json"));
+                    p.set_file_name(format!("{name}.graphelier.json"));
                 }
                 p
             }
@@ -402,7 +402,7 @@ impl App {
         if !self.may_write_file(&path, now) {
             return;
         }
-        let text = crate::project::to_json(&self.graph, &self.workflow_name, &self.workspace);
+        let text = crate::brand::keep_formats(crate::project::to_json(&self.graph, &self.workflow_name, &self.workspace), &path);
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
         match crate::safefs::write_atomic(&path, text.as_bytes(), None) {
             Ok(()) => {
@@ -1264,7 +1264,7 @@ mod smoke_tests {
         app.open_merge(6.0);
         let t = window_texts(&mut app, Tab::Graph);
         assert!(has(&t, "Choose what each change keeps") && has(&t, "Apply") && has(&t, "Back"), "{t:?}");
-        assert!(t.iter().any(|x| x.contains("relay.workflow.json") && x.contains("1 to choose")), "{t:?}");
+        assert!(t.iter().any(|x| x.contains("graphelier.workflow.json") && x.contains("1 to choose")), "{t:?}");
         assert!(t.iter().any(|x| x.starts_with("conflict: both changed it")) && t.iter().any(|x| x.contains("1 conflict still to choose")), "{t:?}");
         assert!(t.iter().any(|x| x.contains("\"recursion_limit\": 31")) && t.iter().any(|x| x.contains("\"recursion_limit\": 40")), "both versions are shown: {t:?}");
         assert!(!t.iter().any(|x| x.to_lowercase().contains("clash")), "widget ids must be unique: {t:?}");
@@ -2185,7 +2185,7 @@ mod smoke_tests {
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
         app.graph.node_mut(a).unwrap().cfg.prompt = "{state.input}".into();
-        app.graph.settings.default_model = "$RELAY_UNSET_MODEL_VAR".into();
+        app.graph.settings.default_model = "$GRELAY_UNSET_MODEL_VAR".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.project_path = Some(dir.join("flow.relay.json"));
@@ -2268,7 +2268,7 @@ mod smoke_tests {
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
         app.graph.node_mut(a).unwrap().cfg.system_prompt = "Be brief.".into();
         app.graph.node_mut(a).unwrap().cfg.prompt = "{state.input}".into();
-        app.graph.settings.default_model = "$RELAY_UNSET_MODEL_VAR".into();
+        app.graph.settings.default_model = "$GRELAY_UNSET_MODEL_VAR".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.run.python = "python3".into();
@@ -2295,7 +2295,7 @@ mod smoke_tests {
     fn a_run_with_a_project_tool_starts_commands_in_the_saved_projects_folder() {
         let Some(log) = run_with_project_tool(None) else { return };
         assert!(log.iter().any(|l| l == "where_am_i starts in /work/flows"), "{log:?}");
-        assert!(log.iter().all(|l| !l.contains("RELAY_PROJECT_DIR")), "the variable is explained by the Project directory line, not listed twice: {log:?}");
+        assert!(log.iter().all(|l| !l.contains("GRELAY_PROJECT_DIR")), "the variable is explained by the Project directory line, not listed twice: {log:?}");
         assert!(log.iter().any(|l| l.ends_with(": where_am_i")), "the run says which tools each agent has: {log:?}");
     }
 
@@ -2316,14 +2316,14 @@ mod smoke_tests {
         app.open_graph(crate::docs::blank_graph(), "Bash".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
-        app.graph.tools.push(crate::model::ToolDef { name: "where_am_i".into(), description: "The project folder".into(), returns: "str".into(), code: "return os.environ.get(\"RELAY_PROJECT_DIR\", \"\")".into(), ..Default::default() });
+        app.graph.tools.push(crate::model::ToolDef { name: "where_am_i".into(), description: "The project folder".into(), returns: "str".into(), code: "return os.environ.get(\"GRELAY_PROJECT_DIR\", \"\")".into(), ..Default::default() });
         app.graph.node_mut(a).unwrap().cfg.tools = vec!["where_am_i".into()];
         app.graph.node_mut(a).unwrap().cfg.model = "mock:offline".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.project_path = Some(PathBuf::from("/work/flows/bash.relay.json"));
         if let Some(d) = project_dir {
-            app.graph.env.push(crate::env::EnvVar::new("RELAY_PROJECT_DIR", d, false));
+            app.graph.env.push(crate::env::EnvVar::new("GRELAY_PROJECT_DIR", d, false));
         }
         app.run.python = "python3".into();
         app.run.mock = true;
@@ -2435,7 +2435,7 @@ mod smoke_tests {
         assert_eq!(app.run.status, RunStatus::Finished, "{:?}", all());
         assert!(app.run.lines.iter().any(|l| l.title == "Runtime" && l.body.contains("the code CI runs")), "{:?}", all());
         assert!(app.run.final_state.as_ref().is_some_and(|f| f.to_string().contains("from the runtime")), "{:?}", app.run.final_state);
-        let manifest = crate::safefs::runtime_dir().unwrap().join("run").join("runtime_check_relay_test").join("relay.workflow.json");
+        let manifest = crate::safefs::runtime_dir().unwrap().join("run").join("runtime_check_relay_test").join(crate::projectdir::MANIFEST);
         assert!(manifest.is_file(), "the definition of the run is written as a project: {}", manifest.display());
     }
 
@@ -2454,14 +2454,14 @@ mod smoke_tests {
         app.request_close(app.active);
         assert!(app.pending.is_some(), "closing after an export must ask");
 
-        // Imported: the .relay.py carries no layout or Environment table, so it is not a save either.
+        // Imported: the .graphelier.py carries no layout or Environment table, so it is not a save either.
         let source = dir.join("agent.py");
         let imported = crate::importer::import_python(include_str!("../fixtures/react_agent.py"), Some(&source)).unwrap();
         let mut app = App::new();
         app.open_graph(imported.graph, imported.name, true);
         app.mark_dirty(0.0);
         app.export_code(0.0);
-        assert!(dir.join("agent.relay.py").is_file());
+        assert!(dir.join("agent.graphelier.py").is_file());
         assert!(app.unsaved);
 
         let _ = std::fs::remove_dir_all(&dir);

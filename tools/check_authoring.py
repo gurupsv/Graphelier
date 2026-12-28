@@ -6,7 +6,7 @@ For every fixtures/*.relay.json and workflows/*.relay.json project it
      nodes and edges match the project,
   3. runs it through tools/relay_runner.py with the offline mock model (answering human-input pauses),
   4. parity with the standalone runtime: exports the same project as a folder (`relay --export-project`), builds the graph
-     with the folder's runner/relay_run.py and checks that it has the same State, nodes and edges as the generated module,
+     with the folder's runner/graphelier_run.py and checks that it has the same State, nodes and edges as the generated module,
      then runs it with the mock model and checks that the same nodes ran in the same order with the same updates and the
      same final state.
 """
@@ -46,7 +46,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     import importlib
 
     sys.modules.pop("workflow", None)
-    os.environ["RELAY_MOCK_LLM"] = "1"
+    os.environ["GRELAY_MOCK_LLM"] = "1"
     import langchain.chat_models as cm
     from langchain_core.language_models.chat_models import BaseChatModel  # noqa: F401
 
@@ -90,7 +90,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
         root = os.path.join(tmp, "project")
         os.makedirs(os.path.dirname(os.path.join(root, shared)), exist_ok=True)
         open(os.path.join(root, shared), "w").write("Follow the project's conventions.\n")
-        run_env["RELAY_PROJECT_DIR"] = root
+        run_env["GRELAY_PROJECT_DIR"] = root
     p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "relay_runner.py"), mod_path, "--mock", "--input", json.dumps(state)],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=run_env)
     events = []
@@ -109,8 +109,8 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     done = subprocess.run([RELAY, "--export-project", proj_path, folder], capture_output=True, text=True)
     check(done.returncode == 0, f"{name}: relay --export-project succeeds {done.stderr.strip()}")
     sys.path.insert(0, os.path.join(folder, "runner"))
-    sys.modules.pop("relay_run", None)
-    import relay_run
+    sys.modules.pop("graphelier_run", None)
+    import graphelier_run as relay_run
     import typing
 
     defn = relay_run.load_definition(folder)
@@ -133,7 +133,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     env = dict(run_env)
     for k in ("GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"):
         env.pop(k, None)
-    rt = subprocess.run([sys.executable, os.path.join(folder, "runner", "relay_run.py"), "run", os.path.join(folder, "relay.workflow.json"), "--mock", "--quiet", "--human", f"file:{answers_path}",
+    rt = subprocess.run([sys.executable, os.path.join(folder, "runner", "graphelier_run.py"), "run", os.path.join(folder, "graphelier.workflow.json"), "--mock", "--quiet", "--human", f"file:{answers_path}",
                          "--events", events_path, "--input", json.dumps(state)], capture_output=True, text=True, env=env, cwd=folder)
     check(rt.returncode == 0, f"{name}: runtime mock run exits 0 ({rt.returncode})" + ("" if rt.returncode == 0 else f" {rt.stderr[-300:]}"))
     rt_events = [json.loads(line) for line in open(events_path)] if os.path.exists(events_path) else []

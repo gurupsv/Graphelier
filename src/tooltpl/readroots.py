@@ -1,6 +1,6 @@
-# Folders outside the project that may be READ, such as where the dependencies' sources are: RELAY_READ_ROOTS, absolute
+# Folders outside the project that may be READ, such as where the dependencies' sources are: GRELAY_READ_ROOTS, absolute
 # (or ~) paths separated like PATH. Unset: none. Writing tools never look here.
-read_roots = [os.path.realpath(p) for p in (os.path.expanduser(x.strip()) for x in os.environ.get("RELAY_READ_ROOTS", "").split(os.pathsep)) if os.path.isabs(p)]
+read_roots = [os.path.realpath(p) for p in (os.path.expanduser(x.strip()) for x in setting("GRELAY_READ_ROOTS").split(os.pathsep)) if os.path.isabs(p)]
 
 
 def in_roots(full):
@@ -36,7 +36,7 @@ def resolve_read(rel):
     if any(part.lower() == ".git" for part in full.split(os.sep)):
         raise ValueError(f"access to .git is not allowed: {rel}")
     if is_settings(full):
-        raise ValueError(f"{rel} is Relay's settings file (it holds API keys), so it is not read here")
+        raise ValueError(f"{rel} is Graphelier's settings file (it holds API keys), so it is not read here")
     if is_secret(os.path.basename(full)) or is_secret(os.path.basename(rel.rstrip("/"))) or in_secret_folder(full):
         raise ValueError(f"{rel} looks like a secrets file (keys or credentials), so it is not read here")
     return full

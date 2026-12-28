@@ -529,7 +529,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                     t.push_str("    return json.dumps(result[\"structured_response\"], ensure_ascii=False)\n");
                 }
                 // lets a tracer nest what the sub-agent does under the call
-                t.push_str(&format!("\n\n{name}.metadata = {{\"relay_agent\": {}}}\n", py_str(&n.ident)));
+                t.push_str(&format!("\n\n{name}.metadata = {{\"graphelier_agent\": {}}}\n", py_str(&n.ident)));
                 t
             });
             if asked == Some(Asked::Only) {
@@ -735,7 +735,7 @@ pub const SUBGRAPH_HELPER: &str = r#"def _subgraph_call(graph, state, inputs, ou
     """Runs a subgraph as one step: its input is `start` (its own initial values) with `inputs` [(its key, this
     workflow's key)] filled from the state; returns `outputs` [(this workflow's key, its key)] from its final state."""
     steps = [name for name in graph.nodes if name != "__start__"]  # the run log shows these under this node
-    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}}, {"metadata": {"relay_steps": steps}})
+    result = graph.invoke({**start, **{key: state[here] for key, here in inputs if here in state}}, {"metadata": {"graphelier_steps": steps}})
     return {here: result[key] for here, key in outputs if key in result}
 "#;
 
@@ -744,7 +744,7 @@ const SUBGRAPH_MODULE_HELPER: &str = r#"def _subgraph_module(name, source):
     """A subgraph's generated module, run from its source text (kept in this file so it stays standalone)."""
     import types
 
-    module = types.ModuleType(f"relay_subgraph_{name}")
+    module = types.ModuleType(f"graphelier_subgraph_{name}")
     exec(compile(source, f"<subgraph {name}>", "exec"), module.__dict__)
     return module
 "#;
@@ -900,8 +900,8 @@ pub fn subgraph_def(g: &crate::model::Graph, n: &Node, state: &str) -> String {
 /// tool body starts with `state = _state()`. A context variable, because the agent runs a graph of its own (LangGraph's
 /// `InjectedState` would give that graph's messages, not the workflow's keys); tool calls in worker threads see it.
 /// Same text in `tools/relay_run.py`.
-pub const STATE_HELPER: &str = r#"_STATE = contextvars.ContextVar("relay_state", default=None)
-_WRITES = contextvars.ContextVar("relay_writes", default=None)
+pub const STATE_HELPER: &str = r#"_STATE = contextvars.ContextVar("graphelier_state", default=None)
+_WRITES = contextvars.ContextVar("graphelier_writes", default=None)
 
 
 def _state() -> dict:
@@ -966,8 +966,8 @@ const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"
 
 pub const SHARED_PROMPT_HELPER: &str = r#"@lru_cache(maxsize=None)
 def _shared_file(name: str) -> str:
-    """The text of the shared instructions file, which must be inside RELAY_PROJECT_DIR (else the current folder)."""
-    root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    """The text of the shared instructions file, which must be inside GRELAY_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("GRELAY_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
     path = os.path.realpath(os.path.join(root, name))
     up = os.path.relpath(path, root)
     if up == ".." or up.startswith(".." + os.sep):
@@ -1081,7 +1081,7 @@ pub const CALL_LIMITS_HELPER: &str = r#"def _call_limits(model: int = 0, tools: 
     from langchain.agents.middleware import AgentMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
     from langchain_core.messages import HumanMessage
 
-    # Relay's tools that only look; any other tool may change or run something, so it ends a streak
+    # Graphelier's tools that only look; any other tool may change or run something, so it ends a streak
     looks = {"list_dir", "read_file", "grep", "git_diff", "code_explore", "code_search", "code_node", "code_calls", "code_tests"}
 
     class _Warning(AgentMiddleware):
@@ -1323,20 +1323,20 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro, loop=None):
-        raw = os.environ.get("RELAY_MCP_TIMEOUT", "").strip()
+        raw = (os.environ.get("GRELAY_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
         try:
-            seconds = float(raw) if raw else None  # unset: no timeout of Relay's own
+            seconds = float(raw) if raw else None  # unset: no timeout of our own
         except ValueError:
             seconds = 0
         if seconds is not None and not seconds > 0:
             coro.close()
-            raise ValueError(f"MCP server {name}: RELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
+            raise ValueError(f"MCP server {name}: GRELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
         async def limited():
             try:
                 return await asyncio.wait_for(coro, seconds)
             except asyncio.TimeoutError:
-                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (RELAY_MCP_TIMEOUT)") from None
+                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRELAY_MCP_TIMEOUT)") from None
 
         if loop is not None:  # a kept session lives on its own loop
             return asyncio.run_coroutine_threadsafe(limited(), loop).result()
