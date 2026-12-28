@@ -50,17 +50,30 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 54  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
-FORMAT = "relay-project"
-SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
-MANIFEST = "relay.workflow.json"
-LAYOUT = "relay.layout.json"
+RUNTIME_VERSION = 55  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+# The names of the files and formats, the ones that win first: Relay is being renamed to Graphelier, both are read (src/brand.rs).
+FORMATS = ("graphelier-project", "relay-project")
+SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
+MANIFESTS = ("graphelier.workflow.json", "relay.workflow.json")
 DEFAULT_MODEL = "$LLM_MODEL|anthropic:claude-sonnet-5-5"
 ROUTER_TEMPERATURE_VAR = "LLM_ROUTER_TEMPERATURE"  # nodegen::ROUTER_TEMPERATURE_VAR
 MESSAGES_TYPE = "Annotated[list[AnyMessage], add_messages]"
 CLEARED_PLACEHOLDER = "[earlier tool output cleared to save context; run the command again if you need it]"
 
 EXIT_FAILED, EXIT_BAD, EXIT_HUMAN, EXIT_TIMEOUT = 1, 2, 3, 4
+
+
+def alias_env(env):
+    """Give each `RELAY_X` / `GRELAY_X` variable of `env` its other name too, so that code which knows only one of them works.
+    The new name (GRELAY_) wins, unless it is empty and the old one is not (brand::lookup). Returns `env`."""
+    for name in [k for k in env if k.startswith(("RELAY_", "GRELAY_"))]:
+        rest = name.split("_", 1)[1]
+        value = env.get("GRELAY_" + rest) or env.get("RELAY_" + rest) or ""
+        env["GRELAY_" + rest] = env["RELAY_" + rest] = value
+    return env
+
+
+alias_env(os.environ)  # on import: relay_runner.py and runner/graph.py never reach main()
 
 # Keep the real stdout for the result; anything the workflow prints goes to stderr.
 _out = sys.stdout
@@ -242,11 +255,16 @@ def check_ref(p):
         raise DefinitionError(f"“{p}” can't be used as a text file: only files under prompts/, notes/, nodes/ and tools/ (and description.md) can")
 
 
+def manifest_in(folder):
+    """The definition file of a project folder; the name of a missing one is what Relay writes."""
+    return next((folder / m for m in MANIFESTS if (folder / m).is_file()), folder / MANIFESTS[-1])
+
+
 def load_definition(arg):
     """Parse the definition file `arg` (its project folder is accepted too) and the files it refers to."""
     manifest = Path(arg)
     if manifest.is_dir():
-        manifest = manifest / MANIFEST
+        manifest = manifest_in(manifest)
     if not manifest.is_file():
         raise DefinitionError(f"the workflow file {manifest} does not exist")
     base = manifest.parent.resolve()
@@ -282,10 +300,10 @@ def load_definition(arg):
         v = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise DefinitionError(f"{manifest.name} is not valid JSON ({e})") from None
-    if not isinstance(v, dict) or v.get("format") not in (FORMAT, SINGLE_FORMAT):
-        raise DefinitionError(f"{manifest.name} is not a Relay project (expected \"format\": \"{FORMAT}\")")
+    if not isinstance(v, dict) or v.get("format") not in FORMATS + SINGLE_FORMATS:
+        raise DefinitionError(f"{manifest.name} is not a Relay project (expected \"format\": \"{FORMATS[-1]}\")")
     ids = {}  # a single-file workflow's edges name nodes by id
-    if v.get("format") == SINGLE_FORMAT:
+    if v.get("format") in SINGLE_FORMATS:
         ids = {n.get("id"): str(n.get("ident", "")) for n in v.get("nodes") or [] if isinstance(n, dict)}
     version = v.get("version", 0)
     if not isinstance(version, int) or version < 1 or version > 2:
@@ -1358,6 +1376,7 @@ def exec_namespace():
 
 
 PACKAGE_MODULE = "relay_tools"
+NEW_PACKAGE_MODULE = "graphelier_tools"  # used when only that one is installed
 
 
 def from_package(d, t):
@@ -1371,7 +1390,12 @@ def package_tool(t):
     import importlib
 
     try:
-        pkg = importlib.import_module(PACKAGE_MODULE)
+        try:
+            pkg = importlib.import_module(PACKAGE_MODULE)
+        except ModuleNotFoundError as e:
+            if e.name != PACKAGE_MODULE:
+                raise
+            pkg = importlib.import_module(NEW_PACKAGE_MODULE)
     except ImportError:
         raise DefinitionError(
             f"tool “{t.name}” comes from the {PACKAGE_MODULE} package (this workflow's Tool source is Package) and it is not installed: pip install relay-tools, or build it in Relay (Settings > Tool library > Build tool package) and put its folder on PYTHONPATH"
@@ -1685,7 +1709,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         rel = c["subgraph"].strip()
         path = Path(rel) if Path(rel).is_absolute() else d.base / rel
-        target = path if path.is_file() and path.suffix == ".json" else path / MANIFEST
+        target = path if path.is_file() and path.suffix == ".json" else manifest_in(path)
         if not rel or not target.is_file():
             raise DefinitionError(f"{n.name}: the subgraph project “{rel}” does not exist")
         target = target.resolve()
@@ -1822,7 +1846,7 @@ def environment(d):
     for v in d.env:
         if v["name"].strip() and v["value"] and not v["secret"] and v["name"].strip() not in env:
             env[v["name"].strip()] = v["value"]
-    return env
+    return alias_env(env)
 
 
 def declared_env(d, env):
@@ -4184,6 +4208,7 @@ def cmd_run(args):
     env = environment(d)
     applied = [k for k in env if k not in os.environ]
     os.environ.update({k: env[k] for k in applied})  # defaults written in the definition; everything else is already in the process environment
+    listed = sum(1 for k in applied if not (k.startswith("GRELAY_") and k[1:] in applied))  # one with two names counts once
     if not mock:
         for note in env_notes(d):
             print(f"warning: {note}", file=sys.stderr)
@@ -4229,7 +4254,7 @@ def cmd_run(args):
             print("warning: pause before / after are ignored in this runner (there is nobody to continue)", file=sys.stderr)
         track_publishers()
         app = build_app(d, ignore_breakpoints=True)
-        rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {len(applied)} variable(s) from the definition" if applied else ""), always=True)
+        rep.say(f"{d.name}: {len(d.nodes)} nodes, {'offline mock model' if mock else 'real models'}" + (f", {listed} variable(s) from the definition" if applied else ""), always=True)
         emit(event="start", graph=d.name, controls=False)
         durable = durable_checkpoints()
         if args.resume and not durable:

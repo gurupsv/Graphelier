@@ -107,7 +107,7 @@ impl App {
         } else if file.is_empty() {
             kit::hint(ui, "For example AGENTS.md. Empty uses LLM_SHARED_PROMPT_FILE, if set.");
         } else {
-            kit::hint(ui, &self.shared_file_status(file, &|k| std::env::var(k).ok()));
+            kit::hint(ui, &self.shared_file_status(file, &crate::brand::shell));
         }
         ui.add_space(4.0);
         changed |= kit::area(ui, "Text", &mut self.graph.settings.shared_prompt, 3, false);
@@ -124,7 +124,7 @@ impl App {
                 if dir.is_relative() {
                     return format!("{var} (from {from}) is not an absolute path, so the file can't be checked here.");
                 }
-                let secret = self.graph.env.iter().chain(&self.profile_vars()).any(|v| v.name.trim() == var && v.secret);
+                let secret = self.graph.env.iter().chain(&self.profile_vars()).any(|v| crate::brand::same_var(v.name.trim(), var) && v.secret);
                 let shown = if secret { "the folder".to_string() } else { value };
                 (dir, format!("{shown} ({var} from {from})"))
             }
@@ -168,7 +168,7 @@ impl App {
             });
         });
         ui.data_mut(|d| d.insert_temp(key, chosen.clone()));
-        let rows = crate::ci::check(&used, &self.config, &chosen, &|k| std::env::var(k).ok());
+        let rows = crate::ci::check(&used, &self.config, &chosen, &crate::brand::shell);
         let mut changed = false;
         let mut declare: Option<usize> = None;
         for (u, st) in &rows {

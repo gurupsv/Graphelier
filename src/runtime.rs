@@ -7,6 +7,8 @@ use crate::model::{Graph, Kind};
 use crate::projectdir::Files;
 
 pub const RELAY_RUN_PY: &str = include_str!("../tools/relay_run.py");
+/// The runner of a new folder (`brand::WRITE`), for the tests.
+#[cfg(test)]
 pub const RUNNER_FILE: &str = "runner/relay_run.py";
 pub const REQUIREMENTS_FILE: &str = "runner/requirements.txt";
 
@@ -151,8 +153,8 @@ pub fn requirements(g: &Graph) -> String {
 }
 
 /// The files that make a project folder runnable on its own: the runtime and its requirements.
-pub fn runner_files(g: &Graph) -> Files {
-    Files::from([(RUNNER_FILE.to_string(), RELAY_RUN_PY.to_string()), (REQUIREMENTS_FILE.to_string(), requirements(g))])
+pub fn runner_files(g: &Graph, names: &crate::brand::Names) -> Files {
+    Files::from([(names.runner.to_string(), RELAY_RUN_PY.to_string()), (REQUIREMENTS_FILE.to_string(), requirements(g))])
 }
 
 #[cfg(test)]
@@ -182,7 +184,7 @@ mod tests {
     fn folder(g: &Graph, tag: &str) -> PathBuf {
         let dir = scratch(tag);
         let mut files = projectdir::to_files(g, "Test flow", "").unwrap();
-        files.extend(runner_files(g));
+        files.extend(runner_files(g, crate::brand::WRITE));
         projectdir::write_dir(&dir, &files, &Default::default()).unwrap();
         dir
     }
@@ -320,6 +322,67 @@ mod tests {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "[{\"page\": 1, \"of\": 2}, \"half way\"]");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A tool that knows only one name of a variable sees it whichever name it was set under.
+    #[test]
+    fn a_variable_works_under_its_old_and_its_new_name() {
+        if python().is_none() {
+            return;
+        }
+        let mut g = one_tool("import os\nreturn {\"note\": os.environ.get(\"RELAY_TEST_ALIAS\", \"-\") + \" \" + os.environ.get(\"GRELAY_TEST_ALIAS\", \"-\")}");
+        let dir = folder(&g, "alias");
+        let note = |dir: &Path, env: &[(&str, &str)]| {
+            let r = run(dir, &["run", "--mock"], env);
+            assert_eq!(r.code, 0, "{}", r.stderr);
+            json::parse(&r.stdout).unwrap().s("note")
+        };
+        assert_eq!(note(&dir, &[]), "- -");
+        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old")]), "old old");
+        assert_eq!(note(&dir, &[("GRELAY_TEST_ALIAS", "new")]), "new new");
+        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old"), ("GRELAY_TEST_ALIAS", "new")]), "new new");
+        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old"), ("GRELAY_TEST_ALIAS", "")]), "old old");
+        // the definition's value is a default, whichever name the process sets
+        g.env.push(EnvVar::new("GRELAY_TEST_ALIAS", "table", false));
+        let dir2 = folder(&g, "alias-table");
+        assert_eq!(note(&dir2, &[]), "table table");
+        assert_eq!(note(&dir2, &[("RELAY_TEST_ALIAS", "process")]), "process process");
+        let r = run(&dir2, &["run", "--mock"], &[]);
+        assert!(r.stderr.contains("1 variable(s) from the definition"), "{}", r.stderr);
+        for d in [dir, dir2] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// The runner reads a folder written with the new names, as the workflow and as a subgraph.
+    #[test]
+    fn a_folder_with_the_new_names_runs_and_works_as_a_subgraph() {
+        let names = &crate::brand::GRAPHELIER;
+        let root = scratch("new-names");
+        let child = one_tool("return {\"note\": \"from the child\"}");
+        let mut files = projectdir::to_files_as(&child, "Child", "", names).unwrap();
+        files.extend(runner_files(&child, names));
+        projectdir::write_dir(&root.join("child"), &files, &Default::default()).unwrap();
+        let mut g = Graph::default();
+        let s = g.add_node(Kind::Start, pos2(0.0, 0.0));
+        let n = g.add_node(Kind::Subgraph, pos2(0.0, 100.0));
+        let e = g.add_node(Kind::End, pos2(0.0, 200.0));
+        g.node_mut(n).unwrap().cfg.subgraph = "../child".into();
+        g.state_fields.push(("note".into(), "str".into()));
+        assert!(g.connect(s, 0, n, 0) && g.connect(n, 0, e, 0));
+        let mut files = projectdir::to_files(&g, "Parent", "").unwrap();
+        files.extend(runner_files(&g, crate::brand::WRITE));
+        projectdir::write_dir(&root.join("parent"), &files, &Default::default()).unwrap();
+        g.base_dir = Some(root.join("parent"));
+        assert_eq!((subgraphs(&g).0.len(), subgraphs(&g).1), (1, vec![]));
+        if python().is_some() {
+            for (dir, runner) in [("child", names.runner), ("parent", RUNNER_FILE)] {
+                let o = Command::new("python3").arg(root.join(dir).join(runner)).arg("run").arg(root.join(dir)).arg("--mock").output().unwrap();
+                let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                assert!(o.status.success() && out.contains("from the child"), "{dir}: {out}\n{err}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// Events carry the start of long texts, or all of them with `RELAY_EVENT_CHARS=0` (what Relay sets for its runs).
@@ -588,6 +651,15 @@ except ValueError as error:
     #[test]
     fn the_embedded_runtime_has_the_version_the_definitions_ask_for() {
         assert_eq!(embedded_version(), Some(projectdir::RUNTIME), "bump RUNTIME_VERSION in tools/relay_run.py and projectdir::RUNTIME together");
+    }
+
+    #[test]
+    fn the_runtime_knows_the_same_names() {
+        let list = |f: fn(&crate::brand::Names) -> &'static str| crate::brand::ALL.map(|n| format!("\"{}\"", f(n))).join(", ");
+        assert!(RELAY_RUN_PY.contains(&format!("\nFORMATS = ({})\n", list(|n| n.project_format))));
+        assert!(RELAY_RUN_PY.contains(&format!("\nMANIFESTS = ({})\n", list(|n| n.manifest))));
+        assert_eq!(crate::brand::ALL.map(|n| n.runtime).into_iter().max(), Some(projectdir::RUNTIME));
+        assert!(crate::brand::ALL.iter().all(|n| n.runner == format!("runner/{}.py", n.runner_module)));
     }
 
     #[test]
@@ -990,7 +1062,7 @@ except ValueError as error:
         assert_eq!(json::parse(&String::from_utf8_lossy(&j.stdout)).unwrap().get("nodes").map(|n| n.arr().len()), Some(g.nodes.len()));
         // a definition that needs a newer runtime is refused with exit code 2
         let manifest = dir.join(projectdir::MANIFEST);
-        let t = std::fs::read_to_string(&manifest).unwrap().replace(&format!("\"runtime\": {}", projectdir::RUNTIME), "\"runtime\": 99");
+        let t = std::fs::read_to_string(&manifest).unwrap().replace(&format!("\"runtime\": {}", crate::brand::WRITE.runtime), "\"runtime\": 99");
         std::fs::write(&manifest, t).unwrap();
         let o = Command::new("python3").arg(dir.join(RUNNER_FILE)).arg("validate").arg(&manifest).current_dir(&dir).output().unwrap();
         assert_eq!(o.status.code(), Some(2));

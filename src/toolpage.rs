@@ -74,7 +74,7 @@ pub fn infer_requires(code: &str) -> Vec<String> {
             let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
             let Some(end) = rest[1..].find(q) else { continue };
             let name = &rest[1..1 + end];
-            if crate::env::valid_name(name) && !name.starts_with("RELAY_") && !out.iter().any(|n| n == name) {
+            if crate::env::valid_name(name) && !crate::brand::is_own_var(name) && !out.iter().any(|n| n == name) {
                 out.push(name.to_string());
             }
         }
@@ -203,7 +203,7 @@ impl App {
         if self.graph.provenance.is_some() {
             return;
         }
-        let target = if self.folder.is_some() || p.file_name().is_some_and(|f| f == crate::projectdir::MANIFEST) { crate::projectdir::folder_of(&p) } else { p };
+        let target = if self.folder.is_some() || crate::brand::is_manifest(&p) { crate::projectdir::folder_of(&p) } else { p };
         let s = std::fs::canonicalize(&target).unwrap_or(target).display().to_string();
         if self.config.remember_project(&s) {
             self.save_config(now);
@@ -221,7 +221,7 @@ impl App {
             .iter()
             .map(|p| {
                 let path = std::path::PathBuf::from(p);
-                let manifest = if path.is_dir() { path.join(crate::projectdir::MANIFEST) } else { path.clone() };
+                let manifest = if path.is_dir() { crate::projectdir::manifest_in(&path) } else { path.clone() };
                 WfRow { scan: toolsync::scan(&path, &self.library), open: self.find_doc_by_path(&manifest).is_some(), path }
             })
             .collect();

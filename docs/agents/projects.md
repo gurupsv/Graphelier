@@ -11,6 +11,12 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 | Used by | tabs opened from a single file, `--dump` / CLI, fixture tests | New, Open folder, Save, the external-change watcher, merge (`folder.rs`) |
 | Imported graphs | still saved as the single file | refused |
 
+**Two sets of names** (`src/brand.rs`, `docs/RENAME_PLAN.md`). A folder uses `relay.*` or `graphelier.*` names (`Names`: manifest,
+layout, schema, runner, formats). `projectdir::read_dir` finds the set from the manifest (`Opened::names`; both present: the new
+one, with a warning), `Folder::names` keeps it, and Save, merge, the runner update, CI files and `toolsync` write that set, so
+no file is renamed. `to_files` and new folders use `brand::WRITE` (still the old set); `to_files_as` takes a set. `runtime` in the
+manifest is the set's `Names::runtime`, or the newest when a variable is called `GRELAY_*`: old runners do not know that name.
+
 ## Document tabs (`src/docs.rs`)
 
 `Doc` holds everything per workflow; `App::docs` / `active` with switch / open / close.

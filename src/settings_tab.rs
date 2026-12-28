@@ -438,7 +438,7 @@ impl App {
         let file = self.folder.as_ref().and_then(|_| crate::safefs::read_text(&path).ok());
         // Models chosen by a variable are resolved with what a run would get.
         let env = self.effective_env();
-        let lookup = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok());
+        let lookup = |name: &str| env.iter().find(|(n, _)| crate::brand::same_var(n, name)).map(|(_, v)| v.clone()).or_else(|| crate::brand::shell(name));
         // `Graph` is not `Clone`: the variables' values go into a list of extra packages instead.
         let mut packages: Vec<&str> = vec![];
         let (children, _) = crate::runtime::subgraphs(&self.graph);

@@ -245,7 +245,7 @@ impl App {
     /// The variables the selected profile provides to a run: the **second layer** of the effective environment
     /// (the shell is the first, the workflow's own values the third).
     pub fn profile_vars(&self) -> Vec<EnvVar> {
-        self.config.profile_vars(&self.profile_id(), &|k| std::env::var(k).ok())
+        self.config.profile_vars(&self.profile_id(), &crate::brand::shell)
     }
 
     /// The variables a local run gets, by name: the profile's, overridden by the workflow's own (an empty value
@@ -259,22 +259,9 @@ impl App {
         // The profile's values are all passed, an empty one included (it overrides the shell on purpose); a workflow
         // value that is empty means "not set here" and lets the profile's through.
         let mut out: Vec<(String, String)> = vec![];
-        for v in self.config.profile_vars(id, &|k| std::env::var(k).ok()) {
-            let name = v.name.trim().to_string();
-            if name.is_empty() {
-                continue;
-            }
-            match out.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = v.value,
-                None => out.push((name, v.value)),
-            }
-        }
-        for (name, value) in crate::env::merge(&[], &self.graph.env) {
-            match out.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = value,
-                None => out.push((name, value)),
-            }
-        }
+        let profile = self.config.profile_vars(id, &crate::brand::shell).into_iter().map(|v| (v.name.trim().to_string(), v.value)).filter(|(n, _)| !n.is_empty());
+        crate::brand::put_layer(&mut out, profile.collect());
+        crate::brand::put_layer(&mut out, crate::env::merge(&[], &self.graph.env));
         out
     }
 
@@ -343,7 +330,7 @@ impl App {
 
     /// Opens the workflow a subgraph node runs, given the file that defines it, or switches to its tab.
     pub(crate) fn open_subgraph(&mut self, manifest: &Path, now: f64) {
-        if manifest.file_name().is_some_and(|f| f == crate::projectdir::MANIFEST) {
+        if crate::brand::is_manifest(manifest) {
             self.open_folder(manifest.parent().unwrap_or(manifest), now);
         } else if let Some(i) = self.find_doc_by_path(manifest) {
             self.switch_to(i);

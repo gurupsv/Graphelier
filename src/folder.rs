@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use egui::{pos2, vec2, Align2, Color32, Id, Key, Rect, RichText, Stroke, Ui};
 
+use crate::brand::{self, Names};
 use crate::app::App;
 use crate::ci::{self, Extras};
 use crate::icons::{self, Icon};
@@ -38,6 +39,8 @@ pub struct Folder {
     pub dir: PathBuf,
     /// Text of every file as last read or written (what "changed outside Relay" is measured against).
     pub baseline: Files,
+    /// The file names this folder uses; a Save keeps them.
+    pub names: &'static Names,
     /// Every file Relay wrote or read here: the only ones it may delete.
     pub owned: BTreeSet<String>,
     stamp: Stamp,
@@ -49,13 +52,13 @@ pub struct Folder {
 }
 
 impl Folder {
-    fn new(dir: PathBuf, baseline: Files, owned: BTreeSet<String>) -> Folder {
+    fn new(dir: PathBuf, names: &'static Names, baseline: Files, owned: BTreeSet<String>) -> Folder {
         let stamp = stamp_of(&dir, baseline.keys());
-        Folder { dir, baseline, owned, stamp, checked: f64::NEG_INFINITY, failed: None, merge: None }
+        Folder { dir, names, baseline, owned, stamp, checked: f64::NEG_INFINITY, failed: None, merge: None }
     }
 
     pub fn manifest(&self) -> PathBuf {
-        self.dir.join(projectdir::MANIFEST)
+        self.dir.join(self.names.manifest)
     }
 
     /// The files that are on disk with a text this tab has neither read nor written. The texts are compared, not size
@@ -261,31 +264,31 @@ struct Written {
     notes: Vec<String>,
 }
 
-fn write_project(dir: &Path, g: &Graph, name: &str, workspace: &str, previous: &BTreeSet<String>, runner: bool, extras: Extras) -> Result<Written, String> {
-    let files = projectdir::to_files(g, name, workspace)?;
+fn write_project(dir: &Path, g: &Graph, name: &str, workspace: &str, (names, previous): (&'static Names, &BTreeSet<String>), runner: bool, extras: Extras) -> Result<Written, String> {
+    let files = projectdir::to_files_as(g, name, workspace, names)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     let report = projectdir::write_dir(dir, &files, previous)?;
     let mut notes = vec![];
     if runner {
-        notes.extend(write_runner(dir, g)?);
-        write_missing(dir, &scaffold_files(g, name))?;
+        notes.extend(write_runner(dir, g, names)?);
+        write_missing(dir, &scaffold_files(g, name, names))?;
     }
     if extras.ci {
-        notes.push(write_ci(dir, g, name)?);
+        notes.push(write_ci(dir, g, name, names)?);
     }
     if extras.langgraph {
-        notes.push(write_langgraph(dir, name)?);
+        notes.push(write_langgraph(dir, name, names)?);
     }
     let owned = files.keys().cloned().collect();
     // The schema is only ever written, so an edit of it is not an edit of the workflow.
-    let baseline: Files = files.into_iter().filter(|(k, _)| k != projectdir::SCHEMA_FILE).collect();
-    Ok(Written { folder: Folder::new(dir.to_path_buf(), baseline, owned), report, notes })
+    let baseline: Files = files.into_iter().filter(|(k, _)| k != names.schema).collect();
+    Ok(Written { folder: Folder::new(dir.to_path_buf(), names, baseline, owned), report, notes })
 }
 
 /// The files a project folder gets once, next to the runner: README, `.env.example`, `.gitignore`.
-pub fn scaffold_files(g: &Graph, name: &str) -> Files {
+pub fn scaffold_files(g: &Graph, name: &str, names: &Names) -> Files {
     Files::from([
-        ("README.md".to_string(), ci::readme(g, name, &crate::export::slug(name))),
+        ("README.md".to_string(), ci::readme(g, name, &crate::export::slug(name), names)),
         (".env.example".to_string(), ci::env_example(g)),
         (".gitignore".to_string(), ci::gitignore().to_string()),
     ])
@@ -298,7 +301,7 @@ fn write_missing(dir: &Path, files: &Files) -> Result<Vec<String>, String> {
 }
 
 /// The Actions workflow at the repository root; an existing one is left alone. Says what happened.
-fn write_ci(dir: &Path, g: &Graph, name: &str) -> Result<String, String> {
+fn write_ci(dir: &Path, g: &Graph, name: &str, names: &Names) -> Result<String, String> {
     let (path, rel) = ci::workflow_path(dir, &crate::export::slug(name));
     let shown = path.strip_prefix(dir.parent().unwrap_or(dir)).unwrap_or(&path).display().to_string();
     if !ci::safe_rel(&rel) {
@@ -311,22 +314,22 @@ fn write_ci(dir: &Path, g: &Graph, name: &str) -> Result<String, String> {
     if let Some(root) = path.ancestors().nth(3) {
         crate::safefs::create_parents_in(root, &path).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     }
-    crate::safefs::write_new(&path, ci::workflow_yaml(g, name, &rel).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    crate::safefs::write_new(&path, ci::workflow_yaml(g, name, &rel, names).as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     let n = ci::needs(g);
     let add: Vec<String> = n.secrets.iter().map(|s| format!("secret {s}")).chain(n.vars.iter().map(|v| format!("variable {v}"))).collect();
     let todo = if add.is_empty() { String::new() } else { format!("; add as repository {}", add.join(", ")) };
     Ok(format!("wrote {}{todo}", path.display()))
 }
 
-fn write_langgraph(dir: &Path, name: &str) -> Result<String, String> {
-    let files = ci::langgraph_files(&crate::export::slug(name));
+fn write_langgraph(dir: &Path, name: &str, names: &Names) -> Result<String, String> {
+    let files = ci::langgraph_files(&crate::export::slug(name), names);
     let done = write_missing(dir, &files)?;
     Ok(if done.is_empty() { "langgraph.json already exists, kept".to_string() } else { format!("wrote {}", done.join(" and ")) })
 }
 
-/// `runner/relay_run.py` always; `runner/requirements.txt` only when there is none (the user may have edited it).
-fn write_runner(dir: &Path, g: &Graph) -> Result<Vec<String>, String> {
-    let mut files = runtime::runner_files(g);
+/// The runner always; `runner/requirements.txt` only when there is none (the user may have edited it).
+fn write_runner(dir: &Path, g: &Graph, names: &Names) -> Result<Vec<String>, String> {
+    let mut files = runtime::runner_files(g, names);
     let mut notes = vec![];
     if let Ok(existing) = crate::safefs::read_text(&dir.join(runtime::REQUIREMENTS_FILE)) {
         if files.get(runtime::REQUIREMENTS_FILE).is_some_and(|new| existing.replace("\r\n", "\n") != *new) {
@@ -339,9 +342,9 @@ fn write_runner(dir: &Path, g: &Graph) -> Result<Vec<String>, String> {
 }
 
 /// A word about the runner in `dir`, when it is missing or older than the one Relay carries.
-fn runner_hint(dir: &Path) -> Option<String> {
-    let Ok(text) = crate::safefs::read_text(&dir.join(runtime::RUNNER_FILE)) else {
-        return Some("no runner/relay_run.py yet: Export > Update runner".to_string());
+fn runner_hint(dir: &Path, names: &Names) -> Option<String> {
+    let Ok(text) = crate::safefs::read_text(&dir.join(names.runner)) else {
+        return Some(format!("no {} yet: Export > Update runner", names.runner));
     };
     let (have, ours) = (runtime::version_in(&text)?, runtime::embedded_version()?);
     (have < ours).then(|| format!("its runner is version {have}, Relay has {ours}: Export > Update runner"))
@@ -396,21 +399,21 @@ impl App {
     pub fn create_project(&mut self, name: &str, dir: &Path, extras: Extras, now: f64) -> Result<(), String> {
         check_new_dir(dir)?;
         let g = self.new_graph();
-        let w = write_project(dir, &g, name, &self.workspace, &BTreeSet::new(), true, extras)?;
+        let w = write_project(dir, &g, name, &self.workspace, (brand::WRITE, &BTreeSet::new()), true, extras)?;
         let tail: String = w.notes.iter().map(|n| format!(" · {n}")).collect();
         self.open_graph(g, name.to_string(), false);
         self.project_path = Some(w.folder.manifest());
         self.folder = Some(w.folder);
         self.remember_project(now);
         self.last_location = dir.parent().map(Path::to_path_buf);
-        self.show_toast(format!("Created {} · run it with: python runner/relay_run.py run relay.workflow.json{tail}", dir.display()), now);
+        self.show_toast(format!("Created {} · run it with: python {} run {}{tail}", dir.display(), brand::WRITE.runner, brand::WRITE.manifest), now);
         Ok(())
     }
 
     /// Open a project folder (or its `relay.workflow.json`) in a tab.
     pub fn open_folder(&mut self, path: &Path, now: f64) {
         let dir = projectdir::folder_of(path);
-        if let Some(i) = self.find_doc_by_path(&dir.join(projectdir::MANIFEST)) {
+        if let Some(i) = self.find_doc_by_path(&projectdir::manifest_in(&dir)) {
             self.switch_to(i);
             self.show_toast(format!("{} is already open", dir_name(&dir)), now);
             return;
@@ -418,14 +421,14 @@ impl App {
         match projectdir::read_dir(&dir) {
             Ok(o) => {
                 let (nodes, edges) = (o.loaded.graph.nodes.len(), o.loaded.graph.edges.len());
-                let hint = runner_hint(&dir);
+                let hint = runner_hint(&dir, o.names);
                 let owned = projectdir::owned_of(&o);
                 self.open_graph(o.loaded.graph, o.loaded.name, true);
                 if let Some(w) = o.loaded.workspace {
                     self.workspace = w;
                 }
                 self.notes = o.loaded.warnings;
-                let folder = Folder::new(dir.clone(), o.files, owned);
+                let folder = Folder::new(dir.clone(), o.names, o.files, owned);
                 self.project_path = Some(folder.manifest());
                 self.folder = Some(folder);
                 self.remember_project(now);
@@ -494,11 +497,11 @@ impl App {
                 return false;
             }
         }
-        let previous = match (&self.folder, same) {
-            (Some(f), true) => f.owned.clone(),
-            _ => BTreeSet::new(),
+        let (names, previous) = match (&self.folder, same) {
+            (Some(f), true) => (f.names, f.owned.clone()),
+            _ => (brand::WRITE, BTreeSet::new()),
         };
-        match write_project(dir, &self.graph, &self.workflow_name, &self.workspace, &previous, runner, Extras::default()) {
+        match write_project(dir, &self.graph, &self.workflow_name, &self.workspace, (names, &previous), runner, Extras::default()) {
             Ok(w) => {
                 let n = w.report.written.len();
                 let mut msg = match (n, w.report.removed.len()) {
@@ -552,15 +555,15 @@ impl App {
 
     /// Export > "Add GitHub Actions workflow".
     pub fn add_ci(&mut self, now: f64) {
-        let Some(dir) = self.folder.as_ref().map(|f| f.dir.clone()) else { return };
-        let msg = write_ci(&dir, &self.graph, &self.workflow_name).map_or_else(|e| format!("Couldn't write the workflow: {e}"), |m| format!("GitHub Actions: {m}"));
+        let Some((dir, names)) = self.folder.as_ref().map(|f| (f.dir.clone(), f.names)) else { return };
+        let msg = write_ci(&dir, &self.graph, &self.workflow_name, names).map_or_else(|e| format!("Couldn't write the workflow: {e}"), |m| format!("GitHub Actions: {m}"));
         self.show_toast(msg, now);
     }
 
     /// Export > "Add langgraph.json".
     pub fn add_langgraph(&mut self, now: f64) {
-        let Some(dir) = self.folder.as_ref().map(|f| f.dir.clone()) else { return };
-        let msg = write_langgraph(&dir, &self.workflow_name).map_or_else(|e| format!("Couldn't write langgraph.json: {e}"), |m| format!("LangGraph: {m}"));
+        let Some((dir, names)) = self.folder.as_ref().map(|f| (f.dir.clone(), f.names)) else { return };
+        let msg = write_langgraph(&dir, &self.workflow_name, names).map_or_else(|e| format!("Couldn't write langgraph.json: {e}"), |m| format!("LangGraph: {m}"));
         self.show_toast(msg, now);
     }
 
@@ -657,6 +660,7 @@ impl App {
         f.owned = projectdir::owned_of(&o);
         f.stamp = stamp_of(&f.dir, o.files.keys());
         f.baseline = o.files;
+        f.names = o.names;
         f.failed = None;
         f.merge = None;
         self.take_loaded(o.loaded);
@@ -710,7 +714,7 @@ impl App {
             return;
         }
         let Some(f) = self.folder.as_mut() else { return };
-        let keys: BTreeSet<String> = f.baseline.keys().cloned().chain([projectdir::MANIFEST.to_string(), projectdir::LAYOUT.to_string()]).collect();
+        let keys: BTreeSet<String> = f.baseline.keys().cloned().chain([f.names.manifest.to_string(), f.names.layout.to_string()]).collect();
         f.baseline = snapshot(&f.dir, keys.into_iter());
         f.stamp = stamp_of(&f.dir, f.baseline.keys());
         f.failed = None;
@@ -721,10 +725,10 @@ impl App {
 
     /// "Review changes…": compare this tab's version of every file with the disk, change by change (`Folder::merge`).
     pub fn open_merge(&mut self, now: f64) {
-        let Some((dir, baseline)) = self.folder.as_ref().map(|f| (f.dir.clone(), f.baseline.clone())) else { return };
-        let mine = match projectdir::to_files(&self.graph, &self.workflow_name, &self.workspace) {
+        let Some((dir, baseline, names)) = self.folder.as_ref().map(|f| (f.dir.clone(), f.baseline.clone(), f.names)) else { return };
+        let mine = match projectdir::to_files_as(&self.graph, &self.workflow_name, &self.workspace, names) {
             // the schema is only ever written, never compared (as in the baseline)
-            Ok(files) => files.into_iter().filter(|(k, _)| k != projectdir::SCHEMA_FILE).collect::<Files>(),
+            Ok(files) => files.into_iter().filter(|(k, _)| k != names.schema).collect::<Files>(),
             Err(e) => return self.show_toast(format!("Couldn't compare: {e}"), now),
         };
         match projectdir::read_dir(&dir) {
@@ -797,7 +801,7 @@ impl App {
 
     /// Open every folder / manifest dropped on the window or named on the command line the same way.
     pub fn is_project_path(p: &Path) -> bool {
-        (p.is_dir() && projectdir::is_project(p)) || p.file_name().is_some_and(|f| f == projectdir::MANIFEST)
+        (p.is_dir() && projectdir::is_project(p)) || brand::is_manifest(p)
     }
 
     pub fn toggle_menu(&mut self, kind: Menu, anchor: Rect) {
@@ -1228,7 +1232,7 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(&out).unwrap();
         std::os::unix::fs::symlink(&out, repo.join(".github")).unwrap();
-        assert!(super::write_ci(&repo, &crate::model::Graph::default(), "x").is_err());
+        assert!(super::write_ci(&repo, &crate::model::Graph::default(), "x", brand::WRITE).is_err());
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1746,12 +1750,12 @@ mod tests {
         let (mut app, dir, _) = project("runner");
         std::fs::write(dir.join(runtime::RUNNER_FILE), "RUNTIME_VERSION = 1  # old\n").unwrap();
         std::fs::write(dir.join(runtime::REQUIREMENTS_FILE), "langgraph==1.2.0\n").unwrap();
-        assert!(runner_hint(&dir).is_some_and(|h| h.contains("version 1")));
+        assert!(runner_hint(&dir, brand::WRITE).is_some_and(|h| h.contains("version 1")));
         app.update_runner(20.0);
         assert_eq!(std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)).unwrap(), runtime::RELAY_RUN_PY);
         assert_eq!(std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)).unwrap(), "langgraph==1.2.0\n");
         assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("runner updated") && m.contains("kept your runner/requirements.txt")), "{:?}", app.toast);
-        assert_eq!(runner_hint(&dir), None);
+        assert_eq!(runner_hint(&dir, brand::WRITE), None);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

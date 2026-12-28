@@ -682,7 +682,7 @@ pub fn plan(g: &Graph, workflow: &str, cwd: &Path) -> Plan {
         .as_ref()
         .and_then(|x| x.file_stem())
         .and_then(|s| s.to_str())
-        .map(|s| s.trim_end_matches(".relay").to_string())
+        .map(|s| s.trim_end_matches(".relay").trim_end_matches(".graphelier").to_string())
         .unwrap_or_else(|| slug(workflow));
     let mut path = dir.join(format!("{stem}.relay.py"));
     if p.path.as_ref() == Some(&path) {

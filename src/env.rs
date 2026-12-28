@@ -93,7 +93,7 @@ pub fn langfuse_host(lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> 
 
 /// Tracing status for the variables `lookup` sees (workflow, global, then the process environment).
 pub fn tracing(lookup: &dyn Fn(&str) -> Option<String>) -> Tracing {
-    let get = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
+    let get = |k: &str| crate::brand::lookup(k, lookup).filter(|v| !v.trim().is_empty());
     if get("RELAY_LANGFUSE").is_some_and(|v| v.trim() == "0") {
         return Tracing::Disabled;
     }
@@ -108,7 +108,8 @@ pub fn tracing(lookup: &dyn Fn(&str) -> Option<String>) -> Tracing {
 /// `tracing` for what a run started now would get: `global` and `local` over the process environment.
 pub fn tracing_for(global: &[EnvVar], local: &[EnvVar]) -> Tracing {
     let merged = merge(global, local);
-    tracing(&|k| merged.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok()))
+    // one layer at a time: the shell only counts for a variable that is set under neither name above it
+    tracing(&|k| merged.iter().find(|(n, _)| crate::brand::same_var(n, k)).map(|(_, v)| v.clone()).or_else(|| crate::brand::shell(k)))
 }
 
 pub fn valid_name(s: &str) -> bool {
@@ -120,15 +121,9 @@ pub fn valid_name(s: &str) -> bool {
 /// or an empty value are skipped (an empty value means "not set here").
 pub fn merge(global: &[EnvVar], local: &[EnvVar]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
-    for v in global.iter().chain(local) {
-        let name = v.name.trim();
-        if name.is_empty() || v.value.is_empty() || !valid_name(name) {
-            continue;
-        }
-        match out.iter_mut().find(|(n, _)| n == name) {
-            Some(slot) => slot.1 = v.value.clone(),
-            None => out.push((name.to_string(), v.value.clone())),
-        }
+    for layer in [global, local] {
+        let set = layer.iter().filter(|v| !v.value.is_empty() && valid_name(v.name.trim())).map(|v| (v.name.trim().to_string(), v.value.clone()));
+        crate::brand::put_layer(&mut out, set.collect());
     }
     out
 }

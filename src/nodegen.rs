@@ -781,7 +781,7 @@ fn fingerprint(dir: &std::path::Path) -> u64 {
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name();
-            if [".relay", "runner", ".git"].iter().any(|x| name == *x) {
+            if [".relay", ".graphelier", "runner", ".git"].iter().any(|x| name == *x) {
                 continue;
             }
             let Ok(m) = e.metadata() else { continue };
@@ -821,7 +821,7 @@ pub fn subgraph_of(g: &crate::model::Graph, n: &Node) -> Result<Subgraph, String
     let missing = || format!("{}: the subgraph project “{rel}” does not exist", n.name);
     let manifest = crate::model::subgraph_manifest(g.base_dir.as_deref(), rel).ok_or_else(missing)?;
     // a folder is known by its path, a single file by its own (so two files of one folder are not a cycle)
-    let folder = manifest.file_name().is_some_and(|f| f == crate::projectdir::MANIFEST);
+    let folder = crate::brand::is_manifest(&manifest);
     let target = if folder { manifest.parent().ok_or_else(missing)? } else { manifest.as_path() };
     let canon = target.canonicalize().map_err(|_| missing())?;
     let own = g.base_dir.as_ref().and_then(|b| b.canonicalize().ok());

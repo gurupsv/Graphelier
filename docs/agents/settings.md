@@ -10,9 +10,14 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 environment variables: `EnvVar` (name, value, secret, and the contract fields `description` / `optional`; saved in the
 project file, never a secret value), `merge`, `$VAR|fallback` model refs, tracing status, `.env.example`
 
+**Two names** (`src/brand.rs`): `GRELAY_X` and `RELAY_X` are one variable. The new name wins within a layer, and a higher layer
+wins whichever name it uses (`put_layer`: `merge`, `App::effective_env`). Compare names with `same_var`, read the shell with
+`brand::shell`. A started process gets both names (`brand::both`); `relay_run.alias_env` does the same on import, for the
+definition's defaults and for a retry. Exported modules have no alias. Stored names are never rewritten.
+
 ### `src/config.rs`
 
-the per-user settings file `settings.json` (0600, atomic, in `config_dir()`, `RELAY_CONFIG_DIR` overrides; tests have
+the per-user settings file `settings.json` (0600, atomic, in `config_dir()`, `GRELAY_CONFIG_DIR` or `RELAY_CONFIG_DIR` overrides; tests have
 none unless they set it, so they never touch the developer's file). `config_dir()` is `~/.relay` on every system
 (shared with `venv/`). `migrate_config_dir`, called first in `main`, moves the old application folder's entries there,
 all or nothing, and repoints paths into it; while the old folder alone holds data, `config_dir()` still returns it:

@@ -549,14 +549,14 @@ impl Config {
                 match (cell, self.def(name)) {
                     (Cell::Value(v), Some(d)) => out.push(EnvVar::new(name, v, d.secret)),
                     // taken from the shell at run time: the value is only known there
-                    (Cell::FromShell, Some(d)) => out.extend(std::env::var(name).ok().map(|v| EnvVar::new(name, &v, d.secret))),
+                    (Cell::FromShell, Some(d)) => out.extend(crate::brand::shell(name).map(|v| EnvVar::new(name, &v, d.secret))),
                     _ => {}
                 }
             }
             for o in &p.own {
                 match &o.cell {
                     Some(Cell::Value(v)) => out.push(EnvVar::new(&o.name, v, o.secret)),
-                    Some(Cell::FromShell) => out.extend(std::env::var(&o.name).ok().map(|v| EnvVar::new(&o.name, &v, o.secret))),
+                    Some(Cell::FromShell) => out.extend(crate::brand::shell(&o.name).map(|v| EnvVar::new(&o.name, &v, o.secret))),
                     _ => {}
                 }
             }
@@ -848,8 +848,8 @@ fn cell_to(c: Option<&Cell>) -> Vec<(&'static str, Value)> {
 /// Earlier builds used the system's application folder ([`old_config_dir`]). It is still used while it holds the
 /// data and `~/.relay` has none, so a move that failed never makes Relay start blank.
 pub fn config_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("RELAY_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        return Some(PathBuf::from(d));
+    if let Some(d) = config_override() {
+        return Some(d);
     }
     if cfg!(test) {
         return None;
@@ -859,6 +859,11 @@ pub fn config_dir() -> Option<PathBuf> {
         Some(old) if !holds_data(&new) && holds_data(&old) => Some(old),
         _ => Some(new),
     }
+}
+
+/// The settings folder the user names: `GRELAY_CONFIG_DIR`, else `RELAY_CONFIG_DIR`.
+fn config_override() -> Option<PathBuf> {
+    ["GRELAY_CONFIG_DIR", "RELAY_CONFIG_DIR"].iter().find_map(|k| std::env::var_os(k).filter(|d| !d.is_empty())).map(PathBuf::from)
 }
 
 /// The user's home folder.
@@ -886,7 +891,7 @@ fn holds_data(dir: &Path) -> bool {
 /// Move the old settings folder into `~/.relay`, once. Call at start-up, before settings are read. An `Err` says why
 /// the old folder is still in use.
 pub fn migrate_config_dir() -> Result<(), String> {
-    if cfg!(test) || std::env::var_os("RELAY_CONFIG_DIR").is_some_and(|d| !d.is_empty()) {
+    if cfg!(test) || config_override().is_some() {
         return Ok(());
     }
     match (old_config_dir(), home_dir()) {

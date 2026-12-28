@@ -166,7 +166,7 @@ fn clean_server(s: &McpServer, notes: &mut Vec<String>) -> McpServer {
 
 pub fn parse(text: &str) -> Result<Bundle, String> {
     let v = json::parse(text).map_err(|e| format!("not valid JSON ({e})"))?;
-    if v.s("format") != FORMAT {
+    if !crate::brand::is_format(&v.s("format"), "share") {
         return Err(format!("not a Relay share file (its format should be “{FORMAT}”)"));
     }
     let version = v.f("version", 0.0) as u32;

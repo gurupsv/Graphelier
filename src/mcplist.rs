@@ -55,7 +55,7 @@ fn start(python: &str, server: &McpServer, env: &[(String, String)], scrub: Scru
         .arg(&all.name)
         .arg(all.py())
         .current_dir(&dir)
-        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .envs(crate::brand::both(env))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

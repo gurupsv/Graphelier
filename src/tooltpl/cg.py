@@ -28,7 +28,7 @@ def exec_cli(exe, args, timeout):
     return done.returncode, ansi.sub("", (done.stdout or "") + err).strip()
 
 
-unindexed = {".git", ".codegraph", ".relay", "node_modules", "target", ".venv", "venv", "__pycache__", "DerivedData"}
+unindexed = {".git", ".codegraph", ".relay", ".graphelier", "node_modules", "target", ".venv", "venv", "__pycache__", "DerivedData"}
 
 
 def tree_state():

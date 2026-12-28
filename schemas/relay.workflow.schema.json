@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
-    "format": { "const": "relay-project" },
+    "format": { "enum": ["relay-project", "graphelier-project"] },
     "version": { "const": 2 },
     "runtime": { "type": "integer", "minimum": 1, "description": "The oldest relay_run.py this definition works with." },
     "name": { "type": "string" },

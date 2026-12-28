@@ -6,16 +6,19 @@ import re
 root = os.path.realpath(os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
 secret_names = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.p8", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account*.json")
 public_endings = (".example", ".sample", ".template", ".dist", ".defaults", ".pub", ".tmpl")
-skip_dirs = {".git", ".relay", ".codegraph", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".idea", ".build", "DerivedData", "Pods"}
+skip_dirs = {".git", ".relay", ".graphelier", ".codegraph", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".idea", ".build", "DerivedData", "Pods"}
 
 
 def is_settings(full):
-    """True for Relay's own settings file (it holds API keys), wherever it is kept, and its temporary copies."""
+    """True for Relay's own settings file (it holds API keys), wherever it is kept, and its temporary copies.
+    Relay is becoming Graphelier: the folders of both names count."""
     full = os.path.realpath(full)
     if "settings.json" not in os.path.basename(full).lower():
         return False
     env = os.environ.get
-    folders = (env("RELAY_CONFIG_DIR"), "~/.relay", "~/Library/Application Support/Relay", os.path.join(env("XDG_CONFIG_HOME") or "~/.config", "relay"), env("APPDATA") and os.path.join(env("APPDATA"), "Relay"))
+    folders = [env("GRELAY_CONFIG_DIR"), env("RELAY_CONFIG_DIR")]
+    for app in ("Graphelier", "Relay"):
+        folders += [f"~/.{app.lower()}", f"~/Library/Application Support/{app}", os.path.join(env("XDG_CONFIG_HOME") or "~/.config", app.lower()), env("APPDATA") and os.path.join(env("APPDATA"), app)]
     return os.path.dirname(full).lower() in {os.path.realpath(os.path.expanduser(d)).lower() for d in folders if d}
 
 

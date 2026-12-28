@@ -10,6 +10,7 @@
 //! the files the update changes are written: a folder is regenerated before and after the change and the difference
 //! is what reaches the disk.
 
+use crate::brand::{self, Names};
 use crate::model::{Graph, ToolDef};
 use crate::toollib::{self, Library, State};
 use crate::{config, project, projectdir, tooltpl};
@@ -94,7 +95,7 @@ pub struct Updated {
 }
 
 enum Target {
-    Folder(PathBuf),
+    Folder(PathBuf, &'static Names),
     File(PathBuf),
 }
 
@@ -106,17 +107,17 @@ struct Wf {
 }
 
 fn load(path: &Path) -> Result<Wf, String> {
-    if path.is_dir() || path.file_name().is_some_and(|f| f == projectdir::MANIFEST) {
+    if path.is_dir() || brand::is_manifest(path) {
         let dir = projectdir::folder_of(path);
         let o = projectdir::read_dir(&dir)?;
-        return Ok(Wf { target: Target::Folder(dir), name: o.loaded.name, workspace: o.loaded.workspace.unwrap_or_default(), graph: o.loaded.graph });
+        return Ok(Wf { target: Target::Folder(dir, o.names), name: o.loaded.name, workspace: o.loaded.workspace.unwrap_or_default(), graph: o.loaded.graph });
     }
     if path.extension().is_some_and(|e| e == "json") {
         let text = crate::safefs::read_text(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
         let l = project::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(Wf { target: Target::File(path.to_path_buf()), name: l.name, workspace: l.workspace.unwrap_or_default(), graph: l.graph });
     }
-    Err(format!("{} is not a Relay project (a folder with {} or a .relay.json file)", path.display(), projectdir::MANIFEST))
+    Err(format!("{} is not a Relay project (a folder with {} or a .relay.json file)", path.display(), brand::WRITE.manifest))
 }
 
 /// The linked tools of `g` and where each stands.
@@ -155,15 +156,15 @@ pub fn update_graph(g: &mut Graph, lib: &Library) -> Vec<Change> {
 pub fn update(path: &Path, lib: &Library) -> Result<Updated, String> {
     let mut wf = load(path)?;
     let before = match &wf.target {
-        Target::Folder(_) => Some(projectdir::to_files(&wf.graph, &wf.name, &wf.workspace)?),
+        Target::Folder(_, names) => Some(projectdir::to_files_as(&wf.graph, &wf.name, &wf.workspace, names)?),
         Target::File(_) => None,
     };
     let changes = update_graph(&mut wf.graph, lib);
     let mut written = vec![];
     if !changes.is_empty() {
         match (&wf.target, before) {
-            (Target::Folder(dir), Some(before)) => {
-                let after = projectdir::to_files(&wf.graph, &wf.name, &wf.workspace)?;
+            (Target::Folder(dir, names), Some(before)) => {
+                let after = projectdir::to_files_as(&wf.graph, &wf.name, &wf.workspace, names)?;
                 let changed: projectdir::Files = after.into_iter().filter(|(k, v)| before.get(k) != Some(v)).collect();
                 written = projectdir::write_dir(dir, &changed, &Default::default())?.written;
             }
@@ -180,7 +181,7 @@ pub fn update(path: &Path, lib: &Library) -> Result<Updated, String> {
 }
 
 /// Folders that are never searched for workflows.
-const SKIP: [&str; 8] = [".git", "node_modules", "target", ".venv", "venv", ".relay", "__pycache__", "relay_tools"];
+const SKIP: [&str; 10] = [".git", "node_modules", "target", ".venv", "venv", ".relay", ".graphelier", "__pycache__", "relay_tools", "graphelier_tools"];
 
 /// The workflows at `path`: the path itself when it is a project folder or a file, else every project folder and
 /// `*.relay.json` file below it (a project folder is not searched further; links are not followed).
@@ -212,7 +213,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             } else {
                 walk(&p, depth + 1, out);
             }
-        } else if kind.is_file() && name.ends_with(".relay.json") {
+        } else if kind.is_file() && brand::is_single_file(&name) {
             out.push(p);
         }
     }

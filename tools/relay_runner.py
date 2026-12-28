@@ -131,7 +131,7 @@ def load_module(path):
 
 
 def find_graph(mod):
-    for name in ("relay_app", "app", "graph", "workflow", "agent"):
+    for name in ("graphelier_app", "relay_app", "app", "graph", "workflow", "agent"):
         obj = getattr(mod, name, None)
         if obj is None:
             continue
@@ -305,8 +305,7 @@ def run_once(app, cmd, config, ctl, controls, info):
 
 def retry(args, app, config, ctl, info, got):
     """Run again from a checkpoint of this process, with the module read afresh. Returns the app to use next."""
-    for k, v in (got.get("env") or {}).items():
-        os.environ[str(k)] = str(v)
+    os.environ.update(relay_run.alias_env({str(k): str(v) for k, v in (got.get("env") or {}).items()}))
     cp = info.configs.get(got.get("checkpoint"))
     if cp is None:
         emit(event="error", message="that step is not known to this process any more: run the workflow again")

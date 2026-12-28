@@ -67,7 +67,7 @@ pub fn package_name(line: &str) -> Option<String> {
 /// the file does not name. The tool library package is left out: it is not on a package index, and Relay puts it on
 /// `PYTHONPATH` for every local run.
 pub fn merge_requirements(file: Option<&str>, generated: &str, extra: &[&str]) -> String {
-    let own = crate::toolpkg::DIST.replace('_', "-");
+    let own = [crate::toolpkg::DIST, "graphelier-tools"];
     let mut names: Vec<String> = vec![];
     let mut out = String::new();
     for line in file.unwrap_or("").lines().chain(generated.lines()).chain(extra.iter().copied()) {
@@ -76,7 +76,7 @@ pub fn merge_requirements(file: Option<&str>, generated: &str, extra: &[&str]) -
             continue;
         }
         match package_name(l) {
-            Some(n) if n == own || names.contains(&n) => continue,
+            Some(n) if own.contains(&n.as_str()) || names.contains(&n) => continue,
             Some(n) => names.push(n),
             None => {}
         }

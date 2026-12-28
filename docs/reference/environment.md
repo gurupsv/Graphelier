@@ -6,6 +6,9 @@ Every variable Relay, its runner and its exported code read. How to set them is 
 **The rule:** a value set on the node wins, then the variable, then the provider's or LangGraph's own default. A field left at
 0 or unticked reads the variable. Where this page gives a default, it is Relay's.
 
+Every `RELAY_…` variable can also be written `GRELAY_…`. When both are set in the same place, `GRELAY_…` wins. Python modules
+exported by Relay read the `RELAY_…` names only.
+
 *Add variable…* in **State & tools > Environment** offers most of these as presets, such as *Fallback models*, *Summarise long
 conversations* and *Durable checkpoints*.
 

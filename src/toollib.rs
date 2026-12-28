@@ -271,7 +271,7 @@ pub fn to_value(t: &LibTool) -> Value {
 fn read_tool(path: &Path) -> Result<LibTool, String> {
     let text = crate::safefs::read_text(path).map_err(|e| e.to_string())?;
     let v = json::parse(&text).map_err(|e| format!("not valid JSON ({e})"))?;
-    if v.s("format") != "relay-tool" {
+    if !crate::brand::is_format(&v.s("format"), "tool") {
         return Err("not a Relay tool file".into());
     }
     let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -336,7 +336,7 @@ impl Source {
 
 /// The source `id` (the `library` of a `ToolOrigin`) names, `None` when this computer / this Relay does not have it.
 pub fn source(lib: &Library, id: &str) -> Option<Source> {
-    if id.starts_with(crate::tooltpl::SOURCE_PREFIX) {
+    if crate::brand::starter_name(id).is_some() {
         let s = crate::tooltpl::starter(id)?;
         return Some(Source { revision: s.rev, def: s.def.clone(), hash: s.hash.clone(), starter: true });
     }

@@ -76,7 +76,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 
 | If you change | Also change |
 | --- | --- |
-| Node code in `nodegen.rs` / `export.rs`, or state inference in `model.rs` | the Python port in `tools/relay_run.py`; bump `RUNTIME_VERSION` and `projectdir::RUNTIME` |
+| Node code in `nodegen.rs` / `export.rs`, or state inference in `model.rs` | the Python port in `tools/relay_run.py`; bump `RUNTIME_VERSION` and `projectdir::RUNTIME`, and `brand::Names::runtime` when old runners cannot run the definition |
 | A Python helper written by `nodegen.rs` | the same text in `relay_run.py` |
 | A validation rule in `model.rs` (`*_issues`) or `model::type_allowed` | `relay_run.py` (`*_problems`, `type_allowed`), same message text |
 | A `Kind` or `NodeCfg` setting | `schemas/relay.workflow.schema.json`, `project.rs` / `projectdir.rs` |
@@ -84,6 +84,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `relay_run.py` |
 | Which tools Package mode imports (`toolpkg::from_package`) | `relay_run.from_package` |
 | A tool template (`tooltpl/`) | append a revision to `tooltpl::SHIPPED` (never edit a line); `tooltpl/check.py` |
+| A file name, format or `RELAY_*` lookup | go through `brand.rs`, which accepts both names; the same table in `relay_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
 | A runner event | `RunState::apply_event` (`runview.rs`), the docstring of `relay_runner.py`, a test feeding the JSON line |
 | A line or state change the run log shows | route it through an event, `note` or `intro`, or saved runs lose it |
 | Observability / tracing rules | `env::tracing` and the runner / runtime |
@@ -156,6 +157,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `history.rs` | run history on disk |
 | `scrub.rs` | secret removal |
 | `rundash/` | Run viewer: `mod`, `view`, `report`, `source`, `local`, `langfuse`, `exec`, `contract`, `activity`, `steps`, `palette` |
+| `brand.rs` | old (Relay) and new (Graphelier) file names, formats and variable names; both are read |
 | `canvas.rs` | canvas, edges, minimap, zoom |
 | `library.rs` | node library panel |
 | `inspector.rs` | node inspector |

@@ -17,7 +17,7 @@ use crate::theme::*;
 use crate::ui_kit as kit;
 
 /// Variables that belong to one workflow, never to a profile.
-pub const PROJECT_SPECIFIC: [&str; 1] = ["RELAY_PROJECT_DIR"];
+pub const PROJECT_SPECIFIC: [&str; 2] = ["RELAY_PROJECT_DIR", "GRELAY_PROJECT_DIR"];
 
 /// A delete that waits for a second click.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,7 +58,7 @@ fn masked(value: &str, secret: bool) -> String {
 }
 
 fn shell_value(name: &str) -> Option<String> {
-    std::env::var(name).ok()
+    crate::brand::shell(name)
 }
 
 impl App {

@@ -25,20 +25,21 @@ use std::path::{Path, PathBuf};
 use egui::pos2;
 
 use crate::env;
+use crate::brand::{self, Names};
 use crate::json::{self, num, obj, string, Value};
 use crate::model::{Edge, EdgeKind, Graph, Kind, Node, NodeCfg, Rule, Settings, ToolDef};
 use crate::project::{self, Loaded};
 
-pub const FORMAT: &str = "relay-project";
 pub const VERSION: u32 = 2;
 /// The runtime (`relay_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 54;
+pub const RUNTIME: u32 = 55;
+/// The names a new folder gets (`brand::WRITE`), for the tests.
+#[cfg(test)]
 pub const MANIFEST: &str = "relay.workflow.json";
+#[cfg(test)]
 pub const LAYOUT: &str = "relay.layout.json";
-pub const SCHEMA_FILE: &str = "relay.workflow.schema.json";
 const SCHEMA: &str = include_str!("../schemas/relay.workflow.schema.json");
-const LAYOUT_FORMAT: &str = "relay-layout";
 /// A text field longer than this (or with a line break) goes to its own file.
 const INLINE_MAX: usize = 100;
 
@@ -49,6 +50,8 @@ pub type Files = BTreeMap<String, String>;
 pub struct Opened {
     pub loaded: Loaded,
     pub files: Files,
+    /// The names the folder uses: a Save keeps them.
+    pub names: &'static Names,
 }
 
 /// Cfg fields whose text may live in a file, with the file each one gets (`{}` is the node key).
@@ -135,6 +138,16 @@ fn tool_value(t: &ToolDef, files: &mut Files) -> Result<Value, String> {
 /// Every file of the project: definition, layout, schema and the text files they refer to.
 /// Refuses imported graphs (their code lives in the Python source) and nodes that share a name.
 pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String> {
+    to_files_as(g, name, workspace, brand::WRITE)
+}
+
+/// The oldest runner this definition works with: an older one does not know the `GRELAY_` names of variables.
+fn needed_runtime(g: &Graph, names: &Names) -> u32 {
+    if g.env.iter().any(|v| v.name.trim().starts_with("GRELAY_")) { RUNTIME } else { names.runtime }
+}
+
+/// `to_files` for a folder that uses `names`.
+pub fn to_files_as(g: &Graph, name: &str, workspace: &str, names: &Names) -> Result<Files, String> {
     if g.provenance.is_some() {
         return Err("a graph imported from Python can't be saved as a project folder: its code stays in the .py file".into());
     }
@@ -195,10 +208,10 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
         s => Some(string(s)),
     };
     let mut manifest = obj(vec![
-        ("$schema", string(&format!("./{SCHEMA_FILE}"))),
-        ("format", string(FORMAT)),
+        ("$schema", string(&format!("./{}", names.schema))),
+        ("format", string(names.project_format)),
         ("version", num(VERSION)),
-        ("runtime", num(RUNTIME)),
+        ("runtime", num(needed_runtime(g, names))),
         ("name", string(name)),
         ("workspace", string(workspace)),
         (
@@ -228,16 +241,16 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
     ]);
     crate::mcp::put(&mut manifest, &g.mcp_servers);
     let layout = obj(vec![
-        ("format", string(LAYOUT_FORMAT)),
+        ("format", string(names.layout_format)),
         ("version", num(1)),
         (
             "nodes",
             Value::Obj(g.nodes.iter().zip(&keys).map(|(n, k)| (k.clone(), Value::Arr(vec![num(n.pos.x.round() as f64), num(n.pos.y.round() as f64)]))).collect()),
         ),
     ]);
-    files.insert(MANIFEST.into(), json::to_string_pretty(&manifest));
-    files.insert(LAYOUT.into(), json::to_string_pretty(&layout));
-    files.insert(SCHEMA_FILE.into(), SCHEMA.to_string());
+    files.insert(names.manifest.into(), json::to_string_pretty(&manifest));
+    files.insert(names.layout.into(), json::to_string_pretty(&layout));
+    files.insert(names.schema.into(), SCHEMA.to_string());
     Ok(files)
 }
 
@@ -274,7 +287,7 @@ fn check_ref(p: &str) -> Result<(), String> {
 /// The files of an opened project that Relay itself would write for it: the only ones a Save may later delete.
 /// A file a manifest merely refers to under another name is read, but never owned.
 pub fn owned_of(o: &Opened) -> BTreeSet<String> {
-    let canonical = to_files(&o.loaded.graph, &o.loaded.name, o.loaded.workspace.as_deref().unwrap_or("")).map(|f| f.into_keys().collect::<BTreeSet<_>>()).unwrap_or_default();
+    let canonical = to_files_as(&o.loaded.graph, &o.loaded.name, o.loaded.workspace.as_deref().unwrap_or(""), o.names).map(|f| f.into_keys().collect::<BTreeSet<_>>()).unwrap_or_default();
     o.files.keys().filter(|k| canonical.contains(*k)).cloned().collect()
 }
 
@@ -312,11 +325,19 @@ impl Reader<'_> {
 /// Read a project through `read` (relative path -> text, `None` when the file does not exist).
 pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) -> Result<Opened, String> {
     let mut r = Reader { read, files: Files::new() };
-    let text = (r.read)(MANIFEST)?.ok_or_else(|| format!("there is no {MANIFEST} in this folder"))?;
-    r.files.insert(MANIFEST.into(), text.clone());
-    let v = json::parse(&text).map_err(|e| format!("{MANIFEST} is not valid JSON ({e})"))?;
-    if v.s("format") != FORMAT {
-        return Err(format!("{MANIFEST} is not a Relay project (expected \"format\": \"{FORMAT}\")"));
+    let mut found = vec![];
+    for n in brand::ALL {
+        if let Some(text) = (r.read)(n.manifest)? {
+            found.push((n, text));
+        }
+    }
+    let both = found.len() > 1;
+    let (names, text) = found.into_iter().next().ok_or_else(|| format!("there is no {} in this folder", brand::WRITE.manifest))?;
+    let manifest = names.manifest;
+    r.files.insert(manifest.into(), text.clone());
+    let v = json::parse(&text).map_err(|e| format!("{manifest} is not valid JSON ({e})"))?;
+    if !brand::is_format(&v.s("format"), "project") {
+        return Err(format!("{manifest} is not a Relay project (expected \"format\": \"{}\")", names.project_format));
     }
     let version = v.f("version", 0.0) as u32;
     if version == 0 || version > VERSION {
@@ -328,6 +349,9 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
     }
     let mut g = Graph::default();
     let mut warnings = vec![];
+    if both {
+        warnings.push(format!("this folder holds {} and {}: {manifest} is used", brand::GRAPHELIER.manifest, brand::RELAY.manifest));
+    }
 
     if let Some(s) = v.get("settings") {
         let d = Settings::default();
@@ -435,8 +459,8 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
 
     // Positions: from the layout file; nodes it does not know (added by hand) get an automatic place.
     let mut placed: Vec<bool> = vec![false; g.nodes.len()];
-    if let Some(t) = (r.read)(LAYOUT)? {
-        r.files.insert(LAYOUT.into(), t.clone());
+    if let Some(t) = (r.read)(names.layout)? {
+        r.files.insert(names.layout.into(), t.clone());
         match json::parse(&t) {
             Ok(l) => {
                 for (i, key) in idents.iter().enumerate() {
@@ -447,7 +471,7 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
                     }
                 }
             }
-            Err(e) => warnings.push(format!("{LAYOUT} ignored ({e}): the nodes were laid out again")),
+            Err(e) => warnings.push(format!("{} ignored ({e}): the nodes were laid out again", names.layout)),
         }
     }
     if placed.iter().any(|p| !p) {
@@ -463,14 +487,14 @@ pub fn from_files(read: &mut dyn FnMut(&str) -> Result<Option<String>, String>) 
     let workspace = Some(v.s("workspace")).filter(|w| !w.is_empty());
     let name = Some(v.s("name")).filter(|w| !w.is_empty()).unwrap_or_else(|| "Untitled workflow".into());
     warnings.extend(g.tools.iter().filter_map(ToolDef::outdated_warning));
-    Ok(Opened { loaded: Loaded { graph: g, name, workspace, warnings }, files: r.files })
+    Ok(Opened { loaded: Loaded { graph: g, name, workspace, warnings }, files: r.files, names })
 }
 
 // ---- the file system ---------------------------------------------------------------------------
 
 /// The project folder for `path`: the folder itself, or the manifest inside it.
 pub fn folder_of(path: &Path) -> PathBuf {
-    if path.is_file() || path.file_name().is_some_and(|f| f == MANIFEST) {
+    if path.is_file() || brand::is_manifest(path) {
         path.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     } else {
         path.to_path_buf()
@@ -479,7 +503,12 @@ pub fn folder_of(path: &Path) -> PathBuf {
 
 /// Is `dir` a Relay project folder?
 pub fn is_project(dir: &Path) -> bool {
-    dir.join(MANIFEST).is_file()
+    Names::in_dir(dir).is_some()
+}
+
+/// The definition file of the project in `dir`; where a new one would go when there is none.
+pub fn manifest_in(dir: &Path) -> PathBuf {
+    dir.join(Names::in_dir(dir).unwrap_or(brand::WRITE).manifest)
 }
 
 /// The most a project folder may hold in text altogether.
@@ -535,7 +564,7 @@ pub fn write_dir(dir: &Path, files: &Files, previous: &BTreeSet<String>) -> Resu
         report.written.push(rel.clone());
     }
     for rel in previous.iter().filter(|p| !files.contains_key(*p)) {
-        if check_path(rel).is_err() || rel == MANIFEST || rel == LAYOUT {
+        if check_path(rel).is_err() || brand::ALL.iter().any(|n| rel == n.manifest || rel == n.layout) {
             continue;
         }
         if crate::safefs::remove_in(dir, &dir.join(rel)) {
@@ -629,7 +658,7 @@ mod tests {
         base.optional = true;
         assert_eq!(o.loaded.graph.env, vec![base, env::EnvVar::new("OPENAI_API_KEY", "", true)], "the contract (description, optional) is saved; the secret's value is not");
         // every file read is reported, nothing else
-        assert_eq!(o.files.keys().collect::<Vec<_>>(), files.keys().filter(|k| *k != SCHEMA_FILE).collect::<Vec<_>>());
+        assert_eq!(o.files.keys().collect::<Vec<_>>(), files.keys().filter(|k| *k != brand::WRITE.schema).collect::<Vec<_>>());
     }
 
     #[test]
@@ -687,7 +716,7 @@ mod tests {
         .contains("no relay.workflow.json"));
         assert!(err(&|f| m(f, "\"relay-project\"", "\"other\"")).contains("not a Relay project"));
         assert!(err(&|f| m(f, "\"version\": 2", "\"version\": 9")).contains("unsupported project version 9"));
-        assert!(err(&|f| m(f, &format!("\"runtime\": {RUNTIME}"), "\"runtime\": 99")).contains("needs runtime 99"));
+        assert!(err(&|f| m(f, &format!("\"runtime\": {}", brand::WRITE.runtime), "\"runtime\": 99")).contains("needs runtime 99"));
         assert!(err(&|f| m(f, "\"kind\": \"agent\"", "\"kind\": \"banana\"")).contains("banana"));
         assert!(err(&|f| m(f, "\"to\": \"priority_agent\"", "\"to\": \"nope\"")).contains("no node named “nope”"));
         assert!(err(&|f| m(f, "\"tools/lookup.py\"", "\"tools/missing.py\"")).contains("tools/missing.py does not exist"));

@@ -1,0 +1,179 @@
+//! The names other people's files and environments hold: as Relay wrote them, and as Graphelier will. Both are read
+//! everywhere; what is written is still the old set (`WRITE`). See `docs/RENAME_PLAN.md`.
+//!
+//! `grelay` contains `relay`: compare whole names, never with a plain `contains`.
+
+use std::ffi::OsStr;
+use std::path::Path;
+
+/// The file names and formats of a project folder. A folder keeps the set it was written with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Names {
+    pub manifest: &'static str,
+    pub layout: &'static str,
+    pub schema: &'static str,
+    pub runner: &'static str,
+    /// The Python module name of `runner`.
+    pub runner_module: &'static str,
+    pub project_format: &'static str,
+    pub layout_format: &'static str,
+    /// The oldest runner that reads this format. A folder with the old names keeps working with the runner it has.
+    pub runtime: u32,
+}
+
+pub static RELAY: Names = Names {
+    manifest: "relay.workflow.json",
+    layout: "relay.layout.json",
+    schema: "relay.workflow.schema.json",
+    runner: "runner/relay_run.py",
+    runner_module: "relay_run",
+    project_format: "relay-project",
+    layout_format: "relay-layout",
+    runtime: 54,
+};
+
+pub static GRAPHELIER: Names = Names {
+    manifest: "graphelier.workflow.json",
+    layout: "graphelier.layout.json",
+    schema: "graphelier.workflow.schema.json",
+    runner: "runner/graphelier_run.py",
+    runner_module: "graphelier_run",
+    project_format: "graphelier-project",
+    layout_format: "graphelier-layout",
+    runtime: 55,
+};
+
+/// What a new project folder gets.
+pub static WRITE: &Names = &RELAY;
+
+/// Both sets, the one that wins first.
+pub static ALL: [&Names; 2] = [&GRAPHELIER, &RELAY];
+
+impl Names {
+    /// The names the project in `dir` uses; `None` when it holds none.
+    pub fn in_dir(dir: &Path) -> Option<&'static Names> {
+        ALL.into_iter().find(|n| dir.join(n.manifest).is_file())
+    }
+}
+
+/// Is this the path of a project's definition file (it need not exist)?
+pub fn is_manifest(path: &Path) -> bool {
+    path.file_name().is_some_and(|f| ALL.iter().any(|n| f == OsStr::new(n.manifest)))
+}
+
+/// Is `found`, the `format` of a file, this kind (`project`, `layout`, `workflow`, `tool`, `share`) under either name?
+pub fn is_format(found: &str, kind: &str) -> bool {
+    ["graphelier-", "relay-"].iter().any(|p| found.strip_prefix(p) == Some(kind))
+}
+
+/// File names of a workflow kept in one file.
+pub fn is_single_file(name: &str) -> bool {
+    name.ends_with(".relay.json") || name.ends_with(".graphelier.json")
+}
+
+/// The template an origin id names: `relay:run_shell` or `graphelier:run_shell`.
+pub fn starter_name(id: &str) -> Option<&str> {
+    id.strip_prefix(crate::tooltpl::SOURCE_PREFIX).or_else(|| id.strip_prefix("graphelier:"))
+}
+
+// ---- environment variables ------------------------------------------------------------------------
+
+const OLD_VAR: &str = "RELAY_";
+const NEW_VAR: &str = "GRELAY_";
+
+/// The app's own settings, which are no variables of the user's.
+pub fn is_own_var(name: &str) -> bool {
+    twin(name).is_some()
+}
+
+/// The other name of one of the app's variables: `GRELAY_X` for `RELAY_X` and back.
+pub fn twin(name: &str) -> Option<String> {
+    if let Some(rest) = name.strip_prefix(NEW_VAR) {
+        return Some(format!("{OLD_VAR}{rest}"));
+    }
+    name.strip_prefix(OLD_VAR).map(|rest| format!("{NEW_VAR}{rest}"))
+}
+
+/// Do both names mean the same variable?
+pub fn same_var(a: &str, b: &str) -> bool {
+    a == b || twin(a).as_deref() == Some(b)
+}
+
+/// The value of `name` in one place that may hold it under either name: the new name wins, then the old one; an empty
+/// value only counts when the other name has none. `relay_run.alias_env` is the same rule.
+pub fn lookup(name: &str, get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let Some(other) = twin(name) else { return get(name) };
+    let (new, old) = if name.starts_with(NEW_VAR) { (get(name), get(&other)) } else { (get(&other), get(name)) };
+    match (new, old) {
+        (Some(n), Some(o)) if n.is_empty() => Some(o),
+        (n, o) => n.or(o),
+    }
+}
+
+/// A variable of the shell the app was started from.
+pub fn shell(name: &str) -> Option<String> {
+    lookup(name, &|k| std::env::var(k).ok())
+}
+
+/// Put one layer of variables over `out`. A variable replaces the one below it whichever name either has, so an old name
+/// in a lower layer never beats a new name in a higher one.
+pub fn put_layer(out: &mut Vec<(String, String)>, layer: Vec<(String, String)>) {
+    let get = |k: &str| layer.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let mut done: Vec<&str> = vec![];
+    for (name, _) in &layer {
+        if done.iter().any(|d| same_var(d, name)) {
+            continue;
+        }
+        done.push(name);
+        let value = lookup(name, &get).unwrap_or_default();
+        match out.iter_mut().find(|(n, _)| same_var(n, name)) {
+            Some(slot) => *slot = (name.clone(), value),
+            None => out.push((name.clone(), value)),
+        }
+    }
+}
+
+/// `env` with each of the app's variables under both names, for a process: tools that only know one name work, and
+/// neither name lets a value of the shell through.
+pub fn both(env: &[(String, String)]) -> Vec<(String, String)> {
+    env.iter().flat_map(|(k, v)| std::iter::once((k.clone(), v.clone())).chain(twin(k).map(|t| (t, v.clone())))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn the_new_name_of_a_variable_wins_and_an_empty_one_does_not_hide_the_other() {
+        let find = |list: &[(&str, &str)], name: &str| {
+            let v = vars(list);
+            lookup(name, &|k| v.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
+        };
+        for name in ["RELAY_X", "GRELAY_X"] {
+            assert_eq!(find(&[("RELAY_X", "old")], name).as_deref(), Some("old"));
+            assert_eq!(find(&[("GRELAY_X", "new")], name).as_deref(), Some("new"));
+            assert_eq!(find(&[("RELAY_X", "old"), ("GRELAY_X", "new")], name).as_deref(), Some("new"));
+            assert_eq!(find(&[("RELAY_X", "old"), ("GRELAY_X", "")], name).as_deref(), Some("old"));
+            assert_eq!(find(&[("GRELAY_X", "")], name).as_deref(), Some(""), "set to nothing is not the same as not set");
+            assert_eq!(find(&[("X", "other")], name), None);
+        }
+        assert!(twin("GRELAY_X").as_deref() == Some("RELAY_X") && twin("MY_RELAY_X").is_none() && twin("LLM_MODEL").is_none());
+    }
+
+    #[test]
+    fn a_higher_layer_wins_whichever_name_it_uses() {
+        for (low, high) in [("RELAY_X", "GRELAY_X"), ("GRELAY_X", "RELAY_X")] {
+            let mut out = vars(&[(low, "profile"), ("LLM_MODEL", "m")]);
+            put_layer(&mut out, vars(&[(high, "workflow")]));
+            assert_eq!(out, vars(&[(high, "workflow"), ("LLM_MODEL", "m")]));
+            assert_eq!(both(&out), vars(&[(high, "workflow"), (low, "workflow"), ("LLM_MODEL", "m")]), "nothing of the shell shows through");
+        }
+        let mut out = vec![];
+        put_layer(&mut out, vars(&[("RELAY_X", "old"), ("GRELAY_X", "new"), ("A", "1"), ("A", "2")]));
+        assert_eq!(out, vars(&[("RELAY_X", "new"), ("A", "2")]), "one entry per variable");
+    }
+}

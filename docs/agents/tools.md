@@ -82,7 +82,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   cut to its first 16 kB and last 48 kB with progress / passing-test lines dropped once the head is full, ending with
   `[exit code N]` (the run log reads that line). `check_policy` is a port of the framework's: git read-only,
   `deny_bins`, wrappers (`env`, `timeout`, `xargs`...) and `sh -c` / `eval` / `find -exec` payloads checked recursively,
-  `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths (Relay's own settings folder included; every file tool refuses its `settings.json`, `prelude.is_settings`)
+  `rm` / `mv` / `cd` / `find -delete` limited to the project, credential paths (Relay's own settings folder included, under the old and the new app name; every file tool refuses its `settings.json`, `prelude.is_settings`; an old copy without the new name gets a run-log line once `~/.graphelier` is in use, `tooltpl::unprotected`)
   and secrets files (`is_secret`) refused; `/proc/.../environ` (and wildcards under `/proc`) and `ps` with a BSD-style
   `e` or an `E` (`ps eww`, `ps auxe`, `ps -E`; `-e` only selects processes; option values are skipped) refused so the
   runner's environment cannot be read; a recursive `grep` / `rg` whose folders hold `.git` or a secrets file that its

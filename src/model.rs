@@ -620,7 +620,7 @@ pub struct ToolOrigin {
 impl ToolOrigin {
     /// The copy is of one of Relay's own templates, not of a tool in the user's library.
     pub fn is_starter(&self) -> bool {
-        self.library.starts_with(crate::tooltpl::SOURCE_PREFIX)
+        crate::brand::starter_name(&self.library).is_some()
     }
 }
 
@@ -2259,7 +2259,7 @@ impl Graph {
     /// anywhere (workflow, global, or the environment Relay was started in).
     pub fn missing_env(&self, global: &[EnvVar]) -> Vec<String> {
         let merged = env::merge(global, &self.env);
-        let lookup = |k: &str| merged.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
+        let lookup = |k: &str| merged.iter().find(|(n, _)| crate::brand::same_var(n, k)).map(|(_, v)| v.clone()).or_else(|| crate::brand::shell(k));
         let mut out: Vec<String> = vec![];
         let mut need = |spec: &str| {
             let model = env::resolve_model(spec, &lookup);
@@ -2773,7 +2773,7 @@ pub fn subgraph_manifest(base: Option<&std::path::Path>, path: &str) -> Option<s
     if target.is_file() {
         return target.extension().is_some_and(|e| e == "json").then_some(target);
     }
-    let manifest = target.join(crate::projectdir::MANIFEST);
+    let manifest = crate::projectdir::manifest_in(&target);
     manifest.is_file().then_some(manifest)
 }
 

@@ -9,6 +9,7 @@ use crate::app::{App, Tab};
 use crate::export;
 use crate::history::{self, Recorder};
 use crate::json::{self, Value};
+use crate::brand;
 use crate::model::PROJECT_DIR_VAR;
 
 const SHARED_FILE_VAR: &str = "LLM_SHARED_PROMPT_FILE";
@@ -1608,7 +1609,7 @@ impl App {
         let mut how = String::new();
         if self.graph.provenance.is_none() {
             let slug = export::slug(&self.workflow_name);
-            if std::env::var("RELAY_RUN_MODE").is_ok_and(|m| m == "codegen") {
+            if brand::shell("RELAY_RUN_MODE").is_some_and(|m| m == "codegen") {
                 how = "generated Python module (RELAY_RUN_MODE=codegen)".to_string();
             } else {
                 match run_root().and_then(|dir| self.write_definition(&dir.join(&slug))) {
@@ -1649,7 +1650,7 @@ impl App {
         let shim = format!(
             "# Relay: builds the graph of the workflow definition next to this file (written for every run).\nimport sys\n\nsys.path.insert(0, \"{}\")\nimport relay_run\n\napp = relay_run.build_app(relay_run.load_definition(\"{}\"))\n",
             py(&crate::runner::script_dir()?),
-            py(&dir.join(crate::projectdir::MANIFEST))
+            py(&dir.join(crate::brand::WRITE.manifest))
         );
         let path = dir.join("relay_app.py");
         crate::safefs::write_atomic(&path, shim.as_bytes(), Some(0o600)).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
@@ -1661,9 +1662,9 @@ impl App {
         let ours = crate::runtime::embedded_version().unwrap_or(0);
         let mut s = format!("builds the graph from the workflow definition with the runtime (version {ours}), the code CI runs");
         if let Some(f) = &self.folder {
-            match crate::safefs::read_text(&f.dir.join(crate::runtime::RUNNER_FILE)).ok().and_then(|t| crate::runtime::version_in(&t)) {
+            match crate::safefs::read_text(&f.dir.join(f.names.runner)).ok().and_then(|t| crate::runtime::version_in(&t)) {
                 Some(v) if v != ours => s.push_str(&format!(" · this folder's runner is version {v}: Export > Update runner makes CI use the same")),
-                None => s.push_str(" · this folder has no runner/relay_run.py yet: Export > Update runner"),
+                None => s.push_str(&format!(" · this folder has no {} yet: Export > Update runner", f.names.runner)),
                 _ => {}
             }
         }
@@ -1682,7 +1683,7 @@ impl App {
     /// workflow), else the shell Relay was started from. `None` when it is unset or empty: the run then gets
     /// `project_dir`. The run and the State & tools tab both decide by this.
     pub fn project_dir_setting(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, &'static str)> {
-        let (value, from) = match self.effective_env().into_iter().find(|(k, _)| k == PROJECT_DIR_VAR) {
+        let (value, from) = match self.effective_env().into_iter().find(|(k, _)| brand::same_var(k, PROJECT_DIR_VAR)) {
             Some((_, v)) => (v, "Environment"),
             None => (shell(PROJECT_DIR_VAR)?, "the shell"),
         };
@@ -1695,9 +1696,9 @@ impl App {
         // Tools that work on the project's files work here. A value set in Environment or the shell wins.
         let env_file = env.iter().any(|(k, v)| k == SHARED_FILE_VAR && !v.trim().is_empty()) || std::env::var(SHARED_FILE_VAR).is_ok_and(|v| !v.trim().is_empty());
         let needs_dir = self.graph.agents_use_project_dir() || self.graph.reads_shared_file(env_file);
-        let tool_dir = (needs_dir && self.project_dir_setting(&|k| std::env::var(k).ok()).is_none()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
+        let tool_dir = (needs_dir && self.project_dir_setting(&brand::shell).is_none()).then(|| project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path)));
         if let Some(dir) = &tool_dir {
-            env.retain(|(k, _)| k != PROJECT_DIR_VAR); // an empty value means unset
+            env.retain(|(k, _)| !brand::same_var(k, PROJECT_DIR_VAR)); // an empty value means unset
             env.push((PROJECT_DIR_VAR.to_string(), dir.display().to_string()));
         }
         // Package mode: build the tool package from the library for this run and put it on PYTHONPATH.
@@ -1721,15 +1722,15 @@ impl App {
             }
         }
         // Saved runs keep whole prompts, replies and tool results (the runtime clips them to 600 characters otherwise).
-        if !env.iter().any(|(k, _)| k == "RELAY_EVENT_CHARS") {
+        if !env.iter().any(|(k, _)| brand::same_var(k, "RELAY_EVENT_CHARS")) {
             env.push(("RELAY_EVENT_CHARS".to_string(), "0".to_string()));
         }
         // Names the workflow on its Langfuse traces (tag `relay-workflow:<name>`), which the Run viewer filters by.
-        env.retain(|(k, _)| k != "RELAY_WORKFLOW");
+        env.retain(|(k, _)| !brand::same_var(k, "RELAY_WORKFLOW"));
         env.push(("RELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
         // The kinds of personal data the nodes' guardrails name, so the runner keeps them out of the log and traces
         // too (it has the module, not the definition; LLM_PII_TYPES it reads itself).
-        env.retain(|(k, _)| k != PII_REDACT_VAR);
+        env.retain(|(k, _)| !brand::same_var(k, PII_REDACT_VAR));
         let mut kinds: Vec<&str> = self.graph.nodes.iter().flat_map(|n| n.cfg.pii_types.iter().map(|t| t.trim())).collect();
         kinds.sort_unstable();
         kinds.dedup();
@@ -1787,9 +1788,9 @@ impl App {
         let Some((path, plan, how)) = self.write_module(now) else { return false };
         let mock_now = self.run.mock;
         let (env, tool_dir) = self.run_env(&plan.path, mock_now);
-        let secret_dir = self.graph.env.iter().chain(&self.profile_vars()).any(|v| v.name.trim() == PROJECT_DIR_VAR && v.secret);
+        let secret_dir = self.graph.env.iter().chain(&self.profile_vars()).any(|v| brand::same_var(v.name.trim(), PROJECT_DIR_VAR) && v.secret);
         let uses_dir = self.graph.agents_use_project_dir() || self.graph.reads_shared_file(false);
-        let set_dir = self.project_dir_setting(&|k| std::env::var(k).ok()).filter(|_| uses_dir && !secret_dir).map(|(v, from)| format!("{v} (from {from})"));
+        let set_dir = self.project_dir_setting(&brand::shell).filter(|_| uses_dir && !secret_dir).map(|(v, from)| format!("{v} (from {from})"));
         let profile_vars = self.profile_vars();
         let python = self.run_python();
         let profile_id = self.profile_id();
@@ -1848,11 +1849,15 @@ impl App {
                     r.intro("Agent tools", enabled.join(" · "));
                 }
                 if !env.is_empty() {
-                    let names: Vec<&str> = env.iter().filter(|(k, _)| tool_dir.is_none() || k != PROJECT_DIR_VAR).map(|(k, _)| k.as_str()).collect();
+                    let names: Vec<&str> = env.iter().filter(|(k, _)| tool_dir.is_none() || !brand::same_var(k, PROJECT_DIR_VAR)).map(|(k, _)| k.as_str()).collect();
                     r.intro("Environment", format!("{} variable{} set for this run: {}", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", ")));
                 }
+                let open = crate::tooltpl::unprotected(&self.graph, crate::config::config_dir().as_deref());
+                if !open.is_empty() {
+                    r.note(LineKind::Waiting, "Settings folder not protected", format!("{} — an older copy that does not know the folder with your API keys (~/.graphelier). Update it on the State & tools tab.", open.join(", ")), now);
+                }
                 if !r.mock {
-                    let gaps: Vec<&String> = gaps.iter().filter(|g| !self.graph.env.iter().any(|v| v.name.trim() == g.as_str() && !v.value.is_empty())).collect();
+                    let gaps: Vec<&String> = gaps.iter().filter(|g| !self.graph.env.iter().any(|v| brand::same_var(v.name.trim(), g) && !v.value.is_empty())).collect();
                     if !gaps.is_empty() {
                         let list: Vec<&str> = gaps.iter().map(|g| g.as_str()).collect();
                         r.note(LineKind::Waiting, "Not set in this profile", format!("{} — marked required, and neither the profile {profile_name} nor this workflow gives a value. Set them in Settings > Profiles.", list.join(", ")), now);

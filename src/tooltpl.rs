@@ -160,6 +160,18 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("grep", 6, "0f8b011510fa8bb9"),
     ("run_shell", 17, "7bff491eeab56f47"),
     ("git_diff", 9, "b46371864a3bb670"),
+    ("list_dir", 6, "4a13a947a284265b"),
+    ("read_file", 9, "f5511b2d4b157446"),
+    ("grep", 7, "1e8c63308165ad34"),
+    ("git_diff", 10, "3e60d4b20e867013"),
+    ("edit_file", 10, "6f1e5c6eddb3c108"),
+    ("write_file", 5, "fbf1bda6fa928242"),
+    ("run_shell", 18, "1b43fcc3a91095ce"),
+    ("code_explore", 9, "064e0e4a20a89961"),
+    ("code_search", 9, "be542ae9c9cf60ea"),
+    ("code_node", 8, "10089bf3a1d92713"),
+    ("code_calls", 9, "1363a89083e5b8f6"),
+    ("code_tests", 9, "330a6135e77d5b4e"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -181,9 +193,20 @@ fn starters() -> &'static [Starter] {
     })
 }
 
+/// The tools switched on in `g` whose code (an edited or old copy, never updated by itself) keeps models away from
+/// `~/.relay` but does not know the settings folder of the new name, when `config_dir` is that folder.
+pub fn unprotected(g: &crate::model::Graph, config_dir: Option<&std::path::Path>) -> Vec<String> {
+    if config_dir.and_then(|d| d.file_name()).is_none_or(|n| n != ".graphelier") {
+        return vec![];
+    }
+    let old = |code: &str| (code.contains("def is_settings") || code.contains("cred_paths")) && !code.contains("graphelier");
+    let used = |name: &str| g.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.iter().any(|t| t == name));
+    g.tools.iter().filter(|t| old(&t.code) && used(&t.name)).map(|t| t.name.clone()).collect()
+}
+
 /// The template an origin id (`relay:run_shell`) names.
 pub fn starter(id: &str) -> Option<&'static Starter> {
-    let name = id.strip_prefix(SOURCE_PREFIX)?;
+    let name = crate::brand::starter_name(id)?;
     starters().iter().find(|s| s.def.name == name)
 }
 
@@ -472,6 +495,16 @@ mod tests {
         h.add_tool_preset("Current time");
         h.node_mut(a).unwrap().cfg.tools = vec!["current_time".into()];
         assert!(!h.agents_use_project_dir());
+    }
+
+    #[test]
+    fn an_old_copy_that_does_not_protect_the_new_settings_folder_is_named() {
+        let mut g = crate::project::from_json(include_str!("../fixtures/legacy_relay/flow.relay.json")).unwrap().graph;
+        let (old, new) = (std::path::Path::new("/home/me/.relay"), std::path::Path::new("/home/me/.graphelier"));
+        assert_eq!(unprotected(&g, Some(new)), ["run_shell"]);
+        assert!(unprotected(&g, Some(old)).is_empty() && unprotected(&g, None).is_empty(), "the old folder is covered");
+        refresh(&mut g.tools);
+        assert!(unprotected(&g, Some(new)).is_empty());
     }
 
     /// The generated module with real LangChain, on a real folder and a real git repository (skipped without

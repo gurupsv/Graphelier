@@ -2,6 +2,7 @@
 
 mod app;
 mod appicon;
+mod brand;
 mod canvas;
 mod chrome;
 mod markdown;
@@ -173,8 +174,8 @@ fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<Stri
         return Err("internal error: the folder would not give back the same workflow; nothing was written".into());
     }
     let mut all = files;
-    all.extend(runtime::runner_files(&loaded.graph));
-    all.extend(folder::scaffold_files(&loaded.graph, &loaded.name));
+    all.extend(runtime::runner_files(&loaded.graph, brand::WRITE));
+    all.extend(folder::scaffold_files(&loaded.graph, &loaded.name, brand::WRITE));
     projectdir::write_dir(out, &all, &Default::default())?;
     Ok(format!("wrote {} files to {}", all.len(), out.display()))
 }
@@ -192,7 +193,7 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         };
         let path = std::path::Path::new(path);
-        if path.is_dir() || path.file_name().is_some_and(|f| f == projectdir::MANIFEST) {
+        if path.is_dir() || brand::is_manifest(path) {
             // A project folder: print the module generated from it.
             match projectdir::read_dir(&projectdir::folder_of(path)) {
                 Ok(o) => {

@@ -280,7 +280,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
 
 pub fn from_json(text: &str) -> Result<Loaded, String> {
     let v = json::parse(text).map_err(|e| format!("not valid JSON ({e})"))?;
-    if v.s("format") != FORMAT {
+    if !crate::brand::is_format(&v.s("format"), "workflow") {
         return Err(format!("not a Relay workflow file (expected \"format\": \"{FORMAT}\")"));
     }
     let version = v.f("version", 0.0) as u32;

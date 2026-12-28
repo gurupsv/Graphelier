@@ -84,7 +84,7 @@ impl Handle {
             .arg("--recursion-limit")
             .arg(recursion_limit.to_string())
             .current_dir(dir)
-            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .envs(crate::brand::both(env))
             .env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
