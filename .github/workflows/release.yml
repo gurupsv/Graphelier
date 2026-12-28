@@ -1,0 +1,68 @@
+# Builds Graphelier when a version tag (v1.2.3) is pushed: a macOS app for Apple Silicon and a Windows x86-64 program.
+# The tag is the app's version: v1.2.3 is shown as 1.2.3 (Settings > General, `grelay --version`) and names the archives.
+# Each binary is built on its own runner by build_production.sh, so no cross tools are needed. The archives and a
+# SHA256SUMS file are published as a GitHub release for the tag.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-14 # Apple silicon
+          - target: windows-x64
+            runner: windows-latest
+    # Bash on every runner: build_production.sh is a bash script (on Windows, Git Bash).
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and package
+        env:
+          GRAPHELIER_VERSION: ${{ github.ref_name }}
+        run: bash build_production.sh --out dist "${{ matrix.target }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+
+      - name: Write SHA256SUMS and publish
+        run: |
+          cd archives
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS
+          # The tag exists (the run was started by it); create the release once, then add or replace the files.
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "Graphelier ${TAG#v}" --generate-notes
+          gh release upload "$TAG" ./* --clobber

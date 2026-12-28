@@ -19,7 +19,7 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--check-tools`, `--update-tools` |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
-| CI | none: run the checks below yourself |
+| CI | `.github/workflows/release.yml` builds macOS arm64 and Windows x64 on a `v*` tag and publishes the release. It runs no tests: run the checks below yourself before tagging |
 
 ## Definition of done
 

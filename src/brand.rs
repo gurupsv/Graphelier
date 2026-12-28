@@ -50,9 +50,13 @@ pub static WRITE: &Names = &GRAPHELIER;
 /// Both sets, the one that wins first.
 pub static ALL: [&Names; 2] = [&GRAPHELIER, &RELAY];
 
-/// The version of this build, from `Cargo.toml`: shown in Settings > General and by `grelay --version`. A workflow's own
-/// version (`Settings::version`) is a different thing and is not this one.
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version of this build, shown in Settings > General and by `grelay --version`. A release build takes it from the tag
+/// it was built from: `build_production.sh` sets `GRAPHELIER_VERSION` at compile time. Any other build uses the version in
+/// `Cargo.toml`, so `cargo build` needs no environment. A workflow's own version (`Settings::version`) is not this one.
+pub const APP_VERSION: &str = match option_env!("GRAPHELIER_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// The program's name and version as it states them, e.g. "Graphelier 0.1.0".
 pub fn version_line() -> String {
@@ -189,9 +193,17 @@ mod tests {
     }
 
     #[test]
-    fn the_version_line_names_the_app_and_the_version_of_its_package() {
-        assert_eq!(version_line(), format!("Graphelier {}", env!("CARGO_PKG_VERSION")));
-        assert_eq!(APP_VERSION.split('.').count(), 3, "a MAJOR.MINOR.PATCH version: {APP_VERSION}");
+    fn the_version_line_names_the_app_and_its_version() {
+        assert_eq!(version_line(), format!("Graphelier {APP_VERSION}"));
+        assert!(!APP_VERSION.is_empty(), "no version was compiled in");
+    }
+
+    #[test]
+    fn without_a_release_tag_the_version_is_the_one_in_cargo_toml() {
+        // The tests run without GRAPHELIER_VERSION, as `cargo test` does; a release build sets it to its tag.
+        if option_env!("GRAPHELIER_VERSION").is_none() {
+            assert_eq!(APP_VERSION, env!("CARGO_PKG_VERSION"));
+        }
     }
 
     #[test]

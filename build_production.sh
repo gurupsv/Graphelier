@@ -64,6 +64,8 @@ Options:
   -h, --help        this text
 
 Environment:
+  GRAPHELIER_VERSION  release version (a tag such as v0.2.0). Names the archives and is shown as the app
+                    version; default: the version in Cargo.toml
   DIST_DIR, CARGO_TARGET_DIR, RUST_TOOLCHAIN
   WINDOWS_ABI       msvc (default) or gnu
   LINUX_BUILDER     auto (default), native or zig;  LINUX_GLIBC  glibc floor for zig (default 2.17)
@@ -121,13 +123,16 @@ setup_toolchain() {
     if [ -n "$tc" ] && rustup run "$tc" rustc -V >/dev/null 2>&1; then
       HAVE_RUSTUP=1
       RUST_TOOLCHAIN="$tc"
-      # `rustup run` does not always put the toolchain first in PATH (Homebrew's rustup does not),
-      # so a system rustc would still be used: put the toolchain's own binaries in front.
-      local bindir
-      bindir="$(dirname "$(rustup which cargo --toolchain "$tc")")"
-      export PATH="$bindir:$PATH"
       export RUSTUP_TOOLCHAIN="$tc"
-      export RUSTC="$bindir/rustc"
+      # `rustup run` does not always put the toolchain first in PATH (Homebrew's rustup does not),
+      # so a system rustc would still be used: put the toolchain's own binaries in front. Not on
+      # Windows: its path is "C:\..." and `dirname` cannot split it, and the rustup proxies there are enough.
+      if [ "$HOST_OS" != windows ]; then
+        local bindir
+        bindir="$(dirname "$(rustup which cargo --toolchain "$tc")")"
+        export PATH="$bindir:$PATH"
+        export RUSTC="$bindir/rustc"
+      fi
     fi
   fi
   command -v "${CARGO[0]}" >/dev/null 2>&1 || die "cargo not found"
@@ -170,6 +175,21 @@ need_zig() {
 
 cargo_version() {
   sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1
+}
+
+# The version the archives, the app bundle and the app itself carry. A release tag (GRAPHELIER_VERSION, "v0.2.0" or
+# "0.2.0") wins; otherwise Cargo.toml. Only plain MAJOR.MINOR.PATCH with an optional "-suffix" is accepted, because the
+# version goes into file names and into Info.plist.
+release_version() {
+  local v="${GRAPHELIER_VERSION:-}"
+  if [ -z "$v" ]; then
+    cargo_version
+    return
+  fi
+  v="${v#v}"
+  printf '%s\n' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+    || die "GRAPHELIER_VERSION must look like v1.2.3 or 1.2.3 (got \"$GRAPHELIER_VERSION\")"
+  printf '%s\n' "$v"
 }
 
 # --- compiling ---------------------------------------------------------------------------------
@@ -267,13 +287,28 @@ package_tar() { # platform-arch, binary
 }
 
 package_zip() { # platform-arch, binary
-  local name="$BIN-$VERSION-$1" out="$DIST_DIR/$BIN-$VERSION-$1.zip"
-  command -v zip >/dev/null 2>&1 || die "zip is required to package Windows builds"
+  local name="$BIN-$VERSION-$1" out="$DIST_DIR/$BIN-$VERSION-$1.zip" py
   mkdir -p "$STAGE/$name"
   cp "$2" "$STAGE/$name/$BIN.exe"
   copy_docs "$STAGE/$name"
   rm -f "$out"
-  (cd "$STAGE" && zip -qrX "$out" "$name")
+  if command -v zip >/dev/null 2>&1; then
+    (cd "$STAGE" && zip -qrX "$out" "$name")
+  else
+    # Git Bash on Windows has no zip; Python does (the GitHub Windows runner has it). The archive is written in the
+    # staging folder under a relative name, so Python never sees a /c/... path it cannot read.
+    # `python3` can be a Microsoft Store stub on Windows that prints nothing and fails, so only a Python that runs counts.
+    py=""
+    for candidate in python3 python; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import shutil' >/dev/null 2>&1; then
+        py="$candidate"
+        break
+      fi
+    done
+    [ -n "$py" ] || die "zip or Python is required to package Windows builds"
+    (cd "$STAGE" && "$py" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[2])' "$name" "$name")
+    mv "$STAGE/$name.zip" "$out"
+  fi
   echo "$out"
 }
 
@@ -426,8 +461,10 @@ done
 
 # --- main --------------------------------------------------------------------------------------
 setup_toolchain
-VERSION="$(cargo_version)"
+VERSION="$(release_version)"
 [ -n "$VERSION" ] || die "could not read the version from Cargo.toml"
+# The app compiles this in (brand::APP_VERSION), so the binary, its archive and the bundle agree.
+export GRAPHELIER_VERSION="$VERSION"
 RESULTS="$(mktemp "${TMPDIR:-/tmp}/grelay-results.XXXXXX")"
 trap 'cleanup; rm -f "$RESULTS"' EXIT
 
