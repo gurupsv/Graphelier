@@ -17,6 +17,7 @@ use egui::{pos2, vec2, Align2, Color32, Id, Key, Rect, RichText, Stroke, Ui};
 use crate::brand::{self, Names};
 use crate::app::App;
 use crate::ci::{self, Extras};
+use crate::convert;
 use crate::icons::{self, Icon};
 use crate::merge::{Kind as ChangeKind, Merge, Side};
 use crate::model::Graph;
@@ -59,6 +60,16 @@ impl Folder {
 
     pub fn manifest(&self) -> PathBuf {
         self.dir.join(self.names.manifest)
+    }
+
+    /// Another run of the app may have given this folder the new names (`convert`). Take them over, so that only a real
+    /// edit counts as one.
+    fn follow_names(&mut self) {
+        if self.names == &brand::RELAY && Names::in_dir(&self.dir) == Some(&brand::GRAPHELIER) && !self.manifest().exists() {
+            self.names = &brand::GRAPHELIER;
+            self.baseline = convert::renamed(&self.baseline);
+            self.owned = self.owned.iter().map(|k| convert::new_name(k).to_string()).collect();
+        }
     }
 
     /// The files that are on disk with a text this tab has neither read nor written. The texts are compared, not size
@@ -131,6 +142,7 @@ enum Act {
     UpdateRunner,
     AddCi,
     AddLanggraph,
+    Convert,
     ExportPython,
 }
 
@@ -139,7 +151,7 @@ impl Act {
         match self {
             Act::OpenFile | Act::ExportPython => Icon::File,
             Act::OpenFolder | Act::ExportRunner | Act::OpenRecent(_) => Icon::Folder,
-            Act::UpdateRunner => Icon::Export,
+            Act::UpdateRunner | Act::Convert => Icon::Export,
             Act::AddCi => Icon::Play,
             Act::AddLanggraph => Icon::Graph,
         }
@@ -198,6 +210,12 @@ fn menu_row(ui: &mut Ui, label: &str, icon: Icon, enabled: bool, picked: bool, t
 
 /// How many recently opened workflows the Open menu lists.
 const RECENT_OPEN: usize = 10;
+
+/// The "Convert to the new file names" dialog: what would change, and afterwards what is left to do by hand.
+pub struct ConvertDialog {
+    pub plan: convert::Plan,
+    pub done: bool,
+}
 
 /// The "New workflow" dialog.
 pub struct NewDialog {
@@ -567,6 +585,46 @@ impl App {
         self.show_toast(msg, now);
     }
 
+    /// Whether the files of this folder are what the tab shows: no unsaved changes, no outside edit waiting.
+    fn in_step_with_disk(&mut self, now: f64) -> bool {
+        self.watch_folder(now, true);
+        !self.unsaved && self.external.is_none() && self.folder.as_ref().is_some_and(|f| f.unseen().is_empty())
+    }
+
+    /// Export > "Convert to the new file names…": show what would change (`convert`).
+    pub fn ask_convert(&mut self, now: f64) {
+        if !self.in_step_with_disk(now) {
+            return self.show_toast("Save this workflow and settle outside changes first, then convert it", now);
+        }
+        let Some(dir) = self.folder.as_ref().map(|f| f.dir.clone()) else { return };
+        match convert::plan(&dir) {
+            Ok(Some(plan)) => self.convert = Some(ConvertDialog { plan, done: false }),
+            Ok(None) => self.show_toast(format!("{} has the new file names already", dir_name(&dir)), now),
+            Err(e) => self.show_toast(format!("Can't convert: {e}"), now),
+        }
+    }
+
+    /// "Convert" in that dialog.
+    pub fn convert_now(&mut self, now: f64) {
+        let Some(mut d) = self.convert.take() else { return };
+        if !self.in_step_with_disk(now) {
+            return self.show_toast("The files changed in the meantime: nothing was converted", now);
+        }
+        let result = convert::apply(&d.plan);
+        self.watch_folder(now, true); // takes over the new names
+        self.remember_project(now);
+        match result {
+            Ok(()) => {
+                self.show_toast(format!("{} has the new file names", dir_name(&d.plan.dir)), now);
+                d.done = true;
+                if !d.plan.mentions.is_empty() {
+                    self.convert = Some(d); // what is left to do
+                }
+            }
+            Err(e) => self.show_toast(format!("Convert: {e}"), now),
+        }
+    }
+
     // ---- outside edits -------------------------------------------------------------------------------
 
     /// Look at the open project folder (at most once a second unless `force`): when files were edited outside Graphelier,
@@ -577,6 +635,8 @@ impl App {
             return;
         }
         f.checked = now;
+        f.follow_names();
+        self.project_path = Some(f.manifest());
         let stamp = stamp_of(&f.dir, f.baseline.keys());
         if stamp == f.stamp || f.failed.as_ref() == Some(&stamp) {
             return;
@@ -658,6 +718,7 @@ impl App {
     fn adopt(&mut self, o: projectdir::Opened, changed: &[String], now: f64) {
         let Some(f) = self.folder.as_mut() else { return };
         f.owned = projectdir::owned_of(&o);
+        self.project_path = Some(f.dir.join(o.names.manifest));
         f.stamp = stamp_of(&f.dir, o.files.keys());
         f.baseline = o.files;
         f.names = o.names;
@@ -714,6 +775,8 @@ impl App {
             return;
         }
         let Some(f) = self.folder.as_mut() else { return };
+        f.follow_names();
+        self.project_path = Some(f.manifest());
         let keys: BTreeSet<String> = f.baseline.keys().cloned().chain([f.names.manifest.to_string(), f.names.layout.to_string()]).collect();
         f.baseline = snapshot(&f.dir, keys.into_iter());
         f.stamp = stamp_of(&f.dir, f.baseline.keys());
@@ -725,6 +788,10 @@ impl App {
 
     /// "Review changes…": compare this tab's version of every file with the disk, change by change (`Folder::merge`).
     pub fn open_merge(&mut self, now: f64) {
+        if let Some(f) = self.folder.as_mut() {
+            f.follow_names();
+            self.project_path = Some(f.manifest());
+        }
         let Some((dir, baseline, names)) = self.folder.as_ref().map(|f| (f.dir.clone(), f.baseline.clone(), f.names)) else { return };
         let mine = match projectdir::to_files_as(&self.graph, &self.workflow_name, &self.workspace, names) {
             // the schema is only ever written, never compared (as in the baseline)
@@ -837,6 +904,9 @@ impl App {
                         v.push(("Save a copy as a runner project…".to_string(), true, Act::ExportRunner));
                         v.push(("Add GitHub Actions workflow".to_string(), true, Act::AddCi));
                         v.push(("Add langgraph.json (for langgraph dev)".to_string(), true, Act::AddLanggraph));
+                        if f.names == &brand::RELAY {
+                            v.push(("Convert to the new file names…".to_string(), true, Act::Convert));
+                        }
                     }
                     None => v.push((
                         if imported { "Runner project (not for imported .py)".to_string() } else { "Runner project (folder)…".to_string() },
@@ -908,6 +978,7 @@ impl App {
                 Act::UpdateRunner => self.update_runner(now),
                 Act::AddCi => self.add_ci(now),
                 Act::AddLanggraph => self.add_langgraph(now),
+                Act::Convert => self.ask_convert(now),
                 Act::ExportPython => self.export_code(now),
             }
         }
@@ -994,6 +1065,58 @@ impl App {
                 d.error = None;
                 self.new_dialog = Some(d);
             }
+        }
+    }
+
+    /// The dialog of `ask_convert`.
+    pub fn convert_modal(&mut self, ui: &Ui, now: f64) {
+        let Some(d) = &self.convert else { return };
+        let (p, done) = (&d.plan, d.done);
+        let (mut go, mut close) = (false, ui.input(|i| i.key_pressed(Key::Escape)));
+        let screen = ui.ctx().content_rect().height();
+        let small = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).monospace().size(12.0));
+        egui::Modal::new(Id::unique("convert_project")).show(ui.ctx(), |ui| {
+            ui.set_width(540.0);
+            let title = if done { format!("{} is converted", dir_name(&p.dir)) } else { format!("Convert {} to the new file names?", dir_name(&p.dir)) };
+            ui.label(RichText::new(title).size(16.0).strong().semi(ui));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height((screen - 220.0).clamp(160.0, 480.0)).show(ui, |ui| {
+                if !done {
+                    ui.label("These files are replaced; your prompts, tools and other files stay as they are:");
+                    ui.add_space(4.0);
+                    for (old, new) in &p.renames {
+                        small(ui, &format!("{old} → {new}"));
+                    }
+                    ui.add_space(8.0);
+                }
+                if !p.mentions.is_empty() {
+                    ui.label(RichText::new(convert::TODO).color(crate::theme::pal().glyph_amber));
+                    ui.add_space(4.0);
+                    for m in &p.mentions {
+                        small(ui, &m.text(&p.dir));
+                    }
+                    ui.add_space(8.0);
+                }
+                ui.label(RichText::new(convert::PARENTS).size(11.0).color(crate::theme::pal().muted));
+                if !done && !p.in_git {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(convert::NO_GIT).color(crate::theme::pal().glyph_amber));
+                }
+            });
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if done {
+                    close |= ui.button("Close").clicked();
+                } else {
+                    go = ui.button("Convert").clicked();
+                    close |= ui.button("Cancel").clicked();
+                }
+            });
+        });
+        if close {
+            self.convert = None;
+        } else if go {
+            self.convert_now(now);
         }
     }
 
@@ -1197,6 +1320,85 @@ fn hunk_ui(ui: &mut Ui, hk: &mut crate::merge::Hunk) {
 mod tests {
     use super::*;
     use crate::model::Kind;
+
+    /// A project folder with the old names, open in a tab.
+    fn old_project(tag: &str) -> (App, PathBuf) {
+        let (app, dir, _) = project(tag);
+        drop(app);
+        let files = projectdir::to_files_as(&projectdir::read_dir(&dir).unwrap().loaded.graph, "Flow", "", &brand::RELAY).unwrap();
+        for f in [brand::WRITE.manifest, brand::WRITE.layout, brand::WRITE.schema, brand::WRITE.runner] {
+            std::fs::remove_file(dir.join(f)).unwrap();
+        }
+        projectdir::write_dir(&dir, &files, &BTreeSet::new()).unwrap();
+        std::fs::write(dir.join(brand::RELAY.runner), "RUNTIME_VERSION = 54\n").unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir, 0.0);
+        assert_eq!(app.folder.as_ref().unwrap().names, &brand::RELAY);
+        (app, dir)
+    }
+
+    #[test]
+    fn an_old_project_is_converted_from_the_export_menu_and_stays_open() {
+        let (mut app, dir) = old_project("convert");
+        let offered = |app: &App| app.menu_items(Menu::Export).iter().any(|(_, _, a)| *a == Act::Convert);
+        assert!(offered(&app));
+        // refused with unsaved changes
+        app.mark_dirty(1.0);
+        app.ask_convert(1.0);
+        assert!(app.convert.is_none() && toast(&app).contains("Save this workflow"), "{}", toast(&app));
+        app.save_to_folder(false, 2.0);
+        app.ask_convert(3.0);
+        assert!(app.convert.is_some() && dir.join("relay.workflow.json").is_file(), "it asks first");
+        app.convert_now(4.0);
+        assert!(app.convert.as_ref().is_none_or(|d| d.done) && !dir.join("relay.workflow.json").exists() && dir.join("runner/graphelier_run.py").is_file());
+        assert_eq!(app.project_path, Some(dir.join("graphelier.workflow.json")));
+        assert!(!app.unsaved && app.external.is_none() && !offered(&app));
+        // the next Save goes on with the new names
+        app.graph.settings.version = "2".into();
+        app.mark_dirty(5.0);
+        app.save_to_folder(false, 6.0);
+        assert!(!app.unsaved && !dir.join("relay.workflow.json").exists() && !dir.join("relay.workflow.schema.json").exists(), "{}", toast(&app));
+        assert!(std::fs::read_to_string(dir.join("graphelier.workflow.json")).unwrap().contains("\"version\": \"2\""));
+    }
+
+    /// The same while the tab still asks about an edit: the comparison has that edit only, under the new names.
+    #[test]
+    fn a_conversion_while_an_outside_edit_waits_leaves_only_the_edit_to_compare() {
+        let (mut app, dir) = old_project("convert-waiting");
+        let prompt = app.folder.as_ref().unwrap().baseline.keys().find(|k| k.starts_with("prompts/")).cloned().unwrap();
+        app.graph.settings.version = "3".into();
+        app.mark_dirty(1.0);
+        std::fs::write(dir.join(&prompt), "Edited elsewhere,\nin two lines.\n").unwrap();
+        app.watch_folder(5.0, true);
+        assert!(app.external.is_some());
+        convert::apply(&convert::plan(&dir).unwrap().unwrap()).unwrap();
+        app.open_merge(6.0);
+        let shown: Vec<String> = app.folder.as_ref().unwrap().merge.as_ref().unwrap().files.iter().filter(|f| f.shown() > 0).map(|f| f.path.clone()).collect();
+        assert_eq!(shown, ["graphelier.workflow.json".to_string(), prompt]);
+        app.apply_merge(7.0);
+        app.save_to_folder(false, 8.0);
+        assert!(!app.unsaved && !dir.join("relay.workflow.json").exists(), "{}", toast(&app));
+        let g = projectdir::read_dir(&dir).unwrap().loaded.graph;
+        assert_eq!(g.settings.version, "3");
+        assert!(g.nodes.iter().any(|n| n.cfg.system_prompt.contains("Edited elsewhere")));
+    }
+
+    /// `grelay --convert-project` in a terminal while the project is open, with unsaved changes in the tab.
+    #[test]
+    fn a_folder_converted_by_the_command_is_followed_and_loses_nothing() {
+        let (mut app, dir) = old_project("convert-outside");
+        app.graph.settings.version = "3".into();
+        app.mark_dirty(1.0);
+        convert::apply(&convert::plan(&dir).unwrap().unwrap()).unwrap();
+        app.watch_folder(5.0, false);
+        assert!(app.unsaved && app.external.is_none(), "new names are no edit: {:?}", app.external);
+        assert_eq!(app.graph.settings.version, "3");
+        app.open_folder(&dir, 6.0);
+        assert_eq!(app.doc_count(), 1, "the same project, not a second tab");
+        app.save_to_folder(false, 7.0);
+        assert!(!app.unsaved && !dir.join("relay.workflow.json").exists(), "{}", toast(&app));
+        assert_eq!(projectdir::read_dir(&dir).unwrap().loaded.graph.settings.version, "3");
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let p = crate::safefs::test_dir().join(format!("folder-{tag}-{}", SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));

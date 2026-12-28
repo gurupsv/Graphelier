@@ -10,6 +10,7 @@ mod mcp;
 mod mcplist;
 mod ci;
 mod config;
+mod convert;
 #[cfg(test)]
 mod doc_check;
 mod docs;
@@ -110,6 +111,7 @@ fn dump(path: &std::path::Path) -> Result<(), String> {
 /// `grelay --show-settings` prints the settings file without secret values.
 /// `grelay --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
 /// `grelay --export-project in.graphelier.json out_dir` turns a single-file project into a project folder;
+/// `grelay --convert-project dir [--yes]` see `convert::run_cli`;
 /// `grelay --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
 fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
     let cmd = args.get(1)?.to_str()?;
@@ -137,6 +139,7 @@ fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
             Some(0)
         }
         "--check-tools" | "--update-tools" => Some(toolsync::run_cli(cmd == "--update-tools", &args[2..])),
+        "--convert-project" => Some(convert::run_cli(&args[2..])),
         "--validate-project" => {
             let Some(p) = path(2) else {
                 eprintln!("usage: grelay --validate-project dir");

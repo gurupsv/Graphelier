@@ -1,6 +1,6 @@
 # Rename plan: Relay -> Graphelier
 
-Status: **phases 0 to 4 done: the app, the command and everything it writes have the new names.** Open from phase 4: the macOS app id. Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
+Status: **phases 0 to 5 done: the app, the command and everything it writes have the new names.** Open from phase 4: the macOS app id. Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
 `0561724`.
 
 ## 0. Names and decisions
@@ -136,7 +136,7 @@ Each phase is its own commit and leaves everything working. Compatibility comes 
 | 2. Write new (done) | New formats, file names, variables, package, tags, generated code (`brand::WRITE`); a further revision of the templates that read `RELAY_*` | A legacy project saves with no file renamed; a new one has no "relay" in it (left: the runner, which reads both, and what the tools protect or share) |
 | 3. Move user data (done) | Settings folder, venv rule, history folder (H1, M3, M5, M6) | Tests for each case in 3.2, including a failed rename |
 | 4. Visible name (done, except the macOS app id) | Crate, binary, bundle, title, logo, UI text, `git mv` of `tools/relay_*.py`, schema | Built app checked on screen in light and dark |
-| 5. Convert command | Section 3.4 | WeatherHelper converted, validated and run; the user decides on the other saved workflows |
+| 5. Convert command (done) | Section 3.4 | WeatherHelper converted, validated and run; the user decides on the other saved workflows |
 | 6. Documents | README, AGENTS.md, `docs/`, examples, release notes | `doc_check` passes; leftovers test passes |
 
 Phases 1 to 3 go in one release: shipping 3 without 1 exposes H2. Fixtures are added, not renamed (project rule);

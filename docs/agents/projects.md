@@ -19,6 +19,14 @@ share file keep the `format` they have (`brand::keep_formats`); new ones get the
 manifest is the set's `Names::runtime`, or at least 55 when a variable is called `GRELAY_*` or a
 subgraph has the new formats: older runners know neither. The schema file is the embedded one with the names of the set.
 
+**Converting** (`src/convert.rs`; `grelay --convert-project DIR [--yes]`, Export > "Convert to the new file names…"). `plan`
+writes nothing: it refuses links, a taken new name and both definitions at once, and proves that the converted files give the
+same Python module. `apply` plans again (changed since: refused), writes the new files with `write_new`, reads them back, and only
+then removes the old ones; a failure before that is undone. The JSON files are edited as JSON, not saved again, so unknown settings
+survive. `mentions` lists the user's files that name the old ones by line number, never by text (a line may hold a secret).
+An open tab notices a conversion in `Folder::follow_names`: the baseline gets the new names (`convert::renamed`), so only real
+edits count as edits.
+
 ## Document tabs (`src/docs.rs`)
 
 `Doc` holds everything per workflow; `App::docs` / `active` with switch / open / close.

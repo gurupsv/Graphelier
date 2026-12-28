@@ -3,6 +3,7 @@
 How a workflow is stored, and how to run it without Relay.
 
 - [The project folder](#the-project-folder)
+- [Converting an old project](#converting-an-old-project)
 - [Editing files outside Relay](#editing-files-outside-relay)
 - [Running without Relay](#running-without-relay)
 - [Human input in unattended runs](#human-input-in-unattended-runs)
@@ -35,6 +36,27 @@ its CI commands stay the same. Use those names wherever this page shows the new 
 Older single `.graphelier.json` files still open and save as that one file.
 
 **Export > Save and update runner** replaces the runner with the one your version of Relay carries.
+
+## Converting an old project
+
+A project made when Graphelier was called Relay keeps working with its old file names. To give it the new ones, choose
+*Export > Convert to the new file names…*, or run:
+
+```bash
+grelay --convert-project DIR
+```
+
+This only shows what would change. Add `--yes` to convert.
+
+- Four files are replaced: the definition, the layout, the schema and the runner, which is updated to the current version.
+  Everything else stays as it is, including the run history.
+- Files of yours that name the old ones, such as a CI workflow, `runner/graph.py` or the README, are listed with line numbers.
+  **Change them yourself**, or the commands in them stop working. The search covers the project folder and, in its git
+  repository, the top folder, `.github/workflows` and `.circleci`.
+- A project that runs this one as a subgraph needs its own runner updated (*Export > Save and update runner*).
+- Nothing is converted while the workflow has unsaved changes, or when a file with a new name is already there.
+
+There is no way back in Graphelier: commit or copy the folder first.
 
 ## Editing files outside Relay
 
@@ -172,6 +194,7 @@ The server brings its own persistence.
 | `grelay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.graphelier.json` or a project folder. |
 | `grelay --export-project file.graphelier.json DIR` | Turns a single-file workflow into a project folder. |
 | `grelay --validate-project DIR` | Checks a project folder. |
+| `grelay --convert-project DIR` | Shows what [converting an old project](#converting-an-old-project) would change. `--yes` converts it. |
 | `grelay --check-tools`, `grelay --update-tools` | Finds or updates outdated tools: see [Tool library](tools.md#tool-library). |
 | `grelay --show-settings` | Prints the settings without secret values. |
 

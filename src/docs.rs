@@ -213,7 +213,11 @@ impl App {
 
     /// Index of the open tab whose file is `path` (project or imported source).
     pub fn find_doc_by_path(&self, path: &Path) -> Option<usize> {
-        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // a project folder counts by its folder: another program may have given the definition its new name
+        let canon = |p: &Path| {
+            let p = if crate::brand::is_manifest(p) { crate::projectdir::folder_of(p) } else { p.to_path_buf() };
+            std::fs::canonicalize(&p).unwrap_or(p)
+        };
         let want = canon(path);
         let same = |a: &Option<PathBuf>, g: &Graph| {
             a.as_deref().is_some_and(|p| canon(p) == want) || g.provenance.as_ref().and_then(|p| p.path.as_deref()).is_some_and(|p| canon(p) == want)

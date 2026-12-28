@@ -530,6 +530,31 @@ fn hovering_the_run_tab_says_how_the_run_went() {
     assert!(w.shows("Finished in 4.0s"), "the Run tab has no tooltip");
 }
 
+/// A project with many files that name the old ones: the list scrolls, the buttons stay in the window and work.
+#[test]
+fn the_convert_dialog_fits_the_smallest_window() {
+    let (w, h) = ((1100.0 / crate::theme::TextSize::Large.zoom()).floor(), (640.0 / crate::theme::TextSize::Large.zoom()).floor());
+    for (done, button) in [(false, "Cancel"), (true, "Close")] {
+        let mut app = App::new();
+        app.convert = Some(crate::folder::ConvertDialog { plan: crate::convert::sample_plan(), done });
+        let mut win = Window::sized(app, w, h);
+        // no line of the dialog runs into another or into the buttons
+        let own: Vec<&Painted> = win.painted.iter().filter(|p| ["relay.", "relay_run", "Convert", "Cancel", "Close"].iter().any(|t| p.text.contains(t))).collect();
+        assert!(own.len() > 5, "{}", own.len());
+        for (i, a) in own.iter().enumerate() {
+            for b in &own[i + 1..] {
+                let both = a.shown.intersect(b.shown);
+                let same = a.text == b.text && (a.shown.min - b.shown.min).length() < 2.0;
+                assert!(same || both.width() <= 2.0 || both.height() <= 3.0, "{:?} over {:?}", a.text, b.text);
+            }
+        }
+        let b = win.painted.iter().find(|p| p.text == button).unwrap_or_else(|| panic!("no {button} button")).shown;
+        assert!(Rect::from_min_size(Pos2::ZERO, vec2(w, h)).contains_rect(b), "{b:?}");
+        win.click(b.center());
+        assert!(win.app.convert.is_none(), "{button} closes it");
+    }
+}
+
 /// Every screen at the smallest window and at the design size: no line of text is painted across another one.
 #[test]
 fn no_screen_paints_text_over_text() {

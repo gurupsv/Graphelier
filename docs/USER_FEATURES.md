@@ -539,7 +539,7 @@ What cannot be mapped is listed in *Import notes*.
 
 ## Command line
 
-`grelay [file.py]`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--show-settings`,
+`grelay [file.py]`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--show-settings`,
 `--check-tools`, `--update-tools`.
 
 ## Installing and building

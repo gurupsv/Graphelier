@@ -142,7 +142,7 @@ pub fn to_files(g: &Graph, name: &str, workspace: &str) -> Result<Files, String>
 }
 
 /// The schema file of a folder that uses `names`.
-fn schema(names: &Names) -> String {
+pub fn schema(names: &Names) -> String {
     let new = &brand::GRAPHELIER;
     SCHEMA.replace(new.schema, names.schema).replace(new.project_format, names.project_format).replace(new.runner_module, names.runner_module)
 }

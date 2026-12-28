@@ -17,7 +17,7 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
 | Test | `cargo test` (headless UI smoke tests; real Python runs when `langgraph` is installed, otherwise skipped silently) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
-| Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--check-tools`, `--update-tools` |
+| Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--check-tools`, `--update-tools` |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
 | CI | none: run the checks below yourself |
 
@@ -125,6 +125,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `project.rs` | single-file `*.graphelier.json` (legacy) |
 | `projectdir.rs` | project folder format |
 | `folder.rs` | project folders in the app, Open / Export menus, disk watcher (folders and single files) |
+| `convert.rs` | gives an old project folder the new file names (`--convert-project`, Export menu) |
 | `examples.rs` | the built-in example workflows offered when the recent list is empty |
 | `merge.rs` | three-way merge |
 | `safefs.rs` | safe file reads and writes |
@@ -190,7 +191,7 @@ Module dependencies have cycles (`model` <-> `nodegen`, `model` <-> `tooltpl`, `
 uses `icons` and `theme`. Do not assume a module can be taken out on its own. Layers (an arrow means "uses"):
 * Core: `pysrc`, `json` use no other module; `importer` -> `pysrc`, `model`, `layout`; `export` -> `model`,
   `importer`, `nodegen`, `toolpkg`, `env`, `json`.
-* Project: `projectdir`, `project`, `folder` -> `projectdir`, `merge`, `ci`, `runtime`; `docs`; `config` -> `env`.
+* Project: `projectdir`, `project`, `folder` -> `projectdir`, `merge`, `ci`, `runtime`, `convert`; `docs`; `config` -> `env`.
 * Run: `runview` -> `runner`, `runtime`, `scrub`, `history`, `interp`; `runlog`, `runpanes` -> `runview`,
   `runreport`, `runturn`.
 * Settings and tools: `settings_tab`, `profiles`, `toolpage`, `toolparams` -> `config`, `toollib`, `tooltpl`,

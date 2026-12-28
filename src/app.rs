@@ -145,6 +145,8 @@ pub struct App {
     /// The drop-down row just clicked and when, while it is still lit.
     pub menu_pick: Option<(usize, f64)>,
     pub new_dialog: Option<crate::folder::NewDialog>,
+    /// The "Convert to the new file names" dialog.
+    pub convert: Option<crate::folder::ConvertDialog>,
     /// The folder a project was last created, opened or saved in (where dialogs start).
     pub last_location: Option<PathBuf>,
     pub run: RunState,
@@ -225,6 +227,7 @@ impl App {
             menu: None,
             menu_pick: None,
             new_dialog: None,
+            convert: None,
             last_location: None,
             run,
             settings_tab: Default::default(),
@@ -782,7 +785,7 @@ impl App {
 
         // Global shortcuts (only when no text field is being edited).
         if !ui.ctx().egui_wants_keyboard_input() && !self.overlay_active() {
-            let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.external.is_some() || self.menu.is_some();
+            let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.convert.is_some() || self.external.is_some() || self.menu.is_some();
             if self.tab == Tab::Graph && !asking {
                 self.clipboard_shortcuts(ui, now);
             }
@@ -866,6 +869,7 @@ impl App {
         self.error_modal(ui);
         self.new_dialog_ui(ui, now);
         self.external_modal(ui, now);
+        self.convert_modal(ui, now);
         if dropping {
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop_overlay")));
             painter.rect_filled(canvas, 0.0, pal().primary_soft.gamma_multiply(0.85));

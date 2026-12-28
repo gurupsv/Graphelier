@@ -33,11 +33,11 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P45. Rename Relay to Graphelier
 * **Why:** another app already uses the name Relay. Trademark registers have not been searched for Graphelier.
-* **What:** phases 5 and 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
-  exported files keep working. Phases 0 to 4 are done: both names are read, new files get the
+* **What:** phase 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
+  exported files keep working. Phases 0 to 5 are done: both names are read, new files get the
   new ones, the frozen samples are in `fixtures/legacy_relay/`. The app moves
-  `~/.relay` to `~/.graphelier` when it first opens. Left: the command
-  that converts an old project, the prose of the documents, and the macOS app id (`BUNDLE_ID` in `build_production.sh`), which
+  `~/.relay` to `~/.graphelier` when it first opens. Left: the prose of the
+  documents, the examples in `workflows/`, and the macOS app id (`BUNDLE_ID` in `build_production.sh`), which
   is still `com.relay.workflow-ide` because it needs a domain the owner controls.
 * **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
