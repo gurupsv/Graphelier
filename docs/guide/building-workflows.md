@@ -5,7 +5,6 @@ debugging see [Running and debugging](running.md).
 
 - [Workflows and tabs](#workflows-and-tabs)
 - [Drawing the graph](#drawing-the-graph)
-- [Block types](#block-types)
 - [AI agent](#ai-agent)
 - [The agent loop as blocks: Model and Tool node](#the-agent-loop-as-blocks-model-and-tool-node)
 - [Conditional: choosing a path](#conditional-choosing-a-path)
@@ -18,6 +17,7 @@ debugging see [Running and debugging](running.md).
 - [Shared instructions](#shared-instructions)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Example: the dev pipeline](#example-the-dev-pipeline)
+- Reference: [Block types](../reference/block-types.md), [Keyboard shortcuts](../reference/keyboard-shortcuts.md)
 
 ## Workflows and tabs
 
@@ -61,7 +61,7 @@ paste (also into another tab) and duplicate them together. `Ctrl/Cmd+F` finds a 
 
 **Reading the lines.** Lines go round the blocks in their way. Point at a block, or select it, to highlight its lines
 and fade the others. A line that returns four or more steps is shown as a **back to X** tag; point at it to see the line.
-Dashed lines are decided at run time (*goto* and *hands off*).
+Dashed lines are decided at run time (*goto* and *hand off*).
 
 **Automatic layout**
 
@@ -77,27 +77,15 @@ corner hides it. Graphelier remembers both.
 
 ## Block types
 
-| Block | What it does |
-| --- | --- |
-| **Start** / **End** | Where a run begins and ends. |
-| **AI agent** | A model that can use tools, with its own loop. |
-| **Model** and **Tool node** | The same loop drawn as separate blocks, so you can see and edit each part. |
-| **Tool** | A Python step. |
-| **Update state** | Sets state keys. Can also pick the next node. |
-| **Human input** | Pauses the run and asks a question. |
-| **Conditional** | Chooses a path, by Python rules or by asking a model. |
-| **Merge** | Joins paths. |
-| **Subgraph** | Runs another Graphelier workflow as one step. |
-
-Renaming a block also renames its function in the generated code, for blocks made in Graphelier.
+Each block in the library is listed, with what it does and where it is explained, in [Block types](../reference/block-types.md).
 
 ## AI agent
 
 **The basics.** Set the model (`provider:model`), system prompt, user message, temperature, tools and conversation
 history, and the state key that receives the answer. Write `{state.key}` in the message to insert a state value.
 
-Settings named `LLM_*` below can be set on the node or through an environment variable. The node's value wins; with
-neither, the feature is off or the provider's default applies. All variables are listed in the
+Each setting below is set on the node. Where a setting also has an environment default, the node's value wins; with
+neither, the feature is off or the provider's default applies. The defaults are listed in the
 [environment reference](../reference/environment.md).
 
 ### What the agent sees and returns
@@ -152,10 +140,10 @@ once, so you can try the step offline.
 ### Limits, fallbacks and request options
 
 - **Limits and request options** (folded under the model): model and tool calls per run, longest answer, timeout,
-  retries, `top_p` and seed. `LLM_MAX_MODEL_CALLS` ends the agent's run after that many calls, and on the last
-  calls before it (three, or a tenth of the limit) the agent is told to give its answer; `LLM_MAX_TOOL_CALLS`
+  retries, `top_p` and seed. The model-call limit ends the agent's run after that many calls, and on the last
+  calls before it (three, or a tenth of the limit) the agent is told to give its answer; the tool-call limit
   refuses further tool calls (LangChain `ModelCallLimitMiddleware` and `ToolCallLimitMiddleware`).
-- **Agents that only keep reading:** with `LLM_MAX_LOOKUPS=25`, an agent whose last 25 model calls only read or searched
+- **Agents that only keep reading:** with a lookup limit of 25, an agent whose last 25 model calls only read or searched
   is told to test an idea or give its answer. The note goes with every call until it does; nothing is refused. Only
   Graphelier's own reading tools count, so a call to a tool of your own starts the count again. Off when unset.
 - **Errors in the middle of an answer:** an agent sends a model call again when it fails after the answer started (a
@@ -180,7 +168,8 @@ once, so you can try the step offline.
   - The oldest tool output is left out of the summary request if the history would not fit in N.
   - A summary that comes back empty stops the run.
 - **Keep last tool results.** Past a token limit, older tool results are replaced by a short note before each model call.
-  Off by default. `LLM_CLEAR_TOOL_INPUTS=1` also empties the arguments of those calls: requests get smaller, but the model
+  Off by default. A setting in the environment (see the [reference](../reference/environment.md#limits-and-long-conversations))
+  also empties the arguments of those calls: requests get smaller, but the model
   can no longer see what it sent.
 - **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. It replaces the
   whole list, so a node that writes the history beside another one never trims, and a number set there is reported as a
@@ -251,7 +240,7 @@ A model reads each branch's description and picks one.
 - **How to answer** replaces the closing line `Answer with exactly one of: {routes}`.
 - **Answer through a tool** makes the model choose with a tool call whose `route` must be a branch name, plus a one-line
   reason (LangChain `with_structured_output`). The model must support tool calling.
-- **Temperature** is the router's own, else `LLM_ROUTER_TEMPERATURE`, else the provider's default. Use `0` for more
+- **Temperature** is the router's own, else the router-wide default in the environment, else the provider's default. Use `0` for more
   repeatable choices.
 - **Choose several branches** runs all the chosen ones.
 - **Hand out tasks:** name a state key and the model gives each branch it picks one or more tasks. The branch's nodes run
@@ -337,31 +326,20 @@ Before a real run Graphelier lists keys that look missing for the providers in u
 **State & tools → Shared instructions** adds the same text after the system prompt of every AI agent and Model node.
 Each node can switch it off.
 
-- It can be a file in the project folder, such as `AGENTS.md`, typed text, or both. `LLM_SHARED_PROMPT_FILE` can name the
-  file instead.
-- The file is read when the workflow runs, relative to `GRELAY_PROJECT_DIR`. Without that variable, Graphelier uses the
-  workflow's folder, and runs outside Graphelier use the current folder.
+- It can be a file in the project folder, such as `AGENTS.md`, typed text, or both. An environment setting can name the
+  file instead (see the [reference](../reference/environment.md#limits-and-long-conversations)).
+- The file is read when the workflow runs, relative to the project folder. By default that is the workflow's folder,
+  and runs outside Graphelier use the current folder. The [environment reference](../reference/environment.md#graphelier-and-its-runner)
+  says how to change it.
 - A missing file stops the run.
 
 ## Keyboard shortcuts
 
-Use `Cmd` on macOS and `Ctrl` elsewhere.
-
-| Keys | Action | Keys | Action |
-| --- | --- | --- | --- |
-| `Ctrl/Cmd+N` | New tab | `Ctrl/Cmd+Z` | Undo |
-| `Ctrl/Cmd+O` | Open a file (`+Shift`: folder) | `Ctrl/Cmd+Shift+Z`, `Ctrl+Y` | Redo |
-| `Ctrl/Cmd+S` | Save (`+Shift`: save as) | `Ctrl/Cmd+C` / `X` / `V` | Copy, cut, paste |
-| `Ctrl/Cmd+W` | Close tab | `Ctrl/Cmd+D` | Duplicate |
-| `Ctrl+Tab` | Next tab | `Ctrl/Cmd+A` | Select all |
-| `Ctrl/Cmd+Enter` | Run | `Ctrl/Cmd+F` | Find a block |
-| `Ctrl/Cmd+Shift+R` | Run viewer | `/` | Search the library |
-| `Ctrl/Cmd+,` | Settings | `Del` | Delete the selection |
-| `V` / `H` / `C` | Select, pan, connect | `A` | Add a block |
+The shortcuts for the canvas, the tabs and the run viewer are in [Keyboard shortcuts](../reference/keyboard-shortcuts.md).
 
 ## Example: the dev pipeline
 
-`workflows/dev_pipeline.relay.json` is a preflight → developer → tester → reviewer → finalizer workflow.
+The Dev pipeline example (in the repository's `workflows/` folder) is a preflight → developer → tester → reviewer → finalizer workflow.
 
 - Preflight sends invalid requests straight to the finalizer.
 - The tester sends work back only for a failure or a fix the source needs. `STATUS: pass_needs_seam` (tests pass, but some

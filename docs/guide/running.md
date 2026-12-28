@@ -10,7 +10,7 @@ How to run a workflow in Graphelier, follow what it does and find out what went 
 - [Run viewer and activity](#run-viewer-and-activity)
 - [History, timeline and compare](#history-timeline-and-compare)
 - [Tracing](#tracing)
-- [Graphelier or the runner: which does what](#graphelier-or-the-runner-which-does-what)
+- [When a CI run goes wrong](#when-a-ci-run-goes-wrong)
 
 ## Starting a run
 
@@ -30,7 +30,7 @@ Python is chosen, and how Graphelier can create an environment for you.
 - **Live** calls real models with your API keys. Graphelier remembers your choice.
 
 A run in Graphelier uses the workflow on screen, unsaved edits included, and the same runner code that CI uses. Set
-`GRELAY_RUN_MODE=codegen` in the environment Graphelier starts in to run the generated Python module instead.
+A setting in the environment Graphelier starts in runs the generated Python module instead. It is listed in the [environment reference](../reference/environment.md#graphelier-and-its-runner).
 
 *Use Responses API* (Run options, Live only) makes OpenAI and Azure OpenAI models created with `init_chat_model` use
 OpenAI's Responses API. Code that builds `ChatOpenAI(...)` itself is unchanged.
@@ -87,7 +87,7 @@ longer than usual. *Auto-stop on repeats* (Settings > Run) can end the run after
 
 - It is cleaned of secrets like the rest of the log and is not saved in history; the finished answer is.
 - Streaming happens only in Graphelier's own runs.
-- Set `GRELAY_STREAM_TOKENS=0` in the environment Graphelier starts in to turn it off. Do this for an OpenAI-compatible server
+- Turn it off with the streaming setting in the environment Graphelier starts in (see the [environment reference](../reference/environment.md#graphelier-and-its-runner)). Do this for an OpenAI-compatible server
   on a custom base URL: LangChain does not ask such servers for token usage while streaming, so token figures would read 0.
 
 **Progress from your own code.** A Python step or tool can publish progress:
@@ -113,8 +113,8 @@ and private keys are replaced by `••••••`.
   A retry is a run of its own in the history.
 
 **Limits of retry.** It needs the run's Python process, which stays alive until you start another run, open a saved run or
-close the tab. It must use the same Mock or Live mode. All steps' states are kept in memory meanwhile;
-`GRELAY_CHECKPOINTS=0` turns Pause and Retry off.
+close the tab. It must use the same Mock or Live mode. All steps' states are kept in memory meanwhile. A setting in the environment turns Pause and Retry off (see the
+[environment reference](../reference/environment.md#graphelier-and-its-runner)).
 
 ## Run viewer and activity
 
@@ -124,13 +124,7 @@ activity* shows every step: passes, model calls, tool calls, waits and errors, w
 Beside the run flow, *Context size* shows the input tokens of each model call, oldest first, with the largest as *Peak*.
 Bars that keep rising mean an agent's prompt grows with every call.
 
-| Keys | Action |
-| --- | --- |
-| `Up` / `Down` | Move between steps |
-| `Right` / `Left` | Open or close a pass |
-| `E` | Next failed step |
-| `/` | Search titles and texts |
-| `Esc` | Clear the search, then go back |
+The keys for moving around the viewer are listed in [Keyboard shortcuts](../reference/keyboard-shortcuts.md#run-viewer).
 
 A live run is followed until you pick a step or scroll up; *Follow* or *Jump to latest* turns it back on. *Export* saves
 the whole run as Markdown, prompts and tool output included, with secrets masked.
@@ -140,8 +134,8 @@ header chooses whose address and keys are read. Langfuse v4 servers in events-on
 
 ## History, timeline and compare
 
-The last 30 runs are saved, after the scrubber, in a hidden `.graphelier/runs` folder next to the project (a project that already
-has runs in `.relay/runs` keeps using that). The folder ignores
+The last 30 runs are saved, after the scrubber, in a hidden `.graphelier/runs` folder next to the project (a project with runs saved under
+an older name keeps using its old folder; see [Upgrading from the earlier name](upgrading.md#what-keeps-working)). The folder ignores
 itself in git.
 
 - **Open** shows a saved run as if it had just run.
@@ -157,7 +151,7 @@ its texts cut to 600 characters.
 
 **Langfuse.** Run `pip install langfuse` in the Python you run with, then set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
 `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`). The Run viewer needs the address for Langfuse Cloud too. Nodes, model
-calls and tool calls are then traced. `GRELAY_LANGFUSE=0` turns it off.
+calls and tool calls are then traced. A setting in the environment turns it off (see the [environment reference](../reference/environment.md#storage-and-tracing)).
 
 - A project folder's runner traces too.
 - If nothing answers at the Langfuse address when a run starts, the log says so and that run isn't traced.
@@ -167,20 +161,10 @@ calls and tool calls are then traced. `GRELAY_LANGFUSE=0` turns it off.
 **LangSmith** needs nothing from Graphelier. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`, and LangChain traces by
 itself. Graphelier does not remove secrets from LangSmith traces.
 
-## Graphelier or the runner: which does what
+## When a CI run goes wrong
 
-| | Graphelier (the app) | `runner/graphelier_run.py` (CI, scripts, servers) |
-| --- | --- | --- |
-| Purpose | Build and debug | Run unattended, the same way every time |
-| Pause, step, breakpoints | Yes | No: ignored, with a note on stderr |
-| Retry a node | Yes, while the run's process is alive | No: run again, or `--resume` a durable thread |
-| Human input | Reply box | `--human`, else exit code 3 |
-| What you look at | Live log, timeline, history, compare | Log on stderr, `--events`, `--output`, `$GITHUB_STEP_SUMMARY`, Langfuse |
-| Checkpoints on disk | Never (they hold unscrubbed state) | Only when `CHECKPOINT_URL` is set |
-
-This split is deliberate: the debugging tools belong to the app only.
-
-**When a CI run goes wrong:**
+The difference between the app and the runner is explained in [How Graphelier and the runner fit together](how-it-works.md).
+To debug a run that failed in CI:
 
 1. Read the job log: one line per node, model call and tool call, secrets hidden.
 2. Keep `--events events.jsonl` as a build artifact for the full event stream.

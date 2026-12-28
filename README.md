@@ -64,7 +64,7 @@ memory across conversations, or a mature product with a large community. Graphel
 
 **You need**
 
-- [Rust](https://rustup.rs) 1.95 or newer, to build Graphelier
+- [Rust](https://rustup.rs) 1.96 or newer, to build Graphelier
 - Python 3.10 or newer, to run workflows
 
 **1. Install the Python packages.** Replace `langchain-anthropic` with the package of the provider you use.
@@ -92,7 +92,7 @@ To open your own LangGraph file instead:
 cargo run --release -- path/to/graph.py
 ```
 
-Next: [build your first workflow](docs/guide/building-workflows.md#drawing-the-graph).
+Next: [build your first workflow](docs/guide/first-workflow.md). The [install page](docs/guide/install.md) covers the steps above in more detail.
 
 ## How it works
 
@@ -137,12 +137,24 @@ update. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).
 
 | Guide | What it covers |
 | --- | --- |
+| [Install and check](docs/guide/install.md) | Building Graphelier, the Python packages, and a first check |
+| [Your first workflow](docs/guide/first-workflow.md) | A 15-minute tutorial: build, run offline, and run the project from a terminal |
 | [Building workflows](docs/guide/building-workflows.md) | Canvas, blocks, agents, routing, state, models, shortcuts |
 | [Tools](docs/guide/tools.md) | Your own tools, ready-made tools, MCP servers, tool library, team sharing |
 | [Running and debugging](docs/guide/running.md) | Mock and live runs, logs, pause and retry, history, tracing |
 | [Projects, export and CI](docs/guide/projects.md) | Project files, the runner, GitHub Actions, command line |
+| [Safety and privacy](docs/guide/safety.md) | What runs, what is stored, what agents can touch, and what leaves your computer |
+| [Troubleshooting and FAQ](docs/guide/troubleshooting.md) | Common messages, failed runs and questions |
+| [Upgrading from the earlier name](docs/guide/upgrading.md) | Renamed files and folders, and converting an old project |
 | [Importing and exporting Python](docs/guide/import-export.md) | What Graphelier reads, and what it changes on export |
 | [Settings, profiles and Python](docs/guide/settings.md) | API keys, profiles, choosing a Python, where files are kept |
+| [How the editor and the runner fit together](docs/guide/how-it-works.md) | When to use Graphelier, and when the runner |
+| [Block types](docs/reference/block-types.md) | Every block and where it is explained |
+| [Keyboard shortcuts](docs/reference/keyboard-shortcuts.md) | Shortcuts for the canvas, tabs and run viewer |
+| [Command line](docs/reference/command-line.md) | The `grelay` commands |
+| [Runner](docs/reference/runner.md) | The runner's commands, options and exit codes |
+| [Project files](docs/reference/project-files.md) | What each file in a project folder is for |
+| [Glossary](docs/reference/glossary.md) | The terms Graphelier uses |
 | [Environment variables](docs/reference/environment.md) | Every variable and its default |
 | [Release notes](CHANGELOG.md) | What changed, and what to do when you update from Relay |
 | [Building release binaries](docs/building.md) | Packages for macOS, Linux and Windows |

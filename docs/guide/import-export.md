@@ -8,8 +8,10 @@ code to read it, and never changes the original.
 Use **Open**, drop a `.py` file on the window, or name it on the command line:
 
 ```bash
-cargo run --release -- path/to/graph.py
+grelay path/to/graph.py
 ```
+
+See [Command line](../reference/command-line.md) for the other commands.
 
 If a file can't be opened, a dialog explains why. Anything Graphelier can't map is listed in the *Import notes* card on the
 canvas; nothing is dropped silently.

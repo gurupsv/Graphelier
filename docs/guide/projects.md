@@ -30,8 +30,8 @@ How a workflow is stored, and how to run it without Graphelier.
 | `runner/requirements.txt` | The Python packages the workflow needs. Written only when missing. |
 | `README.md`, `.env.example`, `.gitignore` | Written once for a new folder, then yours. `.env.example` holds names only. |
 
-A project made before these names keeps the ones it has (`relay.workflow.json`, `relay.layout.json`, `runner/relay_run.py`), so
-its CI commands stay the same. Use those names wherever this page shows the new ones.
+A project made before the rename keeps its old file names, so its CI commands stay the same. See
+[Upgrading from the earlier name](upgrading.md#what-keeps-working).
 
 Older single `.graphelier.json` files still open and save as that one file.
 
@@ -39,24 +39,8 @@ Older single `.graphelier.json` files still open and save as that one file.
 
 ## Converting an old project
 
-A project made when Graphelier was called Relay keeps working with its old file names. To give it the new ones, choose
-*Export > Convert to the new file names…*, or run:
-
-```bash
-grelay --convert-project DIR
-```
-
-This only shows what would change. Add `--yes` to convert.
-
-- Four files are replaced: the definition, the layout, the schema and the runner, which is updated to the current version.
-  Everything else stays as it is, including the run history.
-- Files of yours that name the old ones, such as a CI workflow, `runner/graph.py` or the README, are listed with line numbers.
-  **Change them yourself**, or the commands in them stop working. The search covers the project folder and, in its git
-  repository, the top folder, `.github/workflows` and `.circleci`.
-- A project that runs this one as a subgraph needs its own runner updated (*Export > Save and update runner*).
-- Nothing is converted while the workflow has unsaved changes, or when a file with a new name is already there.
-
-There is no way back in Graphelier: commit or copy the folder first.
+A project made under the old name keeps working, and can be given the new file names. The steps are in
+[Upgrading from the earlier name](upgrading.md#converting-an-old-project).
 
 ## Editing files outside Graphelier
 
@@ -91,32 +75,9 @@ python runner/graphelier_run.py run graphelier.workflow.json --mock
 
 Drop `--mock` to call real models. Every variable the workflow needs comes from the environment.
 
-| Command | What it does |
-| --- | --- |
-| `run` | Runs the workflow. The final state is printed as JSON; the log goes to stderr. |
-| `validate` | Checks the definition. |
-| `graph` | Prints the graph as a Mermaid diagram. |
-
-Useful options of `run`:
-
-| Option | What it does |
-| --- | --- |
-| `--set KEY=VALUE` | Sets one state key (repeatable). |
-| `--input JSON`, `--input-file FILE` | Sets the initial state. |
-| `--output FILE` | Writes the final state to a file. |
-| `--events FILE` | Writes every event as a JSON line. |
-| `--timeout SECONDS` | Stops with exit code 4 after this long. |
-| `--human ANSWERS` | Answers Human input blocks (next section). |
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Finished |
-| `1` | The workflow failed |
-| `2` | Bad definition or usage |
-| `3` | A human answer is needed |
-| `4` | Timeout |
-
-These runs log 600 characters of each text unless `GRELAY_EVENT_CHARS` says otherwise (0 = everything).
+The runner has three commands: `run` runs the workflow, `validate` checks the definition and `graph` prints the graph as
+a Mermaid diagram. Its options and exit codes are in [Runner: commands and options](../reference/runner.md). A run exits
+with `3` when it needs a human answer, which the next section covers.
 
 ## Human input in unattended runs
 
@@ -187,15 +148,4 @@ The server brings its own persistence.
 
 ## Command line
 
-| Command | What it does |
-| --- | --- |
-| `grelay FILE` | Opens a `.py` or `.graphelier.json` file. |
-| `grelay --dump file.py` | Prints what the importer understood. |
-| `grelay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.graphelier.json` or a project folder. |
-| `grelay --export-project file.graphelier.json DIR` | Turns a single-file workflow into a project folder. |
-| `grelay --validate-project DIR` | Checks a project folder. |
-| `grelay --convert-project DIR` | Shows what [converting an old project](#converting-an-old-project) would change. `--yes` converts it. |
-| `grelay --check-tools`, `grelay --update-tools` | Finds or updates outdated tools: see [Tool library](tools.md#tool-library). |
-| `grelay --show-settings` | Prints the settings without secret values. |
-
-From source, put `cargo run --release --` in place of `grelay`.
+The `grelay` commands for projects, files and settings are listed in [Command line](../reference/command-line.md).

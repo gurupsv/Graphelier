@@ -134,6 +134,36 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
 
+### P65. Environment presets leave out most documented variables
+* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. Most `GRELAY_*` variables in
+  `docs/reference/environment.md` are not, among them `GRELAY_MOCK_LLM`, `GRELAY_CHECKPOINTS`, `GRELAY_STREAM_TOKENS`,
+  `GRELAY_RUN_MODE`, `GRELAY_OPENAI_RESPONSES` and `GRELAY_EVENT_CHARS`. They work; they just cannot be found in the app.
+* **What:** add them to `env::PRESETS` (the settings page) or decide which are meant to stay hidden, and say so in the docs.
+* **Where:** `src/env.rs`, `docs/reference/environment.md`.
+
+### P66. Projects written by this build report a runtime version behind their runner
+* **Why:** `graphelier_run.py validate` on `workflows/WeatherHelper` prints `runtime 55 (this runner: 56)`. It still reports
+  0 problems, but a new user sees a version mismatch in the first step of the Quick start. A project created by this build
+  shows the same mismatch: a new "Hello assistant" folder (New > Create project folder) validates with `runtime 55 (this
+  runner: 56)`, so the mismatch is not only in the example.
+* **What:** find why the workflow writer records runtime 55 while the runner is 56 (`src/projectdir.rs`, `RUNTIME`), fix it, then re-export the example. Until then, explain the message in the troubleshooting page.
+* **Where:** `src/projectdir.rs` (`RUNTIME`), `workflows/WeatherHelper/graphelier.workflow.json`, `README.md`, `docs/guide/troubleshooting.md`.
+
+### P67. Minimum Rust version is 1.96, not 1.95; the minimums are not pinned in the code
+* **Why:** the README asked for Rust 1.95. With Rust 1.95.0, `cargo build --release` fails: `parlance` 0.1.2 (pulled in
+  by `eframe` through `fontique`) requires rustc 1.96. With 1.96.0 the release build passes. The runner runs on Python
+  3.10.22 and 3.13.18 in clean venvs. `Cargo.toml` sets no `rust-version`, and no CI file names either version.
+* **What:** the docs now say Rust 1.96 and Python 3.10. Pin `rust-version = "1.96"` in `Cargo.toml` (or lower the minimum by
+  pinning `parlance` lower in `Cargo.lock`), and check both versions in CI once it exists.
+* **Where:** `Cargo.toml`, `Cargo.lock`, `README.md`, `docs/guide/install.md`, `docs/guide/settings.md`.
+
+### P68. The runtime message names a menu item that does not exist
+* **Why:** a project with an older runner stops with `this project needs runtime N, this runner is runtime M: update the
+  runner (Graphelier: Export > Update runner)`. The menu item is **Export > Save and update runner**.
+* **What:** change the message text in `tools/graphelier_run.py` (and the matching text in `src/`, if any) to the real menu
+  label, with the same text in both runners as `AGENTS.md` requires.
+* **Where:** `tools/graphelier_run.py` (line ~318), `src/folder.rs` (menu labels), `docs/guide/troubleshooting.md`.
+
 ## 5. Feature backlog
 
 Larger items, not started unless said.

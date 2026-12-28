@@ -1,0 +1,90 @@
+# Troubleshooting and FAQ
+
+Find what you see below, and follow the fix. Messages are quoted as Graphelier or the runner prints them. If your message
+is not here, search this page for a word from it.
+
+## A workflow won't start or won't check
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| The status bar says a block **has an unconnected output** | A block's output has no arrow. | Drag an arrow from that output to the next block, or to **End**. |
+| A block **can't be reached from Start** | No arrow leads to it from **Start**, and no handoff does either. | Connect it, or delete it if you don't need it. |
+| **Run options** says the run **needs langgraph, langchain and the provider package installed** | The Python the run uses does not have those packages. | Open **Settings > Python**, press **Verify** on the interpreter, and install the packages listed in [Install](install.md#3-install-the-python-packages). The Run tab's **Python** line shows which interpreter the run uses. |
+| `validate` reports **runtime N (this runner: M)** | The project's runner is older or newer than the one your version of Graphelier carries. The check still passes. | Choose **Export > Save and update runner** in Graphelier, and save. |
+| The runner says `this project needs runtime N, this runner is runtime M` and stops | The same, but the runner is too old to run the project. | Update the runner as above, or copy the newer `runner/graphelier_run.py` into the project. |
+
+## A run fails or stops
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| The run stops with **exit code 3** | A Human input block or a tool marked **ask first** is waiting for an answer, and nobody gave one. | In the app, answer in the Run tab. From the terminal, pass `--human file:answers.json` or `--human default`. See [Human input in unattended runs](projects.md#human-input-in-unattended-runs). |
+| The run stops with **exit code 4** | The `--timeout` you set ran out. | Raise the timeout, or find the step that takes long. The run log shows the time each step took. |
+| `OPENAI_BASE_URL: … can't be reached` in the log | Nothing answered at the address of your OpenAI-compatible server when the run started. Calls to such a server can wait for minutes before they fail. | Stop the run. Check the address, and that the server is running. |
+| `Langfuse tracing is off for this run: … can't be reached` | The Langfuse address did not answer. The run continues without tracing. | Check the address, or turn tracing off. |
+| A model call fails in the middle of an answer | A server error or a dropped connection. | Graphelier sends the call again, waiting 5, 20 and then 60 seconds. Each failure is shown in the log. |
+| A call hangs and then fails with `TimeoutError` | The step has a timeout in its reliability settings. | Raise the timeout, or check the call. See [Reliability settings](building-workflows.md#reliability-settings-any-block). |
+| A Subgraph is refused | Its folder is missing, or it leads back to the workflow that uses it. | Check the path, and remove the loop. |
+| Retry is not available for a run | The run's Python process has ended. Retry needs it to stay alive, until you start another run, open a saved run or close the tab. | Run the workflow again. |
+| Pause and Retry are not available | They are turned off in the environment. | See the [environment reference](../reference/environment.md#graphelier-and-its-runner). |
+
+## Keys and models
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| A real run says a key is missing, or the model call is rejected | The key is not set in the profile you run with. | Open **State & tools > Environment** or **Settings > Profiles**, add the key under **Global** (for API keys), and check the profile under **Runs with**. |
+| A Live run fails, but Mock works | The network, the key, or the model name is wrong. | Check the key and the model name first. Run once with **Mock** to confirm the workflow itself is fine. |
+| Token figures show 0 for a custom server | LangChain does not ask some OpenAI-compatible servers for token usage while streaming. | Turn live text off as described in [Live text](running.md#following-a-run). |
+| A Postgres checkpoint fails | The `langgraph-checkpoint-postgres` and `psycopg[binary]` packages are missing. The message says which. | Install the packages it names. Postgres support is not tested yet. |
+| `pip install langgraph-checkpoint-sqlite` is printed | A SQLite checkpoint or cache address needs its package. | Run the command in the Python of the run. |
+
+## Files and saving
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| **Files in the project folder changed outside Graphelier** | Another program, or you in an editor, changed a file while the workflow was open. | Choose **Review changes…**, **Reload from disk** or **Keep my changes**. See [Editing files outside Graphelier](projects.md#editing-files-outside-graphelier). |
+| **Save** asks a question and does not write | A file on disk changed, or could not be read. Graphelier will not write over it without asking. | Answer the question. Compare the versions with **Review changes…** first. |
+| **Convert to the new file names** is missing from the menu | The project already has the new names, or it was not opened as a folder. | Nothing to do. See [Converting an old project](projects.md#converting-an-old-project). |
+| A project's CI job uses old names | The project was made under the old name. | Convert it, then change the CI file yourself. |
+| Quitting from the Dock closes the window without asking about unsaved changes | macOS ends the app without a close request. Closing the window or pressing `Cmd+Q` does ask. | Save before you quit from the Dock. |
+
+## FAQ
+
+**Do I need an API key?**
+No, to build workflows and to run them with the **Mock** switch on. You need one for a **Live** run with a hosted model.
+See [Settings, profiles and Python](settings.md#environment-variables).
+
+**Does Graphelier send my code anywhere?**
+Only what an agent reads, and what it writes into a prompt, goes to the model provider you chose. Tracing sends prompts and
+answers to Langfuse or LangSmith, if you turn it on. See [Safety and privacy](safety.md).
+
+**Can I edit the project files in my own editor?**
+Yes. Graphelier notices a change within a second and asks what to do if the tab has unsaved changes. See
+[Editing files outside Graphelier](projects.md#editing-files-outside-graphelier).
+
+**Will the exported Python work without Graphelier?**
+Yes. A Python module exported with **Export > Python module (.py)** does not depend on Graphelier. It needs LangGraph,
+LangChain, the provider package and any tool package it names. A project folder works the same way through its runner.
+Check it with the mock model first.
+
+**What happens to my original LangGraph file?**
+Nothing. Graphelier writes the exported code to a new file, named `<name>.graphelier.py`, next to the original. Export
+patches your source instead of regenerating it. Not every file comes back byte for byte: some wiring is rewritten, and
+the graphs are equal. Anything Graphelier cannot map is listed in the **Import notes** card on the canvas.
+
+**Why does an old project show a runtime message?**
+The runner in the project is from an older version. Choose **Export > Save and update runner**. The workflow itself is not
+changed.
+
+**Is Windows supported?**
+It can be built, but it has not been tested. macOS is the main platform. See [Install](install.md).
+
+**Where are my settings?**
+In `~/.graphelier`. See [Settings, profiles and Python](settings.md#where-graphelier-keeps-its-files).
+
+**Can I undo a change?**
+Undo and redo (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`) work on the graph only. They do not cover the run, the settings, the profiles
+or the tool library, and are not saved with the project.
+
+**What should I include when I report a problem?**
+The exact message, the steps that lead to it, and what you expected. Check the [release notes](../../CHANGELOG.md) for
+changes first. Remove keys and personal data from anything you share, including run logs.

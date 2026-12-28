@@ -80,7 +80,7 @@ fn the_tests_named_in_the_docs_exist() {
 // ---- the old name ----------------------------------------------------------------------------------
 
 /// Files that are about the old name, or are old files: anything may be in them.
-const OLD_NAME_FILES: [&str; 6] = ["CHANGELOG.md", "docs/RENAME_PLAN.md", "src/brand.rs", "src/convert.rs", "src/legacy_tests.rs", "src/doc_check.rs"];
+const OLD_NAME_FILES: [&str; 7] = ["CHANGELOG.md", "docs/RENAME_PLAN.md", "docs/guide/upgrading.md", "src/brand.rs", "src/convert.rs", "src/legacy_tests.rs", "src/doc_check.rs"];
 /// The same for what is below these, and for the workflows kept in the old single-file format.
 const OLD_NAME_FOLDERS: [&str; 1] = ["fixtures/legacy_relay/"];
 

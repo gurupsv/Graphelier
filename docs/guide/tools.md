@@ -43,11 +43,11 @@ included. A workflow that still has an older copy of it, or of the removed **Cal
 | List directory | `list_dir` | |
 | Read file | `read_file` | Numbered lines in 300-line windows. `ranges` reads several files or ranges in one call. |
 | Search files (grep) | `grep` | Regular expressions, with globs and context. |
-| Git diff | `git_diff` | Uncommitted changes, including new files. A long answer says which `start_line` to continue from. A file with more than `GRELAY_GIT_DIFF_LINES` changed lines is left out and named; ask for it with `paths=[...]`. |
+| Git diff | `git_diff` | Uncommitted changes, including new files. A long answer says which `start_line` to continue from. A file with more changed lines than the limit (see the [environment reference](../reference/environment.md#file-and-search-tools)) is left out and named; ask for it with `paths=[...]`. |
 | Edit file | `edit_file` | Replaces text or lines, or inserts lines. `edits` makes several text replacements in one or more files in one call; a file gets all of its edits or none, and a file that fails does not hold back the others. Stale line numbers are refused. Writes are atomic; CRLF and permissions are kept. |
 | Write file | `write_file` | Creates or fully replaces a file. Replacing a long file with a fragment is refused unless `allow_shrink` is set. |
 
-**Where they work.** Inside the project directory: `GRELAY_PROJECT_DIR`, or by default the folder of the saved workflow or
+**Where they work.** Inside the project directory, which is set for each workflow, or by default the folder of the saved workflow or
 imported `.py`. Paths outside it, `.git` and secrets files (`.env`, `*.pem`, …) are refused. Failures come back to the
 model as `error: …` text.
 
@@ -58,21 +58,22 @@ older version of the same work. The grep tool leaves it out, List directory mark
 an agent doesn't mix that branch into its work. An agent can still read or search it by giving its path. Submodules are
 searched as before, and so is a project that is itself a worktree.
 
-**Reading other folders.** `GRELAY_READ_ROOTS` names more folders that `read_file` and `grep` may read, such as dependency
+**Reading other folders.** An environment setting names more folders that `read_file` and `grep` may read, such as dependency
 sources (`~/.cargo/registry/src`). Use absolute or `~` paths, separated like `PATH`. Writing tools never use them and
 secrets files stay refused.
 
 > [!WARNING]
-> What an agent reads is sent to the model provider. Name only source folders in `GRELAY_READ_ROOTS`, never your home
+> What an agent reads is sent to the model provider. Name only source folders in that setting, never your home
 > folder.
 
 ## Run shell and its policy
 
 **Run shell** (`run_shell`) runs a command in the project directory.
 
-**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks (`GRELAY_SHELL_TIMEOUT`,
-`GRELAY_SHELL_MAX_TIMEOUT`). Set `GRELAY_SHELL_TEST_TIMEOUT` to limit a run of selected tests however long the agent asks
-for: such a run normally takes seconds, so one that takes minutes hangs. Leave room for compiling.
+**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks. Environment settings change both limits, and
+a separate one limits a run of selected tests however long the agent asks (see the
+[environment reference](../reference/environment.md#shell-and-edit-tools)).
+Such a run normally takes seconds, so one that takes minutes hangs. Leave room for compiling.
 
 > [!WARNING]
 > The policy is a guard rail for a model that makes mistakes. It is not a sandbox.
@@ -102,7 +103,7 @@ for: such a run normally takes seconds, so one that takes minutes hangs. Leave r
 **Git history is not filtered.** A committed secret can still be shown by `git grep` or `git log -p`, so keep secrets out
 of the repository.
 
-The `GRELAY_SHELL_*` variables tune the policy: see the
+Environment settings tune the policy: see the
 [environment reference](../reference/environment.md#shell-and-edit-tools).
 
 ## Code graph tools
@@ -139,7 +140,7 @@ contacts the server and shows what it offers, with a checkbox for each.
 **Secrets stay out of the project.** A stdio server gets only the variables you name, plus PATH and HOME. An http header
 may contain `$VAR` (`Authorization: Bearer $GITHUB_TOKEN`), read when the run starts.
 
-`GRELAY_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, there is no limit. OAuth sign-in and sampling are
+An environment setting (in seconds) limits how long a server may take; unset, there is no limit ([reference](../reference/environment.md#graphelier-and-its-runner)). OAuth sign-in and sampling are
 not supported.
 
 ## Tool library

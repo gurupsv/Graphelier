@@ -43,7 +43,7 @@ snapshot of another. *Share with all profiles* moves a profile's own variable to
 a profile from a file. A profile also sets Mock or Live, the Responses API and a Python.
 
 **Which value wins:** the workflow's own value, then the profile's, then the environment Graphelier was started from. *Effective
-environment* shows the result and where each value comes from, with secrets masked. `GRELAY_PROJECT_DIR` belongs to the
+environment* shows the result and where each value comes from, with secrets masked. The project folder belongs to the
 workflow, not to a profile.
 
 A real run warns about required variables that are not set. The Run log and History name the profile.
@@ -67,8 +67,8 @@ and LangChain are installed. Graphelier installs nothing into them.
 
 **Graphelier's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs what the
 open workflow needs and selects it. Press it again to add what another workflow needs. The output is kept in
-`~/.graphelier/venv-install.log`. An environment in
-`~/.relay/venv` from an earlier version stays there and stays in use, because it cannot be moved.
+`~/.graphelier/venv-install.log`. An environment made by an earlier version stays where it is and stays in use. See
+[Upgrading from the earlier name](upgrading.md#before-you-start-graphelier-for-the-first-time).
 
 > [!WARNING]
 > Installing a package runs its code. Read the list first for a project you did not write.
@@ -84,7 +84,7 @@ open workflow needs and selects it. Press it again to add what another workflow 
 ## Where Graphelier keeps its files
 
 Settings, the tool library, the history of unsaved workflows and Graphelier's Python environment live in `~/.graphelier` on every
-system (on Windows `~` is your user folder). `GRELAY_CONFIG_DIR` moves the settings elsewhere.
+system (on Windows `~` is your user folder). An environment setting can move the settings elsewhere ([reference](../reference/environment.md#graphelier-and-its-runner)).
 
 > [!WARNING]
 > `~/.graphelier/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
@@ -93,15 +93,8 @@ system (on Windows `~` is your user folder). `GRELAY_CONFIG_DIR` moves the setti
 The shell tool refuses commands that name this folder, and the file tools refuse to touch Graphelier's `settings.json`. This is a
 guard rail, not a sandbox.
 
-Earlier versions used `~/.relay`, and before that `~/Library/Application Support/Relay`, `%APPDATA%\Relay` or
-`~/.config/relay`. Close the earlier version before you start this one. When the window first opens, that folder is moved into
-`~/.graphelier`:
+If you used an earlier version of Graphelier, its settings folder is moved here when the window first opens. The steps,
+and what to do when both folders have data, are in [Upgrading from the earlier name](upgrading.md#before-you-start-graphelier-for-the-first-time).
 
-- Everything moves or nothing does. If the move fails, the old folder stays in use and a message says why.
-- The Python environment (`venv` and its two files) stays in `~/.relay`.
-- If both folders have data, `~/.graphelier` is used and the other is left alone. **Settings > Files** names it.
-
-What else changed with the name is in the [release notes](../../CHANGELOG.md).
-
-Going back to an earlier version means renaming the folder back. Older settings files are rewritten in the current format at the next save; keys this version does not
-know are kept.
+Going back to an earlier version means renaming the folder back. Older settings files are rewritten in the current format
+at the next save; keys this version does not know are kept.
