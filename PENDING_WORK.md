@@ -32,10 +32,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
 
 ### P45. Rename Relay to Graphelier
-* **Why:** another app already uses the name Relay. Graphelier is the chosen replacement; no code has been renamed, and
-  trademark registers have not been searched.
-* **What:** revise `docs/RENAME_PLAN.md` (written for "Flowright", not committed) for Graphelier, then carry it out. Keep
-  existing projects, settings and previously exported files opening.
+* **Why:** another app already uses the name Relay. Trademark registers have not been searched for Graphelier.
+* **What:** phases 1 to 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
+  exported files keep working. Phase 0 (frozen samples in `fixtures/legacy_relay/`) is done; nothing is renamed yet.
 * **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
 ## 2. Unverified paths

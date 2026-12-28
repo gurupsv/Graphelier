@@ -1,32 +1,31 @@
-# Rename plan: Relay -> Flowright
+# Rename plan: Relay -> Graphelier
 
-Status: **proposal, nothing is implemented.** Written 2026-12-23 against commit `9e7ea95` (496 tests passing).
+Status: **phase 0 done, nothing is renamed yet.** Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
+`0561724`.
 
-The plan works for any name: replace `Flowright` / `flowright` / `FLOWRIGHT_` if another one is chosen.
+## 0. Names and decisions
 
-## 0. Decide first: the name has a conflict
+| Thing | Old | New |
+| --- | --- | --- |
+| App, window, `.app` | Relay | Graphelier (decided) |
+| Command, crate | `relay` | `grelay` (decided) |
+| Variables | `RELAY_*` | `GRELAY_*` (decided) |
+| Settings folder | `~/.relay` | `~/.graphelier` (proposed) |
+| Project files | `relay.workflow.json`, `*.relay.json` | `graphelier.workflow.json`, `*.graphelier.json` (proposed) |
+| Runner, tool package | `relay_run.py`, `relay_tools` | `graphelier_run.py`, `graphelier_tools` (proposed) |
 
-**FlowWright** (two w's, flowwright.com, Innovative Process Solutions) is an established commercial workflow designer and
-engine, listed on G2, Capterra and SourceForge, and it markets "agentic AI" workflows. It sounds the same as Flowright,
-differs by one letter, and is in the same category. That is a worse clash than the one with "Relay": a likely trademark
-objection, and searches will lead to them. No trademark register was searched; this is not legal advice.
+Decided 2026-12-28: **full compatibility**. Old projects keep their file names, old variables and exports keep working.
 
-| Checked 2026-12-23 | Flowright | Nodewright | Nodelier |
-| --- | --- | --- | --- |
-| Known product | FlowWright, same category | `NVIDIA/nodewright`, a Kubernetes node operator (79 stars) | none found on GitHub |
-| crates.io | free | free | free |
-| PyPI | **taken** | free | free |
-| npm | taken | free | free |
-| GitHub account | taken | taken | free |
-| Domains with no name servers (may be free) | .app | .app .io .ai | .dev .app .io .ai |
+Checked 2026-12-28: `graphelier` and `grelay` are free on PyPI, npm, crates.io and Homebrew; the GitHub account `graphelier`
+is free, `grelay` is taken; graphelier .com .dev .app .io .ai have no name servers. No trademark register was searched
+(USPTO / EUIPO, classes 9 and 42); this is not legal advice.
 
-Recommendation: do not ship as Flowright. Nodelier is the cleanest; Nodewright is usable, with some confusion among
-Kubernetes users. Before Phase 1: search USPTO / EUIPO (classes 9 and 42) for the choice, and reserve the domain, GitHub
-organisation and PyPI names.
+**`grelay` contains `relay`.** A replacement run twice gives `GGRELAY_`, and a plain search for leftovers finds every new
+name. Match whole names. The reverse also holds: `\bRELAY_CONFIG_DIR\b` does not match `GRELAY_CONFIG_DIR`.
 
 ## 1. Size of the change
 
-2,076 occurrences in 106 tracked files, plus 13 tracked files with "relay" in their name. They are not one kind of thing, so
+2,070 matching lines in 125 tracked files, plus 14 tracked files with "relay" in their name. They are not one kind of thing, so
 **a global search and replace would break saved work**. Four classes:
 
 | Class | Examples | Treatment |
@@ -47,31 +46,31 @@ Ordered by the harm done if it is missed.
 
 | # | What | Where | What breaks | Handling |
 | --- | --- | --- | --- | --- |
-| H1 | Settings folder `Relay` / `relay` (settings, secrets, tool library, unsaved runs) | `config::config_dir` | App starts blank: profiles, keys and tools seem lost | Move it once at start-up (section 3.2) |
-| H2 | The shell tool blocks access to the settings folder **by name** | `cred_paths` in `tooltpl/run_shell.py` | After H1 an old copy of the tool no longer protects the folder holding the API keys. Edited copies are never auto-updated, and CLI modes do not refresh | Block both names in the template; at run start, refuse or warn for a workflow whose `run_shell` lacks the new name |
+| H1 | Settings folder `~/.relay`, or the system folder of earlier builds (settings, secrets, tool library, unsaved runs) | `config::config_dir`, `migrate_config_dir` | App starts blank: profiles, keys and tools seem lost | Move it once at start-up (section 3.2) |
+| H2 | The tools block the settings folder **by name** | `cred_paths` in `tooltpl/run_shell.py`, `is_settings` in `tooltpl/prelude.py` | After H1 an old copy of a tool no longer protects the folder holding the API keys. Edited copies are never auto-updated, and CLI modes do not refresh | Block old and new folders and both `*_CONFIG_DIR` names in both files; at run start, refuse or warn for a workflow whose tools lack the new name |
 | H3 | `RELAY_*` variables, about 40 user-facing | `env.rs`, `model.rs`, `runview.rs`, `tooltpl/*.py`, `relay_run.py`, `relay_runner.py` | Values are **silently** ignored, including safety ones (`RELAY_SHELL_DENY_EXTRA`, `RELAY_READ_ROOTS`, `RELAY_PROJECT_DIR`) | Alias both ways (section 3.3) |
 | H4 | Project files `relay.workflow.json`, `relay.layout.json`, schema, `runner/relay_run.py` | `projectdir.rs`, `runtime.rs`, `relay_run.py`, `ci.rs` | Projects do not open. If Save renamed them, the user's CI breaks: its workflow, `runner/graph.py` and README name these files and Relay writes them once only | Existing projects **keep their names**; converting is an explicit command (section 3.4) |
 | H5 | `format` values: `relay-project`, `-layout`, `-workflow`, `-tool`, `-share` | `projectdir`, `project`, `toollib`, `share`, `relay_run.py` | "not a Relay project" for every saved file | Accept both, write new for new files |
-| H6 | Template hashes | `tooltpl::SHIPPED` (61 rows) | All 12 templates include `prelude.py`, so all change. Without new rows the test fails; if old rows are edited, old copies look hand-edited and stop updating | Append 12 rows, never edit one |
+| H6 | Template hashes | `tooltpl::SHIPPED` (97 rows) | All 12 templates include `prelude.py`, so all change. Without new rows the test fails; if old rows are edited, old copies look hand-edited and stop updating | Append 12 rows, never edit one |
 
 ### 2.2 Medium
 
 | # | What | Where | Handling |
 | --- | --- | --- | --- |
-| M1 | `relay_tools` / `relay-tools` package | `toolpkg.rs`, `relay_run.from_package`, `requirements.txt` | New name `flowright_tools`. Exported modules import the old one: also build a small `relay_tools` that re-exports. Change the Rust and Python rule together |
+| M1 | `relay_tools` / `relay-tools` package | `toolpkg.rs`, `relay_run.from_package`, `requirements.txt` | New name `graphelier_tools`. Exported modules import the old one: also build a small `relay_tools` that re-exports. Change the Rust and Python rule together |
 | M2 | Tool origin `relay:run_shell` | `tooltpl::SOURCE_PREFIX`, `toollib::source`, `ToolOrigin::is_starter` | One `starter_id()` helper that accepts both prefixes; write the new one |
-| M3 | Run history in `<project>/.relay/runs` | `history.rs`, `settings_tab.rs` | Use `.flowright`; if only `.relay` exists keep using it. Keep `private_dir_no_link` and the `.gitignore` for both |
+| M3 | Run history in `<project>/.relay/runs` | `history.rs`, `settings_tab.rs` | Use `.graphelier`; if only `.relay` exists keep using it. Keep `private_dir_no_link` and the `.gitignore` for both |
 | M4 | Skip lists containing `.relay` | `prelude.py`, `cg.py`, `toolsync::SKIP`, `ci::gitignore` | List **both**, or agents can read saved prompts and output, and git could pick them up |
-| M5 | `~/.relay/venv` | `venv.rs` | A venv cannot be moved safely. Use the old one while it exists; a new install goes to `~/.flowright/venv` |
-| M6 | Absolute paths in settings (`interpreters`, `tool_folders`, `share_file`) | `config.rs` | When H1 moves the folder, rewrite only paths inside it |
+| M5 | `~/.relay/venv`, **inside** the settings folder | `venv.rs`, `config::move_config` | A venv cannot be moved safely, so H1 leaves it (and its log and requirements files) behind. Use the old one while it exists; a new install goes to `~/.graphelier/venv` |
+| M6 | Absolute paths in settings (`interpreters`, `tool_folders`, `share_file`) | `config.rs` | When H1 moves the folder, rewrite only paths inside it, except those into `venv` (`repath` would rewrite them today) |
 | M7 | Langfuse tag `relay-workflow:<name>` | `relay_run.langfuse_metadata`, `relay_obs_langfuse.py` | Write the new tag; query each tag separately and merge (several `tags` in one query may mean AND: confirm) |
-| M8 | Import markers: `— generated by Relay`, `relay_app`, `.relay.py` | `importer.rs`, `export.rs`, `relay_runner.find_graph` | Read both, write new; strip both suffixes so `x.relay.py` does not become `x.relay.flowright.py` |
-| M9 | Runtime version | `RUNTIME_VERSION`, `projectdir::RUNTIME` (both 41) | Bump `RUNTIME_VERSION`; write 42 only in projects with the new format, so old projects still run with their old runner |
+| M8 | Import markers: `— generated by Relay`, `relay_app`, `.relay.py` | `importer.rs`, `export.rs`, `relay_runner.find_graph` | Read both, write new; strip both suffixes so `x.relay.py` does not become `x.relay.graphelier.py` |
+| M9 | Runtime version | `RUNTIME_VERSION`, `projectdir::RUNTIME` (both 54) | Bump `RUNTIME_VERSION`; write 55 only in projects with the new format, so old projects still run with their old runner |
 | M10 | macOS bundle id `com.relay.workflow-ide` | `build_production.sh` | macOS sees a new app: permissions are asked again and `Relay.app` stays installed. Release note. Use a domain you own |
 
 ### 2.3 Low
 
-* `*.relay.json`: new files get `.flowright.json`; `toolsync::find` accepts both. Open files keep their name.
+* `*.relay.json`: new files get `.graphelier.json`; `toolsync::find` accepts both. Open files keep their name.
 * CLI name `relay`, archive names, `Relay.app`: rename; mention in the release notes.
 * Same text in Rust and Python: messages such as "a type Relay does not accept" are compared by tests. Change both sides
   in one commit.
@@ -96,16 +95,17 @@ compares the two.
 
 At start-up, before settings are read, and only when no override is set:
 
-1. New folder exists: use it. If the old one exists as well, say so once; never merge automatically.
-2. Only the old one exists: **rename** it (atomic). Copying would leave a second set of secrets on disk.
-3. Rename fails: keep using the old folder and show why. Never start blank.
+1. The new folder has data (`holds_data`): use it. If an old one has data as well, say so once; never merge.
+2. Otherwise move the data of `~/.relay`, or else of the older system folder, with `move_config`: every entry is renamed or
+   none. Copying would leave a second set of secrets on disk. `venv`, `venv-install.log` and `venv-requirements.txt` stay.
+3. The move fails: keep using the old folder and show why. Never start blank.
 
 Then rewrite paths inside the folder (M6). `RELAY_CONFIG_DIR` keeps working. Tests must stay unable to touch the real folder.
 
 ### 3.3 Environment variables
 
 * New name wins, then the old name, then nothing. Same rule in Rust and Python.
-* `flowright_run.py` and the runner copy each `RELAY_X` to `FLOWRIGHT_X` and back, where one is missing, before any tool
+* `graphelier_run.py` and the runner copy each `RELAY_X` to `GRELAY_X` and back, where one is missing, before any tool
   loads. Old, edited and hand-written tools then keep working without a change to their code.
 * Apply it after the environment layers are merged, or an old name in the shell could beat a new name in a profile.
 * `project_dir_tools` and `infer_requires` recognise both names; the UI and presets offer the new one only.
@@ -129,12 +129,12 @@ Each phase is its own commit and leaves everything working. Compatibility comes 
 
 | Phase | Work | Finished when |
 | --- | --- | --- |
-| 0. Safety net | Freeze today's formats as fixtures: project folder, single file, tool, share file, v2 settings (fake values), exported module, saved run. Back up the settings folder | Tests load all of them |
+| 0. Safety net (done) | Freeze today's formats as fixtures: project folder, single file, tool, share file, v2 settings (fake values), exported module, saved run. Back up the settings folder | Tests load all of them |
 | 1. Read both | `brand.rs`; readers accept both names (H3, H5, M2, M4, M8); shell tool protects both folders (H2) | Nothing visible changed; every fixture also loads in its new-name form |
-| 2. Write new | New formats, file names, variables, package, tags, generated code; 12 `SHIPPED` rows; `RUNTIME_VERSION` 42 | A legacy project saves with no file renamed; a new one has no "relay" in it |
+| 2. Write new | New formats, file names, variables, package, tags, generated code; 12 `SHIPPED` rows; `RUNTIME_VERSION` 55 | A legacy project saves with no file renamed; a new one has no "relay" in it |
 | 3. Move user data | Settings folder, venv rule, history folder (H1, M3, M5, M6) | Tests for each case in 3.2, including a failed rename |
 | 4. Visible name | Crate, binary, bundle, title, logo, UI text, `git mv` of `tools/relay_*.py`, schema | Built app checked on screen in light and dark |
-| 5. Convert command | Section 3.4 | WeatherHelper converted, validated and run |
+| 5. Convert command | Section 3.4 | WeatherHelper converted, validated and run; the user decides on the other saved workflows |
 | 6. Documents | README, AGENTS.md, `docs/`, examples, release notes | `doc_check` passes; leftovers test passes |
 
 Phases 1 to 3 go in one release: shipping 3 without 1 exposes H2. Fixtures are added, not renamed (project rule);
@@ -163,10 +163,8 @@ rename; a macOS bundle.
 * Phase 3: rename the folder back; the old build then finds its settings. Rewritten paths (M6) need the backup.
 * Convert: the project's own git history; the command warns when the folder is not in git.
 
-## 7. Decisions needed
+## 7. Still to decide
 
-1. **The name** (section 0). Blocks phases 2 and later; phases 0 and 1 can start for any name once `brand.rs` has a placeholder.
-2. **Compatibility.** Recommended: as above. The alternative, since there may be no other users, is a one-time script for the
-   projects on this computer and no old-name support: much less code, but any copy already given to someone breaks. H1, H2 and
-   H6 are needed either way.
-3. **How long old names are read.** Recommended: until 1.0, then decide.
+1. The proposed file and folder names in section 0. Blocks phase 2.
+2. The macOS bundle id (M10): needs a domain you own. Blocks phase 4.
+3. How long old names are read. Recommended: until 1.0, then decide.

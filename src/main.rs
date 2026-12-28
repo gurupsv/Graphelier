@@ -33,6 +33,8 @@ mod undo;
 mod ui_tests;
 mod venv;
 mod layout;
+#[cfg(test)]
+mod legacy_tests;
 mod library;
 mod merge;
 mod model;

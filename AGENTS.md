@@ -169,6 +169,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `ui_kit.rs` | form widgets |
 | `select.rs` | multi-selection, copy / paste / duplicate, find node |
 | `ui_tests.rs` | tests that click, drag and type in the whole window; layout checks |
+| `legacy_tests.rs` | tests that load the frozen files of the last version called Relay (`fixtures/legacy_relay/`) |
 | `doc_check.rs` | tests that keep this file and `docs/agents/` true |
 
 | Elsewhere | What it is |
