@@ -234,7 +234,7 @@
       "kind": "start",
       "name": "Start",
       "ident": "start",
-      "x": 469,
+      "x": 581,
       "y": 101,
       "rules": [],
       "cfg": {
@@ -314,7 +314,7 @@
       "kind": "agent",
       "name": "Preflight",
       "ident": "preflight",
-      "x": 435,
+      "x": 547,
       "y": 203,
       "rules": [],
       "cfg": {
@@ -403,7 +403,7 @@
       "kind": "conditional",
       "name": "Request valid?",
       "ident": "request_valid",
-      "x": 434,
+      "x": 546,
       "y": 333,
       "rules": [
         {
@@ -492,7 +492,7 @@
       "kind": "agent",
       "name": "Developer",
       "ident": "developer",
-      "x": 291,
+      "x": 419,
       "y": 507,
       "rules": [],
       "cfg": {
@@ -588,7 +588,7 @@
       "kind": "tool",
       "name": "Collect diff for tester",
       "ident": "collect_diff_for_tester",
-      "x": 163,
+      "x": 275,
       "y": 651,
       "rules": [],
       "cfg": {
@@ -668,8 +668,8 @@
       "kind": "agent",
       "name": "Tester",
       "ident": "tester",
-      "x": 147,
-      "y": 779,
+      "x": 259,
+      "y": 795,
       "rules": [],
       "cfg": {
         "model": "",
@@ -764,8 +764,8 @@
       "kind": "conditional",
       "name": "Tests clean?",
       "ident": "tests_clean",
-      "x": 226,
-      "y": 925,
+      "x": 258,
+      "y": 941,
       "rules": [
         {
           "name": "tests_pass",
@@ -857,8 +857,8 @@
       "kind": "agent",
       "name": "Reviewer",
       "ident": "reviewer",
-      "x": 227,
-      "y": 1211,
+      "x": 67,
+      "y": 1275,
       "rules": [],
       "cfg": {
         "model": "",
@@ -953,8 +953,8 @@
       "kind": "conditional",
       "name": "Review verdict",
       "ident": "review_verdict",
-      "x": 226,
-      "y": 1341,
+      "x": 146,
+      "y": 1421,
       "rules": [
         {
           "name": "approved",
@@ -1046,8 +1046,8 @@
       "kind": "agent",
       "name": "Finalizer",
       "ident": "finalizer",
-      "x": 99,
-      "y": 1643,
+      "x": 291,
+      "y": 1755,
       "rules": [],
       "cfg": {
         "model": "",
@@ -1126,8 +1126,8 @@
       "kind": "end",
       "name": "End",
       "ident": "end",
-      "x": 133,
-      "y": 1781,
+      "x": 325,
+      "y": 1893,
       "rules": [],
       "cfg": {
         "model": "",
@@ -1206,7 +1206,7 @@
       "kind": "update_state",
       "name": "Mark rejected",
       "ident": "mark_rejected",
-      "x": 563,
+      "x": 691,
       "y": 507,
       "rules": [],
       "cfg": {
@@ -1291,8 +1291,8 @@
       "kind": "update_state",
       "name": "Count review round",
       "ident": "count_round",
-      "x": 371,
-      "y": 1515,
+      "x": 451,
+      "y": 1611,
       "rules": [],
       "cfg": {
         "model": "",
@@ -1376,8 +1376,8 @@
       "kind": "update_state",
       "name": "Mark unresolved",
       "ident": "mark_unresolved",
-      "x": 99,
-      "y": 1515,
+      "x": 163,
+      "y": 1611,
       "rules": [],
       "cfg": {
         "model": "",
@@ -1461,8 +1461,8 @@
       "kind": "tool",
       "name": "Collect diff",
       "ident": "collect_diff",
-      "x": 227,
-      "y": 1083,
+      "x": -29,
+      "y": 1131,
       "rules": [],
       "cfg": {
         "model": "",
@@ -1541,8 +1541,8 @@
       "kind": "update_state",
       "name": "Count test round",
       "ident": "count_test_round",
-      "x": 371,
-      "y": 1099,
+      "x": 531,
+      "y": 1131,
       "rules": [],
       "cfg": {
         "model": "",
@@ -1626,8 +1626,8 @@
       "kind": "update_state",
       "name": "Mark tests unresolved",
       "ident": "mark_tests_unresolved",
-      "x": 99,
-      "y": 1099,
+      "x": 259,
+      "y": 1131,
       "rules": [],
       "cfg": {
         "model": "",
