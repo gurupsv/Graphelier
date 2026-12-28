@@ -2857,7 +2857,7 @@ a = A()
         assert_eq!(imported.warnings, vec!["compile(name=…) stays in the source and isn't shown; Run in Relay doesn't use it".to_string()]);
 
         // the loop keeps the builder from being patched, so Export appends and the source stays as it was
-        let dir = std::env::temp_dir();
+        let dir = crate::safefs::test_dir();
         assert!(crate::export::plan(g, "Shout", &dir).code.starts_with(src));
         // a changed breakpoint is written to the appended graph's compile()
         let mut changed = import_python(src, None).unwrap().graph;

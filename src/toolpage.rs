@@ -838,7 +838,7 @@ mod tests {
 
     #[test]
     fn opening_a_workflow_brings_untouched_starter_copies_up_to_date_and_leaves_edited_ones() {
-        let root = std::env::temp_dir().join(format!("relay-refresh-{}", std::process::id()));
+        let root = crate::safefs::test_dir().join("refresh");
         let _ = std::fs::remove_dir_all(&root);
         let lib = Library::load(vec![]);
         let stale = |g: &crate::model::Graph| g.tools.iter().filter(|t| matches!(toollib::state(t, &lib), Some(State::NewerInLibrary(_)))).map(|t| t.name.clone()).collect::<Vec<_>>();
@@ -893,7 +893,7 @@ mod tests {
 
     #[test]
     fn the_library_page_lists_known_workflows_and_updates_them_in_one_go() {
-        let root = std::env::temp_dir().join(format!("relay-wfcard-{}", std::process::id()));
+        let root = crate::safefs::test_dir().join("wfcard");
         let _ = std::fs::remove_dir_all(&root);
         let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
         crate::tooltpl::with_old(&mut g.tools, &["code_explore", "code_search", "code_calls", "code_tests"]);
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn the_library_page_lists_tools_starters_and_folders_and_the_copy_row_says_what_changed() {
-        let dir = std::env::temp_dir().join(format!("relay-toolpage-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("toolpage");
         let _ = std::fs::remove_dir_all(&dir);
         let mut app = App::new();
         app.library = Library::load(vec![dir.clone()]);

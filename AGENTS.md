@@ -202,8 +202,8 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
 
 * Tests live next to the code (`#[cfg(test)] mod tests`). `importer.rs` tests double as end-to-end tests
   (import -> edit -> export -> re-import).
-* Tests that write files use a folder under `std::env::temp_dir()` named with `std::process::id()`
-  (`relay-test-<what>-<pid>`), never a fixed name: two `cargo test` runs would delete each other's folder.
+* Tests that write files use a name of their own under `safefs::test_dir()`, never the temporary folder itself: that one
+  folder per test process is removed when the process ends, also after a failure or Ctrl-C (not on Windows).
 * Router / edit scenarios build a graph from a fixture, mutate it through the `Graph` API, call `export::patch`, and
   assert on the text **and** re-import it.
 * Never fix an importer bug by special-casing a fixture; generalise the parser.

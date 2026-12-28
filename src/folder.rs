@@ -1195,7 +1195,7 @@ mod tests {
     use crate::model::Kind;
 
     fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("relay-folder-{tag}-{}-{}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let p = crate::safefs::test_dir().join(format!("folder-{tag}-{}", SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
         std::fs::create_dir_all(&p).unwrap();
         p
     }
@@ -1222,7 +1222,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_linked_github_folder_does_not_take_the_ci_file_out_of_the_repository() {
-        let base = std::env::temp_dir().join(format!("relay-test-cilink-{}", std::process::id()));
+        let base = crate::safefs::test_dir().join("cilink");
         let _ = std::fs::remove_dir_all(&base);
         let (repo, out) = (base.join("repo"), base.join("out"));
         std::fs::create_dir_all(repo.join(".git")).unwrap();

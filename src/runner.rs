@@ -208,7 +208,7 @@ mod tests {
         let Some(py) = python() else { return }; // needs a Python with langgraph; skipped otherwise
         let text = std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap();
         let loaded = crate::project::from_json(&text).unwrap();
-        let dir = std::env::temp_dir().join(format!("relay-test-run-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("run");
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("authoring_demo.py");
         std::fs::write(&module, crate::export::langgraph_python(&loaded.graph, &loaded.name)).unwrap();
@@ -296,7 +296,7 @@ mod tests {
             n.cfg.code = "w = get_stream_writer()\nw({\"page\": 1})\nw({\"page\": 2})\nreturn {}".into();
         }
         assert!(g.connect(s, 0, t, 0) && g.connect(t, 0, e, 0));
-        let dir = std::env::temp_dir().join(format!("relay-test-custom-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("custom");
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("crawl_mod.py");
         std::fs::write(&module, crate::export::langgraph_python(&g, "Crawl")).unwrap();
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn reports_python_errors_as_events() {
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-run-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("run");
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("broken.py");
         std::fs::write(&module, "raise ValueError('boom')\n").unwrap();
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn environment_variables_reach_the_python_process() {
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-run-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("run");
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("reads_env.py");
         std::fs::write(&module, "import os\nraise ValueError(os.environ['RELAY_TEST_VAR'])\n").unwrap();
@@ -349,7 +349,7 @@ mod tests {
     /// set, it receives the node callbacks, and `flush` runs before the process exits.
     fn run_with_fake_langfuse(name: &str, env: &[(&str, &str)]) -> (Vec<Msg>, String) {
         let py = python().expect("checked by the caller");
-        let dir = std::env::temp_dir().join(format!("relay-test-langfuse-{name}-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join(format!("langfuse-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         let pkg = dir.join("fake").join("langfuse");
         std::fs::create_dir_all(&pkg).unwrap();
@@ -473,7 +473,7 @@ assert r.server_problem("http://192.0.2.1:1") is None
         let code = crate::export::langgraph_python(&g, "Traced");
         assert!(code.contains("config[\"callbacks\"] = _langfuse_callbacks()") && code.contains("import os"), "{code}");
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-export-trace-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("export-trace");
         let _ = std::fs::remove_dir_all(&dir);
         let pkg = dir.join("langfuse");
         std::fs::create_dir_all(&pkg).unwrap();
@@ -530,7 +530,7 @@ assert r.server_problem("http://192.0.2.1:1") is None
         assert!(code.contains("def _trim_history(") && code.contains("REMOVE_ALL_MESSAGES"), "{code}");
 
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-loop-trim-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("loop-trim");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("loop_mod.py"), code).unwrap();
@@ -610,7 +610,7 @@ print(" ".join(out))
         assert_eq!(kinds, [Kind::Model, Kind::ToolNode]);
 
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-drawn-loop-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("drawn-loop");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("drawn_mod.py"), code).unwrap();
@@ -699,7 +699,7 @@ for app in (drawn_mod.app, relay_run.build_app(d, ignore_breakpoints=True)):
             n.cfg.updates = vec![("picked".into(), format!("\"{name}\""))];
             assert!(g.connect(pick, i, u, 0) && g.connect(u, 0, end, 0));
         }
-        let dir = std::env::temp_dir().join(format!("relay-test-retry-outside-agents-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("retry-outside-agents");
         let _ = std::fs::remove_dir_all(&dir);
         for structured in [false, true] {
             g.node_mut(pick).unwrap().cfg.router_structured = structured;
@@ -827,7 +827,7 @@ print("summary:", relay_run._summarization(lambda: Fake(name_="summary"), 10, 2)
         g.expand_agent(worker).unwrap();
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-loop-options-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("loop-options");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let write = |g: &crate::model::Graph, tag: &str| {
@@ -949,7 +949,7 @@ print(json.dumps(out))
         assert!(outside.issues().iter().any(|i| i.contains("must be a path inside the project folder")), "{:?}", outside.issues());
 
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-shared-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("shared");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("project")).unwrap();
         std::fs::write(dir.join("project/AGENTS.md"), "Rules: keep {state.topic} as is.\n").unwrap();
@@ -1028,7 +1028,7 @@ print(relay_run.problems_of(relay_run.load_definition(os.path.join(sys.argv[1], 
         assert!(g.issues().iter().any(|i| i.contains("not a kind of personal data")), "{:?}", g.issues());
 
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-guard-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("guard");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("guard_mod.py"), code).unwrap();
@@ -1107,7 +1107,7 @@ print(json.dumps(out))
         }
         let code = crate::export::langgraph_python(&g, "Beside");
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-beside-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("beside");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("beside_mod.py"), code).unwrap();
@@ -1241,7 +1241,7 @@ server.shutdown()
             return;
         }
         let mut g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join(format!("relay-test-reasoning-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("reasoning");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("from_env.py"), crate::export::langgraph_python(&g, "From env")).unwrap();
         let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
@@ -1298,7 +1298,7 @@ print(json.dumps(out))
             return;
         }
         let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join(format!("relay-test-llm-options-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("llm-options");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("llm_options.py"), crate::export::langgraph_python(&g, "Llm options")).unwrap();
         let script = r##"
@@ -1352,7 +1352,7 @@ print(json.dumps(out))
         let cfg = &mut g.node_mut(id).unwrap().cfg;
         cfg.keep_tool_results = 2;
         cfg.clear_after = 1;
-        let dir = std::env::temp_dir().join(format!("relay-test-clear-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("clear");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("clearing.py"), crate::export::langgraph_python(&g, "Clearing")).unwrap();
         let script = r##"
@@ -1400,7 +1400,7 @@ print(json.dumps({"answer": out["answer"], "last": seen[-1], "before": seen[-2],
             return;
         }
         let g = crate::project::from_json(include_str!("../fixtures/bash_tool.relay.json")).unwrap().graph;
-        let dir = std::env::temp_dir().join(format!("relay-test-clear-env-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("clear-env");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("clear_env.py"), crate::export::langgraph_python(&g, "Clear env")).unwrap();
         let script = r##"
@@ -1492,7 +1492,7 @@ print(json.dumps(out))
                 crate::model::Rule { name: "again".into(), expr: None },
             ];
         }
-        let dir = std::env::temp_dir().join(format!("relay-test-status-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("status");
         std::fs::create_dir_all(&dir).unwrap();
         let code = crate::export::langgraph_python(&g, "Status");
         assert!(code.contains("if _status(state[\"report\"]) == \"pass\":"), "{code}");
@@ -1543,7 +1543,7 @@ print(json.dumps({"gen": [m._status(c) for c in cases], "rt": [fn(c) for c in ca
             }
             g
         };
-        let dir = std::env::temp_dir().join(format!("relay-test-reducer-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("reducer");
         let _ = std::fs::remove_dir_all(&dir);
         let mut rust_issue = String::new();
         for (module, ty) in [("plain", None), ("summed", Some("Annotated[int, operator.add]"))] {
@@ -1628,7 +1628,7 @@ print(json.dumps(out))
         }
         assert!(clash.issues().iter().any(|i| i.contains("“left” and “right” run in parallel and both write “done”")), "{:?}", clash.issues());
 
-        let dir = std::env::temp_dir().join(format!("relay-test-fanout-branch-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("fanout-branch");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("fan_mod.py"), crate::export::langgraph_python(&g, "Fan")).unwrap();
@@ -1688,7 +1688,7 @@ print(json.dumps(out))
         let rust_issue = no_reducer.issues().join("\n");
         assert!(rust_issue.contains("runs once per item of “docs”"), "{rust_issue}");
 
-        let dir = std::env::temp_dir().join(format!("relay-test-map-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("map");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("map_mod.py"), crate::export::langgraph_python(&g, "Map")).unwrap();
@@ -1760,7 +1760,7 @@ print(json.dumps(out))
         let Some(py) = python() else { return };
         let (g, _, _) = crate::model::command_sample();
         assert!(g.issues().is_empty(), "{:?}", g.issues());
-        let dir = std::env::temp_dir().join(format!("relay-test-command-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("command");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let code = crate::export::langgraph_python(&g, "Commands");
@@ -1865,7 +1865,7 @@ print(json.dumps(out))
         assert!(!code.contains("def researcher(") && !code.contains(r#"add_node("researcher""#), "{code}");
         assert!(code.contains("def checker(state: State)") && code.contains("def ask_checker(task: str)"), "{code}");
 
-        let dir = std::env::temp_dir().join(format!("relay-test-ask-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("ask");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ask_mod.py"), &code).unwrap();
@@ -1997,7 +1997,7 @@ print(json.dumps(out))
             assert_eq!(back.graph.edges.len(), g.edges.len(), "{code}\n{:?}", back.warnings);
 
             let Some(py) = python() else { continue };
-            let dir = std::env::temp_dir().join(format!("relay-test-router-many-{send}-{}", std::process::id()));
+            let dir = crate::safefs::test_dir().join(format!("router-many-{send}"));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("router_mod.py"), &code).unwrap();
@@ -2078,7 +2078,7 @@ print(json.dumps(out))
             assert_eq!(back.graph.nodes.len(), g.nodes.len(), "{code}\n{:?}", back.warnings);
 
             let Some(py) = python() else { continue };
-            let dir = std::env::temp_dir().join(format!("relay-test-tool-writes-{drawn}-{}", std::process::id()));
+            let dir = crate::safefs::test_dir().join(format!("tool-writes-{drawn}"));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("order_mod.py"), &code).unwrap();
@@ -2136,7 +2136,7 @@ print(json.dumps(out))
         assert!(crate::importer::import_python(&code, None).unwrap().warnings.iter().all(|w| !w.contains("compile(cache")), "{code}");
 
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-node-cache-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("node-cache");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("cached_mod.py"), format!("import os\n{code}")).unwrap();
@@ -2206,7 +2206,7 @@ print(json.dumps(out))
         assert_eq!(router.cfg.map_payload, "{\"text\": item.upper(), \"mark\": state.mark}");
 
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-goto-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("goto");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("route_mod.py"), &code).unwrap();
@@ -2246,7 +2246,7 @@ print(json.dumps(out))
         if !has {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("relay-test-mcp-offers-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("mcp-offers");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -2411,7 +2411,7 @@ print(json.dumps(out))
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         assert!(g.all_state_fields().contains(&("judgement".into(), "dict".into())));
 
-        let dir = std::env::temp_dir().join(format!("relay-test-answer-summary-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("answer-summary");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("as_mod.py"), crate::export::langgraph_python(&g, "Answers")).unwrap();
@@ -2556,7 +2556,7 @@ print(json.dumps(out))
         let g = approval_graph();
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         assert!(crate::export::needs_checkpointer(&g));
-        let dir = std::env::temp_dir().join(format!("relay-test-approval-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("approval");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ap_mod.py"), crate::export::langgraph_python(&g, "Approval")).unwrap();
@@ -2661,7 +2661,7 @@ print(json.dumps(out))
             c.approve_tools.clear();
             c.model = "openai:gpt-4o-mini".into();
         }
-        let dir = std::env::temp_dir().join(format!("relay-test-toollimit-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("toollimit");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let write = |g: &crate::model::Graph, tag: &str| {
@@ -2790,7 +2790,7 @@ print(json.dumps(sorted(seen)))
             c.llm_max_retries = Some(0);
             c.llm_timeout = 30.0;
         }
-        let dir = std::env::temp_dir().join(format!("relay-test-limits-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("limits");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let write = |g: &crate::model::Graph, tag: &str| {
@@ -2877,7 +2877,7 @@ print(json.dumps(out))
     fn a_failing_node_is_retried_then_handled_and_a_cached_node_runs_once() {
         use crate::model::Kind;
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-reliability-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("reliability");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut g = crate::model::Graph::default();
@@ -2968,7 +2968,7 @@ print(json.dumps(out))
     fn async_python_steps_run_and_slow_nodes_time_out() {
         use crate::model::Kind;
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-timeouts-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("timeouts");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut g = crate::model::Graph::default();
@@ -3055,7 +3055,7 @@ print(json.dumps(out))
     fn a_subgraph_node_runs_another_project_and_a_cycle_is_refused() {
         use crate::model::Kind;
         let Some(py) = python() else { return };
-        let dir = std::env::temp_dir().join(format!("relay-test-subgraph-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("subgraph");
         let _ = std::fs::remove_dir_all(&dir);
         let write = |g: &crate::model::Graph, name: &str, sub: &str| {
             for (path, text) in crate::projectdir::to_files(g, name, "").unwrap() {
@@ -3185,7 +3185,7 @@ print(json.dumps(out))
         assert!(crate::runtime::requirements(&g).contains("langchain-mcp-adapters"));
         assert!(crate::ci::contract(&g).iter().any(|u| u.name == "RELAY_TEST_MCP" && u.secret), "the server's variable is part of the contract");
 
-        let dir = std::env::temp_dir().join(format!("relay-test-mcp-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("mcp");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let module = crate::export::langgraph_python(&g, "MCP");
@@ -3308,7 +3308,7 @@ print(json.dumps(out))
             assert!(g.connect(u, 0, end, 0));
         }
         assert!(g.issues().is_empty(), "{:?}", g.issues());
-        let dir = std::env::temp_dir().join(format!("relay-test-llm-router-tool-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("llm-router-tool");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("route_mod.py"), crate::export::langgraph_python(&g, "Router")).unwrap();
@@ -3412,7 +3412,7 @@ print(json.dumps(out))
         assert!(g.connect(start, 0, asker, 0) && g.connect(asker, 0, end, 0));
         assert!(g.issues().is_empty(), "{:?}", g.issues());
 
-        let dir = std::env::temp_dir().join(format!("relay-test-tool-options-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("tool-options");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let module = crate::export::langgraph_python(&g, "Tool options");
@@ -3524,7 +3524,7 @@ out = {
 }
 print(json.dumps(out))
 "##;
-        let dir = std::env::temp_dir().join(format!("relay-test-checkpointer-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("checkpointer");
         std::fs::create_dir_all(&dir).unwrap();
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
         let run = Command::new(&py).arg("-c").arg(script).arg(&tools).arg(&dir).env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
@@ -3553,7 +3553,7 @@ print(json.dumps(out))
     fn a_run_stopped_for_human_input_is_resumed_by_another_process() {
         let Some(py) = python() else { return };
         let g = human_graph();
-        let dir = std::env::temp_dir().join(format!("relay-test-resume-cp-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("resume-cp");
         let _ = std::fs::remove_dir_all(&dir);
         let rt = dir.join("project");
         for (path, text) in crate::projectdir::to_files(&g, "Approve", "").unwrap() {
@@ -3666,7 +3666,7 @@ else:
             assert!(g.issues().is_empty(), "{:?}", g.issues());
             g
         };
-        let dir = std::env::temp_dir().join(format!("relay-test-llm-router-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("llm-router");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (module, temperature) in [("router_env", None), ("router_own", Some(0.1))] {
@@ -3767,7 +3767,7 @@ print(json.dumps(out))
         let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
         g.node_mut(id).unwrap().cfg.resume = true;
         assert!(g.all_state_fields().iter().any(|(k, t)| k == "shell_helper_conversation" && t == "list"));
-        let dir = std::env::temp_dir().join(format!("relay-test-resume-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("resume");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("resume_mod.py"), crate::export::langgraph_python(&g, "Resume")).unwrap();
         let def = crate::projectdir::to_files(&g, "Resume", "").unwrap();
@@ -3835,7 +3835,7 @@ print(json.dumps(out))
         let id = g.nodes.iter().find(|n| n.ident == "shell_helper").unwrap().id;
         let cfg = &mut g.node_mut(id).unwrap().cfg;
         cfg.context_keys = vec!["preflight_report".into(), "review_report".into()];
-        let dir = std::env::temp_dir().join(format!("relay-test-context-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("context");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ctx.py"), crate::export::langgraph_python(&g, "Context")).unwrap();
         let script = r##"

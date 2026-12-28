@@ -487,7 +487,7 @@ mod tests {
         g.tools = all();
         let agent = g.nodes.iter_mut().find(|n| n.kind == Kind::Agent).expect("the fixture has an agent");
         agent.cfg.tools = g.tools.iter().map(|t| t.name.clone()).collect();
-        let dir = std::env::temp_dir().join(format!("relay-test-project-tools-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("project-tools");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("project_tools.py"), crate::export::langgraph_python(&g, "Project tools")).unwrap();

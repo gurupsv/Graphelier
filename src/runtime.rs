@@ -173,7 +173,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("relay-runtime-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let p = crate::safefs::test_dir().join(format!("runtime-{tag}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
         std::fs::create_dir_all(&p).unwrap();
         p
     }

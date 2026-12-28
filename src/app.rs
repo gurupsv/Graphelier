@@ -1202,7 +1202,7 @@ mod smoke_tests {
     #[test]
     fn the_open_dialogs_start_where_something_was_opened_last() {
         let mut app = demo();
-        let dir = std::env::temp_dir().join(format!("relay-smoke-lastdir-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("smoke-lastdir");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("flow.py");
         std::fs::write(&file, include_str!("../fixtures/react_agent.py")).unwrap();
@@ -1223,7 +1223,7 @@ mod smoke_tests {
         app.open_settings(Some(crate::settings_tab::Page::Python));
         let t = window_texts(&mut app, Tab::Graph);
         assert!(t.iter().any(|x| x.contains("Relay's environment") || x.contains("RELAY'S ENVIRONMENT")), "{t:?}");
-        let dir = std::env::temp_dir().join("relay-smoke-venv");
+        let dir = crate::safefs::test_dir().join("smoke-venv");
         app.use_venv(&dir, 0.0);
         app.use_venv(&dir, 0.0);
         assert_eq!(app.config.interpreters.len(), 1);
@@ -1249,7 +1249,7 @@ mod smoke_tests {
         app.folder = None;
         let t = window_texts(&mut app, Tab::Graph);
         assert!(!has(&t, "Reload from disk"), "no folder, no question");
-        let dir = std::env::temp_dir().join(format!("relay-smoke-folder-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("smoke-folder");
         app.create_project("Smoke", &dir, crate::ci::Extras::default(), 0.0).unwrap();
         app.external = Some(vec!["prompts/a.system.md".into()]);
         let t = window_texts(&mut app, Tab::Graph);
@@ -1859,7 +1859,7 @@ mod smoke_tests {
 
     #[test]
     fn the_run_viewer_lists_saved_runs_of_the_project_and_shows_the_newest() {
-        let dir = std::env::temp_dir().join(format!("relay-test-rundash-app-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("rundash-app");
         let _ = std::fs::remove_dir_all(&dir);
         let runs = dir.join(".relay").join("runs");
         let mut rec = crate::history::Recorder::start(&runs, "wf", true, "{\"task\": \"Saved task\"}").expect("starts");
@@ -2142,7 +2142,7 @@ mod smoke_tests {
 
     #[test]
     fn a_run_finds_the_virtual_environment_of_its_project_and_names_the_reason() {
-        let dir = std::env::temp_dir().join(format!("relay-python-test-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("python-test");
         let _ = std::fs::remove_dir_all(&dir);
         let py = dir.join(".venv/bin/python");
         std::fs::create_dir_all(py.parent().unwrap()).unwrap();
@@ -2472,7 +2472,7 @@ mod smoke_tests {
 
     #[test]
     fn exporting_python_does_not_mark_the_workflow_as_saved() {
-        let dir = std::env::temp_dir().join(format!("relay-test-export-unsaved-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("export-unsaved");
         std::fs::create_dir_all(&dir).unwrap();
 
         // Built in Relay: the .py is not the project, so closing the tab must still ask.

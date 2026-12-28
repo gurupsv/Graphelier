@@ -10,9 +10,11 @@ For every fixtures/*.relay.json and workflows/*.relay.json project it
      then runs it with the mock model and checks that the same nodes ran in the same order with the same updates and the
      same final state.
 """
+import atexit
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     code = subprocess.run([RELAY, "--export", proj_path], capture_output=True, text=True)
     check(code.returncode == 0, f"{name}: relay --export succeeds {code.stderr.strip()}")
     tmp = tempfile.mkdtemp(prefix="relay-check-")
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)  # also when a check stops the script
     mod_path = os.path.join(tmp, "workflow.py")
     open(mod_path, "w").write(code.stdout)
 

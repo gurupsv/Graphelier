@@ -441,7 +441,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("relay-toollib-{tag}-{}", std::process::id()));
+        let p = crate::safefs::test_dir().join(format!("toollib-{tag}"));
         let _ = std::fs::remove_dir_all(&p);
         p
     }

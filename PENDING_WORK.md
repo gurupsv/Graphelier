@@ -45,13 +45,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   (not confirmed).
 * **Where:** `src/app.rs`, smoke tests.
 
-### P56. Tests leave folders in the system temp folder
-* **Why:** each full `cargo test` leaves 28 `relay-…` folders (2.4 MB), and nothing removes them. Thousands had piled up on
-  one machine and made a `git_diff` check fail (the tool no longer minds).
-* **What:** remove the folder at the end of each test, also when it fails (a guard that deletes on drop). To list them,
-  run the tests with `TMPDIR` set to an empty folder.
-* **Where:** mostly tests in `src/runner.rs` and `src/runtime.rs`.
-
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints

@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn the_workflow_goes_to_the_repository_root() {
-        let root = std::env::temp_dir().join(format!("relay-ci-{}", std::process::id()));
+        let root = crate::safefs::test_dir().join("ci");
         let sub = root.join("flows").join("triage");
         std::fs::create_dir_all(&sub).unwrap();
         let (_, rel) = workflow_path(&sub, "triage");

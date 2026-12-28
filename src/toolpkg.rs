@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn the_package_imports_and_works_in_real_python() {
-        let dir = std::env::temp_dir().join(format!("relay-toolpkg-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("toolpkg");
         let _ = std::fs::remove_dir_all(&dir);
         write(&dir, &files(&library().tools)).unwrap();
         // a second write replaces the package folder (a deleted tool disappears)

@@ -31,6 +31,14 @@ fn the_file_map_lists_every_source_file() {
     assert!(missing.is_empty(), "not in the file map of AGENTS.md: {missing:?}");
 }
 
+/// A test that makes its own folder in the temporary folder leaves it there when it fails.
+#[test]
+fn tests_write_only_into_the_folder_that_is_removed() {
+    let call = concat!("temp_dir", "()");
+    let own: Vec<String> = [files("src", "rs"), files("src/rundash", "rs")].concat().iter().filter(|p| name(p) != "safefs.rs" && read(p).contains(call)).map(|p| name(p)).collect();
+    assert!(own.is_empty(), "use safefs::test_dir() in tests and safefs::runtime_dir() in the app: {own:?}");
+}
+
 #[test]
 fn the_core_file_stays_short_and_its_links_exist() {
     let core = read(&root().join("AGENTS.md"));

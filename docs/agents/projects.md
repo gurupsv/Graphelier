@@ -82,7 +82,8 @@ safe writes for everything saved next to files Relay does not control: `write_at
 rename; replaces a link instead of writing through it), `write_new`, `private_dir` / `private_dir_no_link` /
 `create_private` (0700 / 0600: settings, run history), `runtime_dir` (the one place for temp files Python runs:
 `relay-<random>` under the temp folder, created 0700 by this process, re-checked at every use, removed on close; **never
-use a fixed name under `temp_dir()`**), `read_text` (regular files only, 16 MB: **read every project, library or import
+use a fixed name under `temp_dir()`**; in tests it lies under `test_dir`, which a waiting `sh` removes when the test
+process ends), `read_text` (regular files only, 16 MB: **read every project, library or import
 file through it**), `contained` / `create_parents_in` / `remove_in` (a folder link inside a project is used only while
 it still leads inside it). `projectdir::write_dir`, `toollib::put`, `toolsync::update`, `config::save_to` /
 `write_private`, `history::Recorder`, `folder::write_ci`, `share::write`, single-file Save, code export and trace export

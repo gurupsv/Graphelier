@@ -428,7 +428,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn writing_a_share_file_never_goes_through_a_link() {
-        let dir = std::env::temp_dir().join(format!("relay-test-sharelink-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("sharelink");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (victim, file) = (dir.join("victim"), dir.join("relay-share.json"));
@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn applying_adds_replaces_keeps_both_and_never_writes_an_invalid_entry() {
-        let dir = std::env::temp_dir().join(format!("relay-test-share-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("share");
         let _ = std::fs::remove_dir_all(&dir);
         let mut lib = Library::load(vec![dir.clone()]);
         lib.put(LibTool { revision: 5, ..tool("differs", "return 1") }).unwrap();
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn files_are_written_whole_and_big_ones_refused() {
-        let dir = std::env::temp_dir().join(format!("relay-test-share-file-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("share-file");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE_NAME);

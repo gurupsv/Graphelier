@@ -880,7 +880,7 @@ mod tests {
 
     #[test]
     fn file_rows_count_files_and_report_what_is_missing() {
-        let dir = std::env::temp_dir().join(format!("relay-files-test-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("files-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("a/b")).unwrap();
         std::fs::write(dir.join("a/x.txt"), "12345").unwrap();
@@ -936,7 +936,7 @@ mod tests {
 
     #[test]
     fn a_team_share_file_goes_out_and_comes_in_through_the_settings_page() {
-        let dir = std::env::temp_dir().join(format!("relay-test-team-share-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("team-share");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("relay-share.json");
@@ -1064,7 +1064,7 @@ mod tests {
     fn detect_adds_only_what_is_new_and_nothing_is_run() {
         let mut app = App::new();
         app.open_settings(Some(Page::Python));
-        let dir = std::env::temp_dir().join(format!("relay-detect-ui-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("detect-ui");
         let _ = std::fs::remove_dir_all(&dir);
         let py = dir.join(".venv/bin/python");
         std::fs::create_dir_all(py.parent().unwrap()).unwrap();
@@ -1103,7 +1103,7 @@ mod tests {
         let mut app = App::new();
         app.config.set_default_vars(&[EnvVar::new("OPENAI_API_KEY", "sk-very-secret", true), EnvVar::new("LLM_MODEL", "openai:gpt-5", false), EnvVar::new("MY_TOKEN", "tok-very-secret", false)]);
         app.config.add_interpreter("system", "python3");
-        let dir = std::env::temp_dir().join(format!("relay-export-ui-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("export-ui");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("out.json");
@@ -1126,7 +1126,7 @@ mod tests {
     #[test]
     fn the_files_page_lists_the_history_of_every_open_project() {
         let mut app = App::new();
-        let dir = std::env::temp_dir().join(format!("relay-files-ui-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("files-ui");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".relay/runs/run-1")).unwrap();
         std::fs::write(dir.join(".relay/runs/run-1/run.jsonl"), "x").unwrap();

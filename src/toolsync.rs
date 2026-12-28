@@ -305,7 +305,7 @@ mod tests {
     const PIPELINE: &str = include_str!("../workflows/dev_pipeline.relay.json");
 
     fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("relay-toolsync-{tag}-{}", std::process::id()));
+        let d = crate::safefs::test_dir().join(format!("toolsync-{tag}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

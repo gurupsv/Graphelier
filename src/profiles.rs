@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn the_settings_file_of_an_older_build_opens_as_default_and_the_notice_stays_until_dismissed() {
-        let dir = std::env::temp_dir().join(format!("relay-profiles-mig-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("profiles-mig");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");

@@ -764,7 +764,7 @@ mod shared_file_tests {
 
     #[test]
     fn the_shared_file_is_looked_for_where_a_run_looks() {
-        let dir = std::env::temp_dir().join(format!("relay-test-shared-status-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("shared-status");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("AGENTS.md"), "hello").unwrap();
         let mut app = App::new();

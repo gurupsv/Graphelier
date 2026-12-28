@@ -719,7 +719,7 @@ mod tests {
 
     #[test]
     fn saving_never_deletes_a_file_the_manifest_only_refers_to() {
-        let dir = std::env::temp_dir().join(format!("relay-test-owned-{}", std::process::id()));
+        let dir = crate::safefs::test_dir().join("owned");
         let _ = std::fs::remove_dir_all(&dir);
         let files = to_files(&rich_graph(), "x", "y").unwrap();
         write_dir(&dir, &files, &BTreeSet::new()).unwrap();
@@ -785,7 +785,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("relay-projectdir-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let p = crate::safefs::test_dir().join(format!("projectdir-{tag}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
         std::fs::create_dir_all(&p).unwrap();
         p
     }

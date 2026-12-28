@@ -358,7 +358,7 @@ pub mod tests {
 
     /// A fresh empty folder under the system temp dir.
     pub fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("relay-{name}-{}-{}", std::process::id(), unix_now() % 100_000));
+        let d = crate::safefs::test_dir().join(format!("{name}-{}", unix_now() % 100_000));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

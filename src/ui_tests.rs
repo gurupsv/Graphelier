@@ -493,7 +493,7 @@ fn the_profile_chip_tooltip_is_not_shown_when_the_pointer_is_elsewhere() {
 
 #[test]
 fn a_recent_row_stays_inside_the_open_menu_and_shows_its_path_on_hover() {
-    let dir = std::env::temp_dir().join(format!("relay-test-recent-menu-{}", std::process::id()));
+    let dir = crate::safefs::test_dir().join("recent-menu");
     let name = "a-workflow-folder-with-a-name-much-too-long-for-the-menu";
     std::fs::create_dir_all(dir.join(name)).unwrap();
     let path = dir.join(name).display().to_string();

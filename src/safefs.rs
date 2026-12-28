@@ -132,7 +132,11 @@ pub fn runtime_dir() -> std::io::Result<PathBuf> {
             return Ok(dir.clone());
         }
     }
-    let dir = std::env::temp_dir().join(format!("relay-{}", unique()));
+    #[cfg(not(test))]
+    let base = std::env::temp_dir();
+    #[cfg(test)]
+    let base = test_dir();
+    let dir = base.join(format!("relay-{}", unique()));
     let mut b = std::fs::DirBuilder::new(); // not recursive: an existing path is an error, never adopted
     #[cfg(unix)]
     {
@@ -152,6 +156,41 @@ pub fn remove_runtime_dir() {
         if identity(&dir) == Some(id) {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+/// The folder every test writes into, one per test process. It is removed when that process ends, however it ends (a
+/// failed test, Ctrl-C, a crash), so a test need not clean up after itself. The names below it are the tests' own.
+#[cfg(test)]
+pub fn test_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<(PathBuf, Option<std::process::Child>)> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("relay-test-{}", unique()));
+        std::fs::create_dir(&dir).unwrap();
+        let guard = remove_when_we_end(&dir);
+        (dir, guard)
+    })
+    .0
+    .clone()
+}
+
+/// The test harness has no hook for "all tests are done". So a small shell waits on a pipe that only this process holds
+/// open: when we are gone the pipe closes, and the shell removes `dir`. It has its own process group, so Ctrl-C does not
+/// stop it, and tries a few times, as a program a test started may still be writing. Not on Windows, which has no `sh`.
+#[cfg(test)]
+fn remove_when_we_end(dir: &Path) -> Option<std::process::Child> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let script = r#"read -r _; for _ in 1 2 3 4 5; do rm -rf -- "$1" && exit; sleep 1; done"#;
+        let child = Command::new("sh").args(["-c", script, "sh"]).arg(dir).current_dir("/").process_group(0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        Some(child.unwrap())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
     }
 }
 
@@ -237,7 +276,7 @@ pub fn remove_in(root: &Path, path: &Path) -> bool {
 mod tests {
     #[test]
     fn a_file_over_the_limit_or_not_a_file_is_refused() {
-        let dir = std::env::temp_dir().join(format!("relay-test-limit-{}", std::process::id()));
+        let dir = super::test_dir().join("limit");
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("f");
         std::fs::write(&p, "12345").unwrap();
@@ -257,7 +296,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&first).unwrap().permissions().mode() & 0o777, 0o700);
         assert!(super::identity(&first).is_some());
         // a folder others can write to, or a link, is not accepted as ours
-        let base = std::env::temp_dir().join(format!("relay-test-identity-{}", std::process::id()));
+        let base = super::test_dir().join("identity");
         std::fs::create_dir_all(&base).unwrap();
         std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(super::identity(&base).is_none());
@@ -269,8 +308,22 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_of_the_tests_is_removed_when_the_test_process_ends() {
+        let d = dir("ended");
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::write(d.join("a/b/f"), "x").unwrap();
+        let mut guard = remove_when_we_end(&d).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(d.join("a/b/f").is_file(), "not while we run");
+        drop(guard.stdin.take()); // what the system does when a process ends
+        assert!(guard.wait().unwrap().success());
+        assert!(!d.exists());
+    }
+
     fn dir(what: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("relay-test-safefs-{what}-{}", std::process::id()));
+        let d = test_dir().join(format!("safefs-{what}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
