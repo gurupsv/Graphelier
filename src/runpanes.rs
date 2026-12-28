@@ -316,7 +316,7 @@ impl App {
             });
         });
         if self.run.past.is_empty() {
-            kit::hint(ui, "Every run is saved here, newest first (the last 30), in a hidden .relay/runs folder next to the project. Secrets are removed before anything is saved.");
+            kit::hint(ui, "Every run is saved here, newest first (the last 30), in a hidden folder next to the project (.graphelier/runs, or .relay/runs in older projects). Secrets are removed before anything is saved.");
             return;
         }
         let unix = history::unix_now();

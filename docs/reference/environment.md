@@ -66,7 +66,7 @@ These apply to every agent. LLM routers use the same request options.
 | Variable | What it sets |
 | --- | --- |
 | `GRELAY_PROJECT_DIR` | The folder the project tools work in. Default: the workflow's folder. |
-| `GRELAY_CONFIG_DIR` | Where Relay keeps its settings. Default: `~/.relay`. |
+| `GRELAY_CONFIG_DIR` | Where Relay keeps its settings. Default: `~/.graphelier`. |
 | `GRELAY_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Relay. |
 | `GRELAY_STREAM_TOKENS` | `0` turns live text off. Set it before starting Relay. |
 | `GRELAY_CHECKPOINTS` | `0` turns Pause and Retry off. |

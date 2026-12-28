@@ -439,7 +439,7 @@ The settings file holds keys as plain text: do not share it; `relay --show-setti
 **Profiles** (Settings > Profiles): per-setup values (a value, *Same as Default*, *From shell*, *Not set*), Mock or Live,
 Python; choose one beside **Mock | Live** in the tab row: the chip is labelled *Runs with* and its tooltip explains what a
 profile is and what "n not set" means. A workflow's value overrides the profile, which overrides the environment
-Relay started from. *Effective environment* and *Import a .env file…* are there too. The file is `~/.relay/settings.json` on every system (an older
+Relay started from. *Effective environment* and *Import a .env file…* are there too. The file is `~/.graphelier/settings.json` on every system (an older
 settings folder is moved there at first start); `GRELAY_CONFIG_DIR` moves it.
 Secret values never reach project files or exported Python.
 **Settings tab** also has: the appearance (theme and text size), Python interpreters (*Detect*, *Verify*), auto-stop limit, defaults for new workflows, and
@@ -448,8 +448,8 @@ the files Relay keeps.
 ## Python used for runs
 
 Automatic: a `.venv` or `venv` in the project folder or up to four above, else `python3`; override per tab under
-Run > Options. **Relay's environment** (Settings > Python) creates `~/.relay/venv`: review the package list, then
-*Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.relay/venv-install.log`.
+Run > Options. **Relay's environment** (Settings > Python) creates `~/.graphelier/venv`: review the package list, then
+*Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
 
 ## Running a workflow
 
@@ -491,7 +491,7 @@ model call; *Open activity* lists every step with details, filters and
 search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut); its *Profile* list chooses
 which profile's address and keys are used (the tab's profile until you pick one; runs are not affected). Works with
 Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched.
-**History** (folded on the left until clicked): the last 30 runs, in `.relay/runs` next to the project (scrubbed, ignored by git): *Open*, *Compare*,
+**History** (folded on the left until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git): *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `GRELAY_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
 

@@ -133,7 +133,7 @@ strings and secret-named
 fields are cleaned), a new *source* of text (a file, a new stream) must be passed through `RunState::scrub` too. It
 narrows leaks to what Relay
 shows and stores; Langfuse traces come straight from the Python process.
-**Run history** (`history.rs`, `runview.rs`): `start_run` opens a `Recorder` in `<project dir>/.relay/runs` (project dir
+**Run history** (`history.rs`, `runview.rs`): `start_run` opens a `Recorder` in `<project dir>/.graphelier/runs`, or `.relay/runs` when only that exists (`brand::hidden_dir`) (project dir
 the folder the project tools work in: saved project, else
 imported source, else, for an unsaved workflow, `<settings folder>/runs`; under `cfg!(test)` the last case saves nothing
 so tests never touch the
@@ -291,8 +291,8 @@ images never loaded.
 
 ### `src/history.rs`
 
-run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.relay/runs/run-<unix>/`, a `meta.json` once it
-ended, a `.gitignore` with `*` in `.relay/`), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`,
+run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.graphelier/runs/run-<unix>/`, a `meta.json` once it
+ended, a `.gitignore` with `*` in the hidden folder), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`,
 `Outcome`, the record builders, UTC date / age text. Keeps `KEEP_RUNS` (30) runs; past 64 MB a file keeps every record
 with its texts cut to 600 characters (hard stop at 78 MB)
 

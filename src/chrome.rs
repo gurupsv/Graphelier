@@ -300,7 +300,7 @@ impl App {
         let cy = r.center().y;
 
         if self.rundash.active {
-            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, "Times are shown in UTC. Saved runs are read from the project's .relay/runs folder.", 11.0, W::Medium, false, pal().muted);
+            text(&p, pos2(r.left() + 18.0, cy), Align2::LEFT_CENTER, "Times are shown in UTC. Saved runs are read from the project's hidden .graphelier or .relay folder.", 11.0, W::Medium, false, pal().muted);
             return;
         }
         if self.settings_tab.active {

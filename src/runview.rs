@@ -2072,7 +2072,7 @@ mod tests {
         let base = history::tests::temp(name);
         let mut r = RunState::new();
         r.scrub = Scrubber::new(secrets.iter().map(|s| s.to_string()).collect());
-        r.rec = Some(Recorder::start(&base.join(".relay").join("runs"), "Demo", true, "{\"input\": \"hi\"}").unwrap());
+        r.rec = Some(Recorder::start(&base.join(".graphelier").join("runs"), "Demo", true, "{\"input\": \"hi\"}").unwrap());
         r.started = Some(100.0);
         r.status = RunStatus::Running;
         r.set_intro_summary("offline mock model".into());
@@ -2121,7 +2121,7 @@ mod tests {
         assert!(events[0].body.contains("\"page\": 1"), "{:?}", events[0].body);
         assert!(events[1].body.contains("••••••") && !events[1].body.contains("hunter2"), "{:?}", events[1].body);
         assert_eq!(events[2].node, "", "no node is running: the line stays outside every node");
-        let past = history::list(&base.join(".relay").join("runs"));
+        let past = history::list(&base.join(".graphelier").join("runs"));
         let text = history::read_run(&past[0].dir).unwrap();
         assert!(!text.contains("hunter2"), "secrets never reach the file");
         let back = RunState::replay(&text).unwrap();
@@ -2189,7 +2189,7 @@ mod tests {
         r.seal();
         let dir = r.rec.as_ref().map(|x| x.dir.clone());
         assert!(dir.is_none(), "an ended run closes its file");
-        let past = history::list(&base.join(".relay").join("runs"));
+        let past = history::list(&base.join(".graphelier").join("runs"));
         assert_eq!(past.len(), 1);
         let m = &past[0].meta;
         assert_eq!((m.outcome, m.llm_calls, m.tool_calls, m.tokens_in, m.seconds), (history::Outcome::Finished, 1, 1, 500, 6.0));
@@ -2235,7 +2235,7 @@ mod tests {
         ingest(&mut r, 104.0, r#"{"event":"node_start","node":"approve"}"#);
         r.stop(105.0, "The run was stopped.");
         assert!(r.stopped && r.rec.is_none(), "stopping seals the recording");
-        let past = history::list(&base.join(".relay").join("runs"));
+        let past = history::list(&base.join(".graphelier").join("runs"));
         assert_eq!(past[0].meta.outcome, history::Outcome::Stopped);
         let back = RunState::replay(&history::read_run(&past[0].dir).unwrap()).unwrap();
         assert_eq!((back.status, back.stopped), (RunStatus::Failed, true));
@@ -2649,7 +2649,7 @@ mod tests {
         assert!(!r.log_text().contains("hunter2"));
         assert!(r.log_text().contains("System:\n"), "{}", r.log_text());
         r.seal();
-        let past = history::list(&base.join(".relay").join("runs"));
+        let past = history::list(&base.join(".graphelier").join("runs"));
         let back = RunState::replay(&history::read_run(&past[0].dir).unwrap()).unwrap();
         assert_eq!(back.lines.iter().filter(|l| l.kind == LineKind::Prompt).count(), 1, "a saved run shows the prompts too");
         let _ = std::fs::remove_dir_all(base);

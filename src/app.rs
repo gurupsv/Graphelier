@@ -1848,7 +1848,7 @@ mod smoke_tests {
     fn the_run_viewer_lists_saved_runs_of_the_project_and_shows_the_newest() {
         let dir = crate::safefs::test_dir().join("rundash-app");
         let _ = std::fs::remove_dir_all(&dir);
-        let runs = dir.join(".relay").join("runs");
+        let runs = dir.join(".graphelier").join("runs");
         let mut rec = crate::history::Recorder::start(&runs, "wf", true, "{\"task\": \"Saved task\"}").expect("starts");
         for (t, e) in [(0.5, r#"{"event":"node_start","node":"writer"}"#), (2.5, r#"{"event":"node_end","node":"writer"}"#), (3.0, r#"{"event":"done","state":{}}"#)] {
             rec.write(&crate::history::rec_event(t, &crate::json::parse(e).expect("json")));
@@ -2169,7 +2169,7 @@ mod smoke_tests {
         assert!(!has("sk-prod-like-secret") && !has("tok-local-secret"), "no secret value on the page");
     }
 
-    /// A mock run in a saved project is kept under `.relay/runs`, listed, and can be opened and compared later.
+    /// A mock run in a saved project is kept under `.graphelier/runs`, listed, and can be opened and compared later.
     #[test]
     fn a_run_is_saved_next_to_the_project_listed_opened_and_compared() {
         use crate::runview::RunStatus;
@@ -2201,12 +2201,12 @@ mod smoke_tests {
             assert_eq!(app.run.status, RunStatus::Finished);
             std::thread::sleep(Duration::from_millis(1100)); // run folders are named by the second
         }
-        assert!(dir.join(".relay/.gitignore").is_file(), "the hidden folder keeps itself out of git");
+        assert!(dir.join(".graphelier/.gitignore").is_file(), "the hidden folder keeps itself out of git");
         app.run.past_stale = true;
         app.refresh_past();
         assert_eq!(app.run.past.len(), 2, "both runs are listed");
         assert!(app.run.past.iter().all(|p| p.meta.outcome == crate::history::Outcome::Finished && p.meta.llm_calls == 1 && p.meta.mock));
-        assert!(app.run.lines.iter().any(|l| l.title == "Run history" && l.body.contains(".relay")), "the log says where the run is kept");
+        assert!(app.run.lines.iter().any(|l| l.title == "Run history" && l.body.contains(".graphelier")), "the log says where the run is kept");
         assert!(app.run.lines.iter().any(|l| l.title == "Python" && l.body.starts_with("python3 (set in the Run options")), "the log names the interpreter and why");
 
         let ident = app.graph.node(a).unwrap().ident.clone();
@@ -2228,7 +2228,7 @@ mod smoke_tests {
     fn ticked_saved_runs_are_deleted_and_the_rest_stay() {
         use crate::history::{self, Meta, Outcome, Recorder};
         let dir = history::tests::temp("del-ui");
-        let runs = dir.join(".relay").join("runs");
+        let runs = dir.join(".graphelier").join("runs");
         let mut ids = vec![];
         for i in 0..3u64 {
             let r = Recorder::start(&runs, "Demo", true, "{}").unwrap();

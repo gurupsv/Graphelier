@@ -92,6 +92,8 @@ pub struct SettingsState {
     tx: Sender<(String, Report)>,
     rx: Receiver<(String, Report)>,
     files: Option<Vec<FileRow>>,
+    /// What the move of the settings folder at start-up left open, shown on the Files page.
+    folder_note: String,
     reset_confirm: bool,
     pub prof: crate::profiles::ProfileUi,
     pub share: crate::sharepage::ShareUi,
@@ -105,7 +107,7 @@ pub struct SettingsState {
 impl Default for SettingsState {
     fn default() -> Self {
         let (tx, rx) = channel();
-        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, reset_confirm: false, prof: Default::default(), share: Default::default(), venv: None, venv_result: None, venv_base: String::new() }
+        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, folder_note: String::new(), reset_confirm: false, prof: Default::default(), share: Default::default(), venv: None, venv_result: None, venv_base: String::new() }
     }
 }
 
@@ -125,6 +127,26 @@ impl App {
         self.settings_tab.open = false;
         self.settings_tab.active = false;
         self.settings_tab.reset_confirm = false;
+    }
+
+    /// Say what the move of the settings folder at start-up left open (`config::migrate_config_dir`): a move that failed
+    /// each time, an old folder that also has data only once. The Files page keeps showing it.
+    pub fn tell_about_folder(&mut self, moved: Result<Option<PathBuf>, String>, now: f64) {
+        let (note, tell) = match moved {
+            Ok(None) => return,
+            Ok(Some(old)) => {
+                let first = !std::mem::replace(&mut self.config.old_folder_told, true);
+                if first {
+                    self.save_config(now);
+                }
+                (format!("{} still has settings, tools or saved runs (maybe API keys). They are not used: delete the folder when you no longer need them.", old.display()), first)
+            }
+            Err(e) => (format!("The settings folder: {e}"), true),
+        };
+        if tell {
+            self.toast = Some((note.clone(), now + 12.0));
+        }
+        self.settings_tab.folder_note = note;
     }
 
     /// Write the settings file; a failure is a toast.
@@ -682,6 +704,10 @@ impl App {
         });
         ui.add_space(4.0);
         let now = ui.input(|i| i.time);
+        if !self.settings_tab.folder_note.is_empty() {
+            ui.label(RichText::new(&self.settings_tab.folder_note).size(11.5).color(pal().glyph_amber));
+            ui.add_space(4.0);
+        }
         for row in &rows {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -704,7 +730,7 @@ impl App {
             });
             ui.add_space(4.0);
         }
-        kit::hint(ui, "Nothing here is read from your own folders except the project folders of the open workflows (their .relay/ run history). Delete runs from the Run tab's History; the other files are rebuilt when needed.");
+        kit::hint(ui, "Nothing here is read from your own folders except the project folders of the open workflows (their run history, in a hidden .graphelier or .relay folder). Delete runs from the Run tab's History; the other files are rebuilt when needed.");
     }
 
     /// What Relay keeps: the settings file, the history of every open project, and the scratch folders of runs.
@@ -724,10 +750,10 @@ impl App {
         }
         let mut seen: Vec<PathBuf> = vec![];
         for (title, dir) in self.project_folders() {
-            let relay = dir.join(".relay");
-            if !seen.contains(&relay) {
-                rows.push(file_row(relay.clone(), &format!("Run history of “{title}”")));
-                seen.push(relay);
+            let hidden = crate::brand::hidden_dir(&dir, "runs");
+            if !seen.contains(&hidden) {
+                rows.push(file_row(hidden.clone(), &format!("Run history of “{title}”")));
+                seen.push(hidden);
             }
         }
         if let Ok(dir) = crate::safefs::runtime_dir() {
@@ -1121,6 +1147,23 @@ mod tests {
         assert_eq!((app.run.loop_stop, app.run.mock), (0, true));
         assert!(!app.settings_tab.reset_confirm);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_move_of_the_settings_folder_left_open_is_told() {
+        let mut app = App::new();
+        app.tell_about_folder(Ok(None), 0.0);
+        assert!(app.toast.is_none() && app.settings_tab.folder_note.is_empty());
+        app.tell_about_folder(Ok(Some("/home/me/.relay".into())), 0.0);
+        assert!(app.toast.take().is_some_and(|(m, _)| m.contains("/home/me/.relay") && m.contains("not used")) && app.config.old_folder_told);
+        app.tell_about_folder(Ok(Some("/home/me/.relay".into())), 0.0);
+        assert!(app.toast.is_none(), "once");
+        app.open_settings(Some(Page::Files));
+        assert!(page_texts(&mut app).iter().any(|t| t.contains("/home/me/.relay")), "the Files page keeps saying it");
+        for _ in 0..2 {
+            app.tell_about_folder(Err("couldn't move a to b".into()), 0.0);
+            assert!(app.toast.take().is_some_and(|(m, _)| m.contains("couldn't move")), "a failure is told each time");
+        }
     }
 
     #[test]

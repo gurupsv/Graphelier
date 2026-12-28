@@ -85,6 +85,24 @@ pub fn starter_name(id: &str) -> Option<&str> {
     id.strip_prefix(crate::tooltpl::SOURCE_PREFIX).or_else(|| id.strip_prefix("relay:"))
 }
 
+// ---- hidden folders ------------------------------------------------------------------------------
+
+/// The hidden folder in the user's home (settings, tools, Python environment) and next to a project (run history).
+pub const HIDDEN: &str = ".graphelier";
+/// Its name before.
+pub const OLD_HIDDEN: &str = ".relay";
+
+/// The hidden folder of `base` that has `what` in it: an old one that does stays in use until the new one has it too.
+pub fn hidden_dir(base: &Path, what: &str) -> std::path::PathBuf {
+    let (new, old) = (base.join(HIDDEN), base.join(OLD_HIDDEN));
+    if old.join(what).is_dir() && !new.join(what).is_dir() { old } else { new }
+}
+
+/// Is `path` a hidden folder of the app, under either name?
+pub fn is_hidden(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n == HIDDEN || n == OLD_HIDDEN)
+}
+
 // ---- environment variables ------------------------------------------------------------------------
 
 const OLD_VAR: &str = "RELAY_";

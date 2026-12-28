@@ -174,7 +174,7 @@ pub fn env_example(g: &Graph) -> String {
 }
 
 pub fn gitignore() -> &'static str {
-    "# Secrets stay out of the repository: copy .env.example to .env and fill it in.\n.env\n.relay/\n.graphelier/\n.venv/\n__pycache__/\nresult.json\n"
+    "# Secrets stay out of the repository: copy .env.example to .env and fill it in.\n.env\n.graphelier/\n.venv/\n__pycache__/\nresult.json\n"
 }
 
 /// The repository a folder belongs to (the nearest parent with a `.git`), if any.

@@ -20,7 +20,7 @@ replayed run (passes = log groups, cache per pass from the model lines, per-call
 source implements; `Worker` runs calls on a thread and answers over a channel (`Reply` carries a request number, stale
 answers are dropped).
 
-`local.rs` `LocalSource` = the saved runs of `<project>/.relay/runs` (replayed through `RunState::replay`); the run
+`local.rs` `LocalSource` = the saved runs of `<project>/.graphelier/runs` (replayed through `RunState::replay`); the run
 going on now is not a source: the page builds it straight from the tab (`Pick::Live`, rebuilt when lines / groups /
 status change or twice a second while it runs).
 

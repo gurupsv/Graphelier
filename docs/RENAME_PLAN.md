@@ -1,6 +1,6 @@
 # Rename plan: Relay -> Graphelier
 
-Status: **phases 0 to 2 done: both names are read, new files get the new names.** Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
+Status: **phases 0 to 3 done: both names are read, new files and the settings folder have the new names.** Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
 `0561724`.
 
 ## 0. Names and decisions
@@ -60,7 +60,7 @@ Ordered by the harm done if it is missed.
 | M1 | `relay_tools` / `relay-tools` package | `toolpkg.rs`, `relay_run.from_package`, `requirements.txt` | New name `graphelier_tools`. Exported modules import the old one: also build a small `relay_tools` that re-exports. Change the Rust and Python rule together |
 | M2 | Tool origin `relay:run_shell` | `tooltpl::SOURCE_PREFIX`, `toollib::source`, `ToolOrigin::is_starter` | One `starter_id()` helper that accepts both prefixes; write the new one |
 | M3 | Run history in `<project>/.relay/runs` | `history.rs`, `settings_tab.rs` | Use `.graphelier`; if only `.relay` exists keep using it. Keep `private_dir_no_link` and the `.gitignore` for both |
-| M4 | Skip lists containing `.relay` | `prelude.py`, `cg.py`, `toolsync::SKIP`, `ci::gitignore` | List **both**, or agents can read saved prompts and output, and git could pick them up |
+| M4 | Skip lists containing `.relay` | `prelude.py`, `cg.py`, `toolsync::SKIP` | List **both** (a history folder also has its own `.gitignore`), or agents can read saved prompts and output, and git could pick them up |
 | M5 | `~/.relay/venv`, **inside** the settings folder | `venv.rs`, `config::move_config` | A venv cannot be moved safely, so H1 leaves it (and its log and requirements files) behind. Use the old one while it exists; a new install goes to `~/.graphelier/venv` |
 | M6 | Absolute paths in settings (`interpreters`, `tool_folders`, `share_file`) | `config.rs` | When H1 moves the folder, rewrite only paths inside it, except those into `venv` (`repath` would rewrite them today) |
 | M7 | Langfuse tag `relay-workflow:<name>` | `relay_run.langfuse_metadata`, `relay_obs_langfuse.py` | Write the new tag; query each tag separately and merge (done; so it does not matter whether several `tags` mean AND) |
@@ -93,7 +93,8 @@ compares the two.
 
 ### 3.2 Settings folder
 
-At start-up, before settings are read, and only when no override is set:
+Before the window opens and settings are read, and only when no override is set. Command-line modes move nothing: they find the
+old folder through `config_dir`.
 
 1. The new folder has data (`holds_data`): use it. If an old one has data as well, say so once; never merge.
 2. Otherwise move the data of `~/.relay`, or else of the older system folder, with `move_config`: every entry is renamed or
@@ -132,8 +133,8 @@ Each phase is its own commit and leaves everything working. Compatibility comes 
 | --- | --- | --- |
 | 0. Safety net (done) | Freeze today's formats as fixtures: project folder, single file, tool, share file, v2 settings (fake values), exported module, saved run. Back up the settings folder | Tests load all of them |
 | 1. Read both (done) | `brand.rs`; readers accept both names (H3, H5, M2, M4, M8); shell tool protects both folders (H2) | Nothing visible changed; every fixture also loads in its new-name form |
-| 2. Write new (done) | New formats, file names, variables, package, tags, generated code (`brand::WRITE`); a further revision of the templates that read `RELAY_*` | A legacy project saves with no file renamed; a new one has no "relay" in it (left: the runner, which reads both, `.relay/` in `.gitignore` until phase 3, and what the tools protect or share) |
-| 3. Move user data | Settings folder, venv rule, history folder (H1, M3, M5, M6) | Tests for each case in 3.2, including a failed rename |
+| 2. Write new (done) | New formats, file names, variables, package, tags, generated code (`brand::WRITE`); a further revision of the templates that read `RELAY_*` | A legacy project saves with no file renamed; a new one has no "relay" in it (left: the runner, which reads both, and what the tools protect or share) |
+| 3. Move user data (done) | Settings folder, venv rule, history folder (H1, M3, M5, M6) | Tests for each case in 3.2, including a failed rename |
 | 4. Visible name | Crate, binary, bundle, title, logo, UI text, `git mv` of `tools/relay_*.py`, schema | Built app checked on screen in light and dark |
 | 5. Convert command | Section 3.4 | WeatherHelper converted, validated and run; the user decides on the other saved workflows |
 | 6. Documents | README, AGENTS.md, `docs/`, examples, release notes | `doc_check` passes; leftovers test passes |
@@ -143,7 +144,9 @@ Phases 1 to 3 go in one release: shipping 3 without 1 exposes H2. Fixtures are a
 
 Release notes collected so far: a module exported before reads `RELAY_*` only; the tool package is now `graphelier-tools`
 (it still brings `relay_tools`), so uninstall `relay-tools` before installing it; an existing `requirements.txt` is not
-changed and the runner still accepts `relay-tools`; new projects cannot be opened by an older build.
+changed and the runner still accepts `relay-tools`; new projects cannot be opened by an older build; close the old build before
+the first start, and an old build started later begins with empty settings; a project folder or exported module with an old copy
+of the shell or file tools, run outside the app, does not know that `~/.graphelier` is private: update its tools.
 
 ## 5. Checks
 

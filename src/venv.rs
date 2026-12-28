@@ -1,4 +1,4 @@
-//! Relay's own virtual environment (Settings > Python): `~/.relay/venv`, filled with the packages the open workflow
+//! Relay's own virtual environment (Settings > Python): `~/.graphelier/venv`, filled with the packages the open workflow
 //! needs, for local runs.
 //!
 //! Nothing happens without a click, and the page lists the packages first: installing one runs its code. The work is
@@ -14,9 +14,9 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `.relay/venv` under `home`.
+/// The environment under `home`: `.graphelier/venv`, or `.relay/venv` while that is the one there is (it cannot be moved).
 pub fn dir_in(home: &Path) -> PathBuf {
-    home.join(".relay").join("venv")
+    crate::brand::hidden_dir(home, "venv").join("venv")
 }
 
 /// Where the environment lives. Tests have none, so that they never touch the developer's own.
@@ -117,7 +117,7 @@ impl Drop for Job {
 /// Create the environment in `dir` with `base` (when it has no interpreter yet) and install `requirements` into it.
 pub fn start(base: &str, dir: &Path, requirements: &str) -> Result<Job, String> {
     let home = dir.parent().ok_or("the environment has no parent folder")?.to_path_buf();
-    std::fs::create_dir_all(&home).map_err(|e| format!("couldn't create {}: {e}", home.display()))?;
+    crate::safefs::private_dir(&home).map_err(|e| format!("couldn't create {}: {e}", home.display()))?;
     let list = home.join("venv-requirements.txt");
     crate::safefs::write_atomic(&list, requirements.as_bytes(), None).map_err(|e| format!("couldn't write {}: {e}", list.display()))?;
     let log = home.join("venv-install.log");
@@ -237,6 +237,18 @@ mod tests {
         assert_eq!(got, "langgraph==1.2.1\nLangChain_OpenAI\n--extra-index-url https://example.invalid/simple\nlangchain>=1.5,<2\nlangfuse\n");
     }
 
+    #[test]
+    fn an_environment_from_before_the_rename_stays_in_use() {
+        let home = scratch("rename");
+        assert_eq!(dir_in(&home), home.join(".graphelier/venv"), "a new installation");
+        std::fs::create_dir_all(home.join(".relay/venv/bin")).unwrap();
+        std::fs::create_dir_all(home.join(".graphelier")).unwrap();
+        assert_eq!(dir_in(&home), home.join(".relay/venv"));
+        std::fs::create_dir_all(home.join(".graphelier/venv")).unwrap();
+        assert_eq!(dir_in(&home), home.join(".graphelier/venv"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[cfg(unix)]
     #[test]
     fn it_creates_the_environment_once_and_installs_into_it() {
@@ -251,7 +263,7 @@ mod tests {
         assert_eq!(wait(&job), Ok(()), "{}", tail(&job.log, 20));
         let log = tail(&job.log, 20);
         assert!(log.contains("made") && log.contains("pip -I -m pip install") && log.ends_with("Done."), "{log}");
-        assert_eq!(std::fs::read_to_string(root.join(".relay/venv-requirements.txt")).unwrap(), "langgraph\n");
+        assert_eq!(std::fs::read_to_string(root.join(".graphelier/venv-requirements.txt")).unwrap(), "langgraph\n");
         // the environment exists now: only the packages are installed, whatever the base is
         let job = start("/definitely/not/a/python", &dir, "langchain\n").unwrap();
         assert_eq!(wait(&job), Ok(()), "{}", tail(&job.log, 20));

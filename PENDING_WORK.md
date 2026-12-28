@@ -33,10 +33,10 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P45. Rename Relay to Graphelier
 * **Why:** another app already uses the name Relay. Trademark registers have not been searched for Graphelier.
-* **What:** phases 3 to 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
-  exported files keep working. Phases 0 to 2 are done: both names are read, new files get the
-  new ones, the frozen samples are in `fixtures/legacy_relay/`. The settings folder, the run history and the app itself still
-  have the old name.
+* **What:** phases 4 to 6 of `docs/RENAME_PLAN.md`, with full compatibility: existing projects, settings, variables and
+  exported files keep working. Phases 0 to 3 are done: both names are read, new files get the
+  new ones, the frozen samples are in `fixtures/legacy_relay/`. The app moves
+  `~/.relay` to `~/.graphelier` when it first opens. The app itself still has the old name.
 * **Where:** the whole repository; `docs/RENAME_PLAN.md` lists the places.
 
 ## 2. Unverified paths

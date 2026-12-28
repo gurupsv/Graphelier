@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::brand;
 use crate::env::EnvVar;
 use crate::json::{self, obj, string, Value};
 use crate::theme::{Appearance, TextSize};
@@ -28,7 +29,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 19] = ["snap", "panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 20] = ["old_folder_told", "snap", "panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -179,11 +180,13 @@ pub struct Config {
     /// The settings came from the old flat format with variables in it: the Profiles page tells so until it is
     /// dismissed (kept in the file as `migrated`).
     pub from_v1: bool,
+    /// The user was told once that an old settings folder with data in it is not used (`App::tell_about_folder`).
+    pub old_folder_told: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false }
     }
 }
 
@@ -615,6 +618,7 @@ impl Config {
         let mut c = Config::default();
         let version = v.f("version", 1.0) as u32;
         c.from_v1 = v.b("migrated");
+        c.old_folder_told = v.b("old_folder_told");
         c.appearance = Appearance::from_key(&v.s("appearance"));
         c.text_size = TextSize::from_key(&v.s("text_size"));
         c.panels = v.get("panels").map_or_else(Panels::default, Panels::from_json);
@@ -814,6 +818,9 @@ impl Config {
         if self.from_v1 {
             items.push(("migrated", Value::Bool(true)));
         }
+        if self.old_folder_told {
+            items.push(("old_folder_told", Value::Bool(true)));
+        }
         obj(items)
     }
 }
@@ -842,11 +849,11 @@ fn cell_to(c: Option<&Cell>) -> Vec<(&'static str, Value)> {
 
 // ---- the file ----------------------------------------------------------------------------------
 
-/// Folder for Relay's per-user settings: `~/.relay` on every system (`GRELAY_CONFIG_DIR` overrides it). Tests have
+/// Folder for the per-user settings: `~/.graphelier` on every system (`GRELAY_CONFIG_DIR` overrides it). Tests have
 /// none unless they set the override, so that they never read or write the developer's own settings.
 ///
-/// Earlier builds used the system's application folder ([`old_config_dir`]). It is still used while it holds the
-/// data and `~/.relay` has none, so a move that failed never makes Relay start blank.
+/// Earlier builds used other folders ([`old_config_dirs`]). One of them is still used while it holds the data and
+/// `~/.graphelier` has none, so a move that failed or has not happened yet never makes the app start blank.
 pub fn config_dir() -> Option<PathBuf> {
     if let Some(d) = config_override() {
         return Some(d);
@@ -854,11 +861,14 @@ pub fn config_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let new = home_dir()?.join(".relay");
-    match old_config_dir() {
-        Some(old) if !holds_data(&new) && holds_data(&old) => Some(old),
-        _ => Some(new),
+    Some(choose_dir(home_dir()?.join(brand::HIDDEN), &old_config_dirs()))
+}
+
+fn choose_dir(new: PathBuf, old: &[PathBuf]) -> PathBuf {
+    if holds_data(&new) {
+        return new;
     }
+    old.iter().find(|d| holds_data(d)).cloned().unwrap_or(new)
 }
 
 /// The settings folder the user names: `GRELAY_CONFIG_DIR`, else its old name `RELAY_CONFIG_DIR`.
@@ -871,42 +881,55 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
-/// Where earlier builds kept the settings.
-fn old_config_dir() -> Option<PathBuf> {
+/// Where earlier builds kept the settings, the latest first: `~/.relay`, and before that the system's application folder.
+fn old_config_dirs() -> Vec<PathBuf> {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if cfg!(target_os = "macos") {
+    let system = if cfg!(target_os = "macos") {
         home_dir().map(|h| h.join("Library/Application Support/Relay"))
     } else if cfg!(windows) {
         var("APPDATA").map(|h| h.join("Relay"))
     } else {
         var("XDG_CONFIG_HOME").or_else(|| home_dir().map(|h| h.join(".config"))).map(|h| h.join("relay"))
-    }
+    };
+    home_dir().map(|h| h.join(brand::OLD_HIDDEN)).into_iter().chain(system).collect()
 }
 
-/// Whether `dir` holds settings, tools, unsaved runs or examples (`~/.relay` may hold only the Python environment).
+/// Whether `dir` holds settings, tools, unsaved runs or examples (it may hold only the Python environment).
 fn holds_data(dir: &Path) -> bool {
     ["settings.json", "tools", "runs", "examples"].iter().any(|n| dir.join(n).exists())
 }
 
-/// Move the old settings folder into `~/.relay`, once. Call at start-up, before settings are read. An `Err` says why
-/// the old folder is still in use.
-pub fn migrate_config_dir() -> Result<(), String> {
+/// What stays in an old folder: a Python environment has its own path written into its scripts, so it cannot be moved.
+/// `venv::dir_in` keeps using it where it is.
+const STAYS: [&str; 3] = ["venv", "venv-install.log", "venv-requirements.txt"];
+
+/// Move an old settings folder into `~/.graphelier`, once. Call before the window opens and before settings are read;
+/// the command-line modes do not move anything (`config_dir` finds the old folder for them). `Ok(Some(folder))` names
+/// an old folder that also holds data and is not used. An `Err` says why an old folder is still in use.
+pub fn migrate_config_dir() -> Result<Option<PathBuf>, String> {
     if cfg!(test) || config_override().is_some() {
-        return Ok(());
+        return Ok(None);
     }
-    match (old_config_dir(), home_dir()) {
-        (Some(old), Some(home)) => move_config(&old, &home.join(".relay")),
-        _ => Ok(()),
-    }
+    home_dir().map_or(Ok(None), |home| migrate(&home.join(brand::HIDDEN), &old_config_dirs()))
 }
 
-/// Move everything in `old` into `new`, unless `new` already has data of its own (two sets are never merged). Either
-/// all of it moves or nothing does. Paths in the settings that point into `old` follow.
+fn migrate(new: &Path, old: &[PathBuf]) -> Result<Option<PathBuf>, String> {
+    if !holds_data(new) {
+        if let Some(from) = old.iter().find(|d| holds_data(d)) {
+            move_config(from, new)?;
+        }
+    }
+    Ok(old.iter().find(|d| holds_data(d)).cloned())
+}
+
+/// Move everything in `old` but `STAYS` into `new`, unless `new` already has data of its own (two sets are never
+/// merged). Either all of it moves or nothing does. Renamed, not copied: a copy would leave a second set of secrets on
+/// the disk. Paths in the settings that point into `old` follow.
 fn move_config(old: &Path, new: &Path) -> Result<(), String> {
     if !holds_data(old) || holds_data(new) {
         return Ok(());
     }
-    let fail = |e: std::io::Error| format!("couldn't move {} to {}: {e}", old.display(), new.display());
+    let fail = |e: std::io::Error| format!("couldn't move {} to {}, so the old folder stays in use: {e}", old.display(), new.display());
     let was = std::fs::canonicalize(old).map_err(fail)?;
     crate::safefs::private_dir(new).map_err(fail)?;
     #[cfg(unix)]
@@ -914,7 +937,10 @@ fn move_config(old: &Path, new: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o700)).map_err(fail)?;
     }
-    let names: Vec<_> = std::fs::read_dir(old).map_err(fail)?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().map_err(fail)?;
+    let mut names: Vec<_> = std::fs::read_dir(old).map_err(fail)?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().map_err(fail)?;
+    names.retain(|n| !STAYS.iter().any(|s| n == s));
+    // the settings first: if the computer stops half way, the next start has them and names what is left behind
+    names.sort_by_key(|n| (n != "settings.json", n.clone()));
     let mut moved = vec![];
     for name in names {
         let to = new.join(&name);
@@ -927,8 +953,8 @@ fn move_config(old: &Path, new: &Path) -> Result<(), String> {
         }
         moved.push(name);
     }
-    let _ = std::fs::remove_dir(old);
-    let now = std::fs::canonicalize(new).map_err(fail)?;
+    let _ = std::fs::remove_dir(old); // only when nothing had to stay
+    let now = std::fs::canonicalize(new).map_err(|e| format!("moved the settings to {}, but couldn't read the folder: {e}", new.display()))?;
     let file = new.join("settings.json");
     if let Ok(text) = std::fs::read_to_string(&file) {
         if let Ok(mut v) = json::parse(&text) {
@@ -940,11 +966,14 @@ fn move_config(old: &Path, new: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Point every path in `v` that lies in one of the `from` folders to the same place in `to`.
+/// Point every path in `v` that lies in one of the `from` folders to the same place in `to`, except into what `STAYS`.
 fn repath(v: &mut Value, from: &[&Path], to: &Path) -> bool {
     match v {
         Value::Str(s) => {
             let Some(rest) = from.iter().find_map(|f| Path::new(s.as_str()).strip_prefix(f).ok()) else { return false };
+            if rest.components().next().is_some_and(|c| STAYS.iter().any(|s| c.as_os_str() == *s)) {
+                return false;
+            }
             *s = if rest.as_os_str().is_empty() { to.display().to_string() } else { to.join(rest).display().to_string() };
             true
         }
@@ -1087,35 +1116,128 @@ mod tests {
         assert_eq!(Config::from_json(&odd).appearance, Appearance::Auto);
     }
 
+    /// `~/.relay` with settings that point into it and elsewhere, a tool and a Python environment.
+    fn old_folder(base: &Path) -> (PathBuf, PathBuf) {
+        let (old, new) = (base.join(".relay"), base.join(".graphelier"));
+        std::fs::create_dir_all(old.join("examples/a")).unwrap();
+        std::fs::create_dir_all(old.join("tools")).unwrap();
+        std::fs::create_dir_all(old.join("venv/bin")).unwrap();
+        std::fs::write(old.join("tools/t.json"), "{}").unwrap();
+        std::fs::write(old.join("venv/bin/python"), "py").unwrap();
+        std::fs::write(old.join("venv-install.log"), "log").unwrap();
+        std::fs::write(old.join("venv-requirements.txt"), "langgraph\n").unwrap();
+        let inside = |p: &str| old.join(p).display().to_string();
+        let c = Config {
+            projects: vec![inside("examples/a"), "/elsewhere".into()],
+            tool_folders: vec![inside("tools"), "/team/tools".into()],
+            share_file: inside("share.json"),
+            interpreters: vec![Interpreter { id: "i1".into(), label: "own".into(), path: inside("venv/bin/python") }],
+            ..Config::default()
+        };
+        save_to(&old.join("settings.json"), &c).unwrap();
+        (old, new)
+    }
+
     #[test]
     fn the_old_settings_folder_moves_once_and_its_paths_follow() {
         let base = tmp("move");
-        let (old, new) = (base.join("old"), base.join(".relay"));
-        std::fs::create_dir_all(old.join("examples/a")).unwrap();
-        std::fs::create_dir_all(new.join("venv")).unwrap();
-        let c = Config { projects: vec![old.join("examples/a").display().to_string(), "/elsewhere".into()], ..Config::default() };
-        save_to(&old.join("settings.json"), &c).unwrap();
-        move_config(&old, &new).unwrap();
-        assert!(!old.exists() && new.join("venv").is_dir() && new.join("examples/a").is_dir());
-        let now = std::fs::canonicalize(&new).unwrap().join("examples/a").display().to_string();
-        assert_eq!(load_from(&new.join("settings.json")).projects, [now.as_str(), "/elsewhere"]);
-        // two sets of data are never merged
-        std::fs::create_dir_all(old.join("tools")).unwrap();
-        move_config(&old, &new).unwrap();
-        assert!(old.join("tools").is_dir() && !new.join("tools").exists());
+        let (old, new) = old_folder(&base);
+        let system = base.join("system");
+        assert_eq!(choose_dir(new.clone(), &[old.clone(), system.clone()]), old, "used where it is until it is moved");
+        assert_eq!(migrate(&new, &[old.clone(), system.clone()]), Ok(None));
+        assert_eq!(choose_dir(new.clone(), &[old.clone(), system.clone()]), new);
+        assert!(new.join("tools/t.json").is_file() && new.join("examples/a").is_dir() && !holds_data(&old), "moved, not copied");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode(&new), mode(&new.join("settings.json"))), (0o700, 0o600));
+        }
+        // the Python environment stays, with its files, and so does the path to it
+        let mut left: Vec<String> = std::fs::read_dir(&old).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["venv", "venv-install.log", "venv-requirements.txt"]);
+        let c = load_from(&new.join("settings.json"));
+        assert_eq!(c.interpreters[0].path, old.join("venv/bin/python").display().to_string());
+        let now = |p: &str| std::fs::canonicalize(&new).unwrap().join(p).display().to_string();
+        assert_eq!(c.projects, [now("examples/a"), "/elsewhere".into()]);
+        assert_eq!(c.tool_folders, [now("tools"), "/team/tools".into()]);
+        assert_eq!(c.share_file, now("share.json"));
+        // a second start has nothing to do
+        assert_eq!(migrate(&new, &[old, system]), Ok(None));
+        assert_eq!(load_from(&new.join("settings.json")), c);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn two_sets_of_settings_are_never_merged_and_the_unused_one_is_named() {
+        let base = tmp("move-both");
+        let (old, new) = old_folder(&base);
+        save_to(&new.join("settings.json"), &Config { share_file: "/mine".into(), ..Config::default() }).unwrap();
+        assert_eq!(migrate(&new, std::slice::from_ref(&old)), Ok(Some(old.clone())));
+        assert_eq!(choose_dir(new.clone(), std::slice::from_ref(&old)), new);
+        assert!(old.join("tools/t.json").is_file() && !new.join("tools").exists());
+        assert_eq!(load_from(&new.join("settings.json")).share_file, "/mine");
+        // told once: the choice is kept in the file
+        let c = Config { old_folder_told: true, ..Config::default() };
+        assert!(Config::from_json(&c.to_json()).old_folder_told && !Config::default().old_folder_told);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The folder of the builds before `~/.relay`, for someone who skipped those: it moves when `~/.relay` has no data
+    /// (it may still hold the Python environment), and is left alone and named when it does.
+    #[test]
+    fn the_oldest_folder_moves_only_when_the_later_one_has_no_data() {
+        let base = tmp("move-system");
+        let (new, dot, system) = (base.join(".graphelier"), base.join(".relay"), base.join("system"));
+        std::fs::create_dir_all(dot.join("venv")).unwrap();
+        save_to(&system.join("settings.json"), &Config { share_file: "/s".into(), ..Config::default() }).unwrap();
+        assert_eq!(migrate(&new, &[dot.clone(), system.clone()]), Ok(None));
+        assert!(!system.exists() && dot.join("venv").is_dir());
+        assert_eq!(load_from(&new.join("settings.json")).share_file, "/s");
+        let base2 = tmp("move-system-2");
+        let (old, new) = old_folder(&base2);
+        let system = base2.join("system");
+        std::fs::create_dir_all(system.join("tools")).unwrap();
+        assert_eq!(migrate(&new, &[old.clone(), system.clone()]), Ok(Some(system.clone())));
+        assert!(new.join("settings.json").is_file() && !holds_data(&old));
+        // nothing anywhere: the new folder, and nothing is created
+        let none = base2.join("none");
+        assert_eq!((migrate(&none, &[]), choose_dir(none.clone(), &[old])), (Ok(None), none.clone()));
+        assert!(!none.exists());
+        let _ = (std::fs::remove_dir_all(&base), std::fs::remove_dir_all(&base2));
     }
 
     #[test]
     fn a_move_that_cannot_finish_leaves_the_old_folder_as_it_was() {
         let base = tmp("move-blocked");
-        let (old, new) = (base.join("old"), base.join(".relay"));
-        std::fs::create_dir_all(old.join("tools")).unwrap();
-        std::fs::write(old.join("settings.json"), "{}").unwrap();
-        std::fs::write(old.join("venv"), "x").unwrap();
-        std::fs::create_dir_all(new.join("venv")).unwrap();
-        assert!(move_config(&old, &new).is_err());
-        assert!(old.join("tools").is_dir() && old.join("settings.json").is_file() && !holds_data(&new));
+        let (old, new) = old_folder(&base);
+        let before = std::fs::read_to_string(old.join("settings.json")).unwrap();
+        // the settings have moved already when `zz` turns out to be taken: they go back
+        std::fs::write(old.join("zz"), "mine").unwrap();
+        std::fs::create_dir_all(new.join("zz")).unwrap();
+        let e = migrate(&new, std::slice::from_ref(&old)).unwrap_err();
+        assert!(e.contains("already there") && e.contains("stays in use"), "{e}");
+        assert_eq!(std::fs::read_to_string(old.join("settings.json")).unwrap(), before);
+        assert!(old.join("tools/t.json").is_file() && old.join("examples/a").is_dir() && old.join("zz").is_file() && !holds_data(&new));
+        assert_eq!(choose_dir(new.clone(), std::slice::from_ref(&old)), old, "the app does not start blank");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_may_not_be_changed_stays_in_use() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tmp("move-readonly");
+        let (old, new) = old_folder(&base);
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let got = migrate(&new, std::slice::from_ref(&old));
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if let Err(e) = got { // root may rename anyway
+            assert!(e.contains("stays in use"), "{e}");
+            assert_eq!(choose_dir(new.clone(), std::slice::from_ref(&old)), old);
+            assert!(!holds_data(&new) && old.join("tools/t.json").is_file());
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 

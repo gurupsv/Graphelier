@@ -1,5 +1,5 @@
-//! Run history: every run is recorded as JSON lines in `<project>/.relay/runs/<run id>/run.jsonl`
-//! (a hidden folder with its own `.gitignore`), plus a small `meta.json` once the run has ended.
+//! Run history: every run is recorded as JSON lines in `<project>/.graphelier/runs/<run id>/run.jsonl`
+//! (`.relay/runs` in a project that has its history there; a hidden folder with its own `.gitignore`), plus a small `meta.json` once the run has ended.
 //!
 //! What is stored is what the Run tab was given *after* the scrubber (`scrub.rs`), so a recording never holds a
 //! secret. The file is a list of records the Run tab can replay (`RunState::replay`): the runner's events with
@@ -26,11 +26,11 @@ const HARD_BYTES: u64 = 78 * 1024 * 1024;
 const RUN_FILE: &str = "run.jsonl";
 const META_FILE: &str = "meta.json";
 
-/// Where runs of a workflow are kept: next to the saved project (or imported source), otherwise in Relay's
-/// own settings folder. `None` when neither is known.
+/// Where runs of a workflow are kept: next to the saved project (or imported source), otherwise in the
+/// app's own settings folder. `None` when neither is known.
 pub fn runs_dir(project_dir: Option<&Path>, has_location: bool) -> Option<PathBuf> {
     match (project_dir, has_location) {
-        (Some(d), true) => Some(d.join(".relay").join("runs")),
+        (Some(d), true) => Some(crate::brand::hidden_dir(d, "runs").join("runs")),
         // Tests must not write into the developer's own settings folder.
         _ if cfg!(test) => None,
         _ => crate::config::config_dir().map(|d| d.join("runs")),
@@ -59,16 +59,16 @@ impl Recorder {
     /// Open a new recording in `runs` (created if needed). Old runs beyond `KEEP_RUNS` are removed.
     pub fn start(runs: &Path, workflow: &str, mock: bool, input: &str) -> Result<Recorder, String> {
         // The history can hold prompts and model output: owner-only folders and files, and never through a link
-        // (a cloned repository could ship `.relay` as one).
-        if let Some(parent) = runs.parent().filter(|p| p.file_name().is_some_and(|n| n == ".relay")) {
+        // (a cloned repository could ship it as one).
+        if let Some(parent) = runs.parent().filter(|p| crate::brand::is_hidden(p)) {
             crate::safefs::private_dir_no_link(parent).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
         }
         crate::safefs::private_dir_no_link(runs).map_err(|e| format!("couldn't create {}: {e}", runs.display()))?;
         // A hidden folder keeps itself out of git.
-        if let Some(parent) = runs.parent().filter(|p| p.file_name().is_some_and(|n| n == ".relay")) {
+        if let Some(parent) = runs.parent().filter(|p| crate::brand::is_hidden(p)) {
             let ignore = parent.join(".gitignore");
             if !ignore.exists() {
-                let _ = crate::safefs::write_new(&ignore, b"# Relay's run history (it can hold prompts and model output)\n*\n", Some(0o600));
+                let _ = crate::safefs::write_new(&ignore, b"# Graphelier's run history (it can hold prompts and model output)\n*\n", Some(0o600));
             }
         }
         prune(runs, KEEP_RUNS.saturating_sub(1));
@@ -374,6 +374,30 @@ pub mod tests {
         assert_eq!(age(100_000, 100_000 - 7300), "2 h ago");
         assert_eq!(age(1_766_153_000, 1_766_153_000 - 3 * 86_400), "3 d ago");
         assert_eq!(age(1_766_153_000, 1_709_164_800), "2024-02-29");
+    }
+
+    #[test]
+    fn a_project_keeps_the_history_folder_it_has() {
+        let base = temp("hist-names");
+        fs::create_dir_all(base.join(".relay")).unwrap();
+        let dir = || runs_dir(Some(&base), true).unwrap();
+        assert_eq!(dir(), base.join(".graphelier/runs"), "an old folder without runs is not used");
+        fs::create_dir_all(base.join(".relay/runs")).unwrap();
+        assert_eq!(dir(), base.join(".relay/runs"));
+        // both names keep themselves out of git and are owner-only
+        for name in [".relay", ".graphelier"] {
+            Recorder::start(&base.join(name).join("runs"), "Demo", true, "{}").unwrap();
+            assert!(fs::read_to_string(base.join(name).join(".gitignore")).unwrap().ends_with("*\n"), "{name}");
+        }
+        assert_eq!(dir(), base.join(".graphelier/runs"), "both have runs: the new one");
+        #[cfg(unix)]
+        for name in [".relay", ".graphelier"] {
+            let base = temp(&format!("hist-link{name}"));
+            fs::create_dir_all(base.join("elsewhere/runs")).unwrap();
+            std::os::unix::fs::symlink(base.join("elsewhere"), base.join(name)).unwrap();
+            let got = Recorder::start(&runs_dir(Some(&base), true).unwrap(), "Demo", true, "{}");
+            assert!(got.is_err_and(|e| e.contains("is a link")), "{name}: a link is never followed");
+        }
     }
 
     #[test]

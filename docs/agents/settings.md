@@ -20,9 +20,12 @@ an old name offers *Rename* (`brand::renamed`).
 ### `src/config.rs`
 
 the per-user settings file `settings.json` (0600, atomic, in `config_dir()`, `GRELAY_CONFIG_DIR` or `RELAY_CONFIG_DIR` overrides; tests have
-none unless they set it, so they never touch the developer's file). `config_dir()` is `~/.relay` on every system
-(shared with `venv/`). `migrate_config_dir`, called first in `main`, moves the old application folder's entries there,
-all or nothing, and repoints paths into it; while the old folder alone holds data, `config_dir()` still returns it:
+none unless they set it, so they never touch the developer's file). `config_dir()` is `~/.graphelier` on every system
+(shared with `venv/`), or an older folder (`old_config_dirs`: `~/.relay`, the system's application folder) while only that one
+holds data. `migrate_config_dir` moves the first old folder with data, all or nothing, settings first, and repoints paths into
+it. `main` calls it just before the window opens, never in a command-line mode. `STAYS` (`venv`, its log and list) is neither
+moved nor repointed. Its result goes to `App::tell_about_folder` (toast and Files page): a failed move, or an old folder that
+also has data (told once, `old_folder_told`; two sets are never merged):
 
 **version 2** = `Config { defs, profiles, active, interpreters, defaults, loop_stop, from_v1 }`. `defs` (`VarDef`: name,
 secret, required, description) is the shared list, kept in the file inside `profiles[0]` (*Default*) next to Default's
@@ -66,7 +69,7 @@ Team sharing (`sharepage.rs`, [tools.md](tools.md)), General (path, Reveal, Expo
 `Config::without_secrets`, two-step Reset), Python (the chosen interpreter = the active profile's `interpreter` or Auto;
 list with Verify / Remove; Add by path; Detect), Run (auto-stop, moved from the Run options), New workflows
 (`Config::defaults` -> `App::new_graph`, used by New, the + tab, the last-tab-closed blank and New project), Files
-(`collect_files`: settings file, run history of every open project's `.relay/`, runner scripts, temp project folders;
+(`collect_files`: settings file, run history of every open project, runner scripts, temp project folders;
 sizes are counted when the page opens or on Refresh).
 
 Edits are written at once through `config::save`. Verify runs `interp::verify` on a worker thread (result by channel,
@@ -74,11 +77,11 @@ polled each frame). The Models and History pages of the design are not built
 
 ### `src/venv.rs`
 
-Relay's own environment `~/.relay/venv` (Settings > Python, *Create environment and use it*): `find_base` (versioned
+Relay's own environment `~/.graphelier/venv`, or `~/.relay/venv` while that is the one there is (`brand::hidden_dir`; Settings > Python, *Create environment and use it*): `find_base` (versioned
 Pythons on `PATH` and Homebrew / MacPorts, as the Dock's `python3` is often too old), `merge_requirements` (the
 project's `runner/requirements.txt` plus what the open workflow needs; never `graphelier-tools`, which local runs get via
-`PYTHONPATH`), `start` -> `Job` (thread: `-m venv` then `pip install -r`, no shell, run in `~/.relay`, never a project
-folder; secret-named variables removed; output in `~/.relay/venv-install.log`). UI and `poll_venv` / `use_venv` (lists
+`PYTHONPATH`), `start` -> `Job` (thread: `-m venv` then `pip install -r`, no shell, run in its parent folder, never a project
+folder; secret-named variables removed; output in `venv-install.log` there). UI and `poll_venv` / `use_venv` (lists
 the interpreter and selects it in the profile) are in `settings_tab.rs`.
 
 This is the only place Relay installs packages, and only on a click with the list shown (a requirements file is

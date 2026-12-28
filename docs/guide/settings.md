@@ -65,9 +65,10 @@ The Run tab's "Python" line says which one and why. **Settings > Python** change
 options overrides it for one tab. Add interpreters by path or with *Detect*; *Verify* reads the version and whether LangGraph
 and LangChain are installed. Relay installs nothing into them.
 
-**Relay's own environment.** *Create environment and use it* makes a virtual environment in `~/.relay/venv`, installs what the
+**Relay's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs what the
 open workflow needs and selects it. Press it again to add what another workflow needs. The output is kept in
-`~/.relay/venv-install.log`.
+`~/.graphelier/venv-install.log`. An environment in
+`~/.relay/venv` from an earlier version stays there and stays in use, because it cannot be moved.
 
 > [!WARNING]
 > Installing a package runs its code. Read the list first for a project you did not write.
@@ -82,17 +83,23 @@ open workflow needs and selects it. Press it again to add what another workflow 
 
 ## Where Relay keeps its files
 
-Settings, the tool library, the history of unsaved workflows and Relay's Python environment live in `~/.relay` on every
+Settings, the tool library, the history of unsaved workflows and Relay's Python environment live in `~/.graphelier` on every
 system (on Windows `~` is your user folder). `GRELAY_CONFIG_DIR` moves the settings elsewhere.
 
 > [!WARNING]
-> `~/.relay/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
+> `~/.graphelier/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
 > `relay --show-settings`, or *Export without secrets* on the settings page.
 
 The shell tool refuses commands that name this folder, and the file tools refuse to touch Relay's `settings.json`. This is a
 guard rail, not a sandbox.
 
-Earlier versions used `~/Library/Application Support/Relay`, `%APPDATA%\Relay` or `~/.config/relay`. That folder is moved into
-`~/.relay` at the first start, unless `~/.relay` already has its own data. If the move fails, the old folder stays in use and
-`relay` prints why. Older settings files are rewritten in the current format at the next save; keys this version does not
+Earlier versions used `~/.relay`, and before that `~/Library/Application Support/Relay`, `%APPDATA%\Relay` or
+`~/.config/relay`. Close the earlier version before you start this one. When the window first opens, that folder is moved into
+`~/.graphelier`:
+
+- Everything moves or nothing does. If the move fails, the old folder stays in use and a message says why.
+- The Python environment (`venv` and its two files) stays in `~/.relay`.
+- If both folders have data, `~/.graphelier` is used and the other is left alone. **Settings > Files** names it.
+
+Going back to an earlier version means renaming the folder back. Older settings files are rewritten in the current format at the next save; keys this version does not
 know are kept.

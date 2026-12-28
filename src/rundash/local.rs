@@ -1,4 +1,4 @@
-//! The saved runs of the workflow in front (`<project>/.relay/runs`, see `history.rs`) as a source. The run that is
+//! The saved runs of the workflow in front (`<project>/.graphelier/runs`, see `history.rs`) as a source. The run that is
 //! going on right now is not listed here: the viewer builds its report straight from the tab (`report::from_run`).
 
 use std::path::PathBuf;

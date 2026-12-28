@@ -181,10 +181,6 @@ fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<Stri
 }
 
 fn main() -> eframe::Result {
-    // Before anything reads the settings. On failure the old folder stays in use.
-    if let Err(e) = config::migrate_config_dir() {
-        eprintln!("warning: {e}");
-    }
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "--export") {
         // `relay --export file.py`: print the code Export would write (for checking round trips).
@@ -250,6 +246,12 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // Before anything reads the settings. On failure the old folder stays in use. Only for the window: a command such as
+    // `--export` in a script leaves the user's folders alone.
+    let moved = config::migrate_config_dir();
+    if let Err(e) = &moved {
+        eprintln!("warning: {e}");
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Relay") // the first frame adds the workflow's name (`app::sync_title`)
         .with_inner_size([1440.0, 920.0])
@@ -277,6 +279,7 @@ fn main() -> eframe::Result {
             theme::install_fonts(&cc.egui_ctx);
             let mut app = app::App::new();
             app.offer_examples(0.0);
+            app.tell_about_folder(moved, 0.0);
             // Also before the first frame: opening a file fits the graph to the window, in points of the chosen size.
             theme::apply_size(&cc.egui_ctx, app.config.text_size);
             // `relay path/to/graph.py` opens that file straight away.

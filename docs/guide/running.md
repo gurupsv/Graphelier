@@ -140,7 +140,8 @@ header chooses whose address and keys are read. Langfuse v4 servers in events-on
 
 ## History, timeline and compare
 
-The last 30 runs are saved, after the scrubber, in a hidden `.relay/runs` folder next to the project. The folder ignores
+The last 30 runs are saved, after the scrubber, in a hidden `.graphelier/runs` folder next to the project (a project that already
+has runs in `.relay/runs` keeps using that). The folder ignores
 itself in git.
 
 - **Open** shows a saved run as if it had just run.
