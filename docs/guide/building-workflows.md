@@ -367,6 +367,10 @@ Use `Cmd` on macOS and `Ctrl` elsewhere.
   device or service), the developer tries it in a small experiment and reports it under `OUTSIDE BEHAVIOUR` as `CHECKED` or
   `NOT CHECKED`. The tester runs a missing experiment itself, and the reviewer sends the change back when the proof is
   missing and could be had. What can't be tried on this computer is listed in the final verdict.
+  Each experiment needs a control: the same call in a case that must give the new answer. Without one that passed, the
+  experiment proves nothing.
+- When a test run fails, the developer and the tester find the failing test's name before they run or edit anything else. A
+  later clean run doesn't cancel the failure: it is explained or reported by name.
 - Neither loop runs on until the step limit: the tester and the reviewer can each send work back three times. A loop that is
   still not done then goes to the finalizer with a note, and the final verdict lists what is still open.
 

@@ -53,7 +53,7 @@ These apply to every agent. LLM routers use the same request options.
 | `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Relay. Postgres is untested. |
 | `CACHE_URL` | Where cached node results are kept: `sqlite:cache.db` (needs `langgraph-checkpoint-sqlite`) or `redis://…` (needs `redis`; untested). Unset: in memory. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on Langfuse tracing. |
-| `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). |
+| `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |
 | `LANGFUSE_FLUSH_INTERVAL` | Read by Langfuse itself: `1` uploads faster. |
 | `RELAY_LANGFUSE` | `0` turns Langfuse off. |
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing. |

@@ -5,6 +5,8 @@
 //! project directory of a run is the folder). `Folder::baseline` is the text of every file as Relay last read or
 //! wrote it. That is what "changed outside" is measured against, and what `projectdir::write_dir` may remove when a
 //! node is deleted (`owned`). Nothing else in the folder is ever touched.
+//!
+//! A workflow kept in a single `*.relay.json` is bound by `App::file` instead and watched the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -54,6 +56,58 @@ impl Folder {
 
     pub fn manifest(&self) -> PathBuf {
         self.dir.join(projectdir::MANIFEST)
+    }
+
+    /// The files that are on disk with a text this tab has neither read nor written. The texts are compared, not size
+    /// and time; other line endings are no edit (`projectdir::write_dir` leaves those files alone), and a file that is
+    /// gone has nothing to lose.
+    fn unseen(&self) -> Vec<String> {
+        let lf = |t: &str| t.replace("\r\n", "\n");
+        let differs = |k: &str, seen: &str| {
+            let path = self.dir.join(k);
+            crate::safefs::read_text(&path).map_or_else(|_| path.exists(), |t| lf(&t) != lf(seen))
+        };
+        self.baseline.iter().filter(|(k, seen)| differs(k, seen)).map(|(k, _)| k.clone()).collect()
+    }
+}
+
+/// The size and time of a file; `None` when it is not there.
+type FileStamp = Option<(Option<SystemTime>, u64)>;
+
+fn file_stamp(path: &Path) -> FileStamp {
+    std::fs::metadata(path).ok().map(|m| (m.modified().ok(), m.len()))
+}
+
+/// What is in `path` now, or why it cannot be read.
+fn read_now(path: &Path) -> Result<String, String> {
+    crate::safefs::read_text(path).map_err(|e| e.to_string())
+}
+
+/// The single `*.relay.json` a document is bound to.
+pub struct WorkflowFile {
+    pub path: PathBuf,
+    /// What the user has seen of the file: its text as last read or written, or what they chose to write over.
+    seen: Result<String, String>,
+    stamp: FileStamp,
+    checked: f64,
+}
+
+impl WorkflowFile {
+    pub fn new(path: PathBuf, text: String) -> WorkflowFile {
+        let stamp = file_stamp(&path);
+        WorkflowFile { path, seen: Ok(text), stamp, checked: f64::NEG_INFINITY }
+    }
+
+    fn name(&self) -> String {
+        dir_name(&self.path)
+    }
+
+    /// Read the file as a workflow; also its text.
+    fn load(&self) -> Result<(Loaded, String), String> {
+        let text = read_now(&self.path)?;
+        let mut l = crate::project::from_json(&text)?;
+        l.graph.base_dir = self.path.parent().map(Path::to_path_buf);
+        Ok((l, text))
     }
 }
 
@@ -426,7 +480,15 @@ impl App {
         }
         if same {
             // Someone may have edited the files since the last look: never write over that without asking.
+            if let Some(f) = self.folder.as_mut().filter(|f| !f.unseen().is_empty()) {
+                f.stamp.clear(); // so the look below reads them even when size and time are the same
+            }
             self.watch_folder(now, true);
+            // What is still unseen could not be loaded (a half-finished edit).
+            let unseen = self.folder.as_ref().map_or(vec![], Folder::unseen);
+            if self.external.is_none() && !unseen.is_empty() {
+                self.external = Some(unseen);
+            }
             if self.external.is_some() {
                 self.show_toast("Files in the project folder changed outside Relay: choose what to do with them first", now);
                 return false;
@@ -452,6 +514,7 @@ impl App {
                 }
                 self.project_path = Some(w.folder.manifest());
                 self.folder = Some(w.folder);
+                self.file = None;
                 self.remember_project(now);
                 self.external = None;
                 self.unsaved = false;
@@ -534,6 +597,60 @@ impl App {
         }
     }
 
+    /// The same look at a workflow kept in a single file. An imported tab is left alone: its file holds the graph
+    /// only, so loading it would lose the link to the Python source. Save still asks (`may_write_file`).
+    pub fn watch_file(&mut self, now: f64, force: bool) {
+        let Some(f) = self.file.as_mut() else { return };
+        if (!force && now - f.checked < WATCH_EVERY) || self.external.is_some() || self.graph.provenance.is_some() {
+            return;
+        }
+        f.checked = now;
+        let stamp = file_stamp(&f.path);
+        if stamp == f.stamp {
+            return;
+        }
+        f.stamp = stamp; // looked at: a file that does not load is reported once, `seen` still says it was not taken
+        if read_now(&f.path) == f.seen {
+            return; // touched, not changed
+        }
+        let name = f.name();
+        match f.load() {
+            Err(e) => self.show_toast(format!("Couldn't read {name} after it changed: {e}. Keeping the open version."), now),
+            Ok(_) if self.unsaved => self.external = Some(vec![name]),
+            Ok((l, text)) => self.adopt_file(l, text, now),
+        }
+    }
+
+    fn adopt_file(&mut self, l: Loaded, text: String, now: f64) {
+        let Some(f) = self.file.as_mut() else { return };
+        *f = WorkflowFile::new(f.path.clone(), text);
+        let name = f.name();
+        self.take_loaded(l);
+        self.external = None;
+        self.unsaved = false;
+        self.last_edit = None;
+        self.show_toast(format!("Reloaded {name} from disk"), now);
+    }
+
+    /// Whether Save may write `path`. The text on disk is compared, not its time, so no edit slips through. When it is
+    /// not what the user has seen, a tab with nothing to lose reloads and any other asks; neither writes.
+    pub fn may_write_file(&mut self, path: &Path, now: f64) -> bool {
+        let Some(f) = self.file.as_ref().filter(|f| f.path == path && f.path.exists()) else { return true };
+        if read_now(path) == f.seen {
+            self.external = None;
+            return true;
+        }
+        let name = f.name();
+        match f.load() {
+            Ok((l, text)) if !self.unsaved && self.graph.provenance.is_none() => self.adopt_file(l, text, now),
+            _ => {
+                self.show_toast(format!("{name} changed outside Relay: choose what to do with it first"), now);
+                self.external = Some(vec![name]);
+            }
+        }
+        false
+    }
+
     /// Replace the open workflow by what is on disk, keeping the view and the selection where they still make sense.
     fn adopt(&mut self, o: projectdir::Opened, changed: &[String], now: f64) {
         let Some(f) = self.folder.as_mut() else { return };
@@ -564,8 +681,15 @@ impl App {
         };
     }
 
-    /// "Reload from disk": drop the unsaved changes of this tab and read the folder again.
+    /// "Reload from disk": drop the unsaved changes of this tab and read the folder (or file) again.
     pub fn reload_from_disk(&mut self, now: f64) {
+        if let (None, Some(f)) = (&self.folder, &self.file) {
+            let name = f.name();
+            return match f.load() {
+                Ok((l, text)) => self.adopt_file(l, text, now),
+                Err(e) => self.show_toast(format!("Couldn't read {name}: {e}. Keeping the open version."), now),
+            };
+        }
         let Some(dir) = self.folder.as_ref().map(|f| f.dir.clone()) else { return };
         match projectdir::read_dir(&dir) {
             Ok(o) => {
@@ -578,6 +702,13 @@ impl App {
 
     /// "Keep my changes": what is on disk now counts as seen; the next Save writes this tab's version over it.
     pub fn keep_mine(&mut self) {
+        if let (None, Some(f)) = (&self.folder, &mut self.file) {
+            f.seen = read_now(&f.path);
+            f.stamp = file_stamp(&f.path);
+            self.external = None;
+            self.unsaved = true; // this tab and the disk differ
+            return;
+        }
         let Some(f) = self.folder.as_mut() else { return };
         let keys: BTreeSet<String> = f.baseline.keys().cloned().chain([projectdir::MANIFEST.to_string(), projectdir::LAYOUT.to_string()]).collect();
         f.baseline = snapshot(&f.dir, keys.into_iter());
@@ -585,6 +716,7 @@ impl App {
         f.failed = None;
         f.merge = None;
         self.external = None;
+        self.unsaved = true; // this tab and the disk differ
     }
 
     /// "Review changes…": compare this tab's version of every file with the disk, change by change (`Folder::merge`).
@@ -861,10 +993,10 @@ impl App {
         }
     }
 
-    /// Files changed outside Relay while this tab has unsaved changes.
+    /// Files changed outside Relay while this tab has unsaved changes (or cannot take them by itself).
     pub fn external_modal(&mut self, ui: &Ui, now: f64) {
         let Some(changed) = self.external.clone() else { return };
-        if self.folder.is_none() {
+        if self.folder.is_none() && self.file.is_none() {
             self.external = None; // nothing to compare with
             return;
         }
@@ -878,28 +1010,44 @@ impl App {
             Keep,
         }
         let mut act = None;
-        let folder = self.folder.as_ref().map_or(String::new(), |f| dir_name(&f.dir));
+        let single = self.folder.is_none();
+        let title = self.folder.as_ref().map(|f| dir_name(&f.dir)).or_else(|| self.file.as_ref().map(WorkflowFile::name)).unwrap_or_default();
+        let imported = self.graph.provenance.is_some();
+        let why = match (single, self.unsaved) {
+            (false, true) => "These files were edited, and this tab has changes that are not saved:",
+            (false, false) => "These files were edited, and this tab still shows the version from before:",
+            (true, true) => "The file was edited, and this tab has changes that are not saved.",
+            (true, false) => "The file was edited, and this tab still shows the version from before.",
+        };
+        let reload_tip = match (single, imported) {
+            (false, _) => "Take the files as they are now; the unsaved changes of this tab are lost",
+            (true, false) => "Take the file as it is now; the unsaved changes of this tab are lost",
+            (true, true) => "Take the file as it is now; this tab's changes and its link to the imported Python file are lost",
+        };
         egui::Modal::new(Id::unique("external_edit")).show(ui.ctx(), |ui| {
             ui.set_width(440.0);
-            ui.label(RichText::new(format!("{folder} changed outside Relay")).size(16.0).strong().semi(ui));
+            ui.label(RichText::new(format!("{title} changed outside Relay")).size(16.0).strong().semi(ui));
             ui.add_space(6.0);
-            ui.label("These files were edited, and this tab has changes that are not saved:");
-            ui.add_space(4.0);
-            for f in changed.iter().take(6) {
-                ui.label(RichText::new(f).monospace().size(12.0));
-            }
-            if changed.len() > 6 {
-                ui.label(format!("and {} more", changed.len() - 6));
+            ui.label(why);
+            if !single {
+                ui.add_space(4.0);
+                for f in changed.iter().take(6) {
+                    ui.label(RichText::new(f).monospace().size(12.0));
+                }
+                if changed.len() > 6 {
+                    ui.label(format!("and {} more", changed.len() - 6));
+                }
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button("Review changes…").on_hover_text("See what differs, change by change, and choose which version each one keeps").clicked() {
+                // The comparison works on the files of a project folder.
+                if !single && ui.button("Review changes…").on_hover_text("See what differs, change by change, and choose which version each one keeps").clicked() {
                     act = Some(Do::Review);
                 }
-                if ui.button("Reload from disk").on_hover_text("Take the files as they are now; the unsaved changes of this tab are lost").clicked() {
+                if ui.button("Reload from disk").on_hover_text(reload_tip).clicked() {
                     act = Some(Do::Reload);
                 }
-                if ui.button("Keep my changes").on_hover_text("The next Save writes this tab's version over those files").clicked() {
+                if ui.button("Keep my changes").on_hover_text("The next Save writes this tab's version over what is on disk").clicked() {
                     act = Some(Do::Keep);
                 }
             });
@@ -1366,6 +1514,230 @@ mod tests {
         std::fs::write(dir.join(app.folder.as_ref().unwrap().baseline.keys().find(|k| k.starts_with("prompts/")).unwrap()), "Fixed.\n").unwrap();
         app.watch_folder(14.0, true);
         assert_eq!(agent_prompt(&app), "Fixed.");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// An app with a workflow opened from a single `flow.relay.json` that holds one agent.
+    fn single_file(tag: &str) -> (App, PathBuf) {
+        let path = scratch(tag).join("flow.relay.json");
+        let mut g = crate::docs::blank_graph();
+        let id = g.add_node(Kind::Agent, egui::pos2(300.0, 200.0));
+        g.node_mut(id).unwrap().cfg.system_prompt = "You are careful.".into();
+        std::fs::write(&path, crate::project::to_json(&g, "Flow", "Workspace")).unwrap();
+        let mut app = App::new();
+        app.import_file(&path, 0.0);
+        assert!(app.folder.is_none() && app.file.is_some() && !app.unsaved, "{:?}", app.open_error);
+        (app, path)
+    }
+
+    /// Edit the agent's prompt in the file, as another program would.
+    fn set_prompt_on_disk(path: &Path, from: &str, to: &str) -> String {
+        let text = std::fs::read_to_string(path).unwrap();
+        let edited = text.replace(from, to);
+        assert_ne!(text, edited);
+        std::fs::write(path, &edited).unwrap();
+        edited
+    }
+
+    fn set_prompt(app: &mut App, to: &str, now: f64) {
+        app.graph.nodes.iter_mut().find(|n| n.kind == Kind::Agent).unwrap().cfg.system_prompt = to.into();
+        app.mark_dirty(now);
+    }
+
+    fn toast(app: &App) -> &str {
+        app.toast.as_ref().map_or("", |(m, _)| m.as_str())
+    }
+
+    #[test]
+    fn a_single_file_edited_outside_relay_is_loaded_when_the_tab_has_no_unsaved_changes() {
+        let (mut app, path) = single_file("file-reload");
+        app.sel = crate::app::Sel::Node(app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id);
+        app.watch_file(1.0, true);
+        set_prompt_on_disk(&path, "You are careful.", "You are quick and brief.");
+        app.watch_file(1.5, false);
+        assert_eq!(agent_prompt(&app), "You are careful.", "looked at once a second");
+        app.watch_file(2.5, false);
+        assert_eq!(agent_prompt(&app), "You are quick and brief.");
+        assert!(!app.unsaved && app.external.is_none() && toast(&app).contains("Reloaded flow.relay.json"), "{}", toast(&app));
+        assert!(matches!(app.sel, crate::app::Sel::Node(_)), "the selection stays");
+        assert_eq!(app.graph.base_dir.as_deref(), path.parent());
+        // Relay's own Save is not an outside edit
+        set_prompt(&mut app, "Edited in Relay.", 3.0);
+        app.save_project(false, 4.0);
+        assert!(!app.unsaved);
+        app.toast = None;
+        app.watch_file(5.0, true);
+        assert!(app.toast.is_none() && app.external.is_none());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn saving_a_single_file_never_writes_over_an_edit_the_user_has_not_seen() {
+        let (mut app, path) = single_file("file-conflict");
+        set_prompt(&mut app, "Mine.", 1.0);
+        // the same length and nobody looked yet: Save itself has to find it
+        let theirs = set_prompt_on_disk(&path, "You are careful.", "You are CAREFUL.");
+        app.save_project(false, 2.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+        assert!(app.unsaved && app.external.is_some() && toast(&app).contains("changed outside Relay"), "{}", toast(&app));
+        app.save_project(false, 2.5);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs, "asking twice does not write either");
+
+        // "Keep my changes": the next Save writes them
+        app.keep_mine();
+        app.watch_file(3.0, true);
+        assert!(app.external.is_none() && app.unsaved);
+        // … unless the file changes once more
+        let again = set_prompt_on_disk(&path, "You are CAREFUL.", "Theirs, once more.");
+        app.save_project(false, 4.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), again);
+        assert!(app.external.is_some());
+        app.keep_mine();
+        app.save_project(false, 5.0);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Mine.") && !app.unsaved);
+
+        // "Reload from disk": theirs replaces mine
+        set_prompt(&mut app, "Mine again.", 6.0);
+        set_prompt_on_disk(&path, "Mine.", "Theirs.");
+        app.watch_file(7.0, true);
+        assert!(app.external.is_some());
+        assert_eq!(agent_prompt(&app), "Mine again.", "nothing is replaced before the user chooses");
+        app.reload_from_disk(8.0);
+        assert_eq!(agent_prompt(&app), "Theirs.");
+        assert!(app.external.is_none() && !app.unsaved);
+
+        // Save in a tab without changes takes the edit instead of undoing it
+        let last = set_prompt_on_disk(&path, "Theirs.", "Newest.");
+        app.save_project(false, 9.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), last);
+        assert_eq!(agent_prompt(&app), "Newest.");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_single_file_that_does_not_load_is_reported_once_and_not_written_over() {
+        let (mut app, path) = single_file("file-broken");
+        let good = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, "{ \"format\": ").unwrap();
+        app.watch_file(1.0, true);
+        assert!(toast(&app).contains("Keeping the open version"), "{}", toast(&app));
+        app.toast = None;
+        app.watch_file(3.0, true);
+        assert!(app.toast.is_none(), "reported once");
+        app.save_project(false, 4.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"format\": ");
+        assert!(app.external.is_some());
+        app.reload_from_disk(5.0);
+        assert!(app.external.is_some() && toast(&app).contains("Couldn't read"), "still a question: {}", toast(&app));
+        app.keep_mine();
+        app.save_project(false, 6.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), good);
+        // a file that is gone has nothing to lose: Save writes it again
+        std::fs::remove_file(&path).unwrap();
+        app.save_project(false, 7.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), good);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_imported_tab_keeps_its_source_when_its_saved_file_is_edited() {
+        let root = scratch("file-imported");
+        let (py, path) = (root.join("flow.py"), root.join("flow.relay.json"));
+        std::fs::write(&py, include_str!("../fixtures/react_agent.py")).unwrap();
+        let mut app = App::new();
+        app.import_file(&py, 0.0);
+        app.project_path = Some(path.clone()); // what the Save dialog would answer
+        app.save_project(false, 1.0);
+        assert!(app.file.is_some() && !app.unsaved);
+        let edited = std::fs::read_to_string(&path).unwrap() + "\n";
+        std::fs::write(&path, &edited).unwrap();
+        app.watch_file(2.0, true);
+        assert!(app.graph.provenance.is_some() && app.external.is_none());
+        app.save_project(false, 3.0);
+        assert!(app.graph.provenance.is_some() && app.external.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_tab_watches_its_own_single_file() {
+        let (mut app, a) = single_file("file-tab-a");
+        let (_, b) = single_file("file-tab-b");
+        app.import_file(&b, 1.0);
+        assert_eq!((app.doc_count(), app.active), (2, 1));
+        set_prompt_on_disk(&a, "You are careful.", "Edited behind.");
+        app.watch_file(2.0, true);
+        assert_eq!(agent_prompt(&app), "You are careful.");
+        app.switch_to(0);
+        app.watch_file(2.1, false);
+        assert_eq!(agent_prompt(&app), "Edited behind.");
+        let _ = std::fs::remove_dir_all(a.parent().unwrap());
+        let _ = std::fs::remove_dir_all(b.parent().unwrap());
+    }
+
+    #[test]
+    fn saving_a_folder_never_writes_over_files_that_do_not_load() {
+        let (mut app, dir, prompt) = project("save-broken");
+        let manifest = dir.join(projectdir::MANIFEST);
+        let good = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, "{ half").unwrap();
+        // whether Save is the first to look or the watcher has reported it already, with or without unsaved changes
+        assert!(!app.write_folder(&dir, false, 3.0));
+        assert_eq!(app.external.take().as_deref(), Some(&[projectdir::MANIFEST.to_string()][..]));
+        app.watch_folder(5.0, true);
+        assert!(app.external.is_none());
+        set_prompt(&mut app, "Mine.\nTwo.", 6.0);
+        assert!(!app.write_folder(&dir, true, 7.0), "Update runner writes the workflow too");
+        assert!(app.external.is_some() && app.unsaved && toast(&app).contains("changed outside Relay"), "{}", toast(&app));
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "{ half");
+        app.reload_from_disk(8.0);
+        assert!(app.external.is_some() && toast(&app).contains("Couldn't read"), "still a question: {}", toast(&app));
+        assert_eq!(agent_prompt(&app), "Mine.\nTwo.");
+
+        app.keep_mine();
+        assert!(app.write_folder(&dir, false, 9.0), "{}", toast(&app));
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), good);
+        assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Mine.\nTwo.\n");
+
+        // a file that is not text at all
+        std::fs::write(dir.join(&prompt), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(!app.write_folder(&dir, false, 10.0));
+        assert_eq!(app.external.as_deref(), Some(&[prompt.clone()][..]));
+        app.keep_mine();
+        assert!(app.unsaved && app.write_folder(&dir, false, 11.0));
+        assert_eq!(std::fs::read_to_string(dir.join(&prompt)).unwrap(), "Mine.\nTwo.\n");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn saving_a_folder_finds_an_edit_of_the_same_size_and_time_and_ignores_harmless_changes() {
+        let (mut app, dir, prompt) = project("save-same");
+        let path = dir.join(&prompt);
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, "You are CAREFUL.\nAnswer briefly.\n").unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(before).unwrap();
+        app.watch_folder(3.0, true);
+        assert!(app.external.is_none() && agent_prompt(&app).contains("careful"), "the watcher goes by size and time");
+        set_prompt(&mut app, "Mine.\nTwo.", 4.0);
+        assert!(!app.write_folder(&dir, false, 5.0));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("CAREFUL"));
+        app.keep_mine();
+        assert!(app.write_folder(&dir, false, 6.0));
+
+        // the writer leaves a file alone that differs in line endings only: once the user has seen it, no Save asks again
+        std::fs::write(&path, "Mine.\r\nTwo.\r\n").unwrap();
+        app.watch_folder(6.5, true);
+        app.keep_mine();
+        for t in [7.0, 8.0] {
+            app.mark_dirty(t);
+            assert!(app.write_folder(&dir, false, t), "{:?}", app.external);
+            assert!(std::fs::read_to_string(&path).unwrap().contains('\r'));
+        }
+        // a deleted file has nothing to lose
+        std::fs::remove_file(&path).unwrap();
+        app.mark_dirty(9.0);
+        assert!(app.write_folder(&dir, false, 9.0), "{:?} {}", app.external, toast(&app));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Mine.\nTwo.\n");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

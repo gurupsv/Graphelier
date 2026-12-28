@@ -53,6 +53,11 @@ model as `error: …` text.
 
 **Which agents should have them.** `edit_file` and `write_file` change your files. Give them only to agents that should.
 
+**Other git worktrees.** A worktree made with `git worktree add` inside the project folder holds another branch, often an
+older version of the same work. The grep tool leaves it out, List directory marks it, and the code tools do not index it, so
+an agent doesn't mix that branch into its work. An agent can still read or search it by giving its path. Submodules are
+searched as before, and so is a project that is itself a worktree.
+
 **Reading other folders.** `RELAY_READ_ROOTS` names more folders that `read_file` and `grep` may read, such as dependency
 sources (`~/.cargo/registry/src`). Use absolute or `~` paths, separated like `PATH`. Writing tools never use them and
 secrets files stay refused.
@@ -81,6 +86,8 @@ for: such a run normally takes seconds, so one that takes minutes hangs. Leave r
 - secrets files, `.git` paths and Relay's settings folder
 - a recursive `grep` / `rg` that would read `.git` or a secrets file; add `--exclude-dir=.git` and `--exclude=...`, or use
   the grep tool
+- a recursive `grep` that would read another git worktree of the project; add `--exclude-dir=<its folder>`, or use the grep
+  tool
 - `ps` environment flags (`ps eww`, `ps auxe`, `ps -E`) and `/proc/*/environ`
 - a command with `\"` outside quotes (escaped twice by the model); the answer says to write plain quotes
 

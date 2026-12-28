@@ -86,7 +86,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   and secrets files (`is_secret`) refused; `/proc/.../environ` (and wildcards under `/proc`) and `ps` with a BSD-style
   `e` or an `E` (`ps eww`, `ps auxe`, `ps -E`; `-e` only selects processes; option values are skipped) refused so the
   runner's environment cannot be read; a recursive `grep` / `rg` whose folders hold `.git` or a secrets file that its
-  filters do not leave out is refused; a token with a `.git` path component (or a wildcard such as `.g?t/`) refused,
+  filters do not leave out is refused, and so is a recursive `grep` over another git worktree; a token with a `.git` path component (or a wildcard such as `.g?t/`) refused,
   except where it is a search pattern or an exclusion (its config can hold tokens; read-only `git status` / `diff` / `log` /
   `show` do not name `.git` and still run); `write_reason` refuses commands that change files (heuristic; only a `.log`
   redirect is exempt, narrower than the framework's `.txt` / `.out`). The command gets an allowlisted environment
@@ -111,7 +111,12 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   `read_file`, `grep` and `run_shell`): `RELAY_READ_ROOTS` (`os.pathsep` separated, absolute or `~`; unset = none) lets
   `read_file` and `grep` read outside the project, under the same secrets and `.git` rules; a link never leads from the
   project into them or out of them, and paths there are reported absolute or `~`. `list_dir` and the writing tools
-  ignore it. Left out: the framework's `repeat`, other rerun detection, build-output condensing, pipe
+  ignore it. **Other git worktrees** (`worktree.py`, in `grep`, `list_dir` and `run_shell`): `other_worktree` is true for a
+  folder whose `.git` *file* leads to `worktrees/` of the project's own repository (a submodule's leads to `modules/`, so it
+  is not one). `grep` does not descend into it unless `path` is inside it, and says so only when nothing else was there
+  (naming it on every search would invite the model to look); `list_dir` marks it. Worktrees of a bare repository that is
+  the project folder itself are the project and are searched. CodeGraph does not index them. A run once ported its fix from
+  such a folder. Left out: the framework's `repeat`, other rerun detection, build-output condensing, pipe
   stripping, the run controller's abort. A guard rail, **not a sandbox**: an interpreter that writes through a path the
   heuristic does not know gets past it. **CodeGraph tools** (`cg.py`, from the framework's `code_graph.py`): thin
   wrappers over `codegraph explore | query | node | callers | callees | impact | implementations | affected` (flags

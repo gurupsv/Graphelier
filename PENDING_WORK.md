@@ -45,6 +45,13 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   (not confirmed).
 * **Where:** `src/app.rs`, smoke tests.
 
+### P56. Tests leave folders in the system temp folder
+* **Why:** each full `cargo test` leaves 28 `relay-…` folders (2.4 MB), and nothing removes them. Thousands had piled up on
+  one machine and made a `git_diff` check fail (the tool no longer minds).
+* **What:** remove the folder at the end of each test, also when it fails (a guard that deletes on drop). To list them,
+  run the tests with `TMPDIR` set to an empty folder.
+* **Where:** mostly tests in `src/runner.rs` and `src/runtime.rs`.
+
 ### P50. Retry mid-answer errors outside agents
 * **Why:** `_stream_retry` covers agents only. An LLM step, a router, a drawn loop's Model node and the summarising call
   still fail on one error sent mid-stream, unless the node has *Retry attempts*.
@@ -115,6 +122,13 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** prefer a module-level `def`; use a method only for `self.name` or `obj.name`. Add a fixture and a test.
 * **Where:** `find_def` and `collect_defs` in `src/importer.rs`.
 
+### P55. Compare changes of a single-file workflow
+* **Why:** with unsaved changes, an outside edit of a `*.relay.json` offers only one side or the other; a project folder has
+  **Review changes…**.
+* **What:** compare through `projectdir::to_files` of both versions (prompts and code are single long lines in the file
+  itself), then `from_files`. Decide what happens to names a folder does not accept (`imported_graphs_and_duplicate_names…`).
+* **Where:** `src/folder.rs` (`open_merge`, `apply_merge`).
+
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.
@@ -162,6 +176,13 @@ Larger items, not started unless said.
 | P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
 | P49 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, new `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
 | P23 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |
+| P56 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/relay_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
+| P57 | Downloads that install without building | The README asks for Rust and a source build, no release is published, and the macOS app is not notarised, so a downloaded copy is stopped by Gatekeeper. Needs P2, an Apple Developer ID, and preferably the rename (P45) first | `build_production.sh` (`package_app`), `docs/building.md`, `README.md`, release workflow | A notarised macOS app and a Linux archive can be downloaded from a release page and opened without Rust. Windows is offered only once it has been tested. |
+| P58 | AI help to create or change a workflow from a description | Every block is placed and filled in by hand; LangSmith Studio and LangConfig draft agents from a description | New module, `src/projectdir.rs`, `schemas/`, `src/app.rs` | A description gives a proposed graph that passes validation and is shown as a change to accept or reject, with undo; model settings come from `LLM_*`; no secret value is sent. |
+| P59 | VS Code integration | Relay is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Relay from the editor. |
+| P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/relay_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
+| P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/relay_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
+| P62 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
 
 ## Accepted limits (not pending)
 

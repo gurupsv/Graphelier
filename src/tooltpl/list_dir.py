@@ -7,6 +7,7 @@ def run():
     names = [n for n in os.listdir(target) if n.lower() != ".git"]
     names.sort(key=lambda n: (not os.path.isdir(os.path.join(target, n)), n.lower()))
     rows = [n + "/" if os.path.isdir(os.path.join(target, n)) else n for n in names]
+    rows = [r + "  (another git worktree: a different branch, not part of this project's files)" if r.endswith("/") and other_worktree(os.path.join(target, r[:-1])) else r for r in rows]
     if not rows:
         return "(empty folder)"
     most = env_limit("RELAY_LIST_DIR_ENTRIES", 300)

@@ -30,6 +30,7 @@ pub const CODE_LABELS: [&str; 5] = ["Code explore", "Code search", "Code node", 
 const PRELUDE: &str = include_str!("tooltpl/prelude.py");
 const READ_ROOTS: &str = include_str!("tooltpl/readroots.py");
 const FINDER: &str = include_str!("tooltpl/finder.py");
+const WORKTREE: &str = include_str!("tooltpl/worktree.py");
 const LOCK: &str = include_str!("tooltpl/lock.py");
 const WRITER: &str = include_str!("tooltpl/writer.py");
 const CODE_GRAPH: &str = include_str!("tooltpl/cg.py");
@@ -155,6 +156,10 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("run_shell", 15, "3ce415f46deffe16"),
     ("edit_file", 9, "e37ddeaf5e02480d"),
     ("run_shell", 16, "d070c84733b713be"),
+    ("list_dir", 5, "51d06d0ca7edf7a4"),
+    ("grep", 6, "0f8b011510fa8bb9"),
+    ("run_shell", 17, "7bff491eeab56f47"),
+    ("git_diff", 9, "b46371864a3bb670"),
 ];
 
 /// A template as it is in this version of Relay.
@@ -284,7 +289,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
             "list_dir",
             "List the files and folders in ONE project folder (folders first, marked with a trailing /). The path is relative to the project directory. `.git` is hidden and the output is capped, so list a narrow folder rather than the root of a big project. Use it instead of ls or find in a shell.",
             "path: str = \".\"",
-            compose(&[PRELUDE, FINDER, include_str!("tooltpl/list_dir.py")]),
+            compose(&[PRELUDE, WORKTREE, FINDER, include_str!("tooltpl/list_dir.py")]),
         ),
         "Read file" => t(
             "read_file",
@@ -294,9 +299,9 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Search files (grep)" => t(
             "grep",
-            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files and secrets files are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
+            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files, secrets files and other git worktrees of the project (other branches) are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the RELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
             "pattern: str, path: str = \".\", glob: str = \"*\", context: int = 0",
-            compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/grep.py")]),
+            compose(&[PRELUDE, READ_ROOTS, WORKTREE, FINDER, include_str!("tooltpl/grep.py")]),
         ),
         "Git diff" => t(
             "git_diff",
@@ -320,7 +325,7 @@ pub fn template(label: &str) -> Option<ToolDef> {
             "run_shell",
             "Run a shell command in the project directory, for what the file tools cannot do: tests, linters, builds, `git status` / `git log`. Commands already start in the project root: never `cd` out of it (refused). Not for reading, searching or listing files or for `git diff`: use read_file, grep, list_dir and git_diff, which number the lines, skip build folders and secrets files and say where to continue. Returns the output (stdout and stderr merged, in order) and ends with `[exit code N]`. `timeout` is in seconds, 0 means the default. A long output keeps its beginning and its end, with progress lines dropped, and so does a very long line, so end a build or test command with `2>&1 | tail -n 80` and give a slow one a larger `timeout`. A run of selected tests may have a shorter limit of its own that `timeout` does not raise: when it is hit the tests hang, so find what they wait for instead of running them again. The command has no stdin (it cannot prompt) and API keys and tokens are not in its environment. Git is read-only (status, diff, log, show, blame, ...; `git show` only for an old version of a file, filtered: `git show HEAD:<path> | grep -n <pattern>`); commits, pushes, checkout, reset, `git -c`, gh, curl, wget, ssh and sudo are refused. Commands that change files (sed -i, redirects into files, cp, mv, scripts that write files) are refused: change files with edit_file or write_file. Write quotes plainly (`grep -E \"a|b\"`), never with a backslash in front (`\\\"` reaches the shell as a literal character and splits the arguments). In a git repository, a command that has run three times in a row with no file changed is not run again: change a file or the command. A failure that keeps coming back across your edits is pointed out.",
             "command: str, timeout: int = 0",
-            compose(&[PRELUDE, READ_ROOTS, include_str!("tooltpl/run_shell.py")]),
+            compose(&[PRELUDE, READ_ROOTS, WORKTREE, include_str!("tooltpl/run_shell.py")]),
         ),
         "Code explore" => t(
             "code_explore",

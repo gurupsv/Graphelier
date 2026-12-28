@@ -1,4 +1,3 @@
-import glob
 import io
 import shutil
 import subprocess
@@ -82,12 +81,16 @@ def run():
                 big.append(parts[2])
         return big
 
-    for old in glob.glob(os.path.join(tempfile.gettempdir(), "relay-index-*")):  # left by a call that was killed
-        try:
-            if time.time() - os.path.getmtime(old) > 3600:
-                shutil.rmtree(old, ignore_errors=True)
-        except OSError:
-            pass
+    try:
+        with os.scandir(tempfile.gettempdir()) as entries:  # one at a time: a temp folder can hold a very long list
+            for old in entries:
+                try:
+                    if old.name.startswith("relay-index-") and time.time() - old.stat().st_mtime > 3600:  # left by a call that was killed
+                        shutil.rmtree(old.path, ignore_errors=True)
+                except OSError:
+                    continue
+    except OSError:
+        pass
     scratch = tempfile.mkdtemp(prefix="relay-index-")
     try:
         env = None

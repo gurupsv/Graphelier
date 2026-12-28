@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use egui::{pos2, Vec2};
 
 use crate::app::{App, Pending, Sel, Tab};
-use crate::folder::Folder;
+use crate::folder::{Folder, WorkflowFile};
 use crate::model::{Graph, Kind};
 use crate::runview::RunState;
 
@@ -32,6 +32,7 @@ pub struct Doc {
     pub project_path: Option<PathBuf>,
     pub export_path: Option<PathBuf>,
     pub folder: Option<Folder>,
+    pub file: Option<WorkflowFile>,
     pub external: Option<Vec<String>>,
     pub run: RunState,
     pub notes: Vec<String>,
@@ -64,6 +65,7 @@ impl Doc {
             project_path: None,
             export_path: None,
             folder: None,
+            file: None,
             external: None,
             run,
             notes: vec![],
@@ -102,6 +104,7 @@ impl App {
             project_path: self.project_path.take(),
             export_path: self.export_path.take(),
             folder: self.folder.take(),
+            file: self.file.take(),
             external: self.external.take(),
             run: std::mem::replace(&mut self.run, RunState::new()),
             notes: std::mem::take(&mut self.notes),
@@ -128,6 +131,7 @@ impl App {
         self.project_path = d.project_path;
         self.export_path = d.export_path;
         self.folder = d.folder;
+        self.file = d.file;
         self.external = d.external;
         self.run = d.run;
         self.notes = d.notes;

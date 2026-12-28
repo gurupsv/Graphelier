@@ -152,6 +152,10 @@ Postgres needs `langgraph-checkpoint-postgres` and `psycopg[binary]`.
 declares `LANGFUSE_PUBLIC_KEY` in Environment and the file is run as a script; code that imports `app` passes its own
 callbacks. `RELAY_LANGFUSE=0` turns tracing off.
 
+**Unreachable servers.** When a run starts, Relay and a project's runner check that something answers at the Langfuse
+address and at the model address in `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL`. The log names one that doesn't answer. Without Langfuse
+the run goes on untraced; for a model address it is only a warning. Addresses reached through a proxy aren't checked.
+
 **LangSmith.** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`; nothing to set in Relay.
 
 ## Serving with LangGraph Server
@@ -400,7 +404,7 @@ Also: `RELAY_LIST_DIR_CHARS` 8000, `RELAY_GREP_HITS` 60, `RELAY_GREP_LINE_CHARS`
 `RELAY_FETCH_URL_CHARS` 4000, `RELAY_SHELL_LINE_CHARS` 1500, `RELAY_CODEGRAPH_MAX_FILES` 5.
 
 **Limits of the tools:** a file inside a `secrets/`, `.secrets/` or `.env/` folder counts as a secrets file unless it is
-source code. Edit file can make several text replacements, in one file or in several, in one call (`edits`); a file gets all of its edits or none, a file that fails does not hold back the others, and the answer says which edits to send again. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`RELAY_SHELL_SAME_FAILURE`, 4). `RELAY_SHELL_TEST_TIMEOUT` (seconds, unset = off) limits a run of selected tests however long the agent asks for: tests that hang are stopped, with every process they started, and the agent is told to find what they wait for. Dev pipeline sets it to 120, and `RELAY_SHELL_MAX_TIMEOUT` to 300 for every other command.
+source code. Search files leaves out other git worktrees inside the project (another branch's files), and List directory marks them. Edit file can make several text replacements, in one file or in several, in one call (`edits`); a file gets all of its edits or none, a file that fails does not hold back the others, and the answer says which edits to send again. Edit file refuses a line number whose quoted line also stands nearby until two or three lines are quoted. It also refuses one more edit that changes only the numbers of the same lines, after `RELAY_EDIT_REPEAT` (3, 0 = off) in a row, so an agent cannot loop by renumbering a debug print, also not by removing and re-adding it. Run shell points out a failure that keeps coming back after the agent's edits and tells it to trace the cause (`RELAY_SHELL_SAME_FAILURE`, 4). `RELAY_SHELL_TEST_TIMEOUT` (seconds, unset = off) limits a run of selected tests however long the agent asks for: tests that hang are stopped, with every process they started, and the agent is told to find what they wait for. Dev pipeline sets it to 120, and `RELAY_SHELL_MAX_TIMEOUT` to 300 for every other command.
 
 ## MCP servers
 
@@ -502,7 +506,8 @@ same Mock / Live mode). `RELAY_CHECKPOINTS=0` turns Pause and Retry off. IDE onl
 **Save** writes `relay.workflow.json`, `relay.layout.json`, `prompts/`, `nodes/`, `tools/` and `runner/relay_run.py`;
 a new folder also gets `README.md`, `.env.example` and `.gitignore` (written once). Outside edits are noticed within a
 second; with unsaved changes, **Review changes…** merges side by side, or *Reload from disk* / *Keep my changes*.
-`.relay.json` single files still open and save.
+`.relay.json` single files still open and save, and are watched the same way (*Reload from disk* / *Keep my changes*, no
+side-by-side merge); **Save** never writes over an edit of the file you have not seen.
 
 ## Running outside Relay (CI, servers)
 

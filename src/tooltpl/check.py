@@ -303,6 +303,23 @@ r = call("git_diff", paths=["src/min.js"])
 peak = tracemalloc.get_traced_memory()[1]
 tracemalloc.stop()
 ok("diff truncated: 29" in r and len(r) <= 8100 and peak < 2_000_000, "git_diff holds only the start of a huge one-line change", f"peak {peak}: {r[-200:]}")
+crowded = os.path.join(here, "crowded")  # a temp folder with a very long list: the leftovers of killed calls are found without holding it
+os.makedirs(crowded)
+for i in range(4000):
+    open(os.path.join(crowded, f"{i:0200}"), "w").close()
+for name in ("relay-index-old", "relay-index-new", "other-old"):
+    os.makedirs(os.path.join(crowded, name))
+    if name.endswith("old"):
+        os.utime(os.path.join(crowded, name), (1, 1))
+tempfile.tempdir = crowded
+tracemalloc.start()
+call("git_diff", paths=["src/min.js"], stat=True)
+peak = tracemalloc.get_traced_memory()[1]
+tracemalloc.stop()
+tempfile.tempdir = None
+ok(peak < 500_000, "git_diff does not hold the list of a crowded temp folder", f"peak {peak}")
+left = sorted(n for n in os.listdir(crowded) if not n.isdigit())
+ok(left == ["other-old", "relay-index-new"], "git_diff removes only its own old leftovers from the temp folder", left)
 at = int(r.split("start_line=")[1].split(";")[0])
 r = call("git_diff", paths=["src/min.js"], start_line=at)
 ok(r.startswith("+xxx") and int(r.split("start_line=")[1].split(";")[0]) > at, "git_diff moves past a line longer than one answer", r[-300:])
@@ -359,6 +376,51 @@ put("outside_pkg.txt", "o\n", base=clean)
 os.environ["RELAY_PROJECT_DIR"] = sub_repo
 r = call("git_diff")
 ok("+++ b/in_pkg.txt" in r and "outside_pkg" not in r, "git_diff in a folder of a repository shows paths relative to it", r)
+os.environ["RELAY_PROJECT_DIR"] = proj
+
+# ------------------------------------------------------------------------------------------------ other git worktrees
+# A folder with another branch of the same repository, often an older or unfinished version of the same work: once an
+# agent found one below the project and copied its solution. A submodule looks alike (its .git is a file too) but is
+# part of the project.
+trees = os.path.join(here, "trees")
+os.makedirs(trees)
+git("init", "-q", cwd=trees)
+put("main.py", "marker = 'main'\n", base=trees)
+put("pkg/mod.py", "marker = 'pkg'\n", base=trees)
+git("add", ".", cwd=trees)
+git("commit", "-qm", "x", cwd=trees)
+for where in (".claude/worktrees/other", "pkg/beside"):
+    git("worktree", "add", "-q", "-b", where.replace("/", "-").strip("."), where, cwd=trees)
+    put("only_there.py", "marker = 'other'\n", base=os.path.join(trees, where))
+put("sub/.git", "gitdir: ../.git/modules/sub\n", base=trees)
+put("sub/lib.py", "marker = 'submodule'\n", base=trees)
+os.environ["RELAY_PROJECT_DIR"] = trees
+r = call("grep", pattern="marker")
+ok(sorted(r.split("\n")) == ["main.py:1:marker = 'main'", "pkg/mod.py:1:marker = 'pkg'", "sub/lib.py:1:marker = 'submodule'"], "grep leaves out other worktrees, not submodules, and does not name them", r)
+r = call("grep", pattern="marker", path=".claude/worktrees")
+ok(r.startswith("No matches.") and "only other git worktrees" in r, "grep says why a folder of worktrees has no hits", r)
+r = call("grep", pattern="marker", path=".claude/worktrees/other", glob="only_there.py")
+ok(r == ".claude/worktrees/other/only_there.py:1:marker = 'other'", "a worktree can still be searched by its own path", r)
+r = call("list_dir", path="pkg").split("\n")
+ok(r[0].startswith("beside/  (another git worktree") and r[1:] == ["mod.py"], "list_dir marks another worktree", r)
+ok("worktree" not in call("list_dir", path="."), "list_dir does not mark a submodule or an ordinary folder", call("list_dir"))
+for cmd, tree in (("grep -rn marker . --exclude-dir=.git", "other"), ("grep -rn marker pkg", "beside")):
+    r = call("run_shell", command=cmd)
+    ok(r.startswith("error: refused by shell policy: ") and "another git worktree" in r and f"--exclude-dir={tree}" in r, f"run_shell refuses `{cmd}` over a worktree", r)
+r = call("run_shell", command="grep -rn marker . --exclude-dir=.git --exclude-dir=.claude --exclude-dir=beside")
+ok("refused" not in r and "main.py:1:" in r, "run_shell searches when the worktrees are left out", r)
+os.environ["RELAY_PROJECT_DIR"] = os.path.join(trees, "pkg")
+ok(call("grep", pattern="marker") == "mod.py:1:marker = 'pkg'", "a project in a folder of the repository leaves them out too", call("grep", pattern="marker"))
+os.environ["RELAY_PROJECT_DIR"] = os.path.join(trees, ".claude/worktrees/other")
+r = call("grep", pattern="marker")
+ok("only_there.py:1:" in r and "main.py:1:" in r and "pkg/mod.py:1:" in r, "a project that is itself a worktree is searched", r)
+bare = os.path.join(here, "bare")  # a folder that only holds the worktrees of a bare repository: they are the project
+os.makedirs(bare)
+git("clone", "-q", "--bare", trees, os.path.join(bare, ".git"))
+made = git("worktree", "add", "-q", "-b", "one", "one", cwd=bare)
+os.environ["RELAY_PROJECT_DIR"] = bare
+r = call("grep", pattern="marker")
+ok("one/main.py:1:" in r, "the worktrees of a bare repository are searched", (r, made.stderr))
 os.environ["RELAY_PROJECT_DIR"] = proj
 
 # ------------------------------------------------------------------------------------------------ edit_file: text mode

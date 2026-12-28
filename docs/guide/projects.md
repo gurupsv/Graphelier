@@ -29,7 +29,7 @@ How a workflow is stored, and how to run it without Relay.
 | `runner/requirements.txt` | The Python packages the workflow needs. Written only when missing. |
 | `README.md`, `.env.example`, `.gitignore` | Written once for a new folder, then yours. `.env.example` holds names only. |
 
-Older single `.relay.json` files still open and save as before.
+Older single `.relay.json` files still open and save as that one file.
 
 **Export > Save and update runner** replaces the runner with the one your version of Relay carries.
 
@@ -42,7 +42,15 @@ changes, it asks:
   side made are already taken; where both changed the same place, you choose. Press **Apply**. Nothing is written until you
   save.
 - **Reload from disk** takes everything from the disk.
-- **Keep my changes** keeps your version.
+- **Keep my changes** keeps your version. The next **Save** writes it over the disk.
+
+If a file cannot be loaded, for example because an edit is half finished, Relay says so and keeps the open version.
+**Save** then asks the same question instead of writing over the file.
+
+A workflow opened from a single `.relay.json` file is watched the same way, without **Review changes…**. If the file
+changed and Relay has not loaded it yet, **Save** does not write over it: a tab without unsaved changes reloads, any
+other asks. A tab imported from Python does not reload by itself, because that would drop its link to the source; it asks
+when you save.
 
 ## Running without Relay
 

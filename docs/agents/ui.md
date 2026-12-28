@@ -63,7 +63,7 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 * `App.unsaved` becomes true on edits (`mark_dirty`, node drags) and is cleared by Save (and by a reload from
   disk); **Export never clears it**, as the exported module is not the workflow. Closing a tab or the window with it set asks first,
   and
-  the folder watcher asks instead of reloading. `last_edit` drives the fake autosave label and groups edits for undo.
+  the folder / file watcher asks instead of reloading. `last_edit` drives the fake autosave label and groups edits for undo.
 * API specifics of egui 0.38 that differ from older tutorials: `App::ui(&mut self, ui, frame)`;
   `TextEdit::frame(egui::Frame::NONE)`; `ui.scope_id()` instead of `ui.id()`; `Id::unique` instead of
   `Id::new` (but `LayerId::new` is still right); `Panel` replaced `SidePanel`; `.align()` replaced

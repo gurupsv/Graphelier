@@ -35,6 +35,9 @@ A run in Relay uses the workflow on screen, unsaved edits included, and the same
 *Use Responses API* (Run options, Live only) makes OpenAI and Azure OpenAI models created with `init_chat_model` use
 OpenAI's Responses API. Code that builds `ChatOpenAI(...)` itself is unchanged.
 
+If the log says `OPENAI_BASE_URL: http://… can't be reached`, nothing answered at that address when the run started. Stop the
+run and check the network or the address: calls to such a server can wait for minutes before they fail.
+
 ## Chat and final answer
 
 The left side of the Run tab is a chat. Type what you want done and press *Send* (Enter; Shift+Enter for a new line). The
@@ -156,6 +159,7 @@ its texts cut to 600 characters.
 calls and tool calls are then traced. `RELAY_LANGFUSE=0` turns it off.
 
 - A project folder's runner traces too.
+- If nothing answers at the Langfuse address when a run starts, the log says so and that run isn't traced.
 - An exported `.py` module gets the handler only when the workflow declares `LANGFUSE_PUBLIC_KEY` in Environment, and
   attaches it when run as a script. Code that imports `app` passes its own callbacks.
 

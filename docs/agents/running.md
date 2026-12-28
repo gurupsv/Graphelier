@@ -221,7 +221,10 @@ used to show 0 s nodes). Add new event kinds there, with a test feeding JSON lin
 Tracing: `relay_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
 `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`RELAY_LANGFUSE=0` disables it), and calls
 `get_client().flush()` after the last event (the process is short-lived). It degrades to a stderr message if the
-package is missing, never to a failed run. The same rule lives in `env::tracing` (UI status line in State & tools
+package is missing, never to a failed run. `langfuse_callbacks` first asks `server_problem` (a TCP connect, 3 s, skipped
+behind a proxy): when nothing accepts the connection it says so and the run is not traced. `warn_unreachable_models`
+does the same check in the background for `MODEL_URLS` (`OPENAI_BASE_URL` ...) of a run with real models and only prints a
+note. Both runners use them; exported modules do not. The key rule lives in `env::tracing` (UI status line in State & tools
 -> Observability and the Run tab): keep the two in step. The tests use a fake `langfuse` package on PYTHONPATH.
 Generated/exported code is deliberately free of Langfuse code.
 

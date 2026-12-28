@@ -64,6 +64,7 @@ builds some other way (for example `ChatOpenAI(...)` directly) are not touched.
 Observability: when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are both set (and `langfuse` is
 installed) every run is traced to Langfuse through its LangChain callback handler. LANGFUSE_BASE_URL
 (or the older LANGFUSE_HOST) selects a self-hosted instance. Set RELAY_LANGFUSE=0 to switch it off.
+A server that accepts no connection within a few seconds is named and the run goes on without tracing.
 Traces are flushed before the process exits. Status lines go to stderr, never to stdout.
 """
 
@@ -96,6 +97,7 @@ from relay_run import (  # noqa: E402,F401
     langfuse_metadata,
     make_tracer,
     responses_wrapper,
+    warn_unreachable_models,
 )
 
 
@@ -355,6 +357,8 @@ def main():
         name, app = find_graph(mod)
         controls = supports_controls(app)
         emit(event="start", graph=name, controls=controls)
+        if not (args.mock or os.environ.get("RELAY_MOCK_LLM")):
+            warn_unreachable_models()
         config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "relay"}}
         callbacks = langfuse_callbacks(_scrubber)
         try:

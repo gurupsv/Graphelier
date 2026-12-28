@@ -65,8 +65,16 @@ first); **Apply** (`apply_merge`) re-reads the disk (changed again: the comparis
 the combined files with `from_files` (a combination that does not load keeps the dialog open with the reason), makes
 them the open workflow with the disk as the new baseline, and leaves it unsaved when it differs from the disk (Save
 writes it); a file that does not parse is reported once and the open version stays; **Save never writes over an unseen
-outside edit**. Only files in `owned` are ever deleted. Imported (`provenance`) graphs and tabs opened from a single
-`.relay.json` still save as that file
+outside edit**: `write_folder` compares the text of every baseline file with the disk (`Folder::unseen`; line endings and
+deleted files do not count) and asks when an edit is left that could not be loaded. Only files in `owned` are ever deleted. Imported (`provenance`) graphs and tabs opened from a single
+`.relay.json` still save as that file.
+
+A tab bound to such a file has `App::file` (`WorkflowFile`: the path and the text the user has `seen`) instead of `folder`.
+`watch_file` is its `watch_folder`, with the same reload / question but no comparison. `may_write_file` guards every
+Save: it compares the **text** on disk with `seen` (not size and time), so an edit nobody looked at yet, or one that does
+not load, stops the Save; a file that is gone may be written. An imported (`provenance`) tab is never reloaded by the
+watcher, as the file holds the graph only and the link to the source would be lost: only Save asks. Whoever sets
+`project_path` to a single file sets `file` too
 
 ### `src/safefs.rs`
 

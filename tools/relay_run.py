@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 51  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
+RUNTIME_VERSION = 52  # bump with every change of this file (and projectdir::RUNTIME in Relay when a definition needs it)
 FORMAT = "relay-project"
 SINGLE_FORMAT = "relay-workflow"  # a workflow saved as one file (project.rs), e.g. a subgraph's child
 MANIFEST = "relay.workflow.json"
@@ -3905,12 +3905,78 @@ def install_responses_api():
     chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
 
 
+SERVER_WAIT = 3  # seconds a server gets to accept a connection at the start of a run
+MODEL_URLS = ("OPENAI_BASE_URL", "OPENAI_API_BASE", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL")
+
+
+def server_problem(url):
+    """Why nothing accepts connections at `url` ("http://host:port can't be reached (reason)"), or None when something
+    does or it cannot be told: not an http(s) address, or requests to it go through a proxy. Sends no request."""
+    import socket
+    from urllib.parse import urlsplit
+    from urllib.request import getproxies, proxy_bypass
+
+    try:
+        parts = urlsplit(url.strip())
+        scheme, host, port = parts.scheme, parts.hostname, parts.port
+    except ValueError:
+        return None
+    if scheme not in ("http", "https") or not host:
+        return None
+    proxies = getproxies()
+    if (proxies.get(scheme) or proxies.get("all")) and not proxy_bypass(host):
+        return None
+    result = [f"no answer within {SERVER_WAIT} seconds"]
+
+    def connect():
+        try:
+            with socket.create_connection((host, port or (443 if scheme == "https" else 80)), timeout=SERVER_WAIT):
+                result[0] = None
+        except socket.gaierror:
+            result[0] = "the name was not found"
+        except TimeoutError:
+            pass
+        except OSError as e:
+            result[0] = e.strerror or type(e).__name__
+
+    # looking up a name has no time limit of its own, so the wait is limited here
+    t = threading.Thread(target=connect, daemon=True)
+    t.start()
+    t.join(SERVER_WAIT + 0.5)
+    why = result[0]
+    # rebuilt from its parts: an address can hold a user name and password
+    name = f"[{host}]" if ":" in host else host
+    return why and f"{scheme}://{name}{f':{port}' if port else ''} can't be reached ({why})"
+
+
+def warn_unreachable_models():
+    """Name each model server address of the environment that nothing answers at. Only a note, and in the background:
+    the run may not use that provider, and a call to an unreachable server can hang for minutes without a word."""
+
+    def check(name, url):
+        problem = server_problem(url)
+        if problem:
+            print(f"{name}: {problem}. Model calls to it will wait and then fail: check the network or the address.", file=sys.stderr, flush=True)
+
+    seen = set()
+    for name in MODEL_URLS:
+        url = os.environ.get(name, "").strip()
+        if url and url not in seen:
+            seen.add(url)
+            threading.Thread(target=check, args=(name, url), daemon=True).start()
+
+
 def langfuse_callbacks(scrub=None):
     """The Langfuse LangChain handler when it is configured, else []. Never raises. With guardrails on, `scrub` also
     cleans what is sent to Langfuse; if that cannot be set up, nothing is traced."""
     if os.environ.get("RELAY_LANGFUSE") == "0":
         return []
     if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
+        return []
+    # Checked first: the exporter would retry for the whole run and only say that a batch of "spans" failed.
+    problem = server_problem(os.environ.get("LANGFUSE_BASE_URL") or os.environ.get("LANGFUSE_HOST") or "https://cloud.langfuse.com")
+    if problem:
+        print(f"Langfuse tracing is off for this run: {problem}. Check the network or LANGFUSE_BASE_URL; RELAY_LANGFUSE=0 turns tracing off.", file=sys.stderr)
         return []
     try:
         from langfuse.langchain import CallbackHandler
@@ -4126,6 +4192,8 @@ def cmd_run(args):
             install_mock_llm()
         elif os.environ.get("RELAY_OPENAI_RESPONSES") == "1":
             install_responses_api()
+        if not mock:
+            warn_unreachable_models()
         has_breakpoints = any(n.cfg["pause_before"] or n.cfg["pause_after"] for n in d.nodes)
         if has_breakpoints:
             print("warning: pause before / after are ignored in this runner (there is nobody to continue)", file=sys.stderr)

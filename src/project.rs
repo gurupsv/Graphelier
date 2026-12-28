@@ -612,9 +612,31 @@ mod tests {
                 assert!(!p.contains(name), "{ident}: the prompt names {name}, so it no longer fits every project");
             }
         }
+        // an experiment once swapped a file the call never reads, "proved" a limit that does not exist and wrote it into
+        // the docs: its control was another call, which could not show that
+        for (ident, text) in [
+            ("developer", "a control: the SAME call"),
+            ("developer", "Another call that shows the change is not a control"),
+            ("tester", "a control: the SAME call"),
+            ("reviewer", "names no control"),
+        ] {
+            let p = &l.graph.nodes.iter().find(|n| n.ident == ident).expect("the node").cfg.system_prompt;
+            assert!(p.contains(text), "{ident}: {text}");
+        }
         // the rule that files unconfirmed findings as minor must not cancel the missing proof
         let reviewer = l.graph.nodes.iter().find(|n| n.ident == "reviewer").expect("the node");
         assert!(reviewer.cfg.system_prompt.contains("The one exception is outside behaviour without proof"));
+    }
+
+    /// A developer once filtered the failing test's name away, ran the whole suite five more times, all clean, and reported
+    /// success; the tester then met a failure, and the fix took a round of 11 minutes.
+    #[test]
+    fn the_dev_pipeline_names_a_failing_test_before_anything_else() {
+        let l = from_json(include_str!("../workflows/dev_pipeline.relay.json")).expect("loads");
+        for ident in ["developer", "tester"] {
+            let p = &l.graph.nodes.iter().find(|n| n.ident == ident).expect("the node").cfg.system_prompt;
+            assert!(p.contains("Name the failure first") && p.contains("A later clean run does not cancel a failure"), "{ident}");
+        }
     }
 
     /// How a tool works is told by the tool's own description, which the model gets with every call, so that adding or

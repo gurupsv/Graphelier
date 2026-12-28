@@ -93,17 +93,20 @@ def run():
     repeats = bool(re.search(r"[*+{]", fixed))
 
     def search(base, budget, ctx, seconds):
-        """(output pieces, hits, why it stopped, files seen, files that passed the glob, secrets skipped, big files skipped)"""
+        """(output pieces, hits, why it stopped, files seen, files that passed the glob, secrets skipped, big files skipped, other worktrees skipped)"""
         single = os.path.isfile(base)
         walked = [(os.path.dirname(base), [], [os.path.basename(base)])] if single else os.walk(base)
         out, used, hits, stop = [], 0, 0, ""
         allowed = inside if inside(base) else in_roots  # a link never leads from one to the other
-        seen = kept = secret = skipped = 0
+        seen = kept = secret = skipped = worktrees = 0
         deadline = time.monotonic() + seconds
         late = f"...[search stopped after {seconds}s: narrow path/glob or simplify the pattern]"
         child = Child({"pattern": fixed, "quick": quick is not None, "most": max_hits}, seconds) if repeats else None
         for folder, dirs, files in walked:
             dirs[:] = sorted(d for d in dirs if d not in skip_dirs)  # sorted: the cut-off after max_hits is the same every time
+            others = {d for d in dirs if other_worktree(os.path.join(folder, d))}
+            worktrees += len(others)
+            dirs[:] = [d for d in dirs if d not in others]
             for name in sorted(files):
                 if stop:
                     break
@@ -178,14 +181,16 @@ def run():
                 break
         if child:
             child.close()
-        return out, hits, stop, seen, kept, secret, skipped
+        return out, hits, stop, seen, kept, secret, skipped, worktrees
 
-    out, hits, stop, seen, kept, secret, skipped = search(start, env_limit("RELAY_GREP_CHARS", 7700), wide, timeout)
+    out, hits, stop, seen, kept, secret, skipped, worktrees = search(start, env_limit("RELAY_GREP_CHARS", 7700), wide, timeout)
     left_out = []
     if skipped:
         left_out.append(f"({skipped} lock, minified or oversized files not searched; grep one by its path to include it)")
     if secret:
         left_out.append(f"({secret} secrets files such as .env or *.pem not searched)")
+    if worktrees and not seen:  # said only when nothing else is there: naming them on every search invites the model to look
+        left_out.append(f"({path} holds only other git worktrees of this project, which are not searched: they are other branches)")
     if stop:
         left_out.append(stop)
     if seen and not kept:

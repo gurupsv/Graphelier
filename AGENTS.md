@@ -123,7 +123,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `runtime.rs` | embeds the standalone runtime |
 | `project.rs` | single-file `*.relay.json` (legacy) |
 | `projectdir.rs` | project folder format |
-| `folder.rs` | project folders in the app, Open / Export menus, disk watcher |
+| `folder.rs` | project folders in the app, Open / Export menus, disk watcher (folders and single files) |
 | `examples.rs` | the built-in example workflows offered when the recent list is empty |
 | `merge.rs` | three-way merge |
 | `safefs.rs` | safe file reads and writes |

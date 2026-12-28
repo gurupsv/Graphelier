@@ -476,6 +476,10 @@ def recursive_search_problem(head, toks, cwd):
                 if ".git" in dirs and hidden and not matches(".git", skip_named) and read("config"):
                     return why(".git (its config can hold tokens)", "--exclude-dir=.git")
                 dirs[:] = [d for d in dirs if d not in skip_dirs and not matches(d, skip_named) and (hidden or not d.startswith("."))]
+                if head.endswith("grep"):  # the others follow .gitignore and the like, which is not read here
+                    for d in dirs:
+                        if other_worktree(os.path.join(folder, d)):
+                            return why(f"{d}, another git worktree of this project (a different branch)", f"--exclude-dir={shlex.quote(d)}")
                 for f in files:
                     if (is_secret(f) or is_settings(os.path.join(folder, f))) and read(f) and (hidden or not f.startswith(".")):
                         return why(f"the secrets file {f}", f"--exclude={shlex.quote(f)}")

@@ -373,6 +373,12 @@ mod tests {
         let mut vars: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         vars.push(("PYTHONPATH".into(), dir.join("fake").display().to_string()));
         vars.push(("FAKE_LF_LOG".into(), log.display().to_string()));
+        // Tracing starts only when something accepts connections at the address.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        if !env.iter().any(|(k, _)| *k == "LANGFUSE_BASE_URL") {
+            vars.push(("LANGFUSE_BASE_URL".into(), format!("http://{}", server.local_addr().unwrap())));
+        }
+        vars.push(("no_proxy".into(), "*".into()));
         let mut h = Handle::spawn(&py, &module, "{\"x\": 1}", 25, true, &vars).unwrap();
         let msgs = collect(&mut h);
         (msgs, std::fs::read_to_string(&log).unwrap_or_default())
@@ -400,6 +406,56 @@ mod tests {
         assert_eq!(log, "", "one key is not enough");
         let (_, log) = run_with_fake_langfuse("off", &[("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk"), ("RELAY_LANGFUSE", "0")]);
         assert_eq!(log, "", "RELAY_LANGFUSE=0 switches tracing off");
+    }
+
+    /// A Langfuse server on another network once filled the log with "Failed to export spans batch", which hid that the
+    /// model server was on that network too and the run was waiting for it.
+    #[test]
+    fn servers_that_cannot_be_reached_are_named_and_the_run_goes_on_without_tracing() {
+        if python().is_none() {
+            return;
+        }
+        let lines = |msgs: &[Msg]| -> Vec<String> { msgs.iter().filter_map(|m| if let Msg::Log(l) = m { Some(l.clone()) } else { None }).collect() };
+        // nothing listens on port 1
+        let dead = "http://user:hunter2@127.0.0.1:1";
+        let (msgs, log) = run_with_fake_langfuse("dead", &[("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk"), ("LANGFUSE_BASE_URL", dead)]);
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Event(v) if v.s("event") == "done")), "run did not finish");
+        assert_eq!(log, "", "langfuse is not even loaded");
+        let said = lines(&msgs).join("\n");
+        assert!(said.contains("Langfuse tracing is off for this run: http://127.0.0.1:1 can't be reached ("), "{said}");
+        assert!(!said.contains("hunter2"), "{said}");
+
+        // the model address, checked by the runtime both runners share
+        let script = r#"
+import socket, sys, threading, time
+sys.path.insert(0, "tools")
+import relay_run as r
+
+s = socket.create_server(("127.0.0.1", 0))
+here = f"http://127.0.0.1:{s.getsockname()[1]}/v1"
+assert r.server_problem(here) is None
+for odd in ("", "localhost:1", "ftp://127.0.0.1:1", "http://127.0.0.1:notaport"):
+    assert r.server_problem(odd) is None, odd
+r.os.environ.update(OPENAI_BASE_URL="http://127.0.0.1:1/v1", OPENAI_API_BASE="http://127.0.0.1:1/v1", ANTHROPIC_BASE_URL=here)
+r.warn_unreachable_models()
+for t in threading.enumerate():
+    if t is not threading.main_thread():
+        t.join(10)
+# with a proxy the address itself says nothing about what a request would meet
+r.os.environ.update(no_proxy="", NO_PROXY="", http_proxy="http://127.0.0.1:2")
+assert r.server_problem("http://192.0.2.1:1") is None
+"#;
+        let py = python().unwrap();
+        let mut c = Command::new(&py);
+        c.arg("-c").arg(script).current_dir(env!("CARGO_MANIFEST_DIR")).env("no_proxy", "*").stdin(Stdio::null());
+        for k in ["ANTHROPIC_API_URL", "NO_PROXY"] {
+            c.env_remove(k);
+        }
+        let out = c.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        assert_eq!(err.lines().count(), 1, "one line for one address: {err}");
+        assert!(err.starts_with("OPENAI_BASE_URL: http://127.0.0.1:1 can't be reached ("), "{err}");
     }
 
     /// The exported module traces when its workflow declares the Langfuse key and both keys are set; without the

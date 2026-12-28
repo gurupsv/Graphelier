@@ -135,7 +135,10 @@ pub struct App {
     pub export_path: Option<PathBuf>,
     /// The project folder this workflow lives in (see `folder.rs`); `project_path` then names its manifest.
     pub folder: Option<crate::folder::Folder>,
-    /// Files of the project folder edited outside Relay while this tab has unsaved changes (waiting for a choice).
+    /// The single `*.relay.json` this workflow lives in, when it has no folder (see `folder.rs`).
+    pub file: Option<crate::folder::WorkflowFile>,
+    /// Files edited outside Relay that this tab cannot simply reload, mostly because of unsaved changes (waiting for a
+    /// choice).
     pub external: Option<Vec<String>>,
     /// The drop-down under the Open / Export button, and the button it hangs from.
     pub menu: Option<(crate::folder::Menu, Rect)>,
@@ -217,6 +220,7 @@ impl App {
             project_path: None,
             export_path: None,
             folder: None,
+            file: None,
             external: None,
             menu: None,
             menu_pick: None,
@@ -350,9 +354,11 @@ impl App {
 
     fn open_project(&mut self, path: &Path, now: f64) {
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
-        let loaded = crate::safefs::read_text(path).map_err(|e| format!("Couldn't read {}:\n{e}", path.display())).and_then(|t| crate::project::from_json(&t).map_err(|e| format!("Couldn't open {file}:\n{e}")));
+        let loaded = crate::safefs::read_text(path)
+            .map_err(|e| format!("Couldn't read {}:\n{e}", path.display()))
+            .and_then(|t| crate::project::from_json(&t).map(|l| (l, t)).map_err(|e| format!("Couldn't open {file}:\n{e}")));
         match loaded {
-            Ok(mut l) => {
+            Ok((mut l, text)) => {
                 let (nodes, edges) = (l.graph.nodes.len(), l.graph.edges.len());
                 l.graph.base_dir = path.parent().map(Path::to_path_buf);
                 self.open_graph(l.graph, l.name, true);
@@ -361,6 +367,7 @@ impl App {
                 }
                 self.notes = l.warnings;
                 self.project_path = Some(path.to_path_buf());
+                self.file = Some(crate::folder::WorkflowFile::new(path.to_path_buf(), text));
                 self.remember_project(now);
                 let tail = self.refresh_starter_tools(now);
                 self.show_toast(format!("Opened {file}: {nodes} nodes, {edges} edges{tail}"), now);
@@ -405,10 +412,14 @@ impl App {
                 p
             }
         };
+        if !self.may_write_file(&path, now) {
+            return;
+        }
         let text = crate::project::to_json(&self.graph, &self.workflow_name, &self.workspace);
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file").to_string();
         match crate::safefs::write_atomic(&path, text.as_bytes(), None) {
             Ok(()) => {
+                self.file = Some(crate::folder::WorkflowFile::new(path.clone(), text));
                 self.project_path = Some(path);
                 self.remember_project(now);
                 self.unsaved = false;
@@ -771,7 +782,8 @@ impl App {
         self.poll_run(ui, now);
         self.poll_venv(ui, now);
         self.watch_folder(now, false);
-        if self.folder.is_some() {
+        self.watch_file(now, false);
+        if self.folder.is_some() || self.file.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         }
         let openable = |p: &Path| p.is_dir() || p.extension().is_some_and(|e| e == "py" || e == "json");
@@ -1242,6 +1254,17 @@ mod smoke_tests {
         app.external = Some(vec!["prompts/a.system.md".into()]);
         let t = window_texts(&mut app, Tab::Graph);
         assert!(has(&t, "Reload from disk") && has(&t, "Keep my changes") && has(&t, "Review changes…"), "{t:?}");
+        // a workflow kept in a single file asks the same, without the comparison of a folder's files; the frame that
+        // draws the window is what notices the edit
+        let file = dir.join("single.relay.json");
+        let mut one = demo();
+        std::fs::write(&file, crate::project::to_json(&one.graph, "Single", "W")).unwrap();
+        one.import_file(&file, 0.0);
+        one.mark_dirty(0.0);
+        std::fs::write(&file, crate::project::to_json(&one.graph, "Renamed outside", "W")).unwrap();
+        window_texts(&mut one, Tab::Graph);
+        let t = window_texts(&mut one, Tab::Graph);
+        assert!(has(&t, "single.relay.json changed outside Relay") && has(&t, "Reload from disk") && has(&t, "Keep my changes") && !has(&t, "Review changes…"), "{t:?}");
         // the side-by-side comparison: a change both sides made differently is a conflict that blocks Apply
         app.external = None;
         app.graph.settings.recursion_limit = 31;
