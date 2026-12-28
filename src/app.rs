@@ -1874,17 +1874,7 @@ mod smoke_tests {
         app.open_rundash();
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
-        let mut found = false;
-        for _ in 0..200 {
-            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
-            found = out.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Text(t) if t.galley.text() == "Saved task"));
-            out.textures_delta.clear();
-            if found {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(found, "the saved run was not shown; pick = {:?}", app.rundash.pick);
+        texts_until(&mut app, &ctx, &input, "Saved task");
         assert_eq!(app.rundash.pick, crate::rundash::Pick::Saved(id));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2035,6 +2025,22 @@ mod smoke_tests {
         }
     }
 
+    /// Draw the window until a text on it contains `until`, and return every text shown. The wait is measured in time, not
+    /// in frames, and is longer than a provider may take: frames stay quick on a busy machine while Python starts slowly.
+    fn texts_until(app: &mut App, ctx: &egui::Context, input: &egui::RawInput, until: &str) -> String {
+        let end = std::time::Instant::now() + crate::rundash::exec::TIMEOUT + std::time::Duration::from_secs(15);
+        loop {
+            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
+            let texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|");
+            out.textures_delta.clear();
+            if texts.contains(until) {
+                return texts;
+            }
+            assert!(std::time::Instant::now() < end, "“{until}” was not shown: {texts}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn the_run_viewer_asks_langfuse_when_it_is_the_source_and_says_why_it_cannot() {
         let mut app = demo();
@@ -2043,17 +2049,7 @@ mod smoke_tests {
         app.rundash.source = 1;
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
-        let mut texts = String::new();
-        for _ in 0..300 {
-            let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
-            texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|");
-            out.textures_delta.clear();
-            if texts.contains("Couldn't read the list of runs") {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(texts.contains("Couldn't read the list of runs"), "{texts}");
+        let texts = texts_until(&mut app, &ctx, &input, "Couldn't read the list of runs");
         assert!(!texts.contains("sk-unreachable"));
         assert!(texts.contains("Last 24 hours") && texts.contains("All traces"), "range and workflow filter are offered: {texts}");
     }
@@ -2071,24 +2067,10 @@ mod smoke_tests {
         app.rundash.source = 1;
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() };
-        let shown = |app: &mut App, until: &str| {
-            let mut texts = String::new();
-            for _ in 0..300 {
-                let mut out = ctx.run_ui(input.clone(), |ui| app.app_ui(ui));
-                texts = out.shapes.iter().filter_map(|cs| if let egui::Shape::Text(t) = &cs.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|");
-                out.textures_delta.clear();
-                if texts.contains(until) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            assert!(texts.contains(until), "{texts}");
-            texts
-        };
-        let before = shown(&mut app, "Langfuse needs");
+        let before = texts_until(&mut app, &ctx, &input, "Langfuse needs");
         assert!(before.contains("Profile: Default"), "{before}");
         app.rundash.langfuse_profile = Some(other);
-        let after = shown(&mut app, "Couldn't read the list of runs");
+        let after = texts_until(&mut app, &ctx, &input, "Couldn't read the list of runs");
         assert!(after.contains("Profile: Tracing") && !after.contains("sk-unreachable"), "{after}");
         assert_eq!(app.profile_id(), crate::config::DEFAULT_ID, "the tab still runs with its own profile");
         // in the narrowest window the pickers still leave room for the workflow's name
