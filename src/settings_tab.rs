@@ -248,6 +248,12 @@ impl App {
 
     fn general_page(&mut self, ui: &mut Ui, now: f64) {
         let path = crate::config::settings_path();
+        kit::section(ui, "Version");
+        kit::card(ui, |ui| {
+            ui.label(RichText::new(crate::brand::version_line()).size(13.0).color(pal().ink));
+            kit::hint(ui, "The version of this program. A workflow has its own version, set in State & tools -> Workflow.");
+        });
+        kit::separator(ui);
         kit::section(ui, "Settings file");
         match &path {
             Some(p) => {

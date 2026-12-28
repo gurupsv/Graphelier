@@ -217,6 +217,8 @@ loop.
 **Version.** *State & tools > Workflow > Version* gives the workflow a version of your choice (`1.2.0`), saved with it and
 shown in the top bar; empty shows nothing. Graphelier does not raise it for you, and runs and exported code do not use it.
 
+**App version.** *Settings > General* shows the version of Graphelier itself, from the release it was built from, and `grelay --version` prints it. It is separate from a workflow's version.
+
 ## Canvas, node library and inspector
 
 **For.** Drawing the graph.
@@ -539,7 +541,7 @@ What cannot be mapped is listed in *Import notes*.
 
 ## Command line
 
-`grelay [file.py]`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--show-settings`,
+`grelay [file.py]`, `--version`, `--dump file.py`, `--export file.py|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--show-settings`,
 `--check-tools`, `--update-tools`.
 
 ## Installing and building

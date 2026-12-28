@@ -235,6 +235,10 @@ fn main() -> eframe::Result {
             }
         }
     }
+    if args.get(1).is_some_and(|a| a == "--version" || a == "-V") {
+        println!("{}", brand::version_line());
+        return Ok(());
+    }
     if let Some(code) = project_cli(&args) {
         std::process::exit(code);
     }

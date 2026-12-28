@@ -5,6 +5,7 @@ The `grelay` command opens Graphelier, and runs the import, export and check too
 | Command | What it does |
 | --- | --- |
 | `grelay` | Opens Graphelier. |
+| `grelay --version` | Prints the version of Graphelier (`-V` works too). A workflow's own version is a different thing: see [Name and version](../guide/building-workflows.md#name-and-version). |
 | `grelay FILE` | Opens a `.py` or `.graphelier.json` file. |
 | `grelay --dump file.py` | Prints what the importer understood. |
 | `grelay --export FILE` | Prints the Python that Export would write, for a `.py`, a `.graphelier.json` or a project folder. |

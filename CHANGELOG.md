@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.0)
 
+### Version
+
+Graphelier shows its own version in *Settings > General*, and `grelay --version` prints it. It comes from the version in `Cargo.toml`.
+
 ### Relay is now Graphelier
 
 The app was called Relay before. Only the names changed: your workflows, settings, variables and exported files keep working.

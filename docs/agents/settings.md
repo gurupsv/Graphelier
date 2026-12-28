@@ -65,7 +65,7 @@ tab row, **not a `Doc`** (`App::settings_tab: SettingsState { open, active, page
 inspector hidden), `tabs_ui` shows only a "Settings" header (no Graph / State / Run tabs, no run controls), `status_ui`
 names the settings file, and the canvas shortcuts (Delete, V H C A, Cmd+Enter) are off, so a key never reaches a
 workflow you cannot see. Pages: Profiles (`profiles.rs`, above), Tool library (`toolpage.rs`, [tools.md](tools.md)),
-Team sharing (`sharepage.rs`, [tools.md](tools.md)), General (path, Reveal, Export without secrets =
+Team sharing (`sharepage.rs`, [tools.md](tools.md)), General (app version from `brand::version_line` / `APP_VERSION`, path, Reveal, Export without secrets =
 `Config::without_secrets`, two-step Reset), Python (the chosen interpreter = the active profile's `interpreter` or Auto;
 list with Verify / Remove; Add by path; Detect), Run (auto-stop, moved from the Run options), New workflows
 (`Config::defaults` -> `App::new_graph`, used by New, the + tab, the last-tab-closed blank and New project), Files

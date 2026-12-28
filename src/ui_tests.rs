@@ -555,6 +555,14 @@ fn the_convert_dialog_fits_the_smallest_window() {
     }
 }
 
+#[test]
+fn the_general_settings_page_shows_the_app_version() {
+    let mut app = App::new();
+    app.open_settings(Some(Page::General));
+    let win = Window::new(app);
+    assert!(win.shows(&crate::brand::version_line()), "the app version is not on the General page");
+}
+
 /// Every screen at the smallest window and at the design size: no line of text is painted across another one.
 #[test]
 fn no_screen_paints_text_over_text() {

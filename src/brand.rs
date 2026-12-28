@@ -50,6 +50,15 @@ pub static WRITE: &Names = &GRAPHELIER;
 /// Both sets, the one that wins first.
 pub static ALL: [&Names; 2] = [&GRAPHELIER, &RELAY];
 
+/// The version of this build, from `Cargo.toml`: shown in Settings > General and by `grelay --version`. A workflow's own
+/// version (`Settings::version`) is a different thing and is not this one.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The program's name and version as it states them, e.g. "Graphelier 0.1.0".
+pub fn version_line() -> String {
+    format!("Graphelier {APP_VERSION}")
+}
+
 impl Names {
     /// The names the project in `dir` uses; `None` when it holds none.
     pub fn in_dir(dir: &Path) -> Option<&'static Names> {
@@ -177,6 +186,12 @@ mod tests {
 
     fn vars(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn the_version_line_names_the_app_and_the_version_of_its_package() {
+        assert_eq!(version_line(), format!("Graphelier {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(APP_VERSION.split('.').count(), 3, "a MAJOR.MINOR.PATCH version: {APP_VERSION}");
     }
 
     #[test]
