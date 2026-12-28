@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - target: macos-arm64
-            runner: macos-14 # Apple silicon
+            runner: macos-26 # Apple silicon. GitHub retires old images: see github.com/actions/runner-images
           - target: windows-x64
             runner: windows-latest
     # Bash on every runner: build_production.sh is a bash script (on Windows, Git Bash).
