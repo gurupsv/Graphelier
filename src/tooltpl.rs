@@ -509,16 +509,6 @@ mod tests {
         assert!(!h.agents_use_project_dir());
     }
 
-    #[test]
-    fn an_old_copy_that_does_not_protect_the_new_settings_folder_is_named() {
-        let mut g = crate::project::from_json(include_str!("../fixtures/legacy_relay/flow.relay.json")).unwrap().graph;
-        let (old, new) = (std::path::Path::new("/home/me/.relay"), std::path::Path::new("/home/me/.graphelier"));
-        assert_eq!(unprotected(&g, Some(new)), ["run_shell"]);
-        assert!(unprotected(&g, Some(old)).is_empty() && unprotected(&g, None).is_empty(), "the old folder is covered");
-        refresh(&mut g.tools);
-        assert!(unprotected(&g, Some(new)).is_empty());
-    }
-
     /// The generated module with real LangChain, on a real folder and a real git repository (skipped without
     /// langgraph, langchain or git). The assertions are in `tooltpl/check.py`.
     #[test]

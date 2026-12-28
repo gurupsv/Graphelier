@@ -80,15 +80,13 @@ fn the_tests_named_in_the_docs_exist() {
 // ---- the old name ----------------------------------------------------------------------------------
 
 /// Files that are about the old name, or are old files: anything may be in them.
-const OLD_NAME_FILES: [&str; 7] = ["CHANGELOG.md", "docs/RENAME_PLAN.md", "docs/guide/upgrading.md", "src/brand.rs", "src/convert.rs", "src/legacy_tests.rs", "src/doc_check.rs"];
-/// The same for what is below these, and for the workflows kept in the old single-file format.
-const OLD_NAME_FOLDERS: [&str; 1] = ["fixtures/legacy_relay/"];
+const OLD_NAME_FILES: [&str; 6] = ["CHANGELOG.md", "docs/RENAME_PLAN.md", "docs/guide/upgrading.md", "src/brand.rs", "src/convert.rs", "src/doc_check.rs"];
 
 /// The only ways the old name may appear in the documents and examples a user reads.
-const IN_TEXT: [&str; 22] = [
+const IN_TEXT: [&str; 21] = [
     "called Relay", "Rename Relay to", "update from Relay", "Application Support/Relay", "%APPDATA%\\Relay", "~/.config/relay", "~/.relay", ".relay/", "`.relay`",
     "relay.workflow.json", "relay.layout.json", "relay_run.py", "relay_tools", "relay-workflow:", "RELAY_…", "`RELAY_X`", "`RELAY_CONFIG_DIR`",
-    ".relay.json", ".relay.py", ".relay.new.py", "legacy_relay", "com.relay.workflow-ide",
+    ".relay.json", ".relay.py", ".relay.new.py", "com.relay.workflow-ide",
 ];
 
 /// What the code may name besides: files, formats and keys that others hold. `RELAY_` is a variable a user may have set.
@@ -125,7 +123,7 @@ fn the_old_name_is_only_where_it_is_needed() {
     let mut left = vec![];
     for path in list.lines().filter(|p| root().join(p).is_file()) {
         let old_workflow = path.ends_with(".relay.json") || path.starts_with("workflows/dev_pipeline-trace-");
-        if OLD_NAME_FILES.contains(&path) || OLD_NAME_FOLDERS.iter().any(|d| path.starts_with(d)) || old_workflow {
+        if OLD_NAME_FILES.contains(&path) || old_workflow {
             continue;
         }
         if old_name(path, &[]) {
