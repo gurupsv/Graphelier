@@ -1075,13 +1075,18 @@ except ValueError as error:
         assert!(text.starts_with("flowchart TD") && text.contains("-->|"), "{text}");
         let j = Command::new("python3").arg(dir.join(RUNNER_FILE)).arg("graph").arg(dir.join(projectdir::MANIFEST)).args(["--format", "json"]).current_dir(&dir).output().unwrap();
         assert_eq!(json::parse(&String::from_utf8_lossy(&j.stdout)).unwrap().get("nodes").map(|n| n.arr().len()), Some(g.nodes.len()));
-        // a definition that needs a newer runtime is refused with exit code 2
+        // the definition's number is the oldest runner it works with, and the text says so
         let manifest = dir.join(projectdir::MANIFEST);
+        let v = Command::new("python3").arg(dir.join(RUNNER_FILE)).arg("validate").arg(&manifest).arg("--mock").current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&v.stdout);
+        assert!(text.contains(&format!("needs runtime {} or newer (this runner: {})", crate::brand::WRITE.runtime, projectdir::RUNTIME)), "{text}");
+        // a definition that needs a newer runtime is refused with exit code 2
         let t = std::fs::read_to_string(&manifest).unwrap().replace(&format!("\"runtime\": {}", crate::brand::WRITE.runtime), "\"runtime\": 99");
         std::fs::write(&manifest, t).unwrap();
         let o = Command::new("python3").arg(dir.join(RUNNER_FILE)).arg("validate").arg(&manifest).current_dir(&dir).output().unwrap();
         assert_eq!(o.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&o.stderr).contains("needs runtime 99"));
+        let error = String::from_utf8_lossy(&o.stderr);
+        assert!(error.contains("needs runtime 99") && error.contains(&format!("Export > {})", crate::folder::UPDATE_RUNNER)), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

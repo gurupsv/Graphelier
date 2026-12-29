@@ -368,13 +368,17 @@ fn write_runner(dir: &Path, g: &Graph, names: &Names) -> Result<Vec<String>, Str
     Ok(notes)
 }
 
+/// The Export menu entry that replaces a folder's runner (the menu adds the folder's name). Notes that send people there
+/// use this text; `tools/graphelier_run.py` repeats it.
+pub const UPDATE_RUNNER: &str = "Save and update runner";
+
 /// A word about the runner in `dir`, when it is missing or older than the one Graphelier carries.
 fn runner_hint(dir: &Path, names: &Names) -> Option<String> {
     let Ok(text) = crate::safefs::read_text(&dir.join(names.runner)) else {
-        return Some(format!("no {} yet: Export > Update runner", names.runner));
+        return Some(format!("no {} yet: Export > {UPDATE_RUNNER}", names.runner));
     };
     let (have, ours) = (runtime::version_in(&text)?, runtime::embedded_version()?);
-    (have < ours).then(|| format!("its runner is version {have}, Graphelier has {ours}: Export > Update runner"))
+    (have < ours).then(|| format!("its runner is version {have}, Graphelier has {ours}: Export > {UPDATE_RUNNER}"))
 }
 
 fn snapshot(dir: &Path, keys: impl Iterator<Item = String>) -> Files {
@@ -576,7 +580,7 @@ impl App {
         self.write_folder(&dir, true, now);
     }
 
-    /// Export > "Save and update runner files": the runner of this folder is replaced by the one Graphelier carries.
+    /// Export > "Save and update runner in …/": the runner of this folder is replaced by the one Graphelier carries.
     pub fn update_runner(&mut self, now: f64) {
         match self.folder.as_ref().map(|f| f.dir.clone()) {
             Some(dir) => {
@@ -915,7 +919,7 @@ impl App {
                 let mut v = vec![];
                 match &self.folder {
                     Some(f) => {
-                        v.push((format!("Save and update runner in {}/", dir_name(&f.dir)), true, Act::UpdateRunner));
+                        v.push((format!("{UPDATE_RUNNER} in {}/", dir_name(&f.dir)), true, Act::UpdateRunner));
                         v.push(("Save a copy as a runner project…".to_string(), true, Act::ExportRunner));
                         v.push(("Add GitHub Actions workflow".to_string(), true, Act::AddCi));
                         v.push(("Add langgraph.json (for langgraph dev)".to_string(), true, Act::AddLanggraph));
@@ -1969,7 +1973,7 @@ mod tests {
         let (mut app, dir, _) = project("runner");
         std::fs::write(dir.join(runtime::RUNNER_FILE), "RUNTIME_VERSION = 1  # old\n").unwrap();
         std::fs::write(dir.join(runtime::REQUIREMENTS_FILE), "langgraph==1.2.0\n").unwrap();
-        assert!(runner_hint(&dir, brand::WRITE).is_some_and(|h| h.contains("version 1")));
+        assert!(runner_hint(&dir, brand::WRITE).is_some_and(|h| h.contains("version 1") && h.ends_with("Export > Save and update runner")));
         app.update_runner(20.0);
         assert_eq!(std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)).unwrap(), runtime::GRAPHELIER_RUN_PY);
         let reqs = std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)).unwrap();

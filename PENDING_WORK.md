@@ -137,30 +137,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** add them to `env::PRESETS` (the settings page) or decide which are meant to stay hidden, and say so in the docs.
 * **Where:** `src/env.rs`, `docs/reference/environment.md`.
 
-### P66. `validate` makes a normal runtime number look like a mismatch
-* **Why:** `graphelier_run.py validate` prints `runtime 55 (this runner: 56)`, also for a project just created and in the first
-  step of the Quick start. Nothing is wrong: 55 is the *oldest* runner the project works with, written on purpose
-  (`needed_runtime`) so that older runners keep working. The text does not say so, and the troubleshooting page wrongly
-  explains it as an outdated runner.
-* **What:** say "needs runtime 55 or newer (this runner: 56)", and correct the troubleshooting page. Do not raise the number
-  or re-export the example.
-* **Where:** `tools/graphelier_run.py` (`cmd_validate`), `docs/guide/troubleshooting.md`.
-
-### P67. Minimum Rust version is 1.96, not 1.95; the minimums are not pinned in the code
-* **Why:** the README asked for Rust 1.95. With Rust 1.95.0, `cargo build --release` fails: `parlance` 0.1.2 (pulled in
-  by `eframe` through `fontique`) requires rustc 1.96. With 1.96.0 the release build passes. `Cargo.toml` sets no
-  `rust-version`, and `release.yml` uses whatever Rust the runner has.
-* **What:** the docs now say Rust 1.96 and Python 3.11. Pin `rust-version = "1.96"` in `Cargo.toml` (or lower the minimum by
-  pinning `parlance` lower in `Cargo.lock`). `tests.yml` runs the tests with Rust 1.96.0; keep the two equal.
-* **Where:** `Cargo.toml`, `Cargo.lock`, `README.md`, `docs/guide/install.md`, `docs/guide/settings.md`.
-
-### P68. Messages name a menu item that does not exist
-* **Why:** a project with an older runner stops with `… update the runner (Graphelier: Export > Update runner)`, and the app's
-  own notes about an old or missing runner say the same. The menu item is **Export > Save and update runner in …/**.
-* **What:** use the real label in all five places, and in `docs/USER_FEATURES.md`.
-* **Where:** `tools/graphelier_run.py` (line 318), `src/folder.rs` (lines 365 and 368), `src/runview.rs` (lines 1666 and 1667),
-  `docs/USER_FEATURES.md`.
-
 ## 5. Feature backlog
 
 Larger items, not started unless said.

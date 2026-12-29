@@ -311,7 +311,7 @@ rules: the node's own system prompt comes first, then the text of a **File** in 
   workflow's folder and runs outside it the current folder. **State & tools** says where it looked. `LLM_SHARED_PROMPT_FILE` names a file
   for workflows that set none.
 * Do not use a file you do not trust: models follow what it says, and the text appears in the run log.
-* A project saved by this version needs runner version 43 or later (**Export > Update runner**).
+* A project saved by this version needs runner version 43 or later (**Export > Save and update runner**).
 
 ## AI agent
 

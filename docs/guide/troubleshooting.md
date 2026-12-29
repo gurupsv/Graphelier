@@ -10,8 +10,8 @@ is not here, search this page for a word from it.
 | The status bar says a block **has an unconnected output** | A block's output has no arrow. | Drag an arrow from that output to the next block, or to **End**. |
 | A block **can't be reached from Start** | No arrow leads to it from **Start**, and no handoff does either. | Connect it, or delete it if you don't need it. |
 | **Run options** says the run **needs langgraph, langchain and the provider package installed** | The Python the run uses does not have those packages. | Open **Settings > Python**, press **Verify** on the interpreter, and install the packages listed in [Install](install.md#2-install-the-python-packages). The Run tab's **Python** line shows which interpreter the run uses. |
-| `validate` reports **runtime N (this runner: M)** | The project's runner is older or newer than the one your version of Graphelier carries. The check still passes. | Choose **Export > Save and update runner** in Graphelier, and save. |
-| The runner says `this project needs runtime N, this runner is runtime M` and stops | The same, but the runner is too old to run the project. | Update the runner as above, or copy the newer `runner/graphelier_run.py` into the project. |
+| `validate` reports **needs runtime N or newer (this runner: M)**, or **runtime N (this runner: M)** from an older runner | Nothing is wrong. N is the oldest runner the project works with, and M is the runner you have. | Nothing to do. |
+| The runner says `this project needs runtime N, this runner is runtime M` and stops | The runner is too old to run the project. | Choose **Export > Save and update runner** in Graphelier, or copy the newer `runner/graphelier_run.py` into the project. |
 
 ## A run fails or stops
 
@@ -72,7 +72,7 @@ patches your source instead of regenerating it. Not every file comes back byte f
 the graphs are equal. Anything Graphelier cannot map is listed in the **Import notes** card on the canvas.
 
 **Why does an old project show a runtime message?**
-The runner in the project is from an older version. Choose **Export > Save and update runner**. The workflow itself is not
+If the message says to update the runner, the runner in the project is from an older version. Choose **Export > Save and update runner**. The workflow itself is not
 changed.
 
 **Is Windows supported?**

@@ -1663,8 +1663,8 @@ impl App {
         let mut s = format!("builds the graph from the workflow definition with the runtime (version {ours}), the code CI runs");
         if let Some(f) = &self.folder {
             match crate::safefs::read_text(&f.dir.join(f.names.runner)).ok().and_then(|t| crate::runtime::version_in(&t)) {
-                Some(v) if v != ours => s.push_str(&format!(" · this folder's runner is version {v}: Export > Update runner makes CI use the same")),
-                None => s.push_str(&format!(" · this folder has no {} yet: Export > Update runner", f.names.runner)),
+                Some(v) if v != ours => s.push_str(&format!(" · this folder's runner is version {v}: Export > {} makes CI use the same", crate::folder::UPDATE_RUNNER)),
+                None => s.push_str(&format!(" · this folder has no {} yet: Export > {}", f.names.runner, crate::folder::UPDATE_RUNNER)),
                 _ => {}
             }
         }

@@ -31,6 +31,19 @@ fn the_file_map_lists_every_source_file() {
     assert!(missing.is_empty(), "not in the file map of AGENTS.md: {missing:?}");
 }
 
+/// The docs promise the oldest Rust that `Cargo.toml` accepts, and CI runs the tests with exactly that one.
+#[test]
+fn the_oldest_rust_is_the_same_everywhere() {
+    let oldest = env!("CARGO_PKG_RUST_VERSION");
+    for (file, text) in [
+        ("README.md", format!("[Rust](https://rustup.rs) {oldest} or newer")),
+        ("docs/guide/install.md", format!("[Rust](https://rustup.rs) | {oldest} or newer")),
+        (".github/workflows/tests.yml", format!("RUST_VERSION: \"{oldest}.0\"")),
+    ] {
+        assert!(read(&root().join(file)).contains(&text), "{file} does not say {text}");
+    }
+}
+
 /// A test that makes its own folder in the temporary folder leaves it there when it fails.
 #[test]
 fn tests_write_only_into_the_folder_that_is_removed() {
