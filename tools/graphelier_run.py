@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 56  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 57  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -2483,9 +2483,15 @@ def _mcp_tools(name, server):
             raise ValueError(f"MCP server {name}: GRELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
         async def limited():
+            clock = asyncio.get_running_loop().time
+            started = clock()
             try:
                 return await asyncio.wait_for(coro, seconds)
-            except asyncio.TimeoutError:
+            except Exception as e:
+                # a client stopped by the limit may raise an error of its own instead of the timeout
+                late = seconds is not None and clock() - started >= seconds
+                if not late and not isinstance(e, asyncio.TimeoutError):
+                    raise
                 raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRELAY_MCP_TIMEOUT)") from None
 
         if loop is not None:  # a kept session lives on its own loop
