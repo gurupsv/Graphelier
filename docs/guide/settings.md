@@ -90,7 +90,8 @@ get to **Settings > General > Updates**.
 - **Check now** looks at once and shows a problem if there is one. The daily check stays quiet when it fails, and tries again
   after an hour.
 - **Update to …** (the installed macOS app) downloads the installer, compares it with the checksum in the release, and opens
-  it. Follow its steps, save your work, then quit Graphelier and start it again.
+  it. Follow its steps. Graphelier then restarts with the new version and opens the same workflows again. With unsaved changes or
+  a run in progress it does not restart by itself: press **Restart now** there when you are ready.
 - **Open the release page** is the way on Windows and Linux, and for a program you built yourself.
 - **Check for a new version once a day** turns the daily check on or off. `GRELAY_UPDATE_CHECK=0` turns it off as well.
 

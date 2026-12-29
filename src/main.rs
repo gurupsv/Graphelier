@@ -288,13 +288,17 @@ fn main() -> eframe::Result {
             app.tell_about_folder(moved, 0.0);
             // Also before the first frame: opening a file fits the graph to the window, in points of the chosen size.
             theme::apply_size(&cc.egui_ctx, app.config.text_size);
+            let args: Vec<_> = std::env::args_os().collect();
             // `grelay path/to/graph.py` opens that file straight away.
-            if let Some(path) = std::env::args_os().nth(1) {
-                app.import_file(std::path::Path::new(&path), 0.0);
+            if let Some((front, paths)) = update::reopen_args(&args) {
+                app.reopen(front, paths, 0.0);
+            } else if let Some(path) = args.get(1) {
+                app.import_file(std::path::Path::new(path), 0.0);
             }
             Ok(Box::new(app))
         }),
     );
     safefs::remove_runtime_dir();
+    update::relaunch();
     result
 }

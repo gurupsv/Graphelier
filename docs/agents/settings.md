@@ -77,13 +77,17 @@ polled each frame). The Models and History pages of the design are not built
 
 ### `src/update.rs`
 
-The check for a new version (General page, `updates_section`; notice in `status_ui`). `App::poll_update` runs every frame: it
+The check for a new version (General page, `updates_section`; notice in `status_ui`). `App::poll_update` runs before every frame: it
 takes the answer of the one running job, or starts the daily check when `config.update_auto` is on, `GRELAY_UPDATE_CHECK` is not
 `0` and `update_checked` is a day old. Jobs run on a thread and use the system's `curl` (`-q`, https only) and `shasum`.
 * `read_release` accepts an installer only at this repository's release address and with a SHA-256 digest. `accept` removes a
   download whose size or checksum differs. Nothing is downloaded without a click.
 * *Update* shows only in a macOS app bundle (`can_install`); elsewhere the button opens the release page. The names in
   `installers` must match what `build_production.sh` writes.
+* After the installer is opened, `wait_for` looks once a second (on a thread) whether `/Applications/Graphelier.app` has the new version and a valid
+  signature. Then `update_is_installed` restarts, unless `restart_waits_for` names a run or unsaved work: the button *Restart now*
+  does it then, through the usual quit question. `on_exit` keeps the open paths (`reopen_list`), and `relaunch`, the last call of
+  `main`, starts the new app with `--reopen N PATH...`. `poll_update` runs in `App::logic`, which also runs while the window is hidden.
 * A failed daily check is silent; a failed click sets `State::error`. Tests start no job (`cfg!(test)`);
   `cargo test live_release -- --ignored` uses the real release.
 

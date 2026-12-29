@@ -380,8 +380,8 @@ impl App {
             }
             Tab::StateSchema => {}
         }
-        if let Some(version) = self.update_found() {
-            let label = format!("Graphelier {version} is available");
+        if let Some(version) = self.update_installed().or(self.update_found()) {
+            let label = if self.update_installed().is_some() { format!("Restart to use Graphelier {version}") } else { format!("Graphelier {version} is available") };
             let r = text(&p, pos2(free, cy), Align2::RIGHT_CENTER, &label, 11.0, W::Semi, false, pal().primary);
             if button(ui, r.expand2(vec2(4.0, 6.0)), "update_available").on_hover_text("Show it in Settings > General").clicked() {
                 self.open_settings(Some(crate::settings_tab::Page::General));

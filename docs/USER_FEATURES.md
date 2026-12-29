@@ -223,9 +223,10 @@ shown in the top bar; empty shows nothing. Graphelier does not raise it for you,
 General > Updates*, where *Check now* asks at once. In the installed macOS app, *Update to …* downloads the installer, compares its
 checksum with the release's and opens it; elsewhere *Open the release page* leads to the files. Nothing is downloaded without a
 click. The daily check is on by default; the switch below the buttons or `GRELAY_UPDATE_CHECK=0` turns it off. **Limits.** Betas
-are not offered. The installer is not signed, so the checksum finds a damaged download but not a false release. Restart
-Graphelier yourself after installing. Tested against v0.1.1: the installer was downloaded, checked and opened, and it
-installs the app on a Mac. Not tried: the button itself in the running app.
+are not offered. The installer is not signed, so the checksum finds a damaged download but not a false release. When the
+installer is done, Graphelier restarts by itself with the same saved workflows open; with unsaved changes or a run in progress it
+waits for *Restart now*. Workflows that were never saved are not reopened. The update from 0.1.1 to 0.1.2 was done with the button; the restart
+was tried with a stand-in for the installer.
 
 ## Canvas, node library and inspector
 

@@ -1,13 +1,15 @@
 //! A newer version of Graphelier: asks GitHub for the latest release (once a day, or on a click) and, on a click only, gets
-//! the macOS installer, checks it and opens it. Elsewhere, and in a build that is not an installed app, the user is sent to
-//! the release page. The system's `curl` does the requests, so no HTTP crate is needed. Tests never start one.
+//! the macOS installer, checks it and opens it. Once the new version is installed, Graphelier restarts with it. Elsewhere, and in
+//! a build that is not an installed app, the user is sent to the release page. The system's `curl` does the requests, so no HTTP crate is needed. Tests never start one.
 
 use std::cmp::Ordering;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::{Arc, OnceLock};
 
-use egui::{RichText, Ui};
+use egui::{Context, RichText, Ui};
 
 use crate::app::App;
 use crate::brand::APP_VERSION;
@@ -21,6 +23,12 @@ const DAY: u64 = 24 * 3600;
 const RETRY: f64 = 3600.0;
 /// An installer larger than this is not ours.
 const MAX_BYTES: u64 = 300_000_000;
+/// Where the installer puts the app (`build_production.sh`, `package_pkg`), wherever this program runs from.
+const INSTALLED_APP: &str = "/Applications/Graphelier.app";
+/// `grelay --reopen N PATH...` opens these workflows with number N (from 0) in front: how a restart gets its tabs back.
+const REOPEN: &str = "--reopen";
+/// What the new version is started with. Set when the window has closed for a restart.
+static RESTART: OnceLock<Vec<OsString>> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq)]
 struct Asset {
@@ -55,6 +63,12 @@ pub struct State {
     job: Option<(Job, Receiver<Result<Done, String>>)>,
     error: Option<String>,
     opened: Option<String>,
+    /// Answers once the version in `opened` is installed. The thread behind it ends when the `Arc` is gone.
+    waiting: Option<(Receiver<()>, Arc<()>)>,
+    /// This version is installed, and this older program still runs.
+    installed: Option<String>,
+    /// The window is closing to start the installed version.
+    restart: bool,
     /// When the daily check is next looked at, in seconds of the window's clock.
     next_look: f64,
 }
@@ -260,6 +274,54 @@ fn install() -> Result<Done, String> {
     Ok(Done::Opened(r.version))
 }
 
+// ---- the restart -------------------------------------------------------------------------------------
+
+/// The version in an app's `Info.plist`, which `build_production.sh` writes as XML.
+fn bundle_version(app: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let value = text.split_once("<key>CFBundleShortVersionString</key>")?.1.trim_start().strip_prefix("<string>")?;
+    Some(value.split_once("</string>")?.0.trim().to_string())
+}
+
+/// Whether `version` is completely in place: a half-copied app has no valid signature.
+fn is_installed(app: &Path, version: &str) -> bool {
+    bundle_version(app).as_deref() == Some(version)
+        && Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(app).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// Tells when the installer is done, and wakes the window, which may be hidden behind the installer.
+fn wait_for(app: PathBuf, version: String, ctx: Context) -> (Receiver<()>, Arc<()>) {
+    let ((tx, rx), wanted) = (channel(), Arc::new(()));
+    let still = Arc::downgrade(&wanted);
+    std::thread::spawn(move || {
+        while still.strong_count() > 0 {
+            if is_installed(&app, &version) {
+                let _ = tx.send(());
+                ctx.request_repaint();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
+    (rx, wanted)
+}
+
+/// The workflows a restart asked for, and which one was in front. `None` for any other command line.
+pub fn reopen_args(args: &[OsString]) -> Option<(usize, &[OsString])> {
+    let (flag, rest) = (args.get(1)?, args.get(2..)?);
+    (flag == REOPEN).then(|| rest.split_first().map_or((0, rest), |(n, paths)| (n.to_str().and_then(|n| n.parse().ok()).unwrap_or(0), paths)))
+}
+
+/// The last thing this program does: start the installed version, if the window closed for that.
+pub fn relaunch() {
+    let Some(args) = RESTART.get() else { return };
+    // `-n`: this program is still running, and without it macOS would only bring it to the front
+    let started = Command::new("/usr/bin/open").args(["-n", INSTALLED_APP, "--args"]).args(args).stdin(Stdio::null()).status();
+    if !started.is_ok_and(|s| s.success()) {
+        eprintln!("error: couldn't start {INSTALLED_APP}. Open it yourself");
+    }
+}
+
 // ---- the app -----------------------------------------------------------------------------------------
 
 /// Whether a day has passed since `checked` (seconds since 1970). A time in the future is a clock that was wrong.
@@ -296,6 +358,7 @@ impl App {
         self.update.job = Some((job, rx));
         self.update.error = None;
         self.update.opened = None;
+        self.update.waiting = None;
         if cfg!(test) {
             std::mem::forget(tx); // tests stay offline: the job never answers
             return;
@@ -325,13 +388,103 @@ impl App {
         }
     }
 
-    /// Every frame: take the answer of a running check or download, and start the daily check when it is due.
-    pub fn poll_update(&mut self, ui: &Ui, now: f64) {
+    /// Why Graphelier does not restart without being asked.
+    fn restart_waits_for(&self) -> Option<&'static str> {
+        if (0..self.doc_count()).any(|i| self.doc_running(i)) {
+            Some("A run is in progress, and a restart would stop it.")
+        } else if (0..self.doc_count()).any(|i| self.doc_title(i).1) {
+            Some("Save your work first.")
+        } else {
+            None
+        }
+    }
+
+    /// Close the window like Quit does (unsaved work is asked about), then start the installed version.
+    fn restart(&mut self, ctx: &Context) {
+        self.update.restart = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Whether the window is closing for a restart; words the question about unsaved work.
+    pub fn restarting(&self) -> bool {
+        self.update.restart
+    }
+
+    pub fn cancel_restart(&mut self) {
+        self.update.restart = false;
+    }
+
+    /// The version that is installed and waits for a restart.
+    pub fn update_installed(&self) -> Option<&str> {
+        self.update.installed.as_deref()
+    }
+
+    /// The window has closed: keep what `relaunch` needs.
+    pub fn remember_restart(&self) {
+        if self.update.restart {
+            let _ = RESTART.set(self.reopen_list());
+        }
+    }
+
+    fn reopen_list(&self) -> Vec<OsString> {
+        let (mut front, mut paths) = (0, vec![]);
+        for i in 0..self.doc_count() {
+            if let Some(p) = self.doc_path(i) {
+                if i == self.active {
+                    front = paths.len();
+                }
+                paths.push(std::path::absolute(&p).unwrap_or(p).into_os_string());
+            }
+        }
+        [REOPEN.into(), front.to_string().into()].into_iter().chain(paths).collect()
+    }
+
+    /// Open what an earlier version had open before it restarted.
+    pub fn reopen(&mut self, front: usize, paths: &[OsString], now: f64) {
+        for p in paths.iter().map(Path::new).filter(|p| p.exists()) {
+            self.import_file(p, now);
+        }
+        if let Some(i) = paths.get(front).and_then(|p| self.find_doc_by_path(Path::new(p))) {
+            self.switch_to(i);
+        }
+        self.show_toast(format!("Graphelier {APP_VERSION} is installed"), now);
+    }
+
+    /// As if the installer of `version` had been opened and has finished.
+    #[cfg(test)]
+    pub fn installed_for_test(&mut self, version: &str, ctx: &Context) {
+        let (tx, rx) = channel();
+        self.update.opened = Some(version.into());
+        self.update.waiting = Some((rx, Arc::new(())));
+        self.poll_update(ctx, 1.0);
+        assert!(self.update.opened.is_some() && self.update.installed.is_none(), "nothing happens before the installer is done");
+        tx.send(()).unwrap();
+        self.poll_update(ctx, 1.0);
+    }
+
+    fn update_is_installed(&mut self, ctx: &Context, now: f64) {
+        self.update.waiting = None;
+        let Some(version) = self.update.opened.take() else { return };
+        match self.restart_waits_for() {
+            None => self.restart(ctx),
+            Some(why) => self.show_toast(format!("Graphelier {version} is installed. {why} Then restart in Settings > General"), now),
+        }
+        self.update.installed = Some(version);
+    }
+
+    /// Every frame, also while the window is hidden (behind the installer, say): take the answer of a running check or
+    /// download, restart when the installer is done, and start the daily check when it is due.
+    pub fn poll_update(&mut self, ctx: &Context, now: f64) {
+        match (&self.update.opened, &self.update.waiting) {
+            (Some(v), None) if !cfg!(test) => self.update.waiting = Some(wait_for(INSTALLED_APP.into(), v.clone(), ctx.clone())),
+            (Some(_), Some((rx, _))) if rx.try_recv().is_ok() => self.update_is_installed(ctx, now),
+            _ => {}
+        }
         if let Some((job, rx)) = &self.update.job {
             let (job, answer) = (*job, rx.try_recv());
             let result = match answer {
                 Err(TryRecvError::Empty) => {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
                     return;
                 }
                 Ok(r) => r,
@@ -339,6 +492,7 @@ impl App {
             };
             self.update.job = None;
             self.update_job_done(job, result, now);
+            ctx.request_repaint(); // the next look starts to wait for the installer
             return;
         }
         if now < self.update.next_look || cfg!(test) {
@@ -356,16 +510,21 @@ impl App {
         let found = self.update_found().map(str::to_string);
         let checked = self.config.update_checked;
         let job = self.update.job.as_ref().map(|(j, _)| *j);
+        let installed = self.update.installed.clone();
         let line = match (&job, &self.update.opened, &found) {
+            _ if installed.is_some() => format!("Version {} is installed. Restart Graphelier to use it.", installed.as_deref().unwrap_or_default()),
             (Some(Job::Check { .. }), ..) => "Checking for a new version…".to_string(),
             (Some(Job::Install), ..) => "Downloading the update…".to_string(),
-            (None, Some(v), _) => format!("The installer of version {v} is open. Follow its steps, then quit Graphelier and start it again."),
+            (None, Some(v), _) => format!("The installer of version {v} is open. Follow its steps. Graphelier then restarts by itself."),
             (None, None, Some(v)) => format!("Version {v} is available."),
             (None, None, None) if checked == 0 => "Not checked yet.".to_string(),
             (None, None, None) => "You have the newest version.".to_string(),
         };
         kit::card(ui, |ui| {
             ui.label(RichText::new(line).size(12.5).color(pal().ink));
+            if let Some(why) = installed.as_ref().and_then(|_| self.restart_waits_for()) {
+                kit::hint(ui, why);
+            }
             if checked > 0 && job.is_none() {
                 kit::hint(ui, &format!("Last checked {}.", ago(checked, crate::history::unix_now())));
             }
@@ -376,7 +535,11 @@ impl App {
         ui.add_space(6.0);
         ui.add_enabled_ui(job.is_none(), |ui| {
             ui.horizontal(|ui| {
-                if let Some(v) = &found {
+                if installed.is_some() {
+                    if kit::button(ui, "Restart now", true, false) {
+                        self.restart(ui.ctx());
+                    }
+                } else if let Some(v) = &found {
                     if can_install() && kit::button(ui, &format!("Update to {v}…"), true, false) {
                         self.start_update_job(Job::Install);
                     }
@@ -395,7 +558,7 @@ impl App {
         } else if kit::check(ui, &mut self.config.update_auto, "Check for a new version once a day") {
             self.save_config(now);
         }
-        kit::hint(ui, "A check asks GitHub for the newest release. It sends nothing about you or your workflows. Nothing is downloaded or installed until you click.");
+        kit::hint(ui, "A check asks GitHub for the newest release. It sends nothing about you or your workflows. Nothing is downloaded or installed until you click. After an update, Graphelier restarts with the same workflows open.");
     }
 }
 
@@ -491,6 +654,67 @@ mod tests {
         for exe in ["/src/target/release/grelay", "/usr/local/bin/grelay", "/x/Contents/MacOS/grelay", "grelay", "/"] {
             assert!(!in_app_bundle(Path::new(exe)), "{exe}");
         }
+    }
+
+    #[test]
+    fn a_finished_installer_restarts_an_app_with_nothing_to_lose() {
+        let ctx = Context::default();
+        let mut app = App::new();
+        app.installed_for_test("999.0.0", &ctx);
+        assert!(app.restarting() && app.update_installed() == Some("999.0.0"));
+        // a run is not stopped without being asked
+        let mut app = App::new();
+        app.run.status = crate::runview::RunStatus::Running;
+        app.installed_for_test("999.0.0", &ctx);
+        assert!(!app.restarting() && app.restart_waits_for().is_some_and(|w| w.contains("run")));
+        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("999.0.0 is installed")));
+    }
+
+    #[test]
+    fn a_restart_opens_the_same_workflows_with_the_same_one_in_front() {
+        let dir = crate::safefs::test_dir().join("reopen after update");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = ["one.py", "two.py", "three.py"].map(|n| dir.join(n));
+        for f in &files {
+            std::fs::write(f, include_str!("../fixtures/react_agent.py")).unwrap();
+        }
+        let mut app = App::new();
+        files.iter().for_each(|f| app.import_file(f, 0.0));
+        app.open_graph(crate::docs::blank_graph(), "Never saved".into(), false);
+        app.switch_to(app.find_doc_by_path(&files[1]).unwrap());
+        let mut args: Vec<OsString> = vec!["grelay".into()];
+        args.extend(app.reopen_list());
+        std::fs::remove_file(&files[0]).unwrap(); // gone in the meantime: left out, without an error
+        let (front, paths) = reopen_args(&args).unwrap();
+        assert_eq!((front, paths.len()), (1, 3));
+        let mut new = App::new();
+        new.reopen(front, paths, 0.0);
+        assert!(new.open_error.is_none() && new.find_doc_by_path(&files[2]).is_some());
+        assert_eq!(new.find_doc_by_path(&files[1]), Some(new.active));
+
+        let line = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(reopen_args(&line(&["grelay"])).is_none() && reopen_args(&line(&["grelay", "a.py"])).is_none());
+        assert_eq!(reopen_args(&line(&["grelay", "--reopen"])), Some((0, &[][..])));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_counts_as_installed_only_with_its_version_and_a_valid_signature() {
+        let app = crate::safefs::test_dir().join("installed/Graphelier.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        assert!(!is_installed(&app, "0.2.0"), "not there yet");
+        // the lines as `build_production.sh` writes them
+        let script = include_str!("../build_production.sh");
+        let start = script.find("<?xml version=\"1.0\" encoding=\"UTF-8\"?>").unwrap();
+        let plist = &script[start..start + script[start..].find("</plist>").unwrap() + 9];
+        std::fs::write(app.join("Contents/Info.plist"), plist.replace("$VERSION", "0.2.0").replace("$BIN", "grelay").replace("$BUNDLE_ID", "test.graphelier").replace("$APP_NAME", "Graphelier")).unwrap();
+        std::fs::copy("/usr/bin/true", app.join("Contents/MacOS/grelay")).unwrap();
+        assert_eq!(bundle_version(&app).as_deref(), Some("0.2.0"));
+        assert!(!is_installed(&app, "0.2.0"), "not signed: still being copied");
+        assert!(Command::new("/usr/bin/codesign").args(["--force", "--deep", "--sign", "-"]).arg(&app).stderr(Stdio::null()).status().unwrap().success());
+        assert!(is_installed(&app, "0.2.0") && !is_installed(&app, "0.3.0"));
+        std::fs::remove_dir_all(app.parent().unwrap()).unwrap();
     }
 
     #[test]

@@ -158,6 +158,12 @@ impl App {
         }
     }
 
+    /// What to open to get tab `i` back: its project folder or file, or the imported source.
+    pub fn doc_path(&self, i: usize) -> Option<PathBuf> {
+        let (path, graph) = if i == self.active { (&self.project_path, &self.graph) } else { self.docs.get(i).map(|d| (&d.project_path, &d.graph))? };
+        path.clone().or_else(|| graph.provenance.as_ref()?.path.clone())
+    }
+
     /// Whether a run is in progress in tab `i`.
     pub fn doc_running(&self, i: usize) -> bool {
         if i == self.active {

@@ -644,6 +644,16 @@ pub fn button(ui: &Ui, rect: Rect, id: &str) -> Response {
 }
 
 impl eframe::App for App {
+    /// Runs before every `ui`, and also while the window is hidden.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = ctx.input(|i| i.time);
+        self.poll_update(ctx, now);
+    }
+
+    fn on_exit(&mut self) {
+        self.remember_restart();
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.app_ui(ui);
     }
@@ -774,7 +784,6 @@ impl App {
         }
         self.poll_run(ui, now);
         self.poll_venv(ui, now);
-        self.poll_update(ui, now);
         self.watch_folder(now, false);
         self.watch_file(now, false);
         if self.folder.is_some() || self.file.is_some() {
@@ -939,14 +948,16 @@ impl App {
         let titles = self.unsaved_titles();
         if titles.is_empty() {
             self.pending = None; // saved in the meantime
+            self.cancel_restart();
             return;
         }
         const SHOWN: usize = 10;
+        let restart = self.restarting();
         let mut discard = false;
         let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
         egui::Modal::new(Id::unique("quit_confirm")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Quit Graphelier?").size(16.0).strong().semi(ui));
+            ui.label(egui::RichText::new(if restart { "Restart Graphelier?" } else { "Quit Graphelier?" }).size(16.0).strong().semi(ui));
             ui.add_space(6.0);
             ui.label("These workflows have changes that haven't been saved:");
             for title in titles.iter().take(SHOWN) {
@@ -957,7 +968,7 @@ impl App {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                discard = ui.button("Discard and quit").clicked();
+                discard = ui.button(if restart { "Discard and restart" } else { "Discard and quit" }).clicked();
                 cancel |= ui.button("Cancel").clicked();
             });
         });
@@ -967,6 +978,7 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         } else if cancel {
             self.pending = None;
+            self.cancel_restart();
         }
     }
 
@@ -1650,6 +1662,26 @@ mod smoke_tests {
         assert!(sent.contains(&Close), "{sent:?}");
         let (sent, _) = window_frame(&mut app, &ctx, true, vec![]);
         assert!(!sent.contains(&CancelClose), "the confirmed close goes through");
+    }
+
+    #[test]
+    fn a_restart_asks_about_unsaved_tabs_and_cancel_forgets_it() {
+        use egui::ViewportCommand::{CancelClose, Close};
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        app.mark_dirty(0.0);
+        app.installed_for_test("999.0.0", &ctx);
+        assert!(!app.restarting() && app.update_installed() == Some("999.0.0"), "unsaved work: no restart by itself");
+        app.open_settings(Some(crate::settings_tab::Page::General));
+        let sent = click_button(&mut app, &ctx, "Restart now");
+        assert!(sent.contains(&Close) && app.restarting());
+        assert!(window_frame(&mut app, &ctx, true, vec![]).0.contains(&CancelClose));
+        click_button(&mut app, &ctx, "Cancel");
+        assert!(!app.restarting() && app.pending.is_none(), "a later Quit only quits");
+        app.pending = None;
+        click_button(&mut app, &ctx, "Restart now");
+        window_frame(&mut app, &ctx, true, vec![]);
+        assert!(click_button(&mut app, &ctx, "Discard and restart").contains(&Close) && app.restarting());
     }
 
     #[test]

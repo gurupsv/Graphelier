@@ -1,5 +1,10 @@
 # Release notes
 
+## Not released yet
+
+- **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
+  unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
+
 ## 0.1.2 (29 December 2026)
 
 ### Before you update
