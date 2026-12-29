@@ -250,7 +250,7 @@ Graphelier's own templates act as a read-only library whose revision is the numb
 copy's name is not its library id). A workflow saved before origins existed is linked on open when a tool is exactly a shipped version (an edited one is left alone and gets
 *Link to Graphelier's template*). **Opening a workflow refreshes untouched copies** (`tooltpl::refresh`, called by `App::refresh_starter_tools` from `open_project` and
 `open_folder`): a copy whose hash still equals its origin's and whose template has a higher revision is replaced by that revision (the workflow's name for it is kept), the tab
-is marked unsaved and the toast says what moved ("code_calls v1 → v2 … (unsaved)"); nothing is written until Save, so `git diff` shows the change and closing without saving
+is marked unsaved and a sticky toast says what moved ("Updated code_calls v1 → v2 … (unsaved)", clamped to the canvas and wrapped, since a list of tools can be long), staying until the user closes it because a fleeting one is too easy to miss); nothing is written until Save, so `git diff` shows the change and closing without saving
 undoes it. Never refreshed: an edited copy (it keeps its *Update* / *Show changes* buttons), a detached one, a library tool (manual *Update* only), and a copy taken at a
 higher revision than this Graphelier has. The loaders (`from_json`, `from_files`) and the command-line modes do not refresh, they only read. `toolsync.rs` does the same for saved workflows
 without a window: `grelay --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `grelay --update-tools PATH...` (untouched copies of Graphelier's templates, and of library

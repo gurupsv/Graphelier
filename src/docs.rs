@@ -269,6 +269,13 @@ impl App {
         if i >= self.docs.len() {
             return;
         }
+        // A sticky tip is about the project it was raised for, so that project's tab closing takes the tip with it.
+        // The active tab's path lives on `App`, any other tab's on its `Doc`.
+        let closing = if i == self.active { self.project_path.clone() } else { self.docs[i].project_path.clone() };
+        if self.tip_project.is_some() && closing == self.tip_project && self.toast.as_ref().is_some_and(|t| t.2) {
+            self.toast = None;
+            self.tip_project = None;
+        }
         if self.docs.len() == 1 {
             let run = RunState::new();
             self.install(Doc::new(self.new_graph(), "Untitled workflow".into(), run));

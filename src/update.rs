@@ -667,7 +667,7 @@ mod tests {
         app.run.status = crate::runview::RunStatus::Running;
         app.installed_for_test("999.0.0", &ctx);
         assert!(!app.restarting() && app.restart_waits_for().is_some_and(|w| w.contains("run")));
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("999.0.0 is installed")));
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("999.0.0 is installed")));
     }
 
     #[test]

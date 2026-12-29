@@ -80,8 +80,9 @@ entry point, window options, CLI modes (--dump, --export, --export-project, --va
 
 ### `src/app.rs`
 
-App state, top-level frame layout, shortcuts, toast, unsaved-close and open-error modals, import notes card,
-drag-and-drop, Import entry points
+App state, top-level frame layout, shortcuts, toast (ordinary ones expire after 3.5 s; a sticky one, with a ×, stays
+until closed and wraps inside the canvas — the tools-updated tip after an Open), unsaved-close and open-error modals,
+import notes card, drag-and-drop, Import entry points
 
 ### `src/theme.rs`
 

@@ -432,8 +432,8 @@ its prompts*. **List tools** starts or contacts the server and lets you tick the
 it is current, edited or behind (*Update*, *Save to library*, *Revert*, *Show changes*, *Detach*). *Tool source:
 Package (graphelier_tools)* imports them from a package (*Build tool package…*). *Workflows* updates outdated copies.
 Command line: `grelay --check-tools PATH...` (exit 1 when outdated), `grelay --update-tools PATH...`, `--library DIR`.
-Graphelier's starter tools are versioned too: untouched copies update on open (unsaved until you save); edited ones are
-never replaced without a click.
+Graphelier's starter tools are versioned too: untouched copies update on open (unsaved until you save) and a notice at the
+bottom of the canvas names what moved and stays until you close it; edited ones are never replaced without a click.
 
 ## Team sharing
 

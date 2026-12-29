@@ -868,7 +868,7 @@ mod tests {
             assert_eq!(t.code, crate::tooltpl::starter_named(n).unwrap().def.code, "{n}");
         }
         assert!(app.unsaved, "the refresh is a change the user can see in a diff, not a write behind their back");
-        let toast = app.toast.clone().map(|(m, _)| m).unwrap_or_default();
+        let toast = app.toast.clone().map(|(m, _, _)| m).unwrap_or_default();
         let moved = |n: &str| format!("{n} v1 → v{}", crate::tooltpl::rev(n));
         assert!(toast.contains(&moved("code_explore")) && toast.contains(&moved("code_tests")) && toast.contains("(unsaved)"), "{toast}");
         assert_eq!(std::fs::read_to_string(dir.join(crate::projectdir::MANIFEST)).unwrap(), files[crate::projectdir::MANIFEST], "the file on disk is untouched until Save");
@@ -879,6 +879,8 @@ mod tests {
         let mut single = App::new();
         single.import_file(&file, 1.0);
         assert!(single.open_error.is_none() && single.unsaved && stale(&single.graph).is_empty(), "{:?}", single.open_error);
+        // the single-file open shows the same sticky tip as the folder open
+        assert!(single.toast.as_ref().is_some_and(|(m, _, s)| *s && m.starts_with("Updated ")), "{:?}", single.toast);
 
         // 3. a workflow that is already current opens as clean as before
         let mut clean = App::new();
@@ -887,7 +889,7 @@ mod tests {
         crate::projectdir::write_dir(&dir2, &files, &Default::default()).unwrap();
         clean.open_folder(&dir2, 1.0);
         assert!(!clean.unsaved, "nothing to refresh, nothing to save");
-        assert!(!clean.toast.clone().map(|(m, _)| m).unwrap_or_default().contains("updated"));
+        assert!(!clean.toast.clone().map(|(m, _, _)| m).unwrap_or_default().contains("updated"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -910,7 +912,7 @@ mod tests {
         assert!(t.iter().any(|x| x.contains("gone") && x.contains("couldn't")) || t.iter().any(|x| x.contains("gone")), "a missing workflow is listed with its path: {t:?}");
         // one click
         app.update_workflows(std::slice::from_ref(&dir), 1.0);
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Updated 4 tools in 1 workflow") && m.contains(&format!("code_tests v1 → v{}", crate::tooltpl::rev("code_tests")))), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("Updated 4 tools in 1 workflow") && m.contains(&format!("code_tests v1 → v{}", crate::tooltpl::rev("code_tests")))), "{:?}", app.toast);
         let t = page_texts(&mut app);
         assert!(!t.iter().any(|x| x.starts_with("Update all")) && has(&t, "up to date"), "{t:?}");
         // opening a workflow puts it first in the list, and an open one is not updated behind its tab's back

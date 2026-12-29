@@ -471,8 +471,8 @@ impl App {
                 self.remember_project(now);
                 self.last_location = dir.parent().map(Path::to_path_buf);
                 let tail = hint.map_or(String::new(), |h| format!(" · {h}"));
-                let tail = format!("{tail}{}", self.refresh_starter_tools(now));
                 self.show_toast(format!("Opened {}: {nodes} nodes, {edges} edges{tail}", dir_name(&dir)), now);
+                self.refresh_starter_tools(now);
             }
             Err(e) => self.open_error = Some(format!("Couldn't open {}:\n{e}", dir.display())),
         }
@@ -1506,7 +1506,7 @@ mod tests {
         std::fs::write(&yml, "# edited\n").unwrap();
         app.add_ci(1.0);
         assert_eq!(std::fs::read_to_string(&yml).unwrap(), "# edited\n");
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("already exists")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("already exists")), "{:?}", app.toast);
         // the entry point of langgraph.json builds the graph of the definition (when LangGraph is installed)
         let has = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
         if has {
@@ -1559,7 +1559,7 @@ mod tests {
         assert_eq!(agent_prompt(&app), "Reply in French, with a short summary.");
         assert!(!app.unsaved && app.external.is_none());
         assert!(matches!(app.sel, crate::app::Sel::Node(_)), "the selection stays");
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Reloaded") && m.contains(&prompt)), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("Reloaded") && m.contains(&prompt)), "{:?}", app.toast);
         // looking again changes nothing
         app.toast = None;
         app.watch_folder(12.0, true);
@@ -1630,7 +1630,7 @@ mod tests {
         assert_eq!(agent_prompt(&app), "Mine, edited in Graphelier.\nSecond line.");
         assert_eq!(app.graph.settings.recursion_limit, 40);
         assert!(app.unsaved && app.external.is_none() && app.folder.as_ref().unwrap().merge.is_none());
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Combined 1") && m.contains("1 from disk")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("Combined 1") && m.contains("1 from disk")), "{:?}", app.toast);
         app.watch_folder(13.0, true);
         assert!(app.external.is_none(), "the disk is the baseline now: no second question");
 
@@ -1698,7 +1698,7 @@ mod tests {
         let m = app.folder.as_ref().unwrap().merge.as_ref().expect("a fresh comparison");
         assert_eq!(m.unresolved(), 1, "choices start over");
         assert!(m.theirs[&prompt].starts_with("Theirs, once more."));
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("changed on disk again")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("changed on disk again")), "{:?}", app.toast);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
@@ -1731,7 +1731,7 @@ mod tests {
         let good = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, "{ \"format\": \"relay-project\", ").unwrap();
         app.watch_folder(10.0, true);
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("Keeping the open version")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("Keeping the open version")), "{:?}", app.toast);
         assert_eq!(agent_prompt(&app), "You are careful.\nAnswer briefly.");
         app.toast = None;
         app.watch_folder(12.0, true);
@@ -1772,7 +1772,7 @@ mod tests {
     }
 
     fn toast(app: &App) -> &str {
-        app.toast.as_ref().map_or("", |(m, _)| m.as_str())
+        app.toast.as_ref().map_or("", |(m, _, _)| m.as_str())
     }
 
     #[test]
@@ -1978,7 +1978,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)).unwrap(), runtime::GRAPHELIER_RUN_PY);
         let reqs = std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)).unwrap();
         assert!(reqs.starts_with("langgraph==1.2.0\n") && reqs.contains("langchain-openai\n"), "{reqs}");
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("runner updated") && m.contains("added missing packages")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("runner updated") && m.contains("added missing packages")), "{:?}", app.toast);
         assert_eq!(runner_hint(&dir, brand::WRITE), None);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }

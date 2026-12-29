@@ -144,7 +144,7 @@ impl App {
             Err(e) => (format!("The settings folder: {e}"), true),
         };
         if tell {
-            self.toast = Some((note.clone(), now + 12.0));
+            self.toast = Some((note.clone(), now + 12.0, false));
         }
         self.settings_tab.folder_note = note;
     }
@@ -1007,7 +1007,7 @@ mod tests {
         let t = page_texts(&mut c);
         assert!(has(&t, "Already in the share file with other content") && has(&t, "Replace the one in the file"), "{t:?}");
         c.export_share(0.0);
-        assert!(c.toast.as_ref().is_some_and(|(m, _)| m.contains("choose Replace or Rename")), "{:?}", c.toast);
+        assert!(c.toast.as_ref().is_some_and(|(m, _, _)| m.contains("choose Replace or Rename")), "{:?}", c.toast);
         assert!(std::fs::read_to_string(&file).unwrap().contains("return q\""), "the file is untouched");
         c.settings_tab.share.resolutions.insert(crate::share::key(crate::share::Kind::Tool, "lookup"), crate::share::Resolution::Rename("lookup_c".into()));
         c.export_share(0.0);
@@ -1054,7 +1054,7 @@ mod tests {
         app.settings_tab.add_path = i.path.clone();
         app.add_interpreter(0.0);
         assert_eq!(app.config.interpreters.len(), 1);
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("already")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.contains("already")), "{:?}", app.toast);
         // chosen for runs: it wins over automatic, a tab's own Python wins over it
         app.set_profile_interpreter(Some(i.id.clone()), 0.0);
         assert_eq!(app.config.interpreter_of(&app.profile_id()), i.id);
@@ -1167,14 +1167,14 @@ mod tests {
         app.tell_about_folder(Ok(None), 0.0);
         assert!(app.toast.is_none() && app.settings_tab.folder_note.is_empty());
         app.tell_about_folder(Ok(Some("/home/me/.relay".into())), 0.0);
-        assert!(app.toast.take().is_some_and(|(m, _)| m.contains("/home/me/.relay") && m.contains("not used")) && app.config.old_folder_told);
+        assert!(app.toast.take().is_some_and(|(m, _, _)| m.contains("/home/me/.relay") && m.contains("not used")) && app.config.old_folder_told);
         app.tell_about_folder(Ok(Some("/home/me/.relay".into())), 0.0);
         assert!(app.toast.is_none(), "once");
         app.open_settings(Some(Page::Files));
         assert!(page_texts(&mut app).iter().any(|t| t.contains("/home/me/.relay")), "the Files page keeps saying it");
         for _ in 0..2 {
             app.tell_about_folder(Err("couldn't move a to b".into()), 0.0);
-            assert!(app.toast.take().is_some_and(|(m, _)| m.contains("couldn't move")), "a failure is told each time");
+            assert!(app.toast.take().is_some_and(|(m, _, _)| m.contains("couldn't move")), "a failure is told each time");
         }
     }
 

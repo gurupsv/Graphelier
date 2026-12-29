@@ -113,7 +113,11 @@ pub struct App {
     /// for, so a new search starts at the top (UI only, not saved).
     pub lib_scroll: f32,
     pub lib_query: String,
-    pub toast: Option<(String, f64)>,
+    /// The toast on screen: its text, when it expires (`f64::INFINITY` for a sticky one, which stays until the × is clicked)
+    /// and whether it is sticky.
+    pub toast: Option<(String, f64, bool)>,
+    /// The project a sticky tip is about: its `project_path` when the tip was raised. Closing that project's tab clears it.
+    pub tip_project: Option<PathBuf>,
     pub last_edit: Option<f64>,
     /// Undo / redo of the active tab's graph (per tab: `Doc::history`).
     pub history: crate::undo::History,
@@ -213,6 +217,7 @@ impl App {
             lib_scroll: 0.0,
             lib_query: String::new(),
             toast: None,
+            tip_project: None,
             last_edit: None,
             history: Default::default(),
             pending_fit: None,
@@ -362,23 +367,24 @@ impl App {
                 self.project_path = Some(path.to_path_buf());
                 self.file = Some(crate::folder::WorkflowFile::new(path.to_path_buf(), text));
                 self.remember_project(now);
-                let tail = self.refresh_starter_tools(now);
-                self.show_toast(format!("Opened {file}: {nodes} nodes, {edges} edges{tail}"), now);
+                self.show_toast(format!("Opened {file}: {nodes} nodes, {edges} edges"), now);
+                self.refresh_starter_tools(now);
             }
             Err(e) => self.open_error = Some(e),
         }
     }
 
     /// Brings the untouched copies of Graphelier's templates in the open workflow up to the current revision (see
-    /// `tooltpl::refresh`), marks the tab unsaved when something changed (the file on disk is not touched until Save, so
-    /// `git diff` shows what moved) and returns the text a toast appends.
-    pub fn refresh_starter_tools(&mut self, now: f64) -> String {
+    /// `tooltpl::refresh`) and marks the tab unsaved when something changed (the file on disk is not touched until Save, so
+    /// `git diff` shows what moved). What moved is shown as a sticky toast — it stays until the user closes it, because a
+    /// fleeting one is too easy to miss.
+    pub fn refresh_starter_tools(&mut self, now: f64) {
         let done = crate::tooltpl::refresh(&mut self.graph.tools);
         if done.is_empty() {
-            return String::new();
+            return;
         }
         self.mark_dirty(now);
-        format!(" · updated {} to Graphelier's current templates (unsaved)", crate::tooltpl::describe(&done))
+        self.show_toast_sticky(format!("Updated {} to Graphelier's current templates (unsaved)", crate::tooltpl::describe(&done)), now);
     }
 
     /// Save the project. `ask` always shows the file dialog (Save as).
@@ -530,7 +536,14 @@ impl App {
     }
 
     pub fn show_toast(&mut self, msg: impl Into<String>, now: f64) {
-        self.toast = Some((msg.into(), now + 3.5));
+        self.toast = Some((msg.into(), now + 3.5, false));
+    }
+
+    /// A toast that stays until the user clicks its ×: for information that must be read, not glanced at. `now` is kept for
+    /// symmetry with `show_toast`; a sticky toast never expires. It is about the open project, so it records that project.
+    pub fn show_toast_sticky(&mut self, msg: impl Into<String>, _now: f64) {
+        self.toast = Some((msg.into(), f64::INFINITY, true));
+        self.tip_project = self.project_path.clone();
     }
 
     pub fn selected_node(&self) -> Option<NodeId> {
@@ -1079,24 +1092,63 @@ impl App {
         }
     }
 
-    fn toast_ui(&mut self, ui: &Ui, canvas: Rect, now: f64) {
-        let Some((msg, until)) = self.toast.clone() else { return };
+    fn toast_ui(&mut self, ui: &mut Ui, canvas: Rect, now: f64) {
+        let Some((msg, until, sticky)) = self.toast.clone() else { return };
         if now > until {
             self.toast = None;
             return;
         }
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        // An ordinary tip expires, so the window wakes when it is due. A sticky tip never expires: waking the window for it
+        // would redraw it five times a second until it is closed. Its × and hover repaint on input anyway.
+        if !sticky {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
         let painter = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
             Id::unique("toast"),
         ));
-        let w = measure(&painter, &msg, 12.0, false) + 32.0;
-        let r = Rect::from_center_size(
-            pos2(canvas.center().x, canvas.bottom() - 84.0),
-            vec2(w, 36.0),
-        );
+        // a sticky toast carries a × and wraps inside the canvas: a long list of tools must not run off the screen
+        let w = if sticky { (measure(&painter, &msg, 12.0, false) + 68.0).min(canvas.width().max(120.0) - 32.0) } else { measure(&painter, &msg, 12.0, false) + 32.0 };
+        let (r, g) = if sticky {
+            // the text keeps 40 pt on the right for the ×, and is laid out at that width so that it wraps
+            let g = Self::sticky_tip_galley(&painter, &msg, w - 54.0);
+            // the box is centred where a toast always is. A tall one grows both ways; once its bottom would reach the status
+            // bar it is pinned 8 pt above it and grows upward, so it never covers the status bar
+            let mut r = Rect::from_center_size(
+                pos2(canvas.center().x, canvas.bottom() - 84.0),
+                vec2(w, (g.size().y + 20.0).max(36.0)),
+            );
+            r.max.y = r.max.y.min(canvas.bottom() - 8.0);
+            r.min.y = r.max.y - r.height();
+            (r, Some(g))
+        } else {
+            (
+                Rect::from_center_size(pos2(canvas.center().x, canvas.bottom() - 84.0), vec2(w, 36.0)),
+                None,
+            )
+        };
         painter.rect_filled(r, cr(9.0), pal().toast_bg);
-        text(&painter, r.center(), Align2::CENTER_CENTER, &msg, 12.0, W::Medium, false, pal().toast_text);
+        if sticky {
+            let close = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), vec2(24.0, 24.0));
+            let resp = ui.interact(close, Id::unique("toast_close"), egui::Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            text(&painter, close.center(), Align2::CENTER_CENTER, "×", 17.0, W::Medium, false, if resp.hovered() { pal().toast_text } else { pal().toast_text.gamma_multiply(0.6) });
+            if let Some(g) = g {
+                painter.galley(pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0), g, pal().toast_text);
+            }
+            if resp.clicked() {
+                self.toast = None;
+            }
+        } else {
+            text(&painter, r.center(), Align2::CENTER_CENTER, &msg, 12.0, W::Medium, false, pal().toast_text);
+        }
+    }
+
+    /// The laid-out text of a sticky tip, `width` pt wide. The tip and its tests both lay it out here, so the tests measure
+    /// what is drawn. The default wrap is kept: it breaks between words, and egui still breaks a word wider than the box.
+    /// `break_anywhere` must stay off, because it would split words that fit.
+    fn sticky_tip_galley(painter: &egui::Painter, msg: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+        let font = egui::FontId::new(12.0, family(painter.ctx(), W::Medium, false));
+        painter.layout_job(egui::text::LayoutJob::simple(msg.to_owned(), font, pal().toast_text, width))
     }
 }
 
@@ -1591,10 +1643,12 @@ mod smoke_tests {
     }
 
     /// One window frame: the commands it sent to the window, and where each text was drawn.
-    fn window_frame(app: &mut App, ctx: &egui::Context, close: bool, events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, Vec<(String, Pos2)>) {
-        fn walk(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+    fn window_frame(app: &mut App, ctx: &egui::Context, close: bool, events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, Vec<(String, egui::Rect)>) {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {
-                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                // the full painted rect, not just its centre: a test that checks only the centre
+                // cannot see text that runs off the screen (one unwrapped row is centred inside)
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
                 _ => {}
             }
@@ -1612,7 +1666,7 @@ mod smoke_tests {
     }
 
     #[cfg(target_os = "macos")]
-    fn window_frame_with(app: &mut App, ctx: &egui::Context, modifiers: Modifiers, mut events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, Vec<(String, Pos2)>) {
+    fn window_frame_with(app: &mut App, ctx: &egui::Context, modifiers: Modifiers, mut events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, Vec<(String, egui::Rect)>) {
         events.insert(0, egui::Event::ModifiersChanged(modifiers));
         window_frame(app, ctx, false, events)
     }
@@ -1621,7 +1675,7 @@ mod smoke_tests {
     fn click_button(app: &mut App, ctx: &egui::Context, label: &str) -> Vec<egui::ViewportCommand> {
         window_frame(app, ctx, false, vec![]);
         let (_, texts) = window_frame(app, ctx, false, vec![]);
-        let pos = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("no {label} in {texts:?}")).1;
+        let pos = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("no {label} in {texts:?}")).1.center();
         let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         let mut sent = window_frame(app, ctx, false, vec![egui::Event::PointerMoved(pos), press(true)]).0;
         sent.extend(window_frame(app, ctx, false, vec![press(false)]).0);
@@ -1748,7 +1802,246 @@ mod smoke_tests {
         frame_at(&mut app, 3.2, Some((Key::Z, Modifiers::COMMAND)));
         assert_eq!(app.graph.settings.description, "", "the second tab undoes its own edit");
         frame_at(&mut app, 3.3, Some((Key::Z, Modifiers::COMMAND)));
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m == "Nothing to undo"), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m == "Nothing to undo"), "{:?}", app.toast);
+    }
+
+    /// The tools-updated tip after an Open stays until the user closes it; an ordinary toast still expires.
+    #[test]
+    fn the_tools_updated_tip_stays_until_it_is_closed() {
+        let root = crate::safefs::test_dir().join("sticky-toast");
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["code_explore", "code_calls"]);
+        // a runner hint would take the toast the tip replaces: the runner must carry the current version
+        let dir = root.join("proj");
+        crate::projectdir::write_dir(&dir, &crate::projectdir::to_files(&g, "Flow", "").unwrap(), &Default::default()).unwrap();
+        std::fs::create_dir_all(dir.join("runner")).unwrap();
+        std::fs::write(dir.join(crate::brand::WRITE.runner), crate::runtime::GRAPHELIER_RUN_PY).unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir, 1.0);
+        let t = app.toast.as_ref().expect("the refresh shows a tip");
+        assert!(t.0.contains("code_explore v1 → v") && t.0.starts_with("Updated ") && t.0.contains("(unsaved)"), "{:?}", app.toast);
+        assert!(t.2, "the tip is sticky");
+        // long after an ordinary toast would have expired: it is still there
+        frame_at(&mut app, 60.0, None);
+        assert!(app.toast.as_ref().is_some_and(|t| t.2), "a sticky tip does not expire: {:?}", app.toast);
+        // the × closes it: the one on the tip's own row, not another × on screen
+        let ctx = egui::Context::default();
+        window_frame(&mut app, &ctx, false, vec![]);
+        let (_, texts) = window_frame(&mut app, &ctx, false, vec![]);
+        let row = texts.iter().find(|(t, _)| t.starts_with("Updated ")).expect("the tip is on screen").1.center().y;
+        let pos = texts.iter().find(|(t, p)| t == "×" && (p.center().y - row).abs() < 4.0).expect("the tip has a × of its own").1.center();
+        let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        window_frame(&mut app, &ctx, false, vec![egui::Event::PointerMoved(pos)]);
+        window_frame(&mut app, &ctx, false, vec![press(true)]);
+        window_frame(&mut app, &ctx, false, vec![press(false)]);
+        assert!(app.toast.is_none(), "the × closes the tip: {:?}", app.toast);
+        // and an ordinary toast still expires on its own
+        app.show_toast("Saved", 61.0);
+        frame_at(&mut app, 65.0, None);
+        assert!(app.toast.is_none(), "an ordinary toast expires: {:?}", app.toast);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A tip naming many tools stays inside the window: it wraps and its × stays on screen.
+    #[test]
+    fn a_long_tools_updated_tip_stays_inside_the_window() {
+        let root = crate::safefs::test_dir().join("sticky-toast-long");
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["list_dir", "read_file", "grep", "git_diff", "edit_file", "write_file", "run_shell", "code_explore", "code_search", "code_calls", "code_tests"]);
+        let dir = root.join("proj");
+        crate::projectdir::write_dir(&dir, &crate::projectdir::to_files(&g, "Flow", "").unwrap(), &Default::default()).unwrap();
+        std::fs::create_dir_all(dir.join("runner")).unwrap();
+        std::fs::write(dir.join(crate::brand::WRITE.runner), crate::runtime::GRAPHELIER_RUN_PY).unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir, 1.0);
+        let msg = app.toast.as_ref().expect("the refresh shows a tip").0.clone();
+        assert_eq!(msg.matches("→").count(), 11, "every outdated tool is named: {msg}");
+        let ctx = egui::Context::default();
+        window_frame(&mut app, &ctx, false, vec![]);
+        let (_, texts) = window_frame(&mut app, &ctx, false, vec![]);
+        // the × of the tip is the one on the tip's own row (another × may be on screen elsewhere)
+        let row = texts.iter().find(|(t, _)| t.starts_with("Updated ")).expect("the tip is on screen").1;
+        let close = texts.iter().find(|(t, p)| t == "×" && (p.center().y - row.center().y).abs() < 4.0).expect("the tip has a × of its own").1;
+        assert!(close.max.x < 1440.0 && close.min.x > 0.0, "the × is inside the window: {close:?}");
+        // the canvas excludes the library and inspector panels: every run of painted text must be inside it.
+        // The whole painted rect, not its centre: an unwrapped row is centred inside the canvas even when it runs off it.
+        let (canvas_left, canvas_right) = (app.config.panels.library_w, 1440.0 - app.config.panels.inspector_w);
+        for (t, p) in &texts {
+            if t.contains('v') && (t.contains("→") || t.starts_with("Updated ")) {
+                assert!(p.min.x >= canvas_left && p.max.x <= canvas_right, "the run {t:?} is inside the canvas ({canvas_left}..{canvas_right}): {p:?}");
+            }
+        }
+        // the message is longer than the canvas, so it can only be inside it if it wrapped onto another line
+        let mut rows = 0usize;
+        let mut widest = 0.0f32;
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() }, |ui| {
+            let g = ui.painter().layout(msg.clone(), egui::FontId::new(12.0, egui::FontFamily::Proportional), egui::Color32::WHITE, 10_000.0);
+            widest = g.intrinsic_size().x;
+            rows = g.rows.len();
+            // the same layout the tip draws, at the width it gives the text
+            let wrapped = App::sticky_tip_galley(ui.painter(), &msg, (canvas_right - canvas_left - 68.0).round());
+            widest = widest.max(wrapped.intrinsic_size().x);
+            rows = rows.max(wrapped.rows.len());
+        });
+        out.textures_delta.clear();
+        assert!(widest > canvas_right - canvas_left, "the message must be long enough to need wrapping: {widest} vs {}", canvas_right - canvas_left);
+        assert!(rows > 1, "the message wraps onto more than one line: {rows} row(s)");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// One frame in a window of `width` by `height` pt: where each text was drawn.
+    fn texts_in_window(app: &mut App, ctx: &egui::Context, width: f32, height: f32) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.app_ui(ui));
+        out.textures_delta.clear();
+        let mut texts = vec![];
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut texts));
+        texts
+    }
+
+    /// A word wider than the tip's text wraps inside the tip, and does not run under the ×. Guards the tip's shared layout.
+    #[test]
+    fn a_word_wider_than_the_tip_wraps_inside_it() {
+        let ctx = egui::Context::default();
+        let (mut rows, mut width) = (0, 0.0f32);
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() }, |ui| {
+            let g = App::sticky_tip_galley(ui.painter(), &"n".repeat(80), 200.0);
+            rows = g.rows.len();
+            width = g.size().x;
+        });
+        out.textures_delta.clear();
+        assert!(rows > 1, "an unbroken word wraps onto more than one row: {rows} row(s)");
+        assert!(width <= 200.5, "the wrapped rows fit the tip: {width} pt");
+    }
+
+    /// The narrowest canvas the app allows with both panels open (1100 pt window, both panels at their widest): the tip
+    /// wraps inside the canvas, stays above the status bar and keeps its × on the tip.
+    #[test]
+    fn a_long_tip_fits_the_narrowest_canvas() {
+        let root = crate::safefs::test_dir().join("sticky-toast-narrow");
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["list_dir", "read_file", "grep", "git_diff", "edit_file", "write_file", "run_shell", "code_explore", "code_search", "code_calls", "code_tests"]);
+        let dir = root.join("proj");
+        crate::projectdir::write_dir(&dir, &crate::projectdir::to_files(&g, "Flow", "").unwrap(), &Default::default()).unwrap();
+        std::fs::create_dir_all(dir.join("runner")).unwrap();
+        std::fs::write(dir.join(crate::brand::WRITE.runner), crate::runtime::GRAPHELIER_RUN_PY).unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir, 1.0);
+        app.config.panels.library_w = *crate::config::Panels::LIBRARY.end();
+        app.config.panels.inspector_w = *crate::config::Panels::INSPECTOR.end();
+        let msg = app.toast.as_ref().expect("the refresh shows a tip").0.clone();
+        let (window_w, window_h) = (1100.0, 640.0);
+        let ctx = egui::Context::default();
+        texts_in_window(&mut app, &ctx, window_w, window_h);
+        let texts = texts_in_window(&mut app, &ctx, window_w, window_h);
+        // app_ui squeezes both panels so that the canvas keeps CANVAS_MIN_W: the same arithmetic gives its edges here
+        let scale = (window_w - CANVAS_MIN_W) / (420.0 + 640.0);
+        let (canvas_left, canvas_right) = ((420.0 * scale).floor(), window_w - (640.0 * scale).floor());
+        assert!(canvas_right - canvas_left >= CANVAS_MIN_W, "the canvas keeps its minimum: {canvas_left}..{canvas_right}");
+        let tip = texts.iter().find(|(t, _)| *t == msg).unwrap_or_else(|| panic!("the tip is drawn: {texts:?}")).1;
+        assert!(tip.min.x >= canvas_left && tip.max.x <= canvas_right, "the tip is inside the canvas ({canvas_left}..{canvas_right}): {tip:?}");
+        assert!(tip.max.y <= window_h - STATUS_H, "the tip is above the status bar: {tip:?}");
+        assert!(tip.height() > 30.0, "the tip wraps onto more than one row at this width: {tip:?}");
+        let close = texts.iter().find(|(t, p)| t == "×" && (p.center().y - tip.center().y).abs() < 4.0).unwrap_or_else(|| panic!("the tip has a ×: {texts:?}")).1;
+        assert!(close.min.x >= canvas_left && close.max.x <= canvas_right, "the × is inside the canvas: {close:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A sticky tip does not wake the window every 200 ms the way an ordinary tip does: it stays until the user closes it.
+    #[test]
+    fn a_sticky_tip_does_not_schedule_repaints() {
+        let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::<std::time::Duration>::new()));
+        let ctx = egui::Context::default();
+        let seen = delays.clone();
+        ctx.set_repaint_observer(move |info| seen.lock().unwrap().push(info.delay));
+        let tick = std::time::Duration::from_millis(200);
+        let mut app = App::new();
+        app.show_toast("Saved", 1.0);
+        texts_in_window(&mut app, &ctx, 1440.0, 920.0);
+        assert!(delays.lock().unwrap().contains(&tick), "an ordinary tip wakes the window: {:?}", delays.lock().unwrap());
+        delays.lock().unwrap().clear();
+        app.show_toast_sticky("Updated code_explore v1 → v2 (unsaved)", 1.0);
+        texts_in_window(&mut app, &ctx, 1440.0, 920.0);
+        assert!(!delays.lock().unwrap().contains(&tick), "a sticky tip does not wake the window: {:?}", delays.lock().unwrap());
+    }
+
+    /// The sticky tip is about the project it was raised for: that project's tab closing takes it away, another tab's does not.
+    #[test]
+    fn closing_the_opened_project_clears_its_tip_and_another_tab_keeps_it() {
+        let root = crate::safefs::test_dir().join("sticky-toast-close");
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["code_explore"]);
+        let dir = root.join("proj");
+        crate::projectdir::write_dir(&dir, &crate::projectdir::to_files(&g, "Flow", "").unwrap(), &Default::default()).unwrap();
+        std::fs::create_dir_all(dir.join("runner")).unwrap();
+        std::fs::write(dir.join(crate::brand::WRITE.runner), crate::runtime::GRAPHELIER_RUN_PY).unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir, 1.0);
+        assert!(app.toast.as_ref().is_some_and(|t| t.2), "the tip is raised: {:?}", app.toast);
+        // two more tabs, added without a toast (a toast would replace the tip)
+        app.open_graph(app.new_graph(), "Second".into(), false);
+        app.open_graph(app.new_graph(), "Third".into(), false);
+        assert_eq!(app.doc_count(), 3);
+        app.close_doc(1); // another tab: the tip stays
+        assert!(app.toast.as_ref().is_some_and(|t| t.2), "closing another tab keeps the tip: {:?}", app.toast);
+        app.close_doc(0); // the opened project's tab, which is not the active one
+        assert!(app.toast.is_none() && app.tip_project.is_none(), "closing its tab takes the tip: {:?}", app.toast);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Opening a second project replaces the first's tip: a stale tip must not linger (single toast, no queue).
+    #[test]
+    fn opening_another_project_replaces_the_tip() {
+        let root = crate::safefs::test_dir().join("sticky-toast-replace");
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["code_explore"]);
+        let dir_a = root.join("a");
+        crate::projectdir::write_dir(&dir_a, &crate::projectdir::to_files(&g, "A", "").unwrap(), &Default::default()).unwrap();
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["code_calls"]);
+        let dir_b = root.join("b");
+        crate::projectdir::write_dir(&dir_b, &crate::projectdir::to_files(&g, "B", "").unwrap(), &Default::default()).unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir_a, 1.0);
+        let first = app.toast.as_ref().expect("the first project's tip").0.clone();
+        assert!(first.contains("code_explore"), "{first}");
+        app.open_folder(&dir_b, 2.0);
+        let second = app.toast.as_ref().expect("the second project's tip").0.clone();
+        assert!(second.contains("code_calls") && !second.contains(&first), "the new tip replaces the old one: {second}");
+        assert!(app.toast.as_ref().is_some_and(|t| t.2), "the replacement is sticky too: {:?}", app.toast);
+        // and it does not expire later on
+        frame_at(&mut app, 60.0, None);
+        assert!(app.toast.as_ref().is_some_and(|t| t.2), "still there: {:?}", app.toast);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Opening a project whose tools are current shows no tip at all (the "Opened" toast alone).
+    #[test]
+    fn opening_a_project_with_current_tools_shows_no_tip() {
+        let root = crate::safefs::test_dir().join("sticky-toast-clean");
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = crate::project::from_json(include_str!("../workflows/dev_pipeline.relay.json")).unwrap().graph;
+        crate::tooltpl::with_old(&mut g.tools, &["code_explore", "code_calls"]);
+        crate::tooltpl::refresh(&mut g.tools);
+        let dir = root.join("proj");
+        crate::projectdir::write_dir(&dir, &crate::projectdir::to_files(&g, "Flow", "").unwrap(), &Default::default()).unwrap();
+        let mut app = App::new();
+        app.open_folder(&dir, 1.0);
+        assert!(app.toast.as_ref().is_some_and(|(m, _, _)| m.starts_with("Opened ")), "{:?}", app.toast);
+        assert!(!app.toast.as_ref().is_some_and(|t| t.2 || t.0.contains("Updated")), "no tip when nothing was refreshed: {:?}", app.toast);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn key_press(app: &mut App, key: Key, modifiers: Modifiers) {
