@@ -37,7 +37,7 @@ pub fn python_in(dir: &Path) -> PathBuf {
     }
 }
 
-/// The Python to make the environment with when the user names none: LangGraph needs 3.10 or newer, and an app
+/// The Python to make the environment with when the user names none: the default packages need 3.11 or newer, and an app
 /// started from the Dock has a short `PATH` whose `python3` is often older, so versioned names are looked for first,
 /// also where Homebrew and MacPorts put them.
 pub fn find_base(path_var: Option<&std::ffi::OsStr>) -> String {
@@ -45,7 +45,7 @@ pub fn find_base(path_var: Option<&std::ffi::OsStr>) -> String {
     if !cfg!(windows) {
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(PathBuf::from));
     }
-    for name in ["python3.13", "python3.12", "python3.11", "python3.10", "python3.14"] {
+    for name in ["python3.13", "python3.12", "python3.11", "python3.14"] {
         if let Some(p) = dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()) {
             return p.display().to_string();
         }
@@ -160,11 +160,18 @@ pub fn start(base: &str, dir: &Path, requirements: &str) -> Result<Job, String> 
 
 fn install(base: &str, dir: &Path, home: &Path, list: &Path, mut log: File, cancel: &AtomicBool) -> Result<(), String> {
     let python = python_in(dir);
-    if !python.is_file() {
+    // LangChain 1.5 needs Python 3.11 (`tools/requirements.txt`).
+    let check = "import sys; print(sys.version.split()[0]); sys.exit(0 if sys.version_info >= (3, 11) else 3)";
+    if python.is_file() {
+        // made by an earlier Graphelier, which accepted 3.10: pip would only say that it finds no matching package
+        step(Command::new(&python).args(["-I", "-c", check]), home, &log, cancel).map_err(|e| match e {
+            Failed::Exit(3) => format!("The environment in {} uses a Python older than 3.11. Delete that folder, then create the environment again.", dir.display()),
+            e => e.text(&python.display().to_string()),
+        })?;
+    } else {
         let _ = writeln!(log, "Creating {} with {base}", dir.display());
-        let check = "import sys; print(sys.version.split()[0]); sys.exit(0 if sys.version_info >= (3, 10) else 3)";
         step(Command::new(base).args(["-I", "-c", check]), home, &log, cancel).map_err(|e| match e {
-            Failed::Exit(3) => format!("{base} is older than Python 3.10. Name a newer one."),
+            Failed::Exit(3) => format!("{base} is older than Python 3.11. Name a newer one."),
             e => e.text(base),
         })?;
         step(Command::new(base).args(["-I", "-m", "venv"]).arg(dir), home, &log, cancel).map_err(|e| e.text(base))?;
@@ -301,6 +308,15 @@ mod tests {
         // a missing base is a readable failure
         let job = start("/definitely/not/a/python", &dir_in(&root.join("other")), "x\n").unwrap();
         assert!(wait(&job).is_err_and(|e| e.contains("couldn't run")));
+        // a Python that is too old is named, as the base and as the interpreter of an environment made earlier
+        let old = "#!/bin/sh\nif [ \"$2\" = -c ]; then exit 3; fi\necho \"pip $*\"\n";
+        std::fs::write(&base, old).unwrap();
+        let job = start(&base.display().to_string(), &dir_in(&root.join("old-base")), "x\n").unwrap();
+        assert!(wait(&job).is_err_and(|e| e.contains("is older than Python 3.11")));
+        std::fs::write(python_in(&dir), old).unwrap();
+        let job = start(&base.display().to_string(), &dir, "x\n").unwrap();
+        assert!(wait(&job).is_err_and(|e| e.contains("older than 3.11. Delete that folder")));
+        assert!(!tail(&job.log, 20).contains("pip"), "nothing is installed");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

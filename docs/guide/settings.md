@@ -59,7 +59,7 @@ production must set it. Buttons copy `.env.example`, `requirements.txt` and the 
 
 ## Python
 
-Runs use a Python on your computer, version 3.10 or newer, with `langgraph` and `langchain` installed.
+Runs use a Python on your computer, version 3.11 or newer, with `langgraph` and `langchain` installed.
 
 **Which one is used.** By default a `.venv` or `venv` in the project folder or up to four folders above it, else `python3`.
 The Run tab's "Python" line says which one and why. **Settings > Python** changes it, and *Python (this tab)* under Run

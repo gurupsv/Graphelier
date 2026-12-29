@@ -311,7 +311,7 @@ rules: the node's own system prompt comes first, then the text of a **File** in 
   workflow's folder and runs outside it the current folder. **State & tools** says where it looked. `LLM_SHARED_PROMPT_FILE` names a file
   for workflows that set none.
 * Do not use a file you do not trust: models follow what it says, and the text appears in the run log.
-* A project saved by this version needs runner version 43 or later (**Export > Update runner**).
+* A project saved by this version needs runner version 43 or later (**Export > Save and update runner**).
 
 ## AI agent
 
@@ -459,7 +459,7 @@ the files Graphelier keeps.
 
 Automatic: a `.venv` or `venv` in the project folder or up to four above, else `python3`; override per tab under
 Run > Options. **Graphelier's environment** (Settings > Python) is always `~/.graphelier/venv` (an environment left in `~/.relay/venv` is not used) and installs Graphelier's default package list: review the package list, then
-*Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
+*Create environment and use it* (Python 3.11+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
 
 ## Running a workflow
 

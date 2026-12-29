@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 57  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 58  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -315,7 +315,7 @@ def load_definition(arg):
         raise DefinitionError(f"unsupported project version {version}")
     d.runtime = v.get("runtime", 1)
     if not isinstance(d.runtime, int) or d.runtime > RUNTIME_VERSION:
-        raise DefinitionError(f"this project needs runtime {d.runtime}, this runner is runtime {RUNTIME_VERSION}: update the runner (Graphelier: Export > Update runner)")
+        raise DefinitionError(f"this project needs runtime {d.runtime}, this runner is runtime {RUNTIME_VERSION}: update the runner (Graphelier: Export > Save and update runner)")
     d.name = v.get("name") or d.name
 
     s = v.get("settings") or {}
@@ -4361,7 +4361,7 @@ def cmd_validate(args):
         show(f"warning: {w}")
     for p in probs:
         show(f"problem: {p}")
-    show(f"{d.name}: {len(d.nodes)} nodes, {len(d.edges)} edges, {len(d.tools)} tools, runtime {d.runtime} (this runner: {RUNTIME_VERSION}), {len(probs)} problem(s)")
+    show(f"{d.name}: {len(d.nodes)} nodes, {len(d.edges)} edges, {len(d.tools)} tools, needs runtime {d.runtime} or newer (this runner: {RUNTIME_VERSION}), {len(probs)} problem(s)")
     return EXIT_BAD if probs else 0
 
 

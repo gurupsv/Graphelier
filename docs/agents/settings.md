@@ -92,7 +92,7 @@ takes the answer of the one running job, or starts the daily check when `config.
 Graphelier's own environment is always `~/.graphelier/venv` (`venv::dir_in`; an environment left in `~/.relay/venv` is not used; Settings > Python, *Create environment and use it*): `find_base` (versioned
 Pythons on `PATH` and Homebrew / MacPorts, as the Dock's `python3` is often too old), `merge_requirements` (the
 default list in `tools/requirements.txt`, the project's `runner/requirements.txt`, and what the open workflow needs; never `graphelier-tools`, which local runs get via
-`PYTHONPATH`), `start` -> `Job` (thread: `-m venv` then `pip install -r`, no shell, run in its parent folder, never a project
+`PYTHONPATH`), `start` -> `Job` (thread: a check for Python 3.11, also of an environment that exists; `-m venv` then `pip install -r`, no shell, run in its parent folder, never a project
 folder; secret-named variables removed; output in `venv-install.log` there). UI and `poll_venv` / `use_venv` (lists
 the interpreter and selects it in the profile) are in `settings_tab.rs`.
 

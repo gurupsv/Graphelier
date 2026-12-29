@@ -509,7 +509,7 @@ impl App {
             ui.label(RichText::new(requirements.trim_end()).monospace().size(11.0).color(pal().ink));
         });
         if !exists {
-            kit::label(ui, "Python to create it with (3.10 or newer; empty = found automatically)");
+            kit::label(ui, "Python to create it with (3.11 or newer; empty = found automatically)");
             kit::line(ui, &mut self.settings_tab.venv_base, true);
         }
         ui.horizontal(|ui| {
