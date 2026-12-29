@@ -27,7 +27,7 @@ How a workflow is stored, and how to run it without Graphelier.
 | `graphelier.layout.json` | Block positions only. |
 | `prompts/`, `nodes/`, `tools/` | Prompts, notes and Python code, one file each. |
 | `runner/graphelier_run.py` | A single-file runner that needs no Graphelier. |
-| `runner/requirements.txt` | The Python packages the workflow needs. Written only when missing. |
+| `runner/requirements.txt` | The Python packages the workflow needs. Starts from Graphelier's default list. An existing file keeps your lines; packages from that list that it does not name are added. |
 | `README.md`, `.env.example`, `.gitignore` | Written once for a new folder, then yours. `.env.example` holds names only. |
 
 A project made before the rename keeps its old file names, so its CI commands stay the same. See

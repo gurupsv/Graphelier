@@ -180,6 +180,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `build_production.sh` | release binaries and archives into `dist/` (notes below) |
 | `src/tooltpl/` | Python bodies of the tool templates |
 | `tools/graphelier_run.py` | standalone runtime shipped with every project |
+| `tools/requirements.txt` | default Python packages for the app environment and every exported project |
 | `tools/graphelier_runner.py` | in-app run harness (JSON events) |
 | `tools/graphelier_obs_langfuse.py` | Langfuse source of the Run viewer |
 | `tools/check_langgraph.py`, `tools/check_authoring.py` | ground-truth checks against real LangGraph |

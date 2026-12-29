@@ -16,7 +16,7 @@ and run them without Graphelier. This page lists what each file is for. For how 
 | `nodes/<node>.py` | The Python body of a Tool block. | Save | Graphelier and the runner |
 | `tools/<name>.py` | The Python body of a workflow tool. The signature stays in the definition. | Save | Graphelier and the runner |
 | `runner/graphelier_run.py` | The runner: a single file that runs the workflow without Graphelier. | New project, or Export > Save and update runner | The runner |
-| `runner/requirements.txt` | The Python packages the workflow needs. Written only when the file is missing, so your edits stay. | New project, or Export > Runner project | `pip install -r` |
+| `runner/requirements.txt` | The Python packages the workflow needs. Starts from Graphelier's default list. An existing file keeps your lines; packages from that list that it does not name are added. | New project, or Export > Runner project | `pip install -r` |
 | `README.md` | A short guide to the folder. Written once for a new folder, then yours. | New project | You |
 | `.env.example` | The names of the variables the workflow uses, without values. Written once. | New project | You, to make your own `.env` |
 | `.gitignore` | Keeps `.env`, the run history, the virtual environment and caches out of git. Written once. | New project | git |

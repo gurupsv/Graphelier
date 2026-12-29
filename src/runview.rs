@@ -1273,13 +1273,13 @@ impl RunState {
     /// Share of the time spent in model calls and in tools, as fractions of 1, once anything ran.
     pub fn time_split(&self) -> Option<(f64, f64)> {
         let total = (self.model_ms + self.tool_ms) as f64;
-        (total > 0.0).then(|| (self.model_ms as f64 / total, self.tool_ms as f64 / total))
+        (total > 0.0).then_some((self.model_ms as f64 / total, self.tool_ms as f64 / total))
     }
 
     /// Average model call in seconds, if there was one.
     pub fn avg_model_secs(&self) -> Option<f64> {
         let n = self.history.iter().filter(|p| p.llm).count();
-        (n > 0).then(|| self.model_ms as f64 / n as f64 / 1000.0)
+        (n > 0).then_some(self.model_ms as f64 / n as f64 / 1000.0)
     }
 
     /// A model call that has run much longer than the others: the average, once it is clearly late.

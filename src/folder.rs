@@ -345,15 +345,24 @@ fn write_langgraph(dir: &Path, name: &str, names: &Names) -> Result<String, Stri
     Ok(if done.is_empty() { "langgraph.json already exists, kept".to_string() } else { format!("wrote {}", done.join(" and ")) })
 }
 
-/// The runner always; `runner/requirements.txt` only when there is none (the user may have edited it).
+/// The runner always. `runner/requirements.txt` is written from the default list when it is missing; an existing file
+/// keeps its lines, and packages that list names which the file does not are added.
 fn write_runner(dir: &Path, g: &Graph, names: &Names) -> Result<Vec<String>, String> {
     let mut files = runtime::runner_files(g, names);
     let mut notes = vec![];
     if let Ok(existing) = crate::safefs::read_text(&dir.join(runtime::REQUIREMENTS_FILE)) {
-        if files.get(runtime::REQUIREMENTS_FILE).is_some_and(|new| existing.replace("\r\n", "\n") != *new) {
-            notes.push("kept your runner/requirements.txt (it differs from what the models need)".to_string());
+        let wanted = files.get(runtime::REQUIREMENTS_FILE).cloned().unwrap_or_default();
+        let merged = crate::venv::add_missing(&existing, &wanted);
+        let existing_n = existing.replace("\r\n", "\n");
+        if merged != existing_n {
+            files.insert(runtime::REQUIREMENTS_FILE.to_string(), merged);
+            notes.push("added missing packages to runner/requirements.txt".to_string());
+        } else {
+            if existing_n != wanted {
+                notes.push("kept your runner/requirements.txt (it differs from the default list and what the models need)".to_string());
+            }
+            files.remove(runtime::REQUIREMENTS_FILE);
         }
-        files.remove(runtime::REQUIREMENTS_FILE);
     }
     projectdir::write_dir(dir, &files, &BTreeSet::new())?;
     Ok(notes)
@@ -396,6 +405,12 @@ fn dir_name(dir: &Path) -> String {
 /// tooltip.
 fn recent_label(path: &Path) -> String {
     if App::is_project_path(path) { dir_name(&projectdir::folder_of(path)) } else { path.file_name().and_then(|f| f.to_str()).unwrap_or("workflow").to_string() }
+}
+
+/// The icon of the same row: a project folder (a manifest counts as its folder, which is what the row opens) gets the
+/// folder icon, a single file the file one. It follows `recent_label`, so the two never disagree.
+fn recent_icon(path: &Path) -> Icon {
+    if App::is_project_path(path) { Icon::Folder } else { Icon::File }
 }
 
 impl App {
@@ -945,7 +960,9 @@ impl App {
                             ui.add_space(3.0);
                         }
                         let path = if let Act::OpenRecent(n) = act { self.recent_paths().nth(*n) } else { None };
-                        if menu_row(ui, label, act.icon(), *enabled, picked.is_some_and(|(p, _)| p == i), path.map(String::as_str)) && picked.is_none() {
+                        // A recent row shows what its name stands for: a folder or a file.
+                        let icon = path.map_or_else(|| act.icon(), |p| recent_icon(Path::new(p)));
+                        if menu_row(ui, label, icon, *enabled, picked.is_some_and(|(p, _)| p == i), path.map(String::as_str)) && picked.is_none() {
                             clicked = Some(i);
                         }
                     }
@@ -1955,8 +1972,9 @@ mod tests {
         assert!(runner_hint(&dir, brand::WRITE).is_some_and(|h| h.contains("version 1")));
         app.update_runner(20.0);
         assert_eq!(std::fs::read_to_string(dir.join(runtime::RUNNER_FILE)).unwrap(), runtime::GRAPHELIER_RUN_PY);
-        assert_eq!(std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)).unwrap(), "langgraph==1.2.0\n");
-        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("runner updated") && m.contains("kept your runner/requirements.txt")), "{:?}", app.toast);
+        let reqs = std::fs::read_to_string(dir.join(runtime::REQUIREMENTS_FILE)).unwrap();
+        assert!(reqs.starts_with("langgraph==1.2.0\n") && reqs.contains("langchain-openai\n"), "{reqs}");
+        assert!(app.toast.as_ref().is_some_and(|(m, _)| m.contains("runner updated") && m.contains("added missing packages")), "{:?}", app.toast);
         assert_eq!(runner_hint(&dir, brand::WRITE), None);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
@@ -2035,7 +2053,72 @@ mod tests {
         assert_eq!(items[2].0, "flow");
         // the row and the click dispatch resolve the same entry
         assert_eq!(app.recent_paths().next().map(Path::new), Some(manifest.as_path()));
+        // the row reads as a folder, because that is the name it shows and what clicking it opens
+        assert_eq!(recent_icon(manifest.as_path()), Icon::Folder);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A remembered single file is a row of its own: the file icon, under its own name.
+    #[test]
+    fn a_recent_single_file_row_shows_the_file_icon() {
+        let root = scratch("recent-file");
+        let single = root.join("old-flow.graphelier.json");
+        std::fs::write(&single, "{}").unwrap();
+        let plain = root.join("notes.txt");
+        std::fs::write(&plain, "x").unwrap();
+        let mut app = App::new();
+        app.config.projects = vec![single.display().to_string(), plain.display().to_string()];
+        let items = app.menu_items(Menu::Open);
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[2].0, "old-flow.graphelier.json");
+        assert_eq!(items[3].0, "notes.txt");
+        // the row's icon follows its name: a file that is no project folder gets the file icon
+        assert_eq!(recent_icon(&single), Icon::File);
+        assert_eq!(recent_icon(&plain), Icon::File);
+        // a project folder, for contrast
+        let dir = root.join("flow");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(brand::WRITE.manifest), "{}").unwrap();
+        assert_eq!(recent_icon(&dir), Icon::Folder);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The icon a recent row is drawn with: the one `recent_icon` gives the path of that very row, resolved the way
+    /// `menu_ui` resolves it (`Act::OpenRecent(n)` -> the n-th path that still exists). `Act::icon()` would say folder for
+    /// every recent row, which is the bug these three pin.
+    fn recent_row_icon(app: &App, act: Act) -> Icon {
+        let path = match act {
+            Act::OpenRecent(n) => app.recent_paths().nth(n).map(Path::new),
+            _ => None,
+        };
+        path.map_or_else(|| act.icon(), recent_icon)
+    }
+
+    /// The Open drop-down draws one icon per recent row, from what the row opens: a folder for a project folder (a manifest
+    /// counts as its folder, the name it shows), the file icon for a single file. The rows are the first two, then the
+    /// recent ones in the list's order.
+    #[test]
+    fn the_open_menu_draws_a_folder_icon_for_a_project_folder_and_a_file_icon_for_a_single_file() {
+        let root = scratch("recent-icons");
+        let folder = root.join("flow");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(brand::WRITE.manifest), "{}").unwrap();
+        let single = root.join("old-flow.graphelier.json");
+        std::fs::write(&single, "{}").unwrap();
+        // the name the built-in single-file example is written under, on the older file names
+        let legacy = root.join("dev_pipeline.relay.json");
+        std::fs::write(&legacy, "{}").unwrap();
+        let manifest = folder.join(brand::WRITE.manifest);
+        let mut app = App::new();
+        app.config.projects = vec![folder.display().to_string(), single.display().to_string(), legacy.display().to_string(), manifest.display().to_string()];
+        let items = app.menu_items(Menu::Open);
+        // the rows of the drop-down, in the order they are drawn
+        assert_eq!(items.iter().map(|(_, _, a)| *a).collect::<Vec<_>>(), vec![Act::OpenFile, Act::OpenFolder, Act::OpenRecent(0), Act::OpenRecent(1), Act::OpenRecent(2), Act::OpenRecent(3)]);
+        assert_eq!(items.iter().map(|(l, _, _)| l.as_str()).collect::<Vec<_>>(), ["File…  (.py or .json)", "Folder…  (Graphelier project)", "flow", "old-flow.graphelier.json", "dev_pipeline.relay.json", "flow"]);
+        // the drawn icon of each row: the two fixed ones, then the project folder, the two single files and the manifest
+        let drawn: Vec<Icon> = items.iter().map(|(_, _, a)| recent_row_icon(&app, *a)).collect();
+        assert_eq!(drawn, [Icon::File, Icon::Folder, Icon::Folder, Icon::File, Icon::File, Icon::Folder], "{drawn:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

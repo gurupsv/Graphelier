@@ -228,7 +228,7 @@ impl App {
                 ui.ctx().copy_text(crate::ci::env_example(&self.graph));
                 self.show_toast(".env.example copied to the clipboard", now);
             }
-            if kit::small_button(ui, "Copy requirements.txt", "The Python packages the workflow's models need") {
+            if kit::small_button(ui, "Copy requirements.txt", "The default package list, plus what this workflow's models need") {
                 ui.ctx().copy_text(crate::runtime::requirements(&self.graph));
                 self.show_toast("requirements.txt copied to the clipboard", now);
             }

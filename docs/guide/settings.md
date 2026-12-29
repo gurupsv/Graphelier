@@ -66,8 +66,8 @@ The Run tab's "Python" line says which one and why. **Settings > Python** change
 options overrides it for one tab. Add interpreters by path or with *Detect*; *Verify* reads the version and whether LangGraph
 and LangChain are installed. Graphelier installs nothing into them.
 
-**Graphelier's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs what the
-open workflow needs and selects it. Press it again to add what another workflow needs. The output is kept in
+**Graphelier's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs Graphelier's default package list and what the
+open workflow needs, and selects it. Press it again to add what another workflow needs. The output is kept in
 `~/.graphelier/venv-install.log`. An environment left in `~/.relay/venv` by an earlier version is not used: create a new one
 here. See [Upgrading from the earlier name](upgrading.md#before-you-start-graphelier-for-the-first-time).
 

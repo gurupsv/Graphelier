@@ -274,8 +274,8 @@ A Subgraph runs another Graphelier project folder, or a single `.graphelier.json
 - **Running:** the run log shows each of its steps. The folder is loaded when the run starts. A missing folder, or a
   subgraph that leads back to this workflow, is refused.
 - **Shipping:** exported Python embeds the subgraph, so the file stays standalone. A project folder does not: ship the
-  subgraph's folder with it. `requirements.txt` lists what subgraphs need, but an existing file is never overwritten, so
-  add new packages to it yourself.
+  subgraph's folder with it. `requirements.txt` starts from Graphelier's default list and adds what subgraphs need. An
+  existing file keeps your lines; packages from that list that it does not name are added.
 
 ## Reliability settings (any block)
 

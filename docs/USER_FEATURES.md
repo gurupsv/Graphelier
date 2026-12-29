@@ -196,8 +196,8 @@ ask. Exporting does not count as saving.
 
 ## Recently opened workflows
 
-**Open** is a drop-down: **File…**, **Folder…**, then up to 10 recently opened workflows, each listed by name. Hover one
-to see where it is.
+**Open** is a drop-down: **File…**, **Folder…**, then up to 10 recently opened workflows, each listed by name under a folder
+icon when the entry is a project folder and a file icon when it is a single file. Hover one to see where it is.
 
 When that list has nothing to open (the first start, or every entry forgotten, moved or deleted), it holds two example
 workflows to learn the editor with: **Dev pipeline** and **WeatherHelper**. They are editable copies in the `examples`
@@ -375,7 +375,7 @@ dropping on its port), which run in parallel.
 **Subgraph:** *Choose folder…* or *Choose file…* (a project folder or one `.graphelier.json`, relative to this workflow);
 double-click the block to open it. The run log shows its steps. *Passed in* / *Taken back* map keys; with
 no rows, shared keys go both ways. Exported Python embeds it; the runner loads the folder at run start. Ship the folder
-with the project. `requirements.txt` lists what subgraphs need too; an existing one is kept, so add new packages to it.
+with the project. `requirements.txt` starts from Graphelier's default list and adds what subgraphs need. An existing file keeps your lines; packages from that list that it does not name are added.
 
 ## Reliability and debugging (any block)
 
@@ -458,7 +458,7 @@ the files Graphelier keeps.
 ## Python used for runs
 
 Automatic: a `.venv` or `venv` in the project folder or up to four above, else `python3`; override per tab under
-Run > Options. **Graphelier's environment** (Settings > Python) is always `~/.graphelier/venv` (an environment left in `~/.relay/venv` is not used): review the package list, then
+Run > Options. **Graphelier's environment** (Settings > Python) is always `~/.graphelier/venv` (an environment left in `~/.relay/venv` is not used) and installs Graphelier's default package list: review the package list, then
 *Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
 
 ## Running a workflow

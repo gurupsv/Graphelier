@@ -64,6 +64,30 @@ pub fn package_name(line: &str) -> Option<String> {
     Some(name.to_ascii_lowercase().replace(['_', '.'], "-"))
 }
 
+/// `existing` with the package lines of `extra` it does not already name appended. Pins, comments and order stay, so a
+/// project file keeps what the user wrote and still receives a package added to the default list.
+pub fn add_missing(existing: &str, extra: &str) -> String {
+    let mut names: Vec<String> = existing.lines().filter_map(package_name).collect();
+    let mut out = existing.replace("\r\n", "\n");
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for line in extra.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        match package_name(l) {
+            Some(n) if names.contains(&n) => continue,
+            Some(n) => names.push(n),
+            None => continue,
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
 /// The requirements file to install: the project's own lines (when it has a file), then what the workflow needs and
 /// the file does not name. The tool library package is left out: it is not on a package index, and Graphelier puts it on
 /// `PYTHONPATH` for every local run.
@@ -236,6 +260,13 @@ mod tests {
         let generated = "# generated\nlanggraph>=1.2,<2\nlangchain>=1.5,<2\nlangchain-openai\nrelay-tools>=0.3.0\n";
         let got = merge_requirements(Some(file), generated, &["langfuse", "langchain"]);
         assert_eq!(got, "langgraph==1.2.1\nLangChain_OpenAI\n--extra-index-url https://example.invalid/simple\nlangchain>=1.5,<2\nlangfuse\n");
+    }
+
+    #[test]
+    fn missing_default_packages_are_appended_and_a_pin_stays() {
+        let got = add_missing("langgraph==1.2.0\n# mine\n", "langgraph>=1.2,<2\nlangchain-openai\n");
+        assert_eq!(got, "langgraph==1.2.0\n# mine\nlangchain-openai\n");
+        assert_eq!(add_missing("langchain_openai\n", "langchain-openai\n"), "langchain_openai\n");
     }
 
     #[test]

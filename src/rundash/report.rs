@@ -180,7 +180,7 @@ impl RunReport {
     /// Share of the input served from the cache, in percent.
     pub fn cache_pct(&self) -> Option<f64> {
         let t = self.tokens?;
-        (t.input > 0).then(|| t.cached as f64 * 100.0 / t.input as f64)
+        (t.input > 0).then_some(t.cached as f64 * 100.0 / t.input as f64)
     }
 }
 

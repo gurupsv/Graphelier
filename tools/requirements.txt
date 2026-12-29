@@ -1,0 +1,8 @@
+# Packages every Graphelier project and the app's virtual environment install.
+# Add a line here to include it in both. A project also gets the provider packages its models name.
+# Tested with langgraph 1.2 and langchain 1.5.
+langgraph>=1.2,<2
+langchain>=1.5,<2
+langgraph-checkpoint-sqlite>=3,<4
+langchain-anthropic
+langchain-openai

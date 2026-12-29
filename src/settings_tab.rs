@@ -485,8 +485,8 @@ impl App {
         }
         let text = crate::venv::merge_requirements(file.as_deref(), &crate::runtime::requirements(&self.graph), &packages);
         let from = match file {
-            Some(_) => format!("From {} and the open workflow.", path.display()),
-            None => "What the open workflow needs.".to_string(),
+            Some(_) => format!("The default list, {}, and the open workflow.", path.display()),
+            None => "The default list and the open workflow.".to_string(),
         };
         (text, from)
     }
