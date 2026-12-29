@@ -459,7 +459,7 @@ the files Graphelier keeps.
 
 Automatic: a `.venv` or `venv` in the project folder or up to four above, else `python3`; override per tab under
 Run > Options. **Graphelier's environment** (Settings > Python) is always `~/.graphelier/venv` (an environment left in `~/.relay/venv` is not used) and installs Graphelier's default package list: review the package list, then
-*Create environment and use it* (Python 3.10+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
+*Create environment and use it* (Python 3.11+). Installing runs package code. Log: `~/.graphelier/venv-install.log`.
 
 ## Running a workflow
 

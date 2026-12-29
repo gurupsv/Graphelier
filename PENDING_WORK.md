@@ -14,13 +14,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   *Update to …* once at the next release.
 * **Where:** `build_production.sh` (`package_pkg`), `src/update.rs`.
 
-### P71. Python 3.10 no longer works with the default packages
-* **Why:** `tools/requirements.txt` asks for `langchain>=1.5`, which needs Python 3.11, so installing it in a new project fails
-  on 3.10. The docs, the settings page and the version check of `venv.rs` still say 3.10.
-* **What:** decide: raise the minimum to 3.11 everywhere, or lower the package limits. The tests run on 3.11 and 3.13.
-* **Where:** `tools/requirements.txt`, `src/venv.rs`, `src/settings_tab.rs`, `README.md`, `docs/guide/install.md`,
-  `docs/guide/settings.md`, `docs/USER_FEATURES.md`.
-
 ### P4. Try the new features in the running app
 * **Why:** they are tested headlessly only; layout and wording have not been seen.
 * **What:** Model and Tool node blocks, their inspector panels and library cards; the Guardrails section; *keeping at
@@ -155,11 +148,10 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P67. Minimum Rust version is 1.96, not 1.95; the minimums are not pinned in the code
 * **Why:** the README asked for Rust 1.95. With Rust 1.95.0, `cargo build --release` fails: `parlance` 0.1.2 (pulled in
-  by `eframe` through `fontique`) requires rustc 1.96. With 1.96.0 the release build passes. The runner runs on Python
-  3.10.22 and 3.13.18 in clean venvs. `Cargo.toml` sets no `rust-version`, and `release.yml` uses whatever Rust the
-  runner has.
-* **What:** the docs now say Rust 1.96 and Python 3.10. Pin `rust-version = "1.96"` in `Cargo.toml` (or lower the minimum by
-  pinning `parlance` lower in `Cargo.lock`). `tests.yml` runs the tests with Rust 1.96.0; keep the two equal. For Python see P71.
+  by `eframe` through `fontique`) requires rustc 1.96. With 1.96.0 the release build passes. `Cargo.toml` sets no
+  `rust-version`, and `release.yml` uses whatever Rust the runner has.
+* **What:** the docs now say Rust 1.96 and Python 3.11. Pin `rust-version = "1.96"` in `Cargo.toml` (or lower the minimum by
+  pinning `parlance` lower in `Cargo.lock`). `tests.yml` runs the tests with Rust 1.96.0; keep the two equal.
 * **Where:** `Cargo.toml`, `Cargo.lock`, `README.md`, `docs/guide/install.md`, `docs/guide/settings.md`.
 
 ### P68. Messages name a menu item that does not exist

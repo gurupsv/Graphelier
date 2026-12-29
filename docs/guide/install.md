@@ -8,7 +8,7 @@ to run workflows. This page takes about 10 minutes, most of it the first build i
 | Tool | Version | Why |
 | --- | --- | --- |
 | [Rust](https://rustup.rs) | 1.96 or newer | Only to build Graphelier from source. |
-| Python | 3.10 or newer | To run workflows, with LangGraph installed in it. |
+| Python | 3.11 or newer | To run workflows, with LangGraph installed in it. |
 | Git | any | Optional: to get the source and to keep your projects under version control. |
 
 Graphelier is tested on macOS. Linux works but is tested less. Windows can be built but has not been tested.

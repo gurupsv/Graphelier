@@ -65,7 +65,7 @@ memory across conversations, or a mature product with a large community. Graphel
 **You need**
 
 - [Rust](https://rustup.rs) 1.96 or newer, to build Graphelier
-- Python 3.10 or newer, to run workflows
+- Python 3.11 or newer, to run workflows
 
 **1. Install the Python packages.** Replace `langchain-anthropic` with the package of the provider you use.
 
