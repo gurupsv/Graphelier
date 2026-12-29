@@ -185,6 +185,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `tools/graphelier_runner.py` | in-app run harness (JSON events) |
 | `tools/graphelier_obs_langfuse.py` | Langfuse source of the Run viewer |
 | `tools/check_langgraph.py`, `tools/check_authoring.py` | ground-truth checks against real LangGraph |
+| `tools/check_updates.py` | lists locked crates with newer versions on crates.io, with changelog excerpts |
 | `fixtures/` | sample workflows used by tests (do not delete or rename; add new ones) |
 | `workflows/` | example workflows (`dev_pipeline.relay.json` is a test input) |
 | `schemas/` | project schema, embedded by `projectdir.rs` |
