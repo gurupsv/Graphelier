@@ -93,7 +93,7 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   (`child_env`), never keys. Git history is not filtered (a committed secret file still shows through `git grep` /
   `git log -p`); documented in `docs/guide/tools.md`, not blocked. Configured by `GRELAY_SHELL_TIMEOUT` / `_MAX_TIMEOUT` / `_TEST_TIMEOUT` / `_KEEP_ENV` / `_DENY_EXTRA` /
   `_POLICY`, read from the environment (design rule). Added since: a command with `\"` outside quotes (escaped twice) is
-  not run and the answer shows the fix; a pipeline whose output holds `command not found` but exits 0 gets a note; the
+  not run and the answer shows the fix; a pipeline whose output holds `command not found` (or dash's `sh: 1: name: not found`) but exits 0 gets a note; the
   same command with the same output `GRELAY_SHELL_REPEAT` (3) times in a row gets a "stop repeating" note (state in
   `sys.__dict__`, per process); in a git repository the same command (and timeout) that already ran `GRELAY_SHELL_REPEAT`
   times in a row with no file changed (`workspace()`: HEAD plus size and time of every `git status` entry, ignored files

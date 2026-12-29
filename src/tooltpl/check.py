@@ -932,6 +932,12 @@ ok(call("run_shell", command="echo '\\\"x'").startswith('\\"x\n'), "a backslash 
 # A pipeline hides a failing command behind the last one's exit code: say so.
 r = call("run_shell", command="nosuchprogram_xyz 2>&1 | tail -n 1")
 ok("[exit code 0]" in r and "pipeline" in r and "reports only the last command" in r, "run_shell points out an error that a pipeline's exit code hides", r)
+if shutil.which("dash"):  # the `sh` of Debian and Ubuntu words its errors differently
+    for bad in ("nosuchprogram_xyz", "if"):
+        r = call("run_shell", command=f"dash -c '{bad}' 2>&1 | tail -n 1")
+        ok("[exit code 0]" in r and "reports only the last command" in r, f"run_shell points out dash's error for `{bad}` too", r)
+r = call("run_shell", command="echo 'page: not found' | tail -n 1")
+ok("reports only the last command" not in r, "ordinary output that says `not found` gets no note", r)
 # The same command again and again with no file changed: a note, then it is not run.
 for n in (1, 2, 3):
     r = call("run_shell", command="echo same-output-loop")
@@ -1026,6 +1032,10 @@ if os.name == "posix":
         with open(os.path.join(fakes, name), "w") as f:
             f.write(f"#!{sys.executable}\nimport subprocess, sys\nprint('Test Case one started')\np = subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\nprint('child', p.pid, flush=True)\np.wait()\n")
         os.chmod(f.name, 0o755)
+    # `timeout` is not on every Mac, so the checks bring their own.
+    with open(os.path.join(fakes, "timeout"), "w") as f:
+        f.write(f"#!{sys.executable}\nimport subprocess, sys\ntry:\n    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)\nexcept subprocess.TimeoutExpired:\n    sys.exit(124)\n")
+    os.chmod(f.name, 0o755)
     old_path = os.environ["PATH"]
     os.environ["PATH"] = fakes + os.pathsep + old_path
     os.environ["GRELAY_SHELL_TEST_TIMEOUT"] = "1"
