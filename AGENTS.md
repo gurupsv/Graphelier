@@ -19,7 +19,7 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
 | Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--check-tools`, `--update-tools` |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
-| CI | `.github/workflows/release.yml` builds macOS arm64 (zip and `.pkg`) and Windows x64 on a `v*` tag and publishes the release. It runs no tests: run the checks below yourself before tagging |
+| CI | `.github/workflows/release.yml` builds macOS arm64 (zip and `.pkg`) and Windows x64 on a `v*` tag and publishes the release once `tests.yml` passes. `tests.yml` runs the checks below on every push to `main` and every pull request (Linux and macOS, not Windows) |
 
 ## Definition of done
 
@@ -181,6 +181,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `src/tooltpl/` | Python bodies of the tool templates |
 | `tools/graphelier_run.py` | standalone runtime shipped with every project |
 | `tools/requirements.txt` | default Python packages for the app environment and every exported project |
+| `tools/requirements-test.txt` | packages the tests need; a test without its package passes without running |
 | `tools/graphelier_runner.py` | in-app run harness (JSON events) |
 | `tools/graphelier_obs_langfuse.py` | Langfuse source of the Run viewer |
 | `tools/check_langgraph.py`, `tools/check_authoring.py` | ground-truth checks against real LangGraph |

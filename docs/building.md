@@ -37,7 +37,9 @@ GRAPHELIER_VERSION=v1.2.3 ./build_production.sh macos-arm64
 `windows-x64` on a Windows runner, each with `build_production.sh` and `GRAPHELIER_VERSION` set to the tag. Then it creates
 the GitHub release for the tag (once) and uploads the two zip files, the macOS `.pkg` and a `SHA256SUMS` file, replacing files of the same name.
 
-The workflow does not run the tests: run `./build_production.sh --check` (or `cargo test` and clippy) before you tag.
+The release is published only when the tests pass too (`.github/workflows/tests.yml`: clippy, `cargo test` and the two LangGraph
+checks, on Linux and macOS). They also run on every push to `main` and every pull request. The Windows program is built but not
+tested. To find a problem before you tag, wait for the run of `main`, or run `./build_production.sh --check`.
 The app's update check reads this release: keep the file names, and do not mark a release as *pre-release* unless it is a beta, which
 is not offered as an update.
 

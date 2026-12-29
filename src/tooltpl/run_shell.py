@@ -975,7 +975,8 @@ def run():
     ended, code, out = execute(cmd, limit)
     took = time.monotonic() - started
     text = f"{ended}. Partial output:\n{out.strip() or '(none)'}" if ended else out.strip() or "(no output)"
-    if code == 0 and not ended and re.search(r"command not found|: No such file or directory|\bsyntax error\b", out):
+    # The last part is how dash, the `sh` of Debian and Ubuntu, words it: `/bin/sh: 1: name: not found`.
+    if code == 0 and not ended and re.search(r"(?m)command not found|: No such file or directory|\bsyntax error\b|^\S*sh: \d+: (?:.*: not found$|Syntax error)", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
     n = last["n"] + 1 if last and last["out"] == text else 1
     state = workspace() if again or seconds("GRELAY_SHELL_SAME_FAILURE", 4) else None

@@ -1,7 +1,7 @@
 # Pending work
 
 **The single list of open work.** Anything found but not done goes here after review (checked that it is real and still
-open), with why, what and where. Remove an entry when it is done. Last reviewed: 28 December 2026.
+open), with why, what and where. Remove an entry when it is done. Last reviewed: 29 December 2026.
 
 `docs/agents/gaps.md` describes limits of the current behaviour.
 
@@ -14,14 +14,20 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   *Update to …* once at the next release.
 * **Where:** `build_production.sh` (`package_pkg`), `src/update.rs`.
 
-### P3. Add CI for the tests
-* **Why:** tests, clippy and the two check scripts run only when someone remembers; the only workflow, `release.yml`, runs
-  none of them, so a tag can publish a broken build. Python-dependent tests skip silently without their packages, so a green
-  run can prove less than it seems.
-* **What:** a workflow on push and pull request running `cargo test`, `cargo clippy --all-targets`, `tools/check_langgraph.py`
-  and `tools/check_authoring.py`, with `langgraph`, `langchain` and `langgraph-checkpoint-sqlite` installed. Then let the
-  release wait for it.
-* **Where:** new file in `.github/workflows/`, `release.yml`.
+### P70. `git_diff` answers "(no changes)" for a new file with Apple's git
+* **Why:** git 2.54.0, which macOS ships as `/usr/bin/git`, ignores `git add -N -- <file>` when exclude patterns come with it. An agent
+  that asks for `paths=[...]` of a file git does not track yet is told that nothing changed. Without `paths` it works. Git 2.56.1
+  and 2.98 are not affected.
+* **What:** leave the exclude patterns out of that `add` (the index is a throw-away copy, and the diff after it has them), then
+  append a revision to `SHIPPED`. `tooltpl/check.py` fails today when `/usr/bin/git` comes first in `PATH`.
+* **Where:** `src/tooltpl/git_diff.py`, `src/tooltpl.rs`.
+
+### P71. Python 3.10 no longer works with the default packages
+* **Why:** `tools/requirements.txt` asks for `langchain>=1.5`, which needs Python 3.11, so installing it in a new project fails
+  on 3.10. The docs, the settings page and the version check of `venv.rs` still say 3.10.
+* **What:** decide: raise the minimum to 3.11 everywhere, or lower the package limits. The tests run on 3.11 and 3.13.
+* **Where:** `tools/requirements.txt`, `src/venv.rs`, `src/settings_tab.rs`, `README.md`, `docs/guide/install.md`,
+  `docs/guide/settings.md`, `docs/USER_FEATURES.md`.
 
 ### P4. Try the new features in the running app
 * **Why:** they are tested headlessly only; layout and wording have not been seen.
@@ -160,7 +166,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   3.10.22 and 3.13.18 in clean venvs. `Cargo.toml` sets no `rust-version`, and `release.yml` uses whatever Rust the
   runner has.
 * **What:** the docs now say Rust 1.96 and Python 3.10. Pin `rust-version = "1.96"` in `Cargo.toml` (or lower the minimum by
-  pinning `parlance` lower in `Cargo.lock`), and check both versions in CI once it exists.
+  pinning `parlance` lower in `Cargo.lock`). `tests.yml` runs the tests with Rust 1.96.0; keep the two equal. For Python see P71.
 * **Where:** `Cargo.toml`, `Cargo.lock`, `README.md`, `docs/guide/install.md`, `docs/guide/settings.md`.
 
 ### P68. Messages name a menu item that does not exist
