@@ -33,7 +33,7 @@ use crate::project::{self, Loaded};
 pub const VERSION: u32 = 2;
 /// The runtime (`graphelier_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 56;
+pub const RUNTIME: u32 = 57;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
 #[cfg(test)]
 pub const MANIFEST: &str = "graphelier.workflow.json";

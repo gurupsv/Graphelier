@@ -3250,6 +3250,25 @@ for seconds in ("0.001", "soon"):
             make("late", server)
         except (TimeoutError, ValueError) as e:
             out["late"].append(str(e))
+# The MCP client can answer a cancelled call with an error of its own; an error within the limit stays what it is.
+import asyncio
+from langchain_mcp_adapters.client import MultiServerMCPClient
+async def breaks_when_cancelled(self, **k):
+    try:
+        await asyncio.sleep(60)
+    except asyncio.CancelledError:
+        raise ExceptionGroup("unhandled errors in a TaskGroup", [OSError("stream closed")])
+async def fails_at_once(self, **k):
+    raise OSError("no such server")
+out["broken"] = []
+for seconds, get_tools in (("0.05", breaks_when_cancelled), ("60", fails_at_once)):
+    os.environ["GRELAY_MCP_TIMEOUT"] = seconds
+    MultiServerMCPClient.get_tools = get_tools
+    for make in (mcp_mod._mcp_tools, graphelier_run._mcp_tools):
+        try:
+            make("late", server)
+        except Exception as e:
+            out["broken"].append(f"{type(e).__name__}: {e}")
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -3274,6 +3293,9 @@ print(json.dumps(out))
         assert_eq!(late.len(), 4, "{text}");
         assert!(late[..2].iter().all(|m| m.contains("did not answer within 0.001 seconds (GRELAY_MCP_TIMEOUT)")) && late[2..].iter().all(|m| m.contains("must be a number of seconds")), "{late:?}");
         assert_eq!((late[0], late[2]), (late[1], late[3]), "the generated module and the runtime say the same");
+        let broken: Vec<&str> = v.get("broken").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
+        let timeout = "TimeoutError: MCP server late did not answer within 0.05 seconds (GRELAY_MCP_TIMEOUT)";
+        assert_eq!(broken, [timeout, timeout, "OSError: no such server", "OSError: no such server"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

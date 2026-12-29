@@ -270,6 +270,15 @@ ok("src/app.py" in one and "new_mod" not in one and "util.py" not in one, "git_d
 git("add", "src/util.py")
 staged = call("git_diff", staged=True)
 ok("src/util.py" in staged and "src/app.py" not in staged, "git_diff staged", staged)
+# A file git does not track yet, asked for by its path or its folder (git 2.54 ignored `add -N` with exclude patterns).
+os.makedirs(os.path.join(proj, "fresh"), exist_ok=True)
+put("fresh/new.txt", "brand new line\n")
+put("fresh/.env", "KEY=hidden-value\n")
+for where in ("fresh/new.txt", "fresh"):
+    r = call("git_diff", paths=[where])
+    ok("+brand new line" in r and "hidden-value" not in r and ".env" not in r, f"git_diff shows a new file for paths=[{where!r}], and no secrets file", r)
+ok("?? fresh/" in git("status", "--porcelain").stdout, "git_diff leaves the real index alone for a new folder", git("status", "--porcelain").stdout)
+shutil.rmtree(os.path.join(proj, "fresh"))
 ok("secrets file" in call("git_diff", paths=[".env"]), "git_diff refuses a secrets path")
 ok("outside the project directory" in call("git_diff", paths=["../x"]), "git_diff refuses ../")
 put("src/big_change.txt", "".join(f"changed line {n} " + "z" * 40 + "\n" for n in range(1, 600)))
