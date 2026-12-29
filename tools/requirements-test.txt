@@ -1,0 +1,4 @@
+# What the tests need besides Rust and git. A test whose package is missing passes without running, so keep this complete.
+-r requirements.txt
+langchain-mcp-adapters  # brings `mcp`: the MCP server tests
+pyyaml                  # reads the CI workflow Graphelier writes for a project

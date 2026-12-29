@@ -1,0 +1,92 @@
+# Tests every push to main and every pull request; release.yml calls it too, so a tag publishes only what passes.
+# Never add secrets here: pull requests run code that nobody has reviewed. No test calls a real model.
+name: Tests
+
+on:
+  push:
+    branches: [main] # a tag is tested by release.yml
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the older run. A run of main or of a tag that has started always finishes.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # A fixed version: a new clippy brings new lints, which would fail a change that has nothing to do with them.
+      RUST_VERSION: "1.101.0"
+    steps:
+      # Actions are pinned to a commit: a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    name: ${{ matrix.runner }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Python that tools/requirements.txt installs on, and a current one. Windows is only compiled (release.yml): the tests need a Unix shell.
+        include:
+          - runner: ubuntu-24.04
+            python: "3.11"
+          - runner: macos-26
+            python: "3.13"
+    env:
+      CARGO_INCREMENTAL: 0
+      # The oldest Rust the docs promise.
+      RUST_VERSION: "1.96.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      - name: Install the Python packages
+        run: python3 -m pip install -r tools/requirements-test.txt
+
+      # Tests that lack a package pass without running: stop here instead. (Without CodeGraph, which is not installed here,
+      # only the part of one test that uses it is left out.)
+      - name: Check that the tests have what they need
+        run: |
+          git --version
+          python3 -c "import langgraph.checkpoint.sqlite, langgraph.cache.sqlite, langchain.agents, langchain.chat_models, langchain_mcp_adapters, mcp, yaml"
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build the program for the checks
+        run: cargo build --locked
+
+      - name: Import and export against real LangGraph
+        run: python3 tools/check_langgraph.py
+
+      - name: Generated code against real LangGraph
+        run: python3 tools/check_authoring.py
