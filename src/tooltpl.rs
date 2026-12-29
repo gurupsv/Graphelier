@@ -185,6 +185,7 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_calls", 10, "f4a9a1389801cec2"),
     ("code_tests", 10, "e7af58e50803cb76"),
     ("run_shell", 20, "9a9aac15de4b628a"),
+    ("git_diff", 12, "ec991fcf50da9e1a"),
 ];
 
 /// A template as it is in this version of Graphelier.

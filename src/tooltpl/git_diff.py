@@ -102,7 +102,8 @@ def run():
             if os.path.isfile(index):
                 shutil.copy2(index, os.path.join(scratch, "index"))
             env = {"GIT_INDEX_FILE": os.path.join(scratch, "index")}
-            git("add", "-N", "--", *specs, *left_out, env=env)
+            # Without `left_out`: git 2.54 (Apple's) adds nothing when a file is named next to exclude patterns. The diff leaves those out.
+            git("add", "-N", "--", *specs, env=env)
             has_head = git("rev-parse", "--verify", "-q", "HEAD").returncode == 0
             what = ["diff", "HEAD" if has_head else empty_tree]
         big = [] if stat or paths else huge(what, specs, left_out, env)  # asked for by path: shown, capped like any other
