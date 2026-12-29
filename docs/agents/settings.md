@@ -89,7 +89,7 @@ takes the answer of the one running job, or starts the daily check when `config.
 
 ### `src/venv.rs`
 
-Graphelier's own environment `~/.graphelier/venv`, or `~/.relay/venv` while that is the one there is (`brand::hidden_dir`; Settings > Python, *Create environment and use it*): `find_base` (versioned
+Graphelier's own environment is always `~/.graphelier/venv` (`venv::dir_in`; an environment left in `~/.relay/venv` is not used; Settings > Python, *Create environment and use it*): `find_base` (versioned
 Pythons on `PATH` and Homebrew / MacPorts, as the Dock's `python3` is often too old), `merge_requirements` (the
 project's `runner/requirements.txt` plus what the open workflow needs; never `graphelier-tools`, which local runs get via
 `PYTHONPATH`), `start` -> `Job` (thread: `-m venv` then `pip install -r`, no shell, run in its parent folder, never a project

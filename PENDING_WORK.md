@@ -7,11 +7,11 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 1. Do first: protect and check what exists
 
-### P69. Install 0.1.1 from its installer and update from inside the app
-* **Why:** both are built and tested in parts, but nobody has installed the published `.pkg` or updated through the button.
-* **What:** install the `.pkg` of v0.1.1 on a Mac (it asks for the administrator's password); the app must open and have the id
-  `io.github.gurupsv.graphelier`. Then let an app bundle built with `GRAPHELIER_VERSION=0.0.9` download that installer
-  with *Update to 0.1.1…* and open it.
+### P69. Install 0.1.1 from its installer
+* **Why:** the update step was run against v0.1.1 and opened its installer, but nobody has gone through the installer yet, or
+  clicked *Update to …* in the window (the step was started from code).
+* **What:** install the `.pkg` of v0.1.1 on a Mac (it asks for the administrator's password); the app must open. Click
+  *Update to …* once at the next release.
 * **Where:** `build_production.sh` (`package_pkg`), `src/update.rs`.
 
 ### P3. Add CI for the tests

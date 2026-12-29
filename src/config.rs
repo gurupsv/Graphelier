@@ -922,7 +922,7 @@ fn holds_data(dir: &Path) -> bool {
 }
 
 /// What stays in an old folder: a Python environment has its own path written into its scripts, so it cannot be moved.
-/// `venv::dir_in` keeps using it where it is.
+/// Graphelier does not use it. Its environment is always `~/.graphelier/venv` (`venv::dir_in`).
 const STAYS: [&str; 3] = ["venv", "venv-install.log", "venv-requirements.txt"];
 
 /// Move an old settings folder into `~/.graphelier`, once. Call before the window opens and before settings are read;

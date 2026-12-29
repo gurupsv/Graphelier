@@ -27,7 +27,7 @@ Earlier versions kept their settings in `~/.relay`, and before that in `~/Librar
 
 - Everything moves, or nothing does. If the move fails, the old folder stays in use and a message says why.
 - If both folders have data, `~/.graphelier` is used and the other is left alone. **Settings > Files** names it.
-- The Python environment in `~/.relay/venv` stays where it is and stays in use, because it cannot be moved.
+- The Python environment in `~/.relay/venv` is left behind, because it cannot be moved, and is not used. Create a new one in Settings > Python (`~/.graphelier/venv`).
 
 To go back to an earlier version, rename the folder back. Older settings files are rewritten in the current format at
 the next save. Keys that this version does not know are kept.
@@ -48,7 +48,7 @@ the next save. Keys that this version does not know are kept.
   by Relay only know `RELAY_*`: set those variables, or export the workflow again.
 - **Run history** from before is still listed. A project that already has runs in an older `.relay` folder keeps using
   that folder.
-- **The Python environment** in `~/.relay/venv` stays in use.
+- **The Python environment** from `~/.relay/venv` is not used. Create a new one under Settings > Python.
 
 ## Converting an old project
 

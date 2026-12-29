@@ -68,8 +68,8 @@ and LangChain are installed. Graphelier installs nothing into them.
 
 **Graphelier's own environment.** *Create environment and use it* makes a virtual environment in `~/.graphelier/venv`, installs what the
 open workflow needs and selects it. Press it again to add what another workflow needs. The output is kept in
-`~/.graphelier/venv-install.log`. An environment made by an earlier version stays where it is and stays in use. See
-[Upgrading from the earlier name](upgrading.md#before-you-start-graphelier-for-the-first-time).
+`~/.graphelier/venv-install.log`. An environment left in `~/.relay/venv` by an earlier version is not used: create a new one
+here. See [Upgrading from the earlier name](upgrading.md#before-you-start-graphelier-for-the-first-time).
 
 > [!WARNING]
 > Installing a package runs its code. Read the list first for a project you did not write.

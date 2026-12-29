@@ -14,9 +14,10 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The environment under `home`: `.graphelier/venv`, or `.relay/venv` while that is the one there is (it cannot be moved).
+/// Graphelier's environment under `home`: always `.graphelier/venv`. An environment left in `.relay/venv` is not used
+/// (its scripts name that folder, so it cannot be moved); create this one instead.
 pub fn dir_in(home: &Path) -> PathBuf {
-    crate::brand::hidden_dir(home, "venv").join("venv")
+    home.join(crate::brand::HIDDEN).join("venv")
 }
 
 /// Where the environment lives. Tests have none, so that they never touch the developer's own.
@@ -238,14 +239,12 @@ mod tests {
     }
 
     #[test]
-    fn an_environment_from_before_the_rename_stays_in_use() {
+    fn the_environment_is_always_under_the_new_home_folder() {
         let home = scratch("rename");
-        assert_eq!(dir_in(&home), home.join(".graphelier/venv"), "a new installation");
+        assert_eq!(dir_in(&home), home.join(".graphelier/venv"));
         std::fs::create_dir_all(home.join(".relay/venv/bin")).unwrap();
         std::fs::create_dir_all(home.join(".graphelier")).unwrap();
-        assert_eq!(dir_in(&home), home.join(".relay/venv"));
-        std::fs::create_dir_all(home.join(".graphelier/venv")).unwrap();
-        assert_eq!(dir_in(&home), home.join(".graphelier/venv"));
+        assert_eq!(dir_in(&home), home.join(".graphelier/venv"), "an environment left in .relay is not used");
         let _ = std::fs::remove_dir_all(&home);
     }
 
