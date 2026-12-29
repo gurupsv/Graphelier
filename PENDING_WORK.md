@@ -33,11 +33,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
 
-### P45. Search trademark registers for "Graphelier"
-* **Why:** the app was renamed once because its first name was taken. For the new name only software was looked for, not
-  registered trademarks, and another rename gets harder once a release is out.
-* **What:** search the registers of the countries that matter, at least India, the EU and the US.
-* **Where:** outside the code; `docs/RENAME_PLAN.md`.
+### P45. Search India's own trademark register for "Graphelier"
+* **Why:** the US, EU, WIPO and other registers in TMview have no such mark (29 December 2026, `docs/RENAME_PLAN.md`). India's
+  copy there ends on 4 May 2026 and looks incomplete, so India is not settled. Another rename gets harder with every release.
+* **What:** search `graphelier`, `graphel` and `grafel` in classes 9 and 42 (a person has to: it needs a code sent by email or
+  phone, and a captcha). Ask a trademark lawyer before registering the name, selling, or marketing in France ("Graphélie").
+* **Where:** https://tmrsearch.ipindia.gov.in/tmrpublicsearch/; outside the code.
 
 ## 2. Unverified paths
 

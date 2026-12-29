@@ -18,7 +18,16 @@ Decided 2026-12-28: **full compatibility**. Old projects keep their file names, 
 
 Checked 2026-12-28: `graphelier` and `grelay` are free on PyPI, npm, crates.io and Homebrew; the GitHub account `graphelier`
 is free, `grelay` is taken; graphelier .com .dev .app .io .ai have no name servers. No trademark register was searched
-(USPTO / EUIPO, classes 9 and 42); this is not legal advice.
+that day.
+
+Trademark registers, checked 2026-12-29 (a name search, not legal advice):
+* USPTO: no mark "graphelier", live or dead. TMview (EUIPO, WIPO, US, UK, India and other national offices): none that contains
+  "graphelier", "grafelier" or "graphatelier". Its Indian data ends on 2026-05-04 and looks incomplete (P45).
+* Closest: **Graphélie**, France, no. 5187248, class 42, registered, filed 2025-10-07: logo, graphic and website design, and
+  advice about graphics software. No software product. It counts in France only. "Graphélies" (France, 2009) has expired.
+* GRAPHEL, US class 9, registered: electrodes and electrical wire. GRAPHELEC SENSE EXCELLENSE, India class 9, registered: goods not
+  looked at.
+* Also called graphelier: a student project on GitHub from 2019-2020 (`Lercerss/graphelier`). It is not a registered mark.
 
 **`grelay` contains `relay`.** A replacement run twice gives `GGRELAY_`, and a plain search for leftovers finds every new
 name. Match whole names. The reverse also holds: `\bRELAY_CONFIG_DIR\b` does not match `GRELAY_CONFIG_DIR`.
