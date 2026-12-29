@@ -224,8 +224,8 @@ General > Updates*, where *Check now* asks at once. In the installed macOS app, 
 checksum with the release's and opens it; elsewhere *Open the release page* leads to the files. Nothing is downloaded without a
 click. The daily check is on by default; the switch below the buttons or `GRELAY_UPDATE_CHECK=0` turns it off. **Limits.** Betas
 are not offered. The installer is not signed, so the checksum finds a damaged download but not a false release. Restart
-Graphelier yourself after installing. Tested against v0.1.1: the installer was downloaded, checked and opened. Not tried:
-going through the installer, and the button itself in the running app.
+Graphelier yourself after installing. Tested against v0.1.1: the installer was downloaded, checked and opened, and it
+installs the app on a Mac. Not tried: the button itself in the running app.
 
 ## Canvas, node library and inspector
 

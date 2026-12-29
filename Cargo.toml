@@ -1,6 +1,6 @@
 [package]
 name = "grelay"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 # `parlance` (through eframe) needs it. The same version is in `tests.yml`, `README.md` and `docs/guide/install.md`.
 rust-version = "1.96"

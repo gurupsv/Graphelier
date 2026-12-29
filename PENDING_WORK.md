@@ -7,12 +7,11 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 1. Do first: protect and check what exists
 
-### P69. Install 0.1.1 from its installer
-* **Why:** the update step was run against v0.1.1 and opened its installer, but nobody has gone through the installer yet, or
-  clicked *Update to …* in the window (the step was started from code).
-* **What:** install the `.pkg` of v0.1.1 on a Mac (it asks for the administrator's password); the app must open. Click
-  *Update to …* once at the next release.
-* **Where:** `build_production.sh` (`package_pkg`), `src/update.rs`.
+### P69. Update from 0.1.1 to the next release in the app
+* **Why:** the 0.1.1 installer was tried on a Mac and works (29 December 2026), but nobody has clicked *Update to …* in the
+  window: that step was only started from code.
+* **What:** at the next release, click *Update to …* in 0.1.1, go through the installer, and check that the new version opens.
+* **Where:** `src/update.rs`, `build_production.sh` (`package_pkg`).
 
 ### P4. Try the new features in the running app
 * **Why:** they are tested headlessly only; layout and wording have not been seen.
@@ -47,10 +46,10 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   durable checkpointer settings.
 * **Where:** `src/ci.rs`, `runner/graph.py` as written by it.
 
-### P40. Appearance on real systems
-* **Why:** Light / Dark / Auto was checked headlessly and, for dark only, in the running app on macOS.
+### P40. Appearance on Windows and Linux
+* **Why:** Light / Dark / Auto was checked in the running app on macOS and works (29 December 2026). Windows and Linux were not tried.
 * **What:** with *Auto* chosen, switch the system appearance while Graphelier runs, also after having forced Light or Dark;
-  try Windows and Linux (window title bar, menus, tooltips).
+  look at the window title bar, menus and tooltips.
 * **Where:** `theme::apply` in `src/theme.rs`.
 
 ## 3. Gaps in built features

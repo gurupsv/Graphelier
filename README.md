@@ -8,7 +8,7 @@ workflow, configure each step, test it offline, then export standard Python or a
 ![Graphelier with the Dev pipeline example open: the block library on the left, the workflow graph in the middle, the inspector on the right](docs/images/graphelier-canvas.png)
 
 > [!NOTE]
-> Graphelier is in early development (version 0.1.1) and has no stable release yet. Expect changes, and see
+> Graphelier is in early development (version 0.1.2) and has no stable release yet. Expect changes, and see
 > [Project status](#project-status) for what has and hasn't been tested.
 
 **Contents:** [Why Graphelier](#why-graphelier) · [Features](#features) · [How it compares](#how-it-compares) ·

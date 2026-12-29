@@ -1,5 +1,40 @@
 # Release notes
 
+## 0.1.2 (29 December 2026)
+
+### Before you update
+
+- **Runs now need Python 3.11 or newer.** The default packages no longer install on 3.10. If Graphelier's own environment was made
+  with 3.10, you are told the next time you install packages into it: delete `~/.graphelier/venv` and create it again.
+- **The Python environment of Relay is no longer used.** If your runs still use `~/.relay/venv`, create a new one with *Settings >
+  Python > Create environment and use it*.
+- Building from source needs Rust 1.96, as before. An older Rust now stops at once and says so.
+
+### Python packages
+
+New projects and Graphelier's own environment start from one default list: LangGraph 1.2, LangChain 1.5, the SQLite checkpointer,
+and the Anthropic and OpenAI packages. An existing `runner/requirements.txt` keeps your lines and gets only the packages it does not
+name.
+
+### Fixes
+
+- **`git_diff` tool:** with the git that Apple ships, an agent that asked for a new file by its path was told "(no changes)". It
+  now sees the file.
+- **`run_shell` tool:** on Debian and Ubuntu, an error hidden by a pipeline (`a | b`) is now pointed out to the agent, as on
+  other systems.
+- **MCP servers:** a server that is too slow is always reported as "did not answer within N seconds". Sometimes an unrelated
+  error was shown instead.
+- Messages about an old runner name the real menu entry, *Export > Save and update runner*.
+- The runner's `validate` command says "needs runtime 55 or newer (this runner: 58)". The old wording looked like a mismatch.
+- The *Open* menu shows a file icon for single-file workflows and a folder icon for project folders.
+
+### Getting the fixes into your workflows
+
+- **Tools:** copies of `git_diff` and `run_shell` that you have not edited are updated when you open the workflow. Save it to keep
+  them. In your tool library, press *Update*.
+- **Project folders:** choose *Export > Save and update runner* for the MCP fix and the new `validate` text.
+- **Exported Python files:** export them again.
+
 ## 0.1.1 (28 December 2026)
 
 ### Updates
