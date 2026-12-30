@@ -83,9 +83,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/inspector.rs`; check with `GRAPHLR_TEST_UI_FONT=Verdana cargo test inspector_forms_fit`. `src/fonts.rs`.
 
 ### P84. How long the old names are still read
-* **Why:** the rename from Relay to Graphelier (and then `graphlr`) reads the old names next to the new ones: `RELAY_*`
-  variables, `relay.workflow.json` and the other Relay file names and formats, the `~/.relay` settings folder, `relay_tools`,
-  the `.relay` history folder and the `relay` tool-origin prefix. Each one costs code and tests on every change. Nothing has
+* **Why:** the app was called Relay before, and the old names are still read next to the new ones: `RELAY_…` variables,
+  `relay.workflow.json` and the other old file names and formats, the `~/.relay` settings folder, `relay_tools`,
+  the `.relay` history folder and the old tool-origin prefix. Each one costs code and tests on every change. Nothing has
   been released outside, so only internal workflows and tools use these names.
 * **What:** decide the version that stops reading each old name, and whether to stop sooner (for example, the
   settings-folder move and the variables) than the rest. Until then the recommendation is to keep reading them until 1.0.
