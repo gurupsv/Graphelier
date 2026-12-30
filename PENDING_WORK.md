@@ -21,7 +21,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 3. Gaps in built features
 
-P87 and P97 come from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
+P97 comes from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
 
 ### P7. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
@@ -93,12 +93,6 @@ P87 and P97 come from a review of the screens on 30 December 2026, on macOS. Win
   `tools/graphelier_run.py`, `docs/RENAME_PLAN.md` (section 7.2).
 * **Done when:** the decision is written in this entry and in the user guide; the old names that are dropped are removed with
   their tests updated, and the rest are listed as still read.
-
-### P87. Field borders are hard to see
-* **Why:** (low) the borders of fields are 1.2 to 1.5:1 against their ground, so empty boxes nearly disappear. Faint text,
-  the other half of this entry, is fixed. Disabled controls and the drag handle stay faint on purpose.
-* **What:** decide whether the borders get darker; the colours of the dark Violet theme come from the Figma design.
-* **Where:** `src/theme.rs`, `src/tints.rs`, `src/rundash/palette.rs`.
 
 ### P97. Painted text is smaller than the usual macOS size
 * **Why:** (low) most painted text is 11 to 12 points; macOS uses 13 (the least is 10, so nothing is under it). *Large* in

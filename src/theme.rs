@@ -22,6 +22,8 @@ pub struct Colors {
     pub surface: Color32,
     pub canvas: Color32,
     pub border: Color32,
+    /// The outline of a field to type or choose in: 3:1 against what it sits on, so that an empty one is seen.
+    pub field_border: Color32,
     /// Lines between major sections and panels; stronger than `border`, which outlines boxes and fields.
     pub divider: Color32,
     pub node_border: Color32,
@@ -73,6 +75,7 @@ pub static LIGHT: Colors = Colors {
     surface: rgb(0xfaf9fc),
     canvas: rgb(0xf8f7fb),
     border: rgb(0xe7e4ed),
+    field_border: rgb(0x918c9d),
     divider: rgb(0xcbc6d6),
     node_border: rgb(0xe2deeb),
     label_border: rgb(0xddd4f7),
@@ -115,6 +118,7 @@ pub static DARK: Colors = Colors {
     surface: rgb(0x23212d),
     canvas: rgb(0x131218),
     border: rgb(0x343140),
+    field_border: rgb(0x6f6b7d),
     divider: rgb(0x4d4960),
     node_border: rgb(0x3f3b4c),
     label_border: rgb(0x4b3f7c),
@@ -403,7 +407,7 @@ fn visuals(look: Look, dark: bool) -> Visuals {
     v.selection.bg_fill = c.primary_soft;
     v.selection.stroke = Stroke::new(1.0, c.primary);
     v.extreme_bg_color = c.panel;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.border);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.field_border);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, c.label_border);
     // Light Violet keeps egui's own light menus and pop-ups; they would not match any other table.
     if dark || tint != Tint::Violet {
@@ -661,6 +665,7 @@ mod tests {
                     for (what, fg) in [("ink", c.ink), ("muted", c.muted), ("primary", c.primary), ("success", c.success), ("danger", c.danger), ("amber_text", c.amber_text), ("blue_text", c.blue_text)] {
                         check(what, fg, bg, 4.5);
                     }
+                    check("field_border", c.field_border, bg, 3.0);
                     for (what, fg) in [("selected", c.selected), ("glyph_amber", c.glyph_amber), ("glyph_green", c.glyph_green), ("glyph_blue", c.glyph_blue)] {
                         check(what, fg, bg, 3.0);
                     }
@@ -677,6 +682,9 @@ mod tests {
                     check("Run viewer muted", viewer.muted, bg, 4.5);
                 }
                 check("Run viewer line", viewer.line, viewer.card, 3.0);
+                for bg in [viewer.card, viewer.inset] {
+                    check("Run viewer field_border", viewer.field_border, bg, 3.0);
+                }
                 for (what, bg) in [("accent_fill", c.accent_fill), ("accent_hover", c.accent_hover), ("danger_fill", c.danger_fill), ("danger_hover", c.danger_hover)] {
                     check(what, ON_ACCENT, bg, 4.5);
                 }

@@ -16,6 +16,8 @@ pub struct Palette {
     /// An inset area inside a card (the note box, the chart plot).
     pub inset: Color32,
     pub border: Color32,
+    /// The outline of a field to type or choose in.
+    pub field_border: Color32,
     pub text: Color32,
     pub muted: Color32,
     /// Decoration only, never text.
@@ -47,6 +49,7 @@ impl Palette {
             card: rgb(0x111826),
             inset: rgb(0x0c121d),
             border: rgb(0x1f2a3b),
+            field_border: rgb(0x5a6679),
             text: rgb(0xe9edf5),
             muted: rgb(0x93a0b6),
             faint: rgb(0x5d6a80),
@@ -69,7 +72,7 @@ impl Palette {
 
     /// The page of a tint other than Violet: its own surfaces, text and accent around the status colours of [`Palette::dark`].
     fn dark_tinted(c: &theme::Colors) -> Palette {
-        Palette { bg: c.canvas, card: c.panel, inset: c.canvas, border: c.border, text: c.ink, muted: c.muted, faint: c.faint, line: c.edge, accent: c.primary, accent_soft: c.primary_soft, bad: c.danger, warn: c.amber_text, ..Palette::dark() }
+        Palette { bg: c.canvas, card: c.panel, inset: c.canvas, border: c.border, field_border: c.field_border, text: c.ink, muted: c.muted, faint: c.faint, line: c.edge, accent: c.primary, accent_soft: c.primary_soft, bad: c.danger, warn: c.amber_text, ..Palette::dark() }
     }
 
     fn light(c: &theme::Colors) -> Palette {
@@ -79,6 +82,7 @@ impl Palette {
             card: c.panel,
             inset: c.surface,
             border: c.border,
+            field_border: c.field_border,
             text: c.ink,
             muted: c.muted,
             faint: c.faint,

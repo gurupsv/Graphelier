@@ -173,7 +173,7 @@ pub fn style_ui(ui: &mut Ui, pal: &Palette) {
         v.extreme_bg_color = pal.inset;
         v.widgets.inactive.bg_fill = pal.inset;
         v.widgets.inactive.weak_bg_fill = pal.inset;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.field_border);
         v.widgets.hovered.weak_bg_fill = pal.accent_soft;
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.accent);
         v.widgets.open.weak_bg_fill = pal.accent_soft;

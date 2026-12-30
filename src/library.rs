@@ -58,7 +58,7 @@ impl App {
         p.rect_stroke(
             field,
             cr(7.0),
-            Stroke::new(1.0, if focused { pal().selected } else { pal().border }),
+            Stroke::new(1.0, if focused { pal().selected } else { pal().field_border }),
             StrokeKind::Inside,
         );
         icons::paint(&p, Icon::Search, pos2(field.left() + 10.0 + 7.5, field.center().y), 15.0, pal().muted);

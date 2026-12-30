@@ -119,7 +119,8 @@ follows the system live, and the window's title bar matches) and sets the thread
 `is_dark()`. A frame drawn without `app_ui` (some tests) is light and Violet.
 `Tint` (`Config::tint`, saved as `tint`, absent = Violet) picks the pair of tables: Violet is `LIGHT` / `DARK`, the others are
 in `src/tints.rs`, written as differences from Violet. In Apricot and Rose the error (and, in Apricot, warning) colours are moved
-away from the accent. `theme::tests` checks the contrast of every table. Also text helpers: text(), measure(), cr(), rgb(),
+away from the accent. `theme::tests` checks the contrast of every table. A field to type or choose in is outlined with
+`field_border` (3:1); `border` stays faint, for cards and separators. Also text helpers: text(), measure(), cr(), rgb(),
 W weights
 
 `Look` (`Config::look`) is everything `theme::apply` needs: appearance, tint, `TextWeight` (egui's `color_transfer_function`) and
