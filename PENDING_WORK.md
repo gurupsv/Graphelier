@@ -48,7 +48,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P35. Functional API is import-only
 * **Why:** such workflows are a read-only picture.
-* **What:** authoring and writing back. The picture also misses `match` blocks and calls made through helper functions.
+* **What:** authoring and writing back. The picture does not follow methods of classes or functions of other files.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
 ### P55. Compare changes of a single-file workflow

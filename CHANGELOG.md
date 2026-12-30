@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Functional API picture:** tasks called inside `match` blocks or through plain helper functions now have their edges,
+  instead of being reported as never called.
 - **Bigger text:** *Large* is now the standard text size. Choose *Medium* in Settings > Appearance for the size
   Graphelier had before; a *Medium* chosen earlier was not saved as such, so choose it again.
 - **Fields are easier to see:** text fields, drop-downs and check boxes have a darker outline in every tint.

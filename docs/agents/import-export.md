@@ -43,9 +43,10 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
    End, `start=` strings -> Start edges, extra ones dynamic). Such graphs have **no provenance**: Export writes
    plain LangGraph. After that `import_functional` reads a functional-API module (`decorated`: top-level defs with
    `@task` / `@entrypoint`, `@task(name=..)` naming the task): tasks -> nodes (`infer_kind`), Start -> tasks -> End
-   joined by **dynamic** edges from `Flow`, which follows the entrypoint's statements by indentation (`if` / loops /
+   joined by **dynamic** edges from `Flow`, which follows the entrypoint's statements by indentation (`if` / `match` / loops /
    `return` / `break` / `gather`, tasks started without `.result()` or `await` run side by side, and calls inside
-   tasks), with warnings for the form, extra entrypoints and tasks never called. No provenance either. Fixture `functional_api.py`; `check_langgraph.py` compares
+   tasks) and follows calls into the plain functions that lead to a task (`task_helpers`, at most `HELPER_CALLS`
+   calls; a method is not followed), with warnings for the form, extra entrypoints and tasks never called. No provenance either. Fixtures `functional_api.py` and `functional_helpers.py`; `check_langgraph.py` compares
    the task names (`task.func.__name__`) with Graphelier's nodes for such modules and checks that their export compiles.
    Failed opens set `App.open_error`, shown in a modal (not a toast).
 8. `layout::auto_layout` assigns coordinates (cycle-safe layered layout; End sinks to the bottom).

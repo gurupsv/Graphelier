@@ -37,7 +37,8 @@ leaves the block's type to be guessed from its name.
 **The functional API** (`@entrypoint` / `@task`) opens as a picture:
 
 - every task becomes a node, named as LangGraph names it (`@task(name=..)` wins);
-- dashed edges follow the calls, including branches, loops, early returns, `gather` and tasks that call tasks;
+- dashed edges follow the calls, including branches (`if`, `match`), loops, early returns, `gather`, tasks that call tasks
+  and calls through plain functions of the same file (not methods of a class);
 - a task the entrypoint never calls appears without edges, with a note;
 - Export writes a `StateGraph` sketch, not functional-API code.
 
