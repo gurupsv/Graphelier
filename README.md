@@ -8,7 +8,7 @@ workflow, configure each step, test it offline, then export standard Python or a
 ![Graphelier with the Dev pipeline example open: the block library on the left, the workflow graph in the middle, the inspector on the right](docs/images/graphelier-canvas.png)
 
 > [!NOTE]
-> Graphelier is in early development (version 0.1.2) and has no stable release yet. Expect changes, and see
+> Graphelier is in early development (version 0.1.5) and has no stable release yet. Expect changes, and see
 > [Project status](#project-status) for what has and hasn't been tested.
 
 **Contents:** [Why Graphelier](#why-graphelier) · [Features](#features) · [How it compares](#how-it-compares) ·
@@ -151,7 +151,7 @@ update. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).
 | [How the editor and the runner fit together](docs/guide/how-it-works.md) | When to use Graphelier, and when the runner |
 | [Block types](docs/reference/block-types.md) | Every block and where it is explained |
 | [Keyboard shortcuts](docs/reference/keyboard-shortcuts.md) | Shortcuts for the canvas, tabs and run viewer |
-| [Command line](docs/reference/command-line.md) | The `graphlr` commands |
+| [Command line](docs/reference/command-line.md) | The `grelay` commands |
 | [Runner](docs/reference/runner.md) | The runner's commands, options and exit codes |
 | [Project files](docs/reference/project-files.md) | What each file in a project folder is for |
 | [Glossary](docs/reference/glossary.md) | The terms Graphelier uses |

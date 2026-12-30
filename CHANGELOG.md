@@ -1,7 +1,9 @@
 # Release notes
 
-## Not released yet
+## 0.1.5 (30 December 2026)
 
+- **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
+  unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
 ### The command is now `graphlr`, the variables `GRAPHLR_*`
 
 They were `grelay` and `GRELAY_*`. **The `grelay` names are no longer read, and nothing warns about them.** Change them yourself:
@@ -28,8 +30,6 @@ light and dark. The Run viewer follows.
 
 ### Fixes and improvements
 
-- **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
-  unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
 - **Tool choice `none` with Claude models:** the request asked Claude to call a tool named "none" instead of forbidding tool calls. It
   now forbids them. For project folders choose *Export > Save and update runner*; export Python files again.
 - **Cached results with `CACHE_URL` (SQLite or Redis):** a workflow could get the results of another one, or its own from before an
@@ -46,12 +46,11 @@ light and dark. The Run viewer follows.
 - **Run tab:** *Send*, *Approve* and *Reject* are no longer cut off at the bottom. Progress published with `get_stream_writer()`
   shows its data in the line's title, not only `{`.
 - **Run viewer:** a saved run keeps the name of the workflow it ran, also when several workflow files share a folder.
-  The same goes for a Langfuse trace of another workflow (*All traces*). A trace of a retried run, or one with a long input, is titled
-  after its request, not "LangGraph".
-- **Canvas:** a dashed line (*goto*, *hand off*) that shares its port with a solid one is drawn beside it instead of under it. *Fit to
-  view* keeps the lines in sight too, not only the blocks.
-- **Run timeline:** the time a node waited for a person has its own colour, also after the reply. It used to look like working time.
-- **Forms:** menus, radio buttons and number boxes have the same text size as the fields around them.
+
+## 0.1.3 (29 December 2026)
+
+- **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
+  unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
 
 ## 0.1.2 (29 December 2026)
 
