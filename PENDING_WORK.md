@@ -37,7 +37,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P30. MCP: no OAuth, no sampling
 * **Why:** servers that need a sign-in flow, or that ask the client's model for text, do not work.
-* **What:** OAuth for http servers, sampling. Also reopen a kept session after the server dies.
+* **What:** OAuth for http servers, sampling.
 * **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P34. Hand-written `Send` / `Command` in imported code

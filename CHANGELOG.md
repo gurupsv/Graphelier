@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **MCP sessions come back:** with *Keep one session for the run*, a server that stopped is started again at the next
+  call (the state it held is gone). A Python file exported earlier keeps the old behaviour until you export it again.
 - **Functional API picture:** tasks called inside `match` blocks or through plain helper functions now have their edges,
   instead of being reported as never called.
 - **Bigger text:** *Large* is now the standard text size. Choose *Medium* in Settings > Appearance for the size

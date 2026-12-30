@@ -303,7 +303,8 @@ and `McpServer::cleaned` removes it from everything written (`to_json`, `py`, sh
 `tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `graphelier_run.py`): lists the tools once per
 process with `langchain-mcp-adapters` and wraps each async tool in a synchronous `StructuredTool` that runs one session
 per call and returns its text. `keep_session` (dict key `session`) holds one session on a loop of its own thread for the
-whole process; `resources` / `prompts` add `<name>_read_resource` / `<name>_get_prompt`. These keys are written only
+whole process. It is pinged before each use and opened again when the server has gone (a slow ping is not a dead
+server; the failed call itself is never repeated, it may have run). `resources` / `prompts` add `<name>_read_resource` / `<name>_get_prompt`. These keys are written only
 when set. `mcplist.rs` is the "List tools" button: a short Python process calls `_mcp_tools` with the tab's run
 environment; its output is scrubbed. UI: State & tools "MCP servers", the inspector's tool list.
 

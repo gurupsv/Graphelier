@@ -3962,6 +3962,19 @@ for seconds in ("0.001", "soon"):
             make("late", server)
         except (TimeoutError, ValueError) as e:
             out["late"].append(str(e))
+# A kept session whose server has stopped is opened again, for the next call.
+import signal, time
+os.environ["GRAPHLR_MCP_TIMEOUT"] = "30"
+pid_server = os.path.join(os.path.dirname(sys.argv[3]), "pid_server.py")
+kept = {"transport": "stdio", "command": sys.executable, "args": [pid_server], "env": [], "session": True}
+out["reopened"] = []
+for make in (mcp_mod._mcp_tools, graphelier_run._mcp_tools):
+    pid = make("pid", kept)[0]
+    first = pid.invoke({})
+    same = pid.invoke({})
+    os.kill(int(first), getattr(signal, "SIGKILL", signal.SIGTERM))
+    time.sleep(1)
+    out["reopened"].append([first == same, first != pid.invoke({})])
 # The MCP client can answer a cancelled call with an error of its own; an error within the limit stays what it is.
 import asyncio
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -4008,6 +4021,11 @@ print(json.dumps(out))
         let broken: Vec<&str> = v.get("broken").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
         let timeout = "TimeoutError: MCP server late did not answer within 0.05 seconds (GRAPHLR_MCP_TIMEOUT)";
         assert_eq!(broken, [timeout, timeout, "OSError: no such server", "OSError: no such server"]);
+        for (i, seen) in v.get("reopened").unwrap().arr().iter().enumerate() {
+            let seen: Vec<bool> = seen.arr().iter().map(|x| matches!(x, Value::Bool(true))).collect();
+            assert_eq!(seen, [true, true], "one session while the server lives, a new one after it stopped (helper {i}): {text}");
+        }
+        assert_eq!(v.get("reopened").unwrap().arr().len(), 2, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

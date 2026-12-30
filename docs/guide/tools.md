@@ -135,7 +135,7 @@ contacts the server and shows what it offers, with a checkbox for each.
 
 | Option | What it does |
 | --- | --- |
-| Keep one session for the run | For servers that keep state. Otherwise each call opens its own session. |
+| Keep one session for the run | For servers that keep state. Otherwise each call opens its own session. A server that stopped is started again at the next call, without the state it held. |
 | Let agents read its resources | Adds the tool `<server>_read_resource`. |
 | Use its prompts | Adds the tool `<server>_get_prompt`. |
 

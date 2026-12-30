@@ -1356,7 +1356,7 @@ pub const MCP_HELPER: &str = r##"def _mcp_url_problem(url):
 
 
 _MCP_LISTED = {}
-_MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
+_MCP_SESSIONS = {}  # name -> (event loop on its own thread, session, its tools) of a server that keeps one session
 
 
 def _mcp_tools(name, server):
@@ -1364,10 +1364,11 @@ def _mcp_tools(name, server):
     synchronous nodes: each call opens a session, runs the tool and returns its text. `server`: {"transport": "stdio",
     "command", "args", "env": [names of variables passed on]} or {"transport": "http", "url", "headers": {header: value,
     $VAR read from the environment}}, and "tools": the ones to keep (empty = all). Optional: "session": one session
-    for the whole process; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
+    for the whole process, opened again after its server has stopped; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
     import asyncio
     import concurrent.futures
     import math
+    import sys
     import threading
 
     try:
@@ -1452,13 +1453,38 @@ def _mcp_tools(name, server):
                 async def opening():
                     return await asyncio.wrap_future(ready)
 
-                _MCP_SESSIONS[name] = (loop, run(opening()))
+                _MCP_SESSIONS[name] = (loop, run(opening()), {})
             return _MCP_SESSIONS[name]
+
+    def alive(loop, session):
+        """False once the kept session's server has gone. One that is only slow to answer counts as there."""
+
+        async def ping():
+            try:
+                await asyncio.wait_for(session.send_ping(), 5)
+            except asyncio.TimeoutError:
+                return True
+            except Exception as e:  # noqa: BLE001 - a closed stream, a session the server ended
+                return getattr(getattr(e, "error", None), "code", None) == -32601  # the server has no ping
+            return True
+
+        return asyncio.run_coroutine_threadsafe(ping(), loop).result()
+
+    def live():
+        """The kept session, opened again when its server has stopped since it was last used."""
+        entry = kept()
+        if alive(entry[0], entry[1]):
+            return entry
+        with _MCP_SESSIONS[""]:
+            if _MCP_SESSIONS.get(name) is entry:  # another thread may have opened the new one already
+                del _MCP_SESSIONS[name]
+                print(f"MCP server {name} stopped: opening a new session (what the old one held is gone)", file=sys.stderr, flush=True)
+        return kept()
 
     def using(make):
         """Runs `make(session)` in this server's session: the kept one, else one of its own."""
         if server.get("session"):
-            loop, session = kept()
+            loop, session, _ = live()
             return run(make(session), loop)
 
         async def once():
@@ -1474,10 +1500,22 @@ def _mcp_tools(name, server):
             _MCP_LISTED[name] = using(load_mcp_tools)
         else:
             _MCP_LISTED[name] = run(client().get_tools(server_name=name))
-    loop = kept()[0] if server.get("session") else None
+    def call(tool, args):
+        if not server.get("session"):
+            return run(tool.ainvoke(args))
+        # a listed tool is bound to the session it was listed in: take the one of the session that is open now
+        loop, session, tools = live()
+        if not tools:
+            from langchain_mcp_adapters.tools import load_mcp_tools
+
+            tools.update((t.name, t) for t in run(load_mcp_tools(session), loop))
+        if tool.name not in tools:
+            raise ValueError(f"MCP server {name}: it no longer has the tool {tool.name!r}")
+        return run(tools[tool.name].ainvoke(args), loop)
+
     keep = set(server.get("tools") or [])
     out = [
-        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw), loop)))(t))
+        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(call(t, kw)))(t))
         for t in _MCP_LISTED[name]
         if not keep or t.name in keep
     ]
