@@ -199,6 +199,18 @@ impl App {
         !self.unsaved && self.project_path.is_none() && self.graph.provenance.is_none() && !self.run.active() && self.run.lines.is_empty()
     }
 
+    /// Start and End, unconnected, as a new workflow begins, with nothing done to it yet: the canvas then says what to
+    /// do next, and the two are not reported as problems.
+    pub fn untouched(&self) -> bool {
+        !self.unsaved
+            && self.graph.provenance.is_none()
+            && self.graph.edges.is_empty()
+            && self.graph.nodes.len() == 2
+            && self.graph.nodes.iter().all(|n| matches!(n.kind, Kind::Start | Kind::End))
+            && !self.run.active()
+            && self.run.lines.is_empty()
+    }
+
     pub fn switch_to(&mut self, i: usize) {
         self.settings_tab.active = false; // choosing a workflow brings it in front of Settings
         self.rundash.active = false;

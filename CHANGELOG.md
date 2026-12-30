@@ -17,6 +17,14 @@
 - **Screen readers:** buttons and fields have names.
 - **Easier to read:** faint text is darker, and a block's run status differs by shape as well as colour.
 - **Notices** appear at the top right of the canvas. The minimap shows only while part of the graph is out of sight.
+- **A first step on the first screen.** A new, untouched workflow offers an example, a `.py` file to open, or an agent to
+  drag in. It reports its problems from the first edit on.
+- **Inspector:** a number you have not set reads *Default* (or *Off*, *No limit*, *No expiry*) instead of 0, with the
+  variable it then comes from. *Expand* opens a prompt or code field in a large window. A long line name is shortened;
+  point at it to read it.
+- **Run tab:** the counters appear once there is a run, and *Run workflow* is outlined there, as *Send* is the main button.
+- **Controls** are a little taller and show when they are pressed. In *New workflow*, *Create project folder* looks like
+  the default it is, and *Without a folder* is now *Choose a folder later*.
 - **Arrowheads** on the canvas show which way each line goes.
 - **Long names** on a card end in an ellipsis instead of being cut mid-letter; point at the block to read them. Zoomed
   out, a name that does not fit takes the icon's room.

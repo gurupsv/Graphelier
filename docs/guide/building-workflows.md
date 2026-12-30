@@ -26,7 +26,7 @@ tab, and a run keeps going while you work in another one. The window's title nam
 
 | Action | How |
 | --- | --- |
-| New workflow | `Ctrl/Cmd+N` or **+**. Give a name and a folder, or choose **Without a folder** for an untitled tab. |
+| New workflow | `Ctrl/Cmd+N` or **+**. Give a name and a folder, or choose **Choose a folder later** for an untitled tab. |
 | Open | **Open** > **File…** or **Folder…**, `Ctrl/Cmd+O` (file), `Ctrl/Cmd+Shift+O` (folder), or drop a `.py` or `.graphelier.json` file on the window. |
 | Reopen a recent workflow | **Open** lists up to 10 by name; hover one for its path. |
 | Close | `Ctrl/Cmd+W` or **×**. Graphelier asks first when there are unsaved changes. |
@@ -40,11 +40,14 @@ ask.
 
 ## Drawing the graph
 
-1. **New** gives an empty canvas with Start and End.
+1. **New** gives an empty canvas with Start and End. Until you change it, a card in the middle offers an example and a
+   `.py` file to open.
 2. Drag a block from the library, or click it to place it in the centre of the view. `/` searches the library.
 3. Drag from a block's output port to another block's input port. With the Connect tool you can drag from anywhere on
    a block.
-4. Select a block to configure it in the inspector.
+4. Select a block to configure it in the inspector. A number you have not set reads **Default** (or *Off*, *No limit*,
+   *No expiry*), and the text beside it names the variable that then applies. **Expand** opens a prompt or code field in
+   a large window.
 5. Watch the status bar: it counts unconnected outputs, unreachable nodes, invalid or duplicate names, agents without a
    model or output key, unknown tools, a missing shared instructions file and more. Click the count to list them, and
    click one to go to the block or the setting it is about. A block with a problem carries a warning triangle.
@@ -290,7 +293,7 @@ through variables, because they describe the graph and not the place it runs in.
 | Setting | What it does |
 | --- | --- |
 | Retry attempts | Also the first wait, backoff, longest wait, exact waits (no jitter), and which exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default). |
-| Cache results for the same input | Kept for N seconds (0 = no expiry). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache is kept per workflow, and any edit of the workflow starts it afresh. It does not notice other changes, such as another model in `LLM_MODEL` or an edited file that the node reads: old results then stay until they expire. |
+| Cache results for the same input | Kept for N seconds (*No expiry* unless set). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache is kept per workflow, and any edit of the workflow starts it afresh. It does not notice other changes, such as another model in `LLM_MODEL` or an edited file that the node reads: old results then stay until they expire. |
 | Run last | The node waits for every other branch (`defer=True`). |
 | Timeout (s) | A slower call fails with `TimeoutError`, which retries and *On failure go to* handle like any error. Not for Human input or Tool node. |
 | Async code | For Python steps: the step is an `async def` and may `await`. `app.invoke()` keeps working on exported modules. |

@@ -3,9 +3,10 @@
 //! The header and tabs are painted to match the Figma design; the forms below them are regular
 //! egui widgets in a scroll area, one form per node kind.
 
-use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
+use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder};
 
 use crate::app::{border_line, button, tab_button, App, Sel};
+use crate::canvas::shorten;
 use crate::icons::{self, Icon};
 use crate::library::draw_tile;
 use crate::model::{slug_ident, EdgeKind, Kind, NodeId, MODEL_SUGGESTIONS, REASONING_LEVELS};
@@ -25,6 +26,17 @@ enum Act {
 
 const MAX_RULES: usize = 8;
 
+const ARROW: &str = "  →  ";
+
+/// `from → to` in at most `room`: a name too long for its half is cut as on a node card, and a short one leaves the
+/// rest of its half to the other.
+fn edge_heading(from: &str, to: &str, room: f32, width_of: &dyn Fn(&str) -> f32) -> String {
+    let space = room - width_of(ARROW);
+    let from = shorten(from, (space / 2.0).max(space - width_of(to)), width_of);
+    let to = shorten(to, space - width_of(&from), width_of);
+    format!("{from}{ARROW}{to}")
+}
+
 impl App {
     pub fn inspector_ui(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
@@ -36,7 +48,7 @@ impl App {
         let top = r.top();
 
         text_tracked(&p, pos2(x0, top + 18.0 + 8.0), "NODE INSPECTOR", 10.0, W::Bold, false, 1.0, pal().muted);
-        let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, top + 26.0), vec2(24.0, 24.0));
+        let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, top + 26.0), vec2(28.0, 28.0));
         let cresp = button(ui, collapse, "collapse_inspector", "Hide inspector");
         if cresp.hovered() {
             p.rect_filled(collapse, cr(5.0), pal().surface);
@@ -110,7 +122,14 @@ impl App {
         let to = self.graph.node(e.to).map(|n| n.ident.clone()).unwrap_or_default();
         let plain = self.graph.node(e.from).is_some_and(|n| n.kind != Kind::Conditional) && self.graph.node(e.to).is_some_and(|n| n.kind != Kind::Conditional);
         text(p, pos2(x0, top + 70.0), Align2::LEFT_CENTER, "Edge", 17.0, W::Bold, false, pal().ink);
-        text(p, pos2(x0, top + 94.0), Align2::LEFT_CENTER, &format!("{from}  →  {to}"), 11.5, W::Medium, true, pal().muted);
+        let heading = edge_heading(&from, &to, r.right() - 18.0 - x0, &|s| measure(p, s, 11.5, true));
+        let full = format!("{from}{ARROW}{to}");
+        let drawn = text(p, pos2(x0, top + 94.0), Align2::LEFT_CENTER, &heading, 11.5, W::Medium, true, pal().muted);
+        let resp = ui.interact(drawn, ui.scope_id().with("edge_heading"), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
+        if heading != full {
+            resp.on_hover_text(&full);
+        }
         border_line(p, pos2(r.left() + 1.0, top + 120.0), pos2(r.right(), top + 120.0));
         let body = Rect::from_min_max(pos2(x0, top + 132.0), pos2(r.right() - 18.0, r.bottom()));
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
@@ -290,25 +309,24 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 kit::label(ui, "Retry attempts");
                 let mut n = c.retry;
-                if ui.add(egui::DragValue::new(&mut n).range(0..=10).speed(0.1)).changed() {
+                if ui.add(kit::unset_number(&mut n, "Off", "").range(0..=10).speed(0.1)).changed() {
                     c.retry = n;
                     changed = true;
                 }
-                kit::hint(ui, "0 = off");
             });
             if c.retry > 0 {
                 let secs = |ui: &mut Ui, caption: &str, v: &mut f64, max: f64, hint: &str| {
                     let mut ch = false;
                     ui.horizontal_wrapped(|ui| {
                         kit::label(ui, caption);
-                        ch = ui.add(egui::DragValue::new(v).range(0.0..=max).speed(0.1).max_decimals(2)).changed();
+                        ch = ui.add(kit::unset_number(v, "Default", "").range(0.0..=max).speed(0.1).max_decimals(2)).changed();
                         kit::hint(ui, hint);
                     });
                     ch
                 };
-                changed |= secs(ui, "First wait (s)", &mut c.retry_initial, 3600.0, "0 = 0.5 s");
-                changed |= secs(ui, "Backoff ×", &mut c.retry_backoff, 100.0, "0 = 2");
-                changed |= secs(ui, "Longest wait (s)", &mut c.retry_max_interval, 86400.0, "0 = 128 s");
+                changed |= secs(ui, "First wait (s)", &mut c.retry_initial, 3600.0, "default 0.5 s");
+                changed |= secs(ui, "Backoff ×", &mut c.retry_backoff, 100.0, "default 2");
+                changed |= secs(ui, "Longest wait (s)", &mut c.retry_max_interval, 86400.0, "default 128 s");
                 changed |= kit::check(ui, &mut c.retry_no_jitter, "Exact waits (no random jitter)");
                 let mut on = c.retry_on.join(", ");
                 if kit::field(ui, "Retry only on (exception names, comma separated)", &mut on, true) {
@@ -321,16 +339,15 @@ impl App {
             if c.cache {
                 ui.horizontal_wrapped(|ui| {
                     kit::label(ui, "Keep for (s)");
-                    changed |= ui.add(egui::DragValue::new(&mut c.cache_ttl).range(0..=31_536_000).speed(1.0)).changed();
-                    kit::hint(ui, "0 = no expiry. Set CACHE_URL to keep results between runs.");
+                    changed |= ui.add(kit::unset_number(&mut c.cache_ttl, "No expiry", "").range(0..=31_536_000).speed(1.0)).changed();
+                    kit::hint(ui, "Set CACHE_URL to keep results between runs.");
                 });
             }
             changed |= kit::check(ui, &mut c.defer, "Run last (wait for every other branch)");
             if !matches!(kind, Kind::Human | Kind::ToolNode) {
                 ui.horizontal_wrapped(|ui| {
                     kit::label(ui, "Timeout (s)");
-                    changed |= ui.add(egui::DragValue::new(&mut c.timeout).range(0.0..=86400.0).speed(0.5).max_decimals(1)).changed();
-                    kit::hint(ui, "0 = no limit");
+                    changed |= ui.add(kit::unset_number(&mut c.timeout, "No limit", "").range(0.0..=86400.0).speed(0.5).max_decimals(1)).changed();
                 });
                 if c.timeout > 0.0 {
                     kit::hint(ui, "A slower call fails with TimeoutError (retries and On failure apply). Async code is cancelled; other code finishes in the background, its result unused.");
@@ -477,32 +494,32 @@ impl App {
         changed |= Self::guardrails(ui, nid, c);
         changed |= Self::fallback_models(ui, nid, &mut c.fallback_models);
         ui.add_space(4.0);
-        changed |= kit::area(ui, "System prompt", &mut c.system_prompt, 3, false);
+        changed |= kit::long_area(ui, "System prompt", true, &mut c.system_prompt, 3, false);
         changed |= kit::check(ui, &mut c.shared_prompt, "Use shared instructions");
         ui.add_space(4.0);
-        changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
+        changed |= kit::long_area(ui, "User message", true, &mut c.prompt, 3, false);
         kit::hint(ui, "Added to state.messages when the step starts a turn, not when it comes back from the tools.");
         ui.add_space(4.0);
         changed |= kit::field(ui, "Write final answer to state key", &mut c.output_key, true);
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "History keeps at most");
-            changed |= ui.add(egui::DragValue::new(&mut c.keep_history).range(0..=10_000).speed(0.2).suffix(" messages")).changed();
-            kit::hint(ui, "0 = LLM_HISTORY_MESSAGES (unset: all)");
+            changed |= ui.add(kit::unset_number(&mut c.keep_history, "Default", " messages").range(0..=10_000).speed(0.2)).changed();
+            kit::source_hint(ui, c.keep_history > 0, "LLM_HISTORY_MESSAGES", "all");
         });
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "Summarise after");
-            changed |= ui.add(egui::DragValue::new(&mut c.summarize_after).range(0..=10_000_000).speed(100.0).suffix(" tokens")).changed();
-            kit::hint(ui, "0 = LLM_SUMMARIZE_AFTER (unset: never)");
+            changed |= ui.add(kit::unset_number(&mut c.summarize_after, "Default", " tokens").range(0..=10_000_000).speed(100.0)).changed();
+            kit::source_hint(ui, c.summarize_after > 0, "LLM_SUMMARIZE_AFTER", "never");
         });
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "keeping the last");
-            changed |= ui.add(egui::DragValue::new(&mut c.summarize_keep).range(0..=10_000).speed(0.2).suffix(" messages")).changed();
-            kit::hint(ui, "0 = LLM_SUMMARIZE_KEEP");
+            changed |= ui.add(kit::unset_number(&mut c.summarize_keep, "Default", " messages").range(0..=10_000).speed(0.2)).changed();
+            kit::source_hint(ui, c.summarize_keep > 0, "LLM_SUMMARIZE_KEEP", "");
         });
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "Model calls per turn");
-            changed |= ui.add(egui::DragValue::new(&mut c.max_model_calls).range(0..=100_000).speed(0.2)).changed();
-            kit::hint(ui, "0 = LLM_MAX_MODEL_CALLS (unset: no limit)");
+            changed |= ui.add(kit::unset_number(&mut c.max_model_calls, "Default", "").range(0..=100_000).speed(0.2)).changed();
+            kit::source_hint(ui, c.max_model_calls > 0, "LLM_MAX_MODEL_CALLS", "no limit");
         });
         changed
     }
@@ -535,8 +552,8 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "Tool calls per turn");
-            changed |= ui.add(egui::DragValue::new(&mut c.max_tool_calls).range(0..=100_000).speed(0.2)).changed();
-            kit::hint(ui, "0 = LLM_MAX_TOOL_CALLS (unset: no limit)");
+            changed |= ui.add(kit::unset_number(&mut c.max_tool_calls, "Default", "").range(0..=100_000).speed(0.2)).changed();
+            kit::source_hint(ui, c.max_tool_calls > 0, "LLM_MAX_TOOL_CALLS", "no limit");
         });
         changed
     }
@@ -590,12 +607,12 @@ impl App {
         changed |= Self::limits_and_options(ui, nid, c);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
-            changed |= kit::bare_area(ui, "System prompt", &mut c.system_prompt, 4, false);
+            changed |= kit::long_area(ui, "System prompt", false, &mut c.system_prompt, 4, false);
             kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
         });
         changed |= kit::check(ui, &mut c.shared_prompt, "Use shared instructions");
         ui.add_space(4.0);
-        changed |= kit::area(ui, "User message", &mut c.prompt, 3, false);
+        changed |= kit::long_area(ui, "User message", true, &mut c.prompt, 3, false);
         ui.add_space(4.0);
         kit::label(ui, "Context from earlier steps");
         let mut shown = 0;
@@ -636,11 +653,11 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 kit::label(ui, "keeping at most");
                 let mut k = c.keep_history;
-                if ui.add(egui::DragValue::new(&mut k).range(0..=10_000).speed(0.2).suffix(" messages")).changed() {
+                if ui.add(kit::unset_number(&mut k, "Default", " messages").range(0..=10_000).speed(0.2)).changed() {
                     c.keep_history = k;
                     changed = true;
                 }
-                kit::hint(ui, "0 = LLM_HISTORY_MESSAGES (unset: all)");
+                kit::source_hint(ui, c.keep_history > 0, "LLM_HISTORY_MESSAGES", "all");
             });
         }
         changed |= kit::check(ui, &mut c.resume, "Continue its own conversation when a loop comes back");
@@ -651,41 +668,41 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "Keep last tool results");
             let mut n = c.keep_tool_results;
-            if ui.add(egui::DragValue::new(&mut n).range(0..=200).speed(0.2)).changed() {
+            if ui.add(kit::unset_number(&mut n, "Default", "").range(0..=200).speed(0.2)).changed() {
                 c.keep_tool_results = n;
                 changed = true;
             }
-            kit::hint(ui, "0 = LLM_KEEP_TOOL_RESULTS (unset: keep all)");
+            kit::source_hint(ui, c.keep_tool_results > 0, "LLM_KEEP_TOOL_RESULTS", "keep all");
         });
         kit::hint(ui, "LLM_CLEAR_TOOL_INPUTS=1 also clears the arguments of those calls");
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "once context passes");
             let mut t = c.clear_after;
-            if ui.add(egui::DragValue::new(&mut t).range(0..=1_000_000).speed(100.0).suffix(" tokens")).changed() {
+            if ui.add(kit::unset_number(&mut t, "Default", " tokens").range(0..=1_000_000).speed(100.0)).changed() {
                 c.clear_after = t;
                 changed = true;
             }
-            kit::hint(ui, "0 = LLM_CLEAR_AFTER");
+            kit::source_hint(ui, c.clear_after > 0, "LLM_CLEAR_AFTER", "");
         });
         kit::hint(ui, "Older tool results are replaced by a short note before each model call, so a long tool-using run stops re-sending every file it read.");
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "Summarise after");
             let mut t = c.summarize_after;
-            if ui.add(egui::DragValue::new(&mut t).range(0..=10_000_000).speed(100.0).suffix(" tokens")).changed() {
+            if ui.add(kit::unset_number(&mut t, "Default", " tokens").range(0..=10_000_000).speed(100.0)).changed() {
                 c.summarize_after = t;
                 changed = true;
             }
-            kit::hint(ui, "0 = LLM_SUMMARIZE_AFTER (unset: never)");
+            kit::source_hint(ui, c.summarize_after > 0, "LLM_SUMMARIZE_AFTER", "never");
         });
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "keeping the last");
             let mut k = c.summarize_keep;
-            if ui.add(egui::DragValue::new(&mut k).range(0..=10_000).speed(0.2).suffix(" messages")).changed() {
+            if ui.add(kit::unset_number(&mut k, "Default", " messages").range(0..=10_000).speed(0.2)).changed() {
                 c.summarize_keep = k;
                 changed = true;
             }
-            kit::hint(ui, "0 = LLM_SUMMARIZE_KEEP");
+            kit::source_hint(ui, c.summarize_keep > 0, "LLM_SUMMARIZE_KEEP", "");
         });
         kit::hint(ui, "Past that size, older messages are replaced by a summary the agent's own model writes (one extra model call each time). Runs before the tool-result clearing.");
         ui.add_space(4.0);
@@ -767,25 +784,25 @@ impl App {
         let set = [c.max_model_calls > 0, c.max_tool_calls > 0, c.llm_timeout > 0.0, c.llm_max_retries.is_some(), c.max_tokens > 0, c.top_p.is_some(), c.seed.is_some(), !c.tool_choice.is_empty(), c.parallel_tool_calls.is_some(), !c.model_args.is_empty()].iter().filter(|b| **b).count();
         let title = if set == 0 { "Limits and request options".to_string() } else { format!("Limits and request options ({set} set here)") };
         egui::CollapsingHeader::new(RichText::new(title).size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("limits", nid)).default_open(set > 0).show(ui, |ui| {
-            let mut whole = |ui: &mut Ui, label: &str, v: &mut u32, max: u32, var: &str| {
+            let mut whole = |ui: &mut Ui, label: &str, v: &mut u32, max: u32, var: &str, without: &str| {
                 ui.horizontal_wrapped(|ui| {
                     kit::label(ui, label);
-                    if ui.add(egui::DragValue::new(v).range(0..=max).speed(0.2)).changed() {
+                    if ui.add(kit::unset_number(v, "Default", "").range(0..=max).speed(0.2)).changed() {
                         changed = true;
                     }
-                    kit::hint(ui, &format!("0 = {var}"));
+                    kit::source_hint(ui, *v > 0, var, without);
                 });
             };
-            whole(ui, "Model calls per run", &mut c.max_model_calls, 100_000, "LLM_MAX_MODEL_CALLS (unset: no limit)");
-            whole(ui, "Tool calls per run", &mut c.max_tool_calls, 100_000, "LLM_MAX_TOOL_CALLS (unset: no limit)");
-            whole(ui, "Longest answer (tokens)", &mut c.max_tokens, 10_000_000, "LLM_MAX_TOKENS");
+            whole(ui, "Model calls per run", &mut c.max_model_calls, 100_000, "LLM_MAX_MODEL_CALLS", "no limit");
+            whole(ui, "Tool calls per run", &mut c.max_tool_calls, 100_000, "LLM_MAX_TOOL_CALLS", "no limit");
+            whole(ui, "Longest answer (tokens)", &mut c.max_tokens, 10_000_000, "LLM_MAX_TOKENS", "");
             kit::hint(ui, "At the model-call limit the agent stops and answers that it reached it; past the tool-call limit further calls are refused (the model reads why).");
             ui.horizontal_wrapped(|ui| {
                 kit::label(ui, "Timeout");
-                if ui.add(egui::DragValue::new(&mut c.llm_timeout).range(0.0..=86_400.0).speed(1.0).suffix(" s")).changed() {
+                if ui.add(kit::unset_number(&mut c.llm_timeout, "Default", " s").range(0.0..=86_400.0).speed(1.0)).changed() {
                     changed = true;
                 }
-                kit::hint(ui, "0 = LLM_TIMEOUT");
+                kit::source_hint(ui, c.llm_timeout > 0.0, "LLM_TIMEOUT", "");
             });
             // the optional ones: a tick box sets a value here, unticked = the environment's
             let mut optional = |ui: &mut Ui, label: &str, on: bool, var: &str, edit: &mut dyn FnMut(&mut Ui, bool) -> bool| {
@@ -1008,7 +1025,7 @@ impl App {
         let returns = if self.graph.nodes[idx].cfg.goto_code { "Command" } else { "dict" };
         kit::label(ui, "Python step");
         ui.label(RichText::new(format!("def {ident}(state: State) -> {returns}:")).monospace().size(11.0).color(pal().muted));
-        let mut changed = kit::bare_area(ui, "Python code of the node", &mut self.graph.nodes[idx].cfg.code, 10, true);
+        let mut changed = kit::long_area(ui, "Python code of the node", false, &mut self.graph.nodes[idx].cfg.code, 10, true);
         let c = &mut self.graph.nodes[idx].cfg;
         changed |= kit::check(ui, &mut c.goto_code, "The code picks the next node (returns Command)");
         if c.goto_code {
@@ -1121,7 +1138,7 @@ impl App {
     fn human_form(&mut self, ui: &mut Ui, idx: usize) -> bool {
         let mut changed = false;
         let c = &mut self.graph.nodes[idx].cfg;
-        changed |= kit::area(ui, "Question shown to the person", &mut c.question, 4, false);
+        changed |= kit::long_area(ui, "Question shown to the person", true, &mut c.question, 4, false);
         kit::hint(ui, "{state.key} inserts values (for example the draft to approve).");
         ui.add_space(4.0);
         changed |= kit::field(ui, "Write the reply to state key", &mut c.answer_key, true);
@@ -1244,7 +1261,7 @@ impl App {
                 changed |= Self::model_picker(ui, ("router_model", id), &mut node.cfg.router_model, &default_model);
                 changed |= Self::temperature_picker(ui, &mut node.cfg.temperature, Some(crate::nodegen::ROUTER_TEMPERATURE_VAR));
                 changed |= Self::reasoning_picker(ui, ("router_reasoning", id), &mut node.cfg.reasoning);
-                changed |= kit::area(ui, "Instruction for the model", &mut node.cfg.router_prompt, 4, false);
+                changed |= kit::long_area(ui, "Instruction for the model", true, &mut node.cfg.router_prompt, 4, false);
                 kit::hint(ui, "The model sees this text plus each branch's name and description, and must answer with one branch name. The last branch is taken when the reply names no branch or several; the run log then shows the reply.");
                 changed |= kit::field(ui, "How to answer ({routes} = the branch names; empty = \"Answer with exactly one of: {routes}\")", &mut node.cfg.router_instruction, false);
                 changed |= kit::check(ui, &mut node.cfg.router_multi, "May choose several branches (they run in parallel)");
@@ -1348,5 +1365,26 @@ impl App {
                 ui.label(RichText::new(format!("{arrow} {it}")).monospace().size(11.0).color(pal().muted));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edge_heading_fits_the_panel() {
+        // every character is 10 wide
+        let width = |s: &str| s.chars().count() as f32 * 10.0;
+        let fits = |from: &str, to: &str, room: f32| {
+            let heading = edge_heading(from, to, room, &width);
+            assert!(width(&heading) <= room, "{heading} is wider than {room}");
+            heading
+        };
+        assert_eq!(fits("plan", "write", 200.0), "plan  →  write");
+        assert_eq!(fits("research_the_whole_market", "summarise_every_finding", 250.0), "research_…  →  summarise…");
+        // a short name leaves the rest of its half to the long one
+        assert_eq!(fits("plan", "summarise_every_finding", 250.0), "plan  →  summarise_every…");
+        assert_eq!(fits("research_the_whole_market", "end", 250.0), "research_the_who…  →  end");
     }
 }

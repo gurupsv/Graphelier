@@ -18,7 +18,10 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   `LIGHT` and `DARK`, and in `tints.rs` when it carries the tint. Look at a change in both appearances.
 * Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id, name)` (in `app.rs`) for
   hit areas, or `tab_button` / `toggle_button`. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable
-  global ids.
+  global ids. Those helpers give a pressed control its shade (`app::pressed_shade`, after everything else).
+* **Heights**: egui's own widgets are at least `theme::CONTROL_H` (24); a painted control is 28 where there is room, and
+  never under 20.
+* A workflow nobody has changed (`Doc::untouched`) shows the start card (`canvas::start_card_ui`) and no node problems.
 * **Names, focus, Tab.** egui cannot see painted text, so every control says its name: the helpers above, `describe` for
   one with a `Sense` of its own, `labelled_by(caption.id)` for a field under a caption, and `kit::line`'s `spoken` for
   one without. `app::focus_ring` draws the ring for whatever has the keyboard, painted or not; do not draw another. `Tab`
@@ -210,6 +213,13 @@ plain-egui form widgets used by inspector / settings / run (the canvas stays pai
 row that ends in a hint uses `ui.horizontal_wrapped`; a text field with something after it uses `line_before`, which leaves
 that much room (`REMOVE_W` for a *Remove* button). A row that clips and holds a `button` is at least `BUTTON_H` high.
 `ui_tests::inspector_forms_fit_*` checks every block's form at the usual and the narrowest width.
+
+**Unset numbers.** A node's number where 0 means "not set here" is a `kit::unset_number` (it reads *Default*, *Off* and
+so on) with `kit::source_hint` naming the variable; never a "0 = …" hint.
+
+**Long fields.** A prompt or code field of the inspector is a `kit::long_area`: its *Expand* window edits the same string.
+It counts as a dialog (`kit::field_expanded`), so the graph behind gets no keys, and it closes by itself when its field is
+no longer drawn.
 
 **Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
 everything; painted panels need no code for it. A larger size leaves fewer points in the window:

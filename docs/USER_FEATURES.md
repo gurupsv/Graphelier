@@ -229,7 +229,7 @@ folder beside the settings file; your changes to them are never written over.
 ## Workflows and tabs
 
 **For.** Working on several workflows at once.
-**Use.** `Ctrl/Cmd+N` or **+** opens the New dialog (name and folder, or **Without a folder**). **Open** puts a file or
+**Use.** `Ctrl/Cmd+N` or **+** opens the New dialog (name and folder, or **Choose a folder later**). **Open** puts a file or
 project folder in a new tab, or switches to it if it is open. `Ctrl/Cmd+W` or **×** closes; `Ctrl+Tab` /
 `Ctrl+Shift+Tab` cycle. The window's title names the workflow in front. Graph, selection, zoom, unsaved state and run are per tab; a run continues while you work
 elsewhere. An example, `workflows/dev_pipeline.relay.json`, shows a preflight, developer, tester, reviewer and finalizer
@@ -260,6 +260,8 @@ was tried with a stand-in for the installer.
 ## Canvas, node library and inspector
 
 **For.** Drawing the graph.
+**First screen.** A new, untouched workflow shows a card between Start and End: drag an AI agent there, *Open an
+example*, or *Open a .py file*. Its problems are reported from the first edit on.
 **Use.** Drag a card from the library (Graph tab; `/` searches) or click it. The library list scrolls when the window is short. Drag from an output port to an input port
 to connect (the Connect tool drags from anywhere on a node). Click an edge to choose *as soon as the source finishes*
 or *after all joined sources finish*. Pan by dragging the background or with the Pan tool; zoom with Ctrl+scroll,
@@ -271,7 +273,10 @@ Shift- or Cmd/Ctrl-click adds a node to the selection and Shift+drag on the back
 move and are deleted together. Copy, cut, paste and duplicate keep the connections between the copied nodes and bring
 the tools and MCP servers their agents use into the other tab. Find a node by name or function name (Enter for the next
 match). Drag a document tab to reorder it. The
-inspector holds each block's settings, name, connections, last output and notes. Drag the edge of the library or the
+inspector holds each block's settings, name, connections, last output and notes. A number that is not set reads
+*Default* (*Off*, *No limit* or *No expiry* where that is what it means) and names the variable that then applies.
+*Expand* opens a system prompt, user message, question, routing instruction or Python step in a large window; *Done* or
+`Esc` closes it, and what was typed is already in the node. Drag the edge of the library or the
 inspector to resize it (double-click the edge for the usual width); the button in its corner hides it and a button
 (top left of the canvas) shows it again. Both choices are remembered.
 **Problems.** The status bar counts them (unconnected outputs, unreachable nodes, bad or duplicate names, missing model
@@ -532,6 +537,8 @@ While a run goes, the answering node's reply appears in the chat as it is writte
 open. Live text needs a model that streams (not Mock). It is off while a guardrail names personal data to redact.
 
 ## The Run log
+
+The counters above it (model and tool calls, time, tokens, context size) appear once there is a run.
 
 One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
 search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip (calls, total run time, tokens, context size); a warning when a node repeats itself

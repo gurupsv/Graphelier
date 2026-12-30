@@ -516,6 +516,9 @@ impl Weighted for RichText {
 /// The text size of egui's own widgets, the same as `ui_kit`'s fields and checkboxes.
 const WIDGET_TEXT: f32 = 12.0;
 
+/// The least height of egui's own widgets.
+pub const CONTROL_H: f32 = 24.0;
+
 fn install(ctx: &Context) {
     // The app has put in the chosen fonts before the first frame; a panel drawn on its own gets the bundled ones.
     if !crate::fonts::applied(ctx) {
@@ -523,6 +526,8 @@ fn install(ctx: &Context) {
     }
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
+        // buttons, number boxes, pickers and tick boxes: macOS wants at least 20 points and usually 28
+        s.spacing.interact_size.y = CONTROL_H;
         // menus, radio buttons, number boxes and empty fields name no size: the one of the text around them
         for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
             s.text_styles.insert(style, FontId::proportional(WIDGET_TEXT));

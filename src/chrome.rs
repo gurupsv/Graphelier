@@ -197,7 +197,7 @@ impl App {
                 }
             }
 
-            let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
+            let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(24.0, 24.0));
             let running = self.doc_running(i);
             if running || *dirty {
                 let c = pos2(close_r.left() - 7.0, close_r.center().y);
@@ -254,7 +254,7 @@ impl App {
             }
             icons::paint(&p, Icon::Gear, pos2(tab.left() + 16.0, tab.center().y + 1.0), 14.0, if active { pal().primary } else { pal().muted });
             text(&p, pos2(tab.left() + 30.0, tab.center().y + 1.0), Align2::LEFT_CENTER, "Settings", 12.0, if active { W::Semi } else { W::Medium }, false, if active { pal().ink } else { pal().muted });
-            let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(20.0, 20.0));
+            let close_r = Rect::from_center_size(pos2(tab.right() - 17.0, tab.center().y + 1.0), vec2(24.0, 24.0));
             let cresp = button(ui, close_r, "settings_close", "Close Settings");
             if cresp.hovered() {
                 p.rect_filled(close_r, cr(5.0), pal().border);
@@ -274,7 +274,7 @@ impl App {
         p.line_segment([pos2(r.left(), y), pos2(active_span.0, y)], line);
         p.line_segment([pos2(active_span.1, y), pos2(r.right(), y)], line);
 
-        let plus = Rect::from_min_size(pos2(x + 2.0, cy - 12.0), vec2(plus_w, 24.0));
+        let plus = Rect::from_min_size(pos2(x + 2.0, cy - 14.0), vec2(plus_w, 28.0));
         let presp = button(ui, plus, "doc_new", "New workflow tab");
         if presp.hovered() {
             p.rect_filled(plus, cr(6.0), pal().border);
@@ -519,7 +519,7 @@ impl App {
             text(&p, pos2(x, cy), Align2::LEFT_CENTER, "Runs with", 12.0, W::Medium, false, pal().muted);
             x += w + 8.0;
         }
-        let pr = Rect::from_min_size(pos2(x, cy - 13.0), vec2(bar.profile_w, 26.0));
+        let pr = Rect::from_min_size(pos2(x, cy - 14.0), vec2(bar.profile_w, 28.0));
         x += bar.profile_w + 10.0;
         let pid = self.profile_id();
         let tip = format!(
@@ -552,7 +552,7 @@ impl App {
         }
 
         // Mock | Live
-        let sw = Rect::from_min_size(pos2(x, cy - 13.0), vec2(bar.switch_w, 26.0));
+        let sw = Rect::from_min_size(pos2(x, cy - 14.0), vec2(bar.switch_w, 28.0));
         x += bar.switch_w + 12.0;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).layout(egui::Layout::left_to_right(egui::Align::Center)));
         if crate::runlog::mode_switch(&mut child, &mut self.run.mock) {
@@ -576,14 +576,26 @@ impl App {
             }
         }
 
-        // Run / Stop
-        let tip = if active { "Stop the run now" } else { "Generate the Python and run it (Ctrl/Cmd+Enter)" };
+        // Run / Stop. Where the Run tab's box has its own Send, that is the filled button and this one is outlined.
+        let second = !active && self.tab == Tab::RunHistory && !self.run.input_open;
+        let tip = match (active, second) {
+            (true, _) => "Stop the run now",
+            (false, true) => "Run with the input state, not with what is typed in the box (Ctrl/Cmd+Enter)",
+            (false, false) => "Generate the Python and run it (Ctrl/Cmd+Enter)",
+        };
         let btn = Rect::from_min_size(pos2(x, cy - 16.0), vec2(bar.run_w, 32.0));
         let resp = button(ui, btn, "run", bar.run_label);
-        let fill = if active { if resp.hovered() { pal().danger_hover } else { pal().danger_fill } } else if resp.hovered() { pal().accent_hover } else { pal().accent_fill };
+        let (fill, ink) = match (active, second) {
+            (true, _) => (if resp.hovered() { pal().danger_hover } else { pal().danger_fill }, ON_ACCENT),
+            (false, true) => (if resp.hovered() { pal().primary_soft } else { pal().panel }, pal().primary),
+            (false, false) => (if resp.hovered() { pal().accent_hover } else { pal().accent_fill }, ON_ACCENT),
+        };
         p.rect_filled(btn, cr(7.0), fill);
-        icons::paint(&p, if active { Icon::Stop } else { Icon::Play }, pos2(btn.left() + 19.0, cy), 15.0, ON_ACCENT);
-        text(&p, pos2(btn.left() + 34.0, cy), Align2::LEFT_CENTER, bar.run_label, 12.0, W::Semi, false, ON_ACCENT);
+        if second {
+            p.rect_stroke(btn, cr(7.0), Stroke::new(1.0, pal().primary), StrokeKind::Inside);
+        }
+        icons::paint(&p, if active { Icon::Stop } else { Icon::Play }, pos2(btn.left() + 19.0, cy), 15.0, ink);
+        text(&p, pos2(btn.left() + 34.0, cy), Align2::LEFT_CENTER, bar.run_label, 12.0, W::Semi, false, ink);
         if resp.on_hover_text(tip).clicked() {
             if active {
                 self.stop_run(now);
@@ -664,38 +676,43 @@ impl App {
         }
         // The canvas figures belong to the other tabs; the Run tab says how a run is going on its own tab and tiles.
         if self.tab != Tab::RunHistory {
-            let found = self.problems();
+            let found = self.reported_problems();
             let valid = found.is_empty();
+            // a workflow nothing was done to is neither valid nor wrong yet: nothing is said about it
+            let silent = valid && self.untouched();
+            let mut x = r.left() + 18.0;
             let (icon, label, color) = if valid {
                 (Icon::Check, "Graph valid".to_string(), pal().success)
             } else {
                 let n = found.len();
                 (Icon::Alert, format!("{} issue{}", n, if n == 1 { "" } else { "s" }), pal().danger)
             };
-            icons::paint(&p, icon, pos2(r.left() + 18.0 + 7.0, cy), 14.0, color);
-            let mut x = r.left() + 18.0 + 24.0;
-            let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &label, 11.0, W::Semi, false, color);
-            x = t.right() + 10.0;
-            if valid {
+            if silent {
                 self.issue_list = false;
             } else {
-                let count = Rect::from_min_max(pos2(r.left() + 12.0, r.top() + 3.0), pos2(t.right() + 6.0, r.bottom() - 3.0));
-                let resp = button(ui, count, "issues", &label).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.clicked() {
-                    self.issue_list = !self.issue_list;
-                } else if !self.issue_list {
-                    resp.on_hover_text("Show what is wrong, and go to it");
-                }
-                if self.issue_list {
-                    self.issue_list_ui(ui, count, &found);
+                icons::paint(&p, icon, pos2(x + 7.0, cy), 14.0, color);
+                let t = text(&p, pos2(x + 24.0, cy), Align2::LEFT_CENTER, &label, 11.0, W::Semi, false, color);
+                x = t.right() + 10.0;
+                if valid {
+                    self.issue_list = false;
+                } else {
+                    let count = Rect::from_min_max(pos2(r.left() + 12.0, r.top() + 3.0), pos2(t.right() + 6.0, r.bottom() - 3.0));
+                    let resp = button(ui, count, "issues", &label).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.clicked() {
+                        self.issue_list = !self.issue_list;
+                    } else if !self.issue_list {
+                        resp.on_hover_text("Show what is wrong, and go to it");
+                    }
+                    if self.issue_list {
+                        self.issue_list_ui(ui, count, &found);
+                    }
                 }
             }
-            for part in [
-                format!("{} nodes", self.graph.nodes.len()),
-                format!("{} edges", self.graph.edges.len()),
-            ] {
-                let d = text(&p, pos2(x, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, pal().dot_sep);
-                x = d.right() + 10.0;
+            for (i, part) in [format!("{} nodes", self.graph.nodes.len()), format!("{} edges", self.graph.edges.len())].into_iter().enumerate() {
+                if i > 0 || !silent {
+                    let d = text(&p, pos2(x, cy), Align2::LEFT_CENTER, "·", 11.0, W::Medium, false, pal().dot_sep);
+                    x = d.right() + 10.0;
+                }
                 let t = text(&p, pos2(x, cy), Align2::LEFT_CENTER, &part, 11.0, W::Medium, true, pal().muted);
                 x = t.right() + 10.0;
             }

@@ -1142,14 +1142,17 @@ impl App {
         // No headline here: the Total run time tile and the dot on the Run tab say how the run is going.
         let mut top = r.top() + 12.0;
         let bottom = r.bottom() - 16.0;
-        let tiles = kpis(&self.run, now);
-        let spots = kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
-        for (k, spot) in tiles.iter().zip(spots) {
-            if !k.tip.is_empty() {
-                ui.interact(spot, ui.scope_id().with(("kpi", k.label)), Sense::hover()).on_hover_text(&k.tip);
+        // No figures before there is a run: six tiles of zeros say nothing.
+        if self.run.status != RunStatus::Idle {
+            let tiles = kpis(&self.run, now);
+            let spots = kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
+            for (k, spot) in tiles.iter().zip(spots) {
+                if !k.tip.is_empty() {
+                    ui.interact(spot, ui.scope_id().with(("kpi", k.label)), Sense::hover()).on_hover_text(&k.tip);
+                }
             }
+            top += KPI_H + 10.0;
         }
-        top += KPI_H + 10.0;
         if let Some(a) = alert(&self.run, now) {
             let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
             p.rect_filled(band, cr(8.0), pal().tile_amber);
@@ -1968,9 +1971,9 @@ mod tests {
     #[test]
     fn the_figures_strip_shows_calls_tokens_time_and_context() {
         let idle = kpis(&RunState::new(), 0.0);
-        assert_eq!(idle.len(), 6, "the tiles are there before the first run");
+        assert_eq!(idle.len(), 6, "every figure has a value before anything ran");
         assert!(idle.iter().all(|k| !k.sub.contains("not reported") && !k.sub.starts_with("avg")), "{idle:?}");
-        assert!(strings(RunState::new()).iter().any(|t| t == "Model calls"));
+        assert!(!strings(RunState::new()).iter().any(|t| t == "Model calls"), "no strip before a run");
         let mut r = RunState::new();
         r.started = Some(0.0);
         r.status = RunStatus::Running;
@@ -1993,6 +1996,7 @@ mod tests {
         feed(&mut quiet, 1.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":10,"output":"ok"}"#);
         let q = kpis(&quiet, 9.0);
         assert_eq!(q.iter().find(|k| k.label == "Input tokens").unwrap().sub, "not reported");
+        assert!(strings(r).iter().any(|t| t == "Model calls"), "and there is one once there is a run");
     }
 
     #[test]

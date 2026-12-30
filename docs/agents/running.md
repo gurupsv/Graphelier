@@ -219,8 +219,8 @@ Run tab the status bar shows no canvas figures and no run status, on State & too
 status. A run's state is the dot on the Run tab (`runlog::tab_dot`, tooltip `status_line`) and the Total run time tile;
 the tab row adds words only for "Needs your reply". A stopped run is `RunStatus::Failed` with `stopped` set: read it
 through `state_word`, so it does not show as a failure. The Run panel draws no headline of its
-own: it starts with the `kpis` tiles, which are always there (zeros before the
-first run), then the bands. A waiting or paused run's prompt is in `runpanes::outcome_band`.
+own: it starts with the `kpis` tiles, which are drawn only once there is a run
+(`status != Idle`), then the bands. A waiting or paused run's prompt is in `runpanes::outcome_band`.
 `tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending`
 queues each start under it (first-in-first-out per node and tool when an older runner sends none), so parallel calls to
 one tool keep their own input. All detail events are optional: an older runner or

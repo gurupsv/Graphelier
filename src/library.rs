@@ -41,7 +41,7 @@ impl App {
         text(&p, pos2(x0, r.top() + 18.0 + 11.0), Align2::LEFT_CENTER, "Node library", 17.0, W::Bold, false, pal().ink);
         text(&p, pos2(x0, r.top() + 44.0 + 8.5), Align2::LEFT_CENTER, "Drag blocks onto the canvas", 12.0, W::Regular, false, pal().muted);
 
-        let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, r.top() + 29.0), vec2(24.0, 24.0));
+        let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, r.top() + 29.0), vec2(28.0, 28.0));
         let cresp = button(ui, collapse, "collapse_library", "Hide node library");
         if cresp.hovered() {
             p.rect_filled(collapse, cr(5.0), pal().surface);

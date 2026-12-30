@@ -42,7 +42,8 @@ run and check the network or the address: calls to such a server can wait for mi
 
 The left side of the Run tab is a chat. Type what you want done and press *Send* (Enter; Shift+Enter for a new line). The
 answer appears there as formatted Markdown. Links show their address and are not opened; images are not loaded. *Copy*
-gives the source text.
+gives the source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
+typed in the box.
 
 | Setting | What it chooses | Automatic choice |
 | --- | --- | --- |
@@ -70,7 +71,7 @@ Questions from a Human input block, and tool approvals, are answered in the same
 | Amber ring | Waiting or paused |
 | Green / red / grey | Finished / failed / stopped |
 
-**The figures strip** shows model and tool calls, total time with the model's share, input tokens (with the cached part),
+**The figures strip**, shown once there is a run, holds model and tool calls, total time with the model's share, input tokens (with the cached part),
 output tokens (with the reasoning part) and how fast the prompt grows.
 
 **The log** has one row per node run. Open a row for its prompts, model calls, tool calls and result.

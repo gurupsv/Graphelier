@@ -1049,13 +1049,14 @@ impl App {
             };
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(target.is_ok(), egui::Button::new("Create project folder")).clicked() {
+                // filled, as the default: it is what Enter does
+                if ui.add_enabled_ui(target.is_ok(), |ui| crate::ui_kit::button(ui, "Create project folder", true, false)).inner {
                     act = Some(Do::Create);
                 }
-                if ui.button("Without a folder").on_hover_text("An untitled workflow; choose a folder when you save").clicked() {
+                if crate::ui_kit::button(ui, "Choose a folder later", false, false) {
                     act = Some(Do::Plain);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::ui_kit::button(ui, "Cancel", false, false) {
                     act = Some(Do::Cancel);
                 }
             });

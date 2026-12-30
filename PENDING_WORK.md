@@ -21,7 +21,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 3. Gaps in built features
 
-P87 and P93 to P98 come from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
+P87, P97 and P98 come from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
 
 ### P7. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
@@ -108,36 +108,12 @@ P87 and P93 to P98 come from a review of the screens on 30 December 2026, on mac
 * **What:** decide whether the borders get darker; the colours of the dark Violet theme come from the Figma design.
 * **Where:** `src/theme.rs`, `src/tints.rs`, `src/rundash/palette.rs`.
 
-### P93. A long edge name is cut off in the inspector
-* **Why:** (medium) the heading "from → to" of a selected edge is drawn without a width limit and runs off the window.
-* **What:** shorten the names as on a node card, with the full text on hover.
-* **Where:** `edge_inspector` in `src/inspector.rs`, `shorten` in `src/canvas.rs`.
-
-### P94. The first screen gives no next step
-* **Why:** (medium) a new user sees two unconnected nodes, "Nothing selected" and a red "2 issues"; the examples are in the
-  *Open* menu only.
-* **What:** on an untouched new workflow offer an example, a `.py` file to open and "drag an AI agent here"; show the issues
-  after the first edit.
-* **Where:** `src/canvas.rs`, `src/examples.rs`, `src/chrome.rs`.
-
-### P95. Run tab: two filled buttons, and empty counters before a run
-* **Why:** (medium) *Send* and *Run workflow* both start a run and both look like the main action; six counters showing 0 or –
-  take the top of the tab before any run.
-* **What:** one filled button on this tab; counters only once there is a run.
-* **Where:** `src/runchat.rs`, `src/chrome.rs`, `src/runlog.rs`.
-
-### P96. Inspector: helper text and long fields
-* **Why:** (medium) beside the number fields it reads "0 = LLM_MAX_TOKENS (unset: no limit)", with 0 standing for unset.
-  Python and prompt fields wrap badly at the usual width (dragging the panel wider is easy to miss).
-* **What:** show "Default" for unset and keep the variable name in the hint; a button to open a code or prompt field larger.
-* **Where:** `src/inspector.rs`, `src/ui_kit.rs`.
-
-### P97. Small things from the screen review
-* **Why:** (low) each is minor.
-* **What:** many controls are 20 to 24 points (macOS: at least 20, usually 28); painted buttons have no pressed look (only menu
-  rows do); most painted text is 11 to 12 points (macOS usual: 13); in *New workflow* Enter creates the folder but no button
-  looks like the default, and "Without a folder" is unclear.
-* **Where:** `button` in `src/app.rs`, `src/chrome.rs`, `src/canvas.rs`, the dialog in `src/folder.rs`.
+### P97. Painted text is smaller than the usual macOS size
+* **Why:** (low) most painted text is 11 to 12 points; macOS uses 13 (the least is 10, so nothing is under it). *Large* in
+  Settings > Appearance already gives 12.6 to 13.8.
+* **What:** decide whether the default grows. Raising each size moves the fixed positions of the painted panels; making
+  *Large* the default narrows the smallest window (see P98).
+* **Where:** the `theme::text` calls, `TextSize` in `src/theme.rs`.
 
 ### P98. The Run tab's log buttons overlap in a narrow window
 * **Why:** (medium) at about 956 points wide (the smallest window with *Large* text) with a run loaded, *Export trace*

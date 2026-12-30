@@ -677,8 +677,29 @@ pub fn toggle_button(ui: &Ui, rect: Rect, id: &str, name: &str, on: bool) -> Res
 }
 
 fn hit(ui: &Ui, rect: Rect, id: &str) -> Response {
-    ui.interact(rect, ui.scope_id().with(id), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand)
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if resp.is_pointer_button_down_on() && resp.hovered() {
+        ui.ctx().data_mut(|d| d.insert_temp(pressed_key(), (resp.layer_id, resp.interact_rect)));
+    }
+    resp
+}
+
+fn pressed_key() -> Id {
+    Id::unique("pressed_control")
+}
+
+/// A shade over the painted control that is being pressed. The call sites paint after [`hit`], so it is drawn here, after
+/// everything else and on the control's own layer. egui's own widgets have their look already.
+fn pressed_shade(ctx: &egui::Context) {
+    let pressed = ctx.data_mut(|d| {
+        let at = d.get_temp::<(egui::LayerId, Rect)>(pressed_key());
+        d.remove::<(egui::LayerId, Rect)>(pressed_key());
+        at
+    });
+    if let Some((layer, rect)) = pressed {
+        ctx.layer_painter(layer).rect_filled(rect, cr(6.0), pal().ink.gamma_multiply(0.12));
+    }
 }
 
 /// Tells a screen reader what a painted control is. `selected` is for a tab or a switch.
@@ -862,7 +883,7 @@ impl App {
         // Global shortcuts (only when no text field is being edited).
         // A button that has the keyboard is not a text field: the single keys still work after Tab. A dialog or menu that
         // waits for an answer keeps them from the graph behind it.
-        let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.convert.is_some() || self.external.is_some() || self.menu.is_some() || self.issue_list;
+        let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.convert.is_some() || self.external.is_some() || self.menu.is_some() || self.issue_list || crate::ui_kit::field_expanded(ui.ctx());
         if !ui.ctx().text_edit_focused() && !self.overlay_active() && !asking {
             if self.tab == Tab::Graph {
                 self.clipboard_shortcuts(ui, now);
@@ -960,6 +981,7 @@ impl App {
         if self.history.observe(&self.graph, now, self.last_edit, busy) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
+        pressed_shade(ui.ctx());
         focus_ring(ui.ctx());
         // Last, so that a tab switched, opened or renamed in this frame is named at once.
         sync_title(ui.ctx(), &self.workflow_name);
@@ -1169,9 +1191,11 @@ impl App {
         let size = vec2(g.size().x + 28.0 + close_room, (g.size().y + 20.0).max(36.0));
         // under the offer to switch the direction of flow too, while that is up
         let offered = self.tab == Tab::Graph && self.direction_offer.is_some() && !self.overlay_active();
-        // Only the graph and the Run viewer have buttons up there to stay under; lower down, the Run tab has its own.
+        // Only the graph and the Run viewer have buttons up there to stay under. The Run tab's own are under its
+        // figures; before a run there are none, and the buttons are at the top.
         let under_buttons = self.rundash.active || (self.tab == Tab::Graph && !self.settings_tab.active);
-        let top = canvas.top() + if offered { 97.0 } else if under_buttons { 62.0 } else { 10.0 };
+        let no_figures = self.tab == Tab::RunHistory && !self.settings_tab.active && self.run.status == crate::runview::RunStatus::Idle;
+        let top = canvas.top() + if offered { 97.0 } else if under_buttons { 62.0 } else if no_figures { 52.0 } else { 10.0 };
         let mut r = Rect::from_min_size(pos2(canvas.right() - 19.0 - size.x, top), size);
         // a very tall one moves up rather than covering the status bar
         r = r.translate(vec2(0.0, -(r.bottom() - (canvas.bottom() - 8.0)).clamp(0.0, (top - canvas.top() - 8.0).max(0.0))));
@@ -1337,7 +1361,7 @@ mod smoke_tests {
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
         app.open_new_dialog();
         let t = window_texts(&mut app, Tab::Graph);
-        assert!(has(&t, "New workflow") && has(&t, "Create project folder") && has(&t, "Without a folder"), "{t:?}");
+        assert!(has(&t, "New workflow") && has(&t, "Create project folder") && has(&t, "Choose a folder later"), "{t:?}");
         app.new_dialog = None;
         for kind in [crate::folder::Menu::Open, crate::folder::Menu::Export] {
             app.menu = Some((kind, Rect::from_min_size(pos2(1200.0, 14.0), vec2(80.0, 34.0))));
@@ -1478,6 +1502,9 @@ mod smoke_tests {
             assert!(!has(&t, "Grid: 16 px") && !has(&t, "Snap on"), "no grid / snap on {tab:?}");
             assert!(!has(&t, "Run data") && !has(&t, "Nothing selected"), "no inspector on {tab:?}");
         }
+        let run = window_texts(&mut app, Tab::RunHistory);
+        assert!(!has(&run, "Total run time") && !has(&run, "Model calls"), "no figures before there is a run: {run:?}");
+        app.run.status = crate::runview::RunStatus::Finished;
         let run = window_texts(&mut app, Tab::RunHistory);
         assert!(has(&run, "Total run time") && !has(&run, "Ready") && !has(&run, "Graph valid"), "the run tiles tell about the run: {run:?}");
         app.run.mock = false;

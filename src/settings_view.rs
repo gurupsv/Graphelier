@@ -205,6 +205,16 @@ impl App {
         found
     }
 
+    /// [`App::problems`] as the status bar reports them: a workflow nothing was done to is not yet wrong for being
+    /// unconnected.
+    pub(crate) fn reported_problems(&self) -> Vec<(Place, String)> {
+        let mut found = self.problems();
+        if self.untouched() {
+            found.retain(|(place, _)| !matches!(place, Place::Node(_)));
+        }
+        found
+    }
+
     /// What to say when a run would stop for want of the shared instructions file. Nothing when no node reads one, when
     /// its path is already reported as wrong, or when it cannot be checked from here.
     fn missing_shared_file(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<String> {

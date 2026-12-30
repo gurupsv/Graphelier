@@ -652,11 +652,17 @@ fn a_toast_is_at_the_top_right_under_the_buttons() {
     assert!(toast.y > buttons.y + 13.0 && toast.y < canvas.top() + 100.0, "under the buttons, at the top: {toast:?} in {canvas:?}");
     assert!(toast.x > canvas.right() - 80.0 && toast.x < canvas.right(), "at the right: {toast:?} in {canvas:?}");
 
+    // the Run tab: before a run its buttons are at the top, after it the figures are
     w.app.tab = Tab::RunHistory;
     w.app.show_toast("Saved", w.time);
     w.settle();
     let (toast, log_buttons) = (w.at("Saved"), w.at("Expand all"));
-    assert!(toast.y + 18.0 < log_buttons.y - 11.0, "a page without buttons up there has it at its very top: {toast:?} {log_buttons:?}");
+    assert!(toast.y - 18.0 > log_buttons.y + 11.0, "under the buttons: {toast:?} {log_buttons:?}");
+    w.app.run.status = crate::runview::RunStatus::Finished;
+    w.app.show_toast("Saved", w.time);
+    w.settle();
+    let (toast, log_buttons) = (w.at("Saved"), w.at("Expand all"));
+    assert!(toast.y + 18.0 < log_buttons.y - 11.0, "at the very top, over the figures: {toast:?} {log_buttons:?}");
 }
 
 /// The minimap is for finding what is out of sight: it is not there when everything is in view or the canvas is narrow.
@@ -1369,4 +1375,55 @@ fn a_card_that_cuts_its_name_says_it_in_full_when_pointed_at() {
     w.settle();
     w.settle();
     assert!(!w.painted.iter().any(|p| p.text == long));
+}
+
+/// A number nothing is set for says so, and where it then comes from, not 0. A prompt opens large, and the graph behind
+/// does not take the keys meanwhile.
+#[test]
+fn unset_numbers_say_default_and_a_prompt_opens_large() {
+    let (start, a, _) = two_agents();
+    let mut w = Window::sized(start.app, 1440.0, 2200.0);
+    w.click(w.node(a));
+    assert!(w.shows("Default") && w.shows("from\u{a0}LLM_KEEP_TOOL_RESULTS, else keep all") && !w.shows("0 = ") && !w.shows("0\u{a0}="));
+    assert!(!w.shows("Done"));
+
+    w.click(w.at("Expand"));
+    assert!(w.shows("Done") && crate::ui_kit::field_expanded(&w.ctx));
+    let before = w.app.graph.node(a).unwrap().cfg.prompt.clone();
+    w.send(Event::Text("Summarise it".into()));
+    assert_eq!(w.app.graph.node(a).unwrap().cfg.prompt, format!("{before}Summarise it"), "the window edits the node's own text");
+    assert!(w.app.unsaved);
+    // without the keyboard in the text, a single key is still not the graph's
+    w.ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+    });
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(w.app.graph.node(a).is_some(), "the node behind the window stays");
+
+    w.click(w.at("Done"));
+    assert!(!w.shows("Done") && !crate::ui_kit::field_expanded(&w.ctx));
+    w.click(w.at("Expand"));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.shows("Done"), "Escape closes it");
+    assert_eq!(w.app.selection(), [a], "and leaves the selection");
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(w.app.graph.node(a).is_none(), "the keys are the graph's again");
+}
+
+/// A painted control shows that it is being pressed, and no longer once it is let go.
+#[test]
+fn a_painted_button_looks_pressed_while_it_is_held() {
+    let mut w = Window::new(App::new());
+    let at = w.at("Auto-layout");
+    let over = |w: &Window| w.boxes.iter().filter(|(b, _)| b.contains(at) && b.height() < 60.0).count();
+    w.send(Event::PointerMoved(at));
+    let hovered = over(&w);
+    w.button(at, true, Modifiers::NONE);
+    w.settle();
+    assert_eq!(over(&w), hovered + 1, "a shade over it");
+    w.button(at, false, Modifiers::NONE);
+    w.settle();
+    assert_eq!(over(&w), hovered);
 }

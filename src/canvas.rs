@@ -789,8 +789,16 @@ impl App {
             }
         }
 
+        // Under the nodes, so that one moved over the card stays in reach.
+        let untouched = self.untouched();
+        if untouched {
+            let centres = self.graph.nodes.iter().map(|n| to_screen(n.pos + n.kind.size() / 2.0).to_vec2());
+            let middle = centres.fold(Vec2::ZERO, |sum, c| sum + c) / self.graph.nodes.len() as f32;
+            self.start_card_ui(ui, &p, middle.to_pos2(), now);
+        }
+
         // Nodes (selected last so it renders on top)
-        let problems = self.graph.located_issues();
+        let problems = if untouched { vec![] } else { self.graph.located_issues() };
         let chosen = self.selection();
         let mut order: Vec<NodeId> = self.graph.nodes.iter().map(|n| n.id).collect();
         if let Some(sel) = self.selected_node() {
@@ -1109,6 +1117,34 @@ impl App {
         }
     }
 
+    /// What to do with a workflow that holds Start and End only: shown between the two until the first change.
+    fn start_card_ui(&mut self, ui: &mut Ui, p: &Painter, middle: Pos2, now: f64) {
+        let card_rect = Rect::from_center_size(middle, vec2(340.0, 116.0));
+        let (top, x) = (card_rect.top(), card_rect.center().x);
+        p.rect_filled(card_rect, cr(10.0), pal().panel);
+        let outline = [card_rect.left_top(), card_rect.right_top(), card_rect.right_bottom(), card_rect.left_bottom(), card_rect.left_top()];
+        p.extend(egui::Shape::dashed_line(&outline, Stroke::new(1.0, pal().faint), 5.0, 4.0));
+        text(p, pos2(x, top + 24.0), Align2::CENTER_CENTER, "Drag an AI agent here", 14.0, W::Bold, false, pal().ink);
+        text(p, pos2(x, top + 47.0), Align2::CENTER_CENTER, "From the library. Then connect Start → agent → End.", 11.5, W::Regular, false, pal().muted);
+
+        let choice = |ui: &mut Ui, left: f32, id: &str, label: &str, tip: &str| {
+            let rect = Rect::from_min_size(pos2(left, top + 70.0), vec2(150.0, 30.0));
+            let resp = button(ui, rect, id, label);
+            p.rect_filled(rect, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
+            p.rect_stroke(rect, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+            text(p, rect.center(), Align2::CENTER_CENTER, label, 12.0, W::Medium, false, pal().ink);
+            resp.on_hover_text(tip).clicked()
+        };
+        let example = choice(ui, x - 156.0, "start_example", "Open an example", "A travel planner: one agent with a tool that looks up the weather");
+        let file = choice(ui, x + 6.0, "start_file", "Open a .py file…", "Read a LangGraph file, or open a Graphelier workflow (.json)");
+        if example {
+            self.open_example(now);
+        }
+        if file {
+            self.pick_and_import(now);
+        }
+    }
+
     fn canvas_overlays(&mut self, ui: &mut Ui, p: &Painter, r: Rect, now: f64) {
         // The buttons on the right are placed from the right edge. The workflow's name sits level with them and is cut
         // short before them, so that a long one never runs under them.
@@ -1229,9 +1265,9 @@ impl App {
         let zr = Rect::from_min_size(pos2(r.left() + 209.0, r.bottom() - 58.0), vec2(95.0, 37.0));
         card(p, zr, 8.0);
         let cy = zr.center().y;
-        let minus = Rect::from_center_size(pos2(zr.left() + 10.0 + 7.5, cy), vec2(22.0, 24.0));
-        let plus = Rect::from_center_size(pos2(zr.left() + 70.0 + 7.5, cy), vec2(22.0, 24.0));
-        let label = Rect::from_center_size(pos2(zr.left() + 34.0 + 13.5, cy), vec2(34.0, 24.0));
+        let minus = Rect::from_center_size(pos2(zr.left() + 10.0 + 7.5, cy), vec2(26.0, 28.0));
+        let plus = Rect::from_center_size(pos2(zr.left() + 70.0 + 7.5, cy), vec2(26.0, 28.0));
+        let label = Rect::from_center_size(pos2(zr.left() + 34.0 + 13.5, cy), vec2(34.0, 28.0));
         let centre = r.center();
         for (rect, icon, delta, id, name) in [(minus, Icon::Minus, -0.1_f32, "zoom_out", "Zoom out"), (plus, Icon::Plus, 0.1, "zoom_in", "Zoom in")] {
             let resp = button(ui, rect, id, name);
@@ -1260,7 +1296,7 @@ impl App {
             (0.0, Icon::Undo, "undo", undo, format!("Undo ({ukey}Z)")),
             (1.0, Icon::Redo, "redo", redo, format!("Redo ({ukey}Shift+Z)")),
         ] {
-            let rect = Rect::from_center_size(pos2(ur.left() + 17.0 + i * 28.0, ur.center().y), vec2(24.0, 24.0));
+            let rect = Rect::from_center_size(pos2(ur.left() + 17.0 + i * 28.0, ur.center().y), vec2(28.0, 28.0));
             let name = if icon == Icon::Undo { "Undo" } else { "Redo" };
             let resp = button(ui, rect, id, name);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
