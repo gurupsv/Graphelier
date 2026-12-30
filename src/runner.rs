@@ -279,6 +279,48 @@ mod tests {
         assert!(!quiet.iter().any(|e| e.s("event") == "llm_token"), "no pieces when streaming is off");
     }
 
+    /// LangChain would send a run to LangSmith unscrubbed from environment variables alone: runs started in Graphelier
+    /// turn that off, also when the workflow's code sets the variables again, and say so.
+    #[test]
+    fn a_run_started_in_graphelier_does_not_trace_to_langsmith() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("langsmith-off");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("traced.py");
+        std::fs::write(
+            &module,
+            r#"
+import os
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+from langsmith.utils import tracing_is_enabled
+
+os.environ["LANGSMITH_TRACING"] = "true"
+
+
+class State(TypedDict):
+    traced: str
+
+
+builder = StateGraph(State)
+builder.add_node("look", lambda state: {"traced": str(tracing_is_enabled())})
+builder.add_edge(START, "look")
+builder.add_edge("look", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let env = [("LANGSMITH_TRACING".to_string(), "true".to_string()), ("LANGCHAIN_TRACING_V2".to_string(), "true".to_string())];
+        let mut h = Handle::spawn(&py, &module, "{}", 25, true, &env).unwrap();
+        let all = collect(&mut h);
+        let done = all.iter().find_map(|m| match m {
+            Msg::Event(v) if v.s("event") == "done" => Some(v.clone()),
+            _ => None,
+        });
+        assert_eq!(done.expect("the run finishes").get("state").unwrap().s("traced"), "False");
+        assert!(all.iter().any(|m| matches!(m, Msg::Log(l) if l.starts_with("LangSmith tracing is off"))), "the run says so");
+    }
+
     /// What a node publishes with `get_stream_writer()` reaches the in-app runner as `custom` events, in order, before
     /// the node's result.
     #[test]

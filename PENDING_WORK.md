@@ -59,7 +59,8 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/folder.rs` (`open_merge`, `apply_merge`).
 
 ### P37. No OpenTelemetry
-* **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
+* **Why:** only Langfuse can receive traces of a run started in Graphelier. LangSmith is off there, since LangChain sends
+  to it without removing secrets (`docs/LANGSMITH_DESIGN.md`); the runner and exported code trace to it unscrubbed.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.
 * **Where:** `env::tracing`, `tools/graphelier_runner.py`, `tools/graphelier_run.py`, `src/export.rs`.
 

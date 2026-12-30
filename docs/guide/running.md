@@ -161,8 +161,9 @@ calls and tool calls are then traced. A setting in the environment turns it off 
 - An exported `.py` module gets the handler only when the workflow declares `LANGFUSE_PUBLIC_KEY` in Environment, and
   attaches it when run as a script. Code that imports `app` passes its own callbacks.
 
-**LangSmith** needs nothing from Graphelier. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`, and LangChain traces by
-itself. Graphelier does not remove secrets from LangSmith traces.
+**LangSmith** is off in runs started in Graphelier, and the run says so when your variables asked for it: LangChain would
+send every prompt and tool argument there without removing secret values or personal data. The project's own runner and
+exported code trace when `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` are set, unscrubbed.
 
 ## When a CI run goes wrong
 

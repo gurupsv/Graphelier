@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **LangSmith is off in Graphelier's runs:** `LANGSMITH_TRACING` no longer sends a run started in the app to LangSmith,
+  because prompts and tool data would arrive without secrets removed. The project's own runner and exported code are
+  unchanged.
 - **MCP sessions come back:** with *Keep one session for the run*, a server that stopped is started again at the next
   call (the state it held is gone). A Python file exported earlier keeps the old behaviour until you export it again.
 - **Functional API picture:** tasks called inside `match` blocks or through plain helper functions now have their edges,

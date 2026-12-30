@@ -59,7 +59,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Agent as a tool (sub-agents) | An agent calls another agent and gets only its result | "Agents it may ask" on the agent: `ask_<agent>(task)` tools | **Done** (no approval inside a sub-agent) |
 | `max_concurrency` | Cap how many parallel branches run at once | Workflow setting | **Not yet** |
 | Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Saved run history (view, compare); retry from a node while an in-app run's process is alive | **Partial** (no forking or editing state from a saved run) |
-| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (LangSmith works through its own `LANGSMITH_*` variables; no OpenTelemetry) |
+| Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (LangSmith only outside the app, through its own `LANGSMITH_*` variables; no OpenTelemetry) |
 
 ### Graphelier's own features around them
 

@@ -75,7 +75,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 35] = [
     ("Langfuse tracing (keys + URL)", &LANGFUSE_VARS),
     ("Turn Langfuse tracing off", &[("GRAPHLR_LANGFUSE", false)]),
     ("Langfuse upload interval", &[("LANGFUSE_FLUSH_INTERVAL", false)]),
-    ("LangSmith tracing (key)", &[("LANGSMITH_TRACING", false), ("LANGSMITH_API_KEY", true)]),
+    ("LangSmith tracing (exported code only)", &[("LANGSMITH_TRACING", false), ("LANGSMITH_API_KEY", true)]),
 ];
 
 /// `GRAPHLR_` variables that the reference documents but "Add variable" does not offer, on purpose. The first four are

@@ -239,6 +239,10 @@ note. Both runners use them; exported modules do not. The key rule lives in `env
 -> Observability and the Run tab): keep the two in step. The tests use a fake `langfuse` package on PYTHONPATH.
 Generated/exported code is deliberately free of Langfuse code.
 
+LangSmith: `turn_off_langsmith` in `graphelier_runner.py` sets the `*_TRACING` variables to false and calls
+`langsmith.configure(enabled=False)` before the workflow is loaded, because LangChain would send everything unscrubbed.
+Only the in-app runner does: the standalone runtime and exported modules trace as LangChain does.
+
 ## Modules
 
 ### `src/runtime.rs`

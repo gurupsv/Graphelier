@@ -64,7 +64,7 @@ These apply to every agent. LLM routers use the same request options.
 | `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |
 | `LANGFUSE_FLUSH_INTERVAL` | Read by Langfuse itself: `1` uploads faster. |
 | `GRAPHLR_LANGFUSE` | `0` turns Langfuse off. |
-| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing. |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing, without removing secrets. Runs started in Graphelier turn it off; the project's own runner and exported code trace. |
 
 ## Graphelier and its runner
 

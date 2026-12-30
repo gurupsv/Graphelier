@@ -176,7 +176,8 @@ callbacks. `GRAPHLR_LANGFUSE=0` turns tracing off.
 address and at the model address in `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL`. The log names one that doesn't answer. Without Langfuse
 the run goes on untraced; for a model address it is only a warning. Addresses reached through a proxy aren't checked.
 
-**LangSmith.** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`; nothing to set in Graphelier.
+**LangSmith.** Off in runs started in Graphelier, because it would receive prompts and tool data without secrets
+removed. The project's own runner and exported code trace with `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`.
 
 ## Serving with LangGraph Server
 

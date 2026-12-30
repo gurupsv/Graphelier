@@ -66,6 +66,8 @@ installed) every run is traced to Langfuse through its LangChain callback handle
 (or the older LANGFUSE_HOST) selects a self-hosted instance. Set GRAPHLR_LANGFUSE=0 to switch it off.
 A server that accepts no connection within a few seconds is named and the run goes on without tracing.
 Traces are flushed before the process exits. Status lines go to stderr, never to stdout.
+LangSmith is turned off in these runs (LANGSMITH_TRACING and its older names): LangChain would send
+prompts and tool data there without removing secrets.
 """
 
 import argparse
@@ -330,6 +332,25 @@ def retry(args, app, config, ctl, info, got):
     return fresh
 
 
+LANGSMITH_SWITCHES = ("LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING")
+
+
+def turn_off_langsmith():
+    """LangChain sends every prompt, tool argument and reply to LangSmith from environment variables alone, without
+    removing secret values or personal data. Runs started in Graphelier do not trace there."""
+    wanted = any(os.environ.get(name, "").strip().lower() == "true" for name in LANGSMITH_SWITCHES)
+    for name in LANGSMITH_SWITCHES:
+        os.environ[name] = "false"
+    try:
+        import langsmith
+
+        langsmith.configure(enabled=False)  # holds also when the workflow's code sets the variables again
+    except (ImportError, AttributeError, TypeError):
+        pass  # no LangSmith, or a version from before `configure`: the variables above are what it reads
+    if wanted:
+        print("LangSmith tracing is off in runs started in Graphelier: it would send prompts and tool data without removing secrets. The project's own runner and the exported module still trace.", file=sys.stderr, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("module")
@@ -349,6 +370,7 @@ def main():
         print("CHECKPOINT_URL is not used by runs started in Graphelier (checkpoints stay in memory); it applies to the project's own runner and the exported module", file=sys.stderr)
 
     try:
+        turn_off_langsmith()
         if args.mock or os.environ.get("GRAPHLR_MOCK_LLM"):
             install_mock_llm()
         elif os.environ.get("GRAPHLR_OPENAI_RESPONSES") == "1":
