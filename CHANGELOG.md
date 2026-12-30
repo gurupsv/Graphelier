@@ -2,6 +2,32 @@
 
 ## Not released yet
 
+### The command is now `graphlr`, the variables `GRAPHLR_*`
+
+They were `grelay` and `GRELAY_*`. **The `grelay` names are no longer read, and nothing warns about them.** Change them yourself:
+
+- **Variables** in your shell, CI, `.env` files, profiles, and *State & tools > Environment*: write `GRAPHLR_X` for `GRELAY_X`. Check
+  the ones that restrict a tool first, such as `GRELAY_SHELL_DENY_EXTRA`, and `GRELAY_CONFIG_DIR`, which names your settings folder.
+- **Scripts and shortcuts** that start `grelay` or `grelay.exe` must start `graphlr`. On macOS, `Graphelier.app` keeps its name.
+- **Python files exported by 0.1.x** only know the old variables: export them again. In project folders, choose *Export > Save and
+  update runner*.
+- **Tools you wrote or edited** that read a `GRELAY_*` variable need the new name. Untouched copies of Graphelier's tools are updated
+  when you open the workflow; save it to keep that.
+
+`RELAY_*` variables and project files from before the app was called Graphelier still work.
+
+### Choose a tint
+
+*Settings > Appearance > Tint* colours the interface: *Violet* (as before), *Cream*, *Apricot*, *Ocean*, *Rose* or *Graphite*, each for
+light and dark. The Run viewer follows.
+
+### Choose fonts and how text is drawn
+
+*Settings > Appearance* now has the interface font (Inter, the system font or any installed one), the code font, the text weight
+(*Lighter*, *Standard*, *Stronger*) and the letter spacing (*Even*, *Crisp*).
+
+### Fixes and improvements
+
 - **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
   unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
 - **Tool choice `none` with Claude models:** the request asked Claude to call a tool named "none" instead of forbidding tool calls. It
@@ -20,6 +46,12 @@
 - **Run tab:** *Send*, *Approve* and *Reject* are no longer cut off at the bottom. Progress published with `get_stream_writer()`
   shows its data in the line's title, not only `{`.
 - **Run viewer:** a saved run keeps the name of the workflow it ran, also when several workflow files share a folder.
+  The same goes for a Langfuse trace of another workflow (*All traces*). A trace of a retried run, or one with a long input, is titled
+  after its request, not "LangGraph".
+- **Canvas:** a dashed line (*goto*, *hand off*) that shares its port with a solid one is drawn beside it instead of under it. *Fit to
+  view* keeps the lines in sight too, not only the blocks.
+- **Run timeline:** the time a node waited for a person has its own colour, also after the reply. It used to look like working time.
+- **Forms:** menus, radio buttons and number boxes have the same text size as the fields around them.
 
 ## 0.1.2 (29 December 2026)
 

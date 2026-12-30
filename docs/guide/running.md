@@ -141,7 +141,8 @@ itself in git.
 - **Open** shows a saved run as if it had just run.
 - **Compare** measures the run on screen against it: totals, per node and final state.
 - **Delete** removes ticked runs from the disk for good.
-- **Timeline** draws one lane per node with its executions, calls and errors. Click a bar to open it in the log.
+- **Timeline** draws one lane per node with its executions, calls and errors. Time spent waiting for you has its own colour. Click a
+  bar to open it in the log.
 - **Export trace** saves the structure of a run, without prompts or tool output, as one JSON file to share.
 
 Graphelier records prompts, replies and tool results whole, so run files can get large. Past 64 MB a file keeps every step with

@@ -344,7 +344,7 @@ mod tests {
         if python().is_none() {
             return;
         }
-        let mut g = one_tool("import os\nreturn {\"note\": os.environ.get(\"RELAY_TEST_ALIAS\", \"-\") + \" \" + os.environ.get(\"GRELAY_TEST_ALIAS\", \"-\")}");
+        let mut g = one_tool("import os\nreturn {\"note\": os.environ.get(\"RELAY_TEST_ALIAS\", \"-\") + \" \" + os.environ.get(\"GRAPHLR_TEST_ALIAS\", \"-\")}");
         let dir = folder(&g, "alias");
         let note = |dir: &Path, env: &[(&str, &str)]| {
             let r = run(dir, &["run", "--mock"], env);
@@ -353,11 +353,11 @@ mod tests {
         };
         assert_eq!(note(&dir, &[]), "- -");
         assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old")]), "old old");
-        assert_eq!(note(&dir, &[("GRELAY_TEST_ALIAS", "new")]), "new new");
-        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old"), ("GRELAY_TEST_ALIAS", "new")]), "new new");
-        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old"), ("GRELAY_TEST_ALIAS", "")]), "old old");
+        assert_eq!(note(&dir, &[("GRAPHLR_TEST_ALIAS", "new")]), "new new");
+        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old"), ("GRAPHLR_TEST_ALIAS", "new")]), "new new");
+        assert_eq!(note(&dir, &[("RELAY_TEST_ALIAS", "old"), ("GRAPHLR_TEST_ALIAS", "")]), "old old");
         // the definition's value is a default, whichever name the process sets
-        g.env.push(EnvVar::new("GRELAY_TEST_ALIAS", "table", false));
+        g.env.push(EnvVar::new("GRAPHLR_TEST_ALIAS", "table", false));
         let dir2 = folder(&g, "alias-table");
         assert_eq!(note(&dir2, &[]), "table table");
         assert_eq!(note(&dir2, &[("RELAY_TEST_ALIAS", "process")]), "process process");
@@ -399,7 +399,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Events carry the start of long texts, or all of them with `GRELAY_EVENT_CHARS=0` (what Graphelier sets for its runs).
+    /// Events carry the start of long texts, or all of them with `GRAPHLR_EVENT_CHARS=0` (what Graphelier sets for its runs).
     #[test]
     fn events_are_clipped_unless_the_environment_asks_for_the_whole_text() {
         if python().is_none() {
@@ -422,8 +422,8 @@ mod tests {
             let start = text.lines().map(|l| json::parse(l).unwrap()).find(|v| v.s("event") == "llm_start").unwrap();
             (start.s("system").chars().count(), start.s("prompt").chars().count())
         };
-        assert_eq!(lengths(&[("GRELAY_EVENT_CHARS", "")]), (20_001, 601), "cut, with an ellipsis");
-        assert_eq!(lengths(&[("GRELAY_EVENT_CHARS", "0")]), (30_000, 2_000));
+        assert_eq!(lengths(&[("GRAPHLR_EVENT_CHARS", "")]), (20_001, 601), "cut, with an ellipsis");
+        assert_eq!(lengths(&[("GRAPHLR_EVENT_CHARS", "0")]), (30_000, 2_000));
         let _ = std::fs::remove_dir_all(dir);
     }
 

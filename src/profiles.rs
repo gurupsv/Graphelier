@@ -17,7 +17,7 @@ use crate::theme::*;
 use crate::ui_kit as kit;
 
 /// Variables that belong to one workflow, never to a profile.
-pub const PROJECT_SPECIFIC: [&str; 2] = ["RELAY_PROJECT_DIR", "GRELAY_PROJECT_DIR"];
+pub const PROJECT_SPECIFIC: [&str; 2] = ["RELAY_PROJECT_DIR", "GRAPHLR_PROJECT_DIR"];
 
 /// A delete that waits for a second click.
 #[derive(Clone, Debug, PartialEq)]
@@ -794,16 +794,16 @@ mod tests {
     #[test]
     fn a_variable_of_one_workflow_moves_out_of_the_profiles() {
         let mut app = App::new();
-        app.config.set_default_vars(&[EnvVar::new("GRELAY_PROJECT_DIR", "/work/proj", false), EnvVar::new("LLM_MODEL", "m", false)]);
+        app.config.set_default_vars(&[EnvVar::new("GRAPHLR_PROJECT_DIR", "/work/proj", false), EnvVar::new("LLM_MODEL", "m", false)]);
         app.config.from_v1 = true;
-        app.move_to_workflow("GRELAY_PROJECT_DIR", 0.0);
-        assert!(app.config.def("GRELAY_PROJECT_DIR").is_none() && app.config.def("LLM_MODEL").is_some());
-        assert!(app.graph.env.iter().any(|v| v.name == "GRELAY_PROJECT_DIR" && v.value == "/work/proj"));
+        app.move_to_workflow("GRAPHLR_PROJECT_DIR", 0.0);
+        assert!(app.config.def("GRAPHLR_PROJECT_DIR").is_none() && app.config.def("LLM_MODEL").is_some());
+        assert!(app.graph.env.iter().any(|v| v.name == "GRAPHLR_PROJECT_DIR" && v.value == "/work/proj"));
         assert!(app.unsaved, "the workflow changed");
         // a value the workflow already has is kept
-        app.config.set_default_vars(&[EnvVar::new("GRELAY_PROJECT_DIR", "/other", false)]);
-        app.move_to_workflow("GRELAY_PROJECT_DIR", 0.0);
-        assert!(app.graph.env.iter().any(|v| v.name == "GRELAY_PROJECT_DIR" && v.value == "/work/proj"));
+        app.config.set_default_vars(&[EnvVar::new("GRAPHLR_PROJECT_DIR", "/other", false)]);
+        app.move_to_workflow("GRAPHLR_PROJECT_DIR", 0.0);
+        assert!(app.graph.env.iter().any(|v| v.name == "GRAPHLR_PROJECT_DIR" && v.value == "/work/proj"));
     }
 
     #[test]
@@ -820,9 +820,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"env":[{"name":"GRELAY_PROJECT_DIR","value":"/p","secret":false},{"name":"OPENAI_API_KEY","value":"sk-1","secret":true}],"run_mock":false}"#).unwrap();
+        std::fs::write(&path, r#"{"env":[{"name":"GRAPHLR_PROJECT_DIR","value":"/p","secret":false},{"name":"OPENAI_API_KEY","value":"sk-1","secret":true}],"run_mock":false}"#).unwrap();
         let mut c = config::load_from(&path);
-        assert!(c.from_v1 && c.def("GRELAY_PROJECT_DIR").is_some());
+        assert!(c.from_v1 && c.def("GRAPHLR_PROJECT_DIR").is_some());
         config::save_to(&path, &c).unwrap();
         let mut again = config::load_from(&path);
         assert!(again.from_v1, "saving for another reason does not hide the notice");

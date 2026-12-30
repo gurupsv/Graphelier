@@ -77,7 +77,16 @@ here. See [Upgrading from the earlier name](upgrading.md#before-you-start-graphe
 ## Appearance and other settings
 
 - **Theme:** *Auto* (follows the system), *Light* or *Dark*.
+- **Tint:** the colour of the interface: *Violet* (the standard), *Cream*, *Apricot*, *Ocean*, *Rose* or *Graphite*. Each has a
+  light and a dark version.
 - **Text size:** *Small*, *Medium* or *Large*. The whole interface scales.
+- **Interface font:** *Inter* (the standard), the *System font*, or any other font of this computer.
+- **Code font:** *IBM Plex Mono* (the standard) or any installed font whose letters all have the same width.
+- **Text weight:** *Lighter*, *Standard* or *Stronger* letters.
+- **Letter spacing:** *Even* (the standard) or *Crisp*, which is sharper on a standard display but has less even gaps.
+
+*Reset fonts and text* returns to the standard fonts, weight and spacing. A font that is not installed any more is replaced by the
+standard one, and the page says so. A wide font can cut off some texts in narrow places.
 - **New workflows:** default model, recursion limit and checkpointer.
 - **Run:** the limit for *Auto-stop on repeats*.
 - **Files:** the files Graphelier keeps for you.
@@ -93,7 +102,7 @@ get to **Settings > General > Updates**.
   it. Follow its steps. Graphelier then restarts with the new version and opens the same workflows again. With unsaved changes or
   a run in progress it does not restart by itself: press **Restart now** there when you are ready.
 - **Open the release page** is the way on Windows and Linux, and for a program you built yourself.
-- **Check for a new version once a day** turns the daily check on or off. `GRELAY_UPDATE_CHECK=0` turns it off as well.
+- **Check for a new version once a day** turns the daily check on or off. `GRAPHLR_UPDATE_CHECK=0` turns it off as well.
 
 Only released versions are offered, not betas. What a check sends is in [Safety and privacy](safety.md#update-checks).
 
@@ -104,7 +113,7 @@ system (on Windows `~` is your user folder). An environment setting can move the
 
 > [!WARNING]
 > `~/.graphelier/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
-> `grelay --show-settings`, or *Export without secrets* on the settings page.
+> `graphlr --show-settings`, or *Export without secrets* on the settings page.
 
 The shell tool refuses commands that name this folder, and the file tools refuse to touch Graphelier's `settings.json`. This is a
 guard rail, not a sandbox.

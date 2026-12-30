@@ -2531,7 +2531,7 @@ impl Graph {
 }
 
 /// Environment variable that tells the project tools which folder is the project directory.
-pub const PROJECT_DIR_VAR: &str = "GRELAY_PROJECT_DIR";
+pub const PROJECT_DIR_VAR: &str = "GRAPHLR_PROJECT_DIR";
 
 impl Graph {
     /// Tool names an agent can enable.
@@ -2544,14 +2544,14 @@ impl Graph {
         self.tools.iter().find(|t| t.name == name).cloned()
     }
 
-    /// The tools an AI agent has switched on that work in the project directory (`GRELAY_PROJECT_DIR`),
+    /// The tools an AI agent has switched on that work in the project directory (`GRAPHLR_PROJECT_DIR`),
     /// in `available_tools` order: any tool of the workflow
-    /// whose code reads that variable (`GRELAY_PROJECT_DIR` or its old name), such as the project file tools of the "+ Add tool…" menu.
+    /// whose code reads that variable (`GRAPHLR_PROJECT_DIR` or its old name), such as the project file tools of the "+ Add tool…" menu.
     pub fn project_dir_tools(&self) -> Vec<String> {
         self.available_tools()
             .into_iter()
             .filter(|name| self.nodes.iter().any(|n| n.kind.takes_tools() && n.cfg.tools.contains(name)))
-            .filter(|name| self.find_tool(name).is_some_and(|t| t.code.contains("RELAY_PROJECT_DIR")))
+            .filter(|name| self.find_tool(name).is_some_and(|t| t.code.contains(PROJECT_DIR_VAR) || t.code.contains("RELAY_PROJECT_DIR")))
             .collect()
     }
 
@@ -2609,7 +2609,7 @@ impl ToolDef {
             ),
             "Fetch a URL" => t(
                 "fetch_url",
-                "Download a web page or API response over http or https and return the first 4000 characters (GRELAY_FETCH_URL_CHARS). Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
+                "Download a web page or API response over http or https and return the first 4000 characters (GRAPHLR_FETCH_URL_CHARS). Other URL schemes (file:, ftp:, ...) and link-local addresses (cloud metadata) are refused, redirects included.",
                 "url: str",
                 FETCH_URL_CODE,
             ),
@@ -2655,7 +2655,7 @@ if why:
     return f"error: {why}"
 try:
     with urllib.request.build_opener(Checked).open(url.strip(), timeout=10) as response:
-        size = (os.environ.get("GRELAY_FETCH_URL_CHARS") or os.environ.get("RELAY_FETCH_URL_CHARS") or "").strip()
+        size = (os.environ.get("GRAPHLR_FETCH_URL_CHARS") or os.environ.get("RELAY_FETCH_URL_CHARS") or "").strip()
         return response.read(int(size) if size.isdecimal() and int(size) > 0 else 4000).decode("utf-8", "replace")
 except ValueError as e:
     return f"error: {e}""#;
@@ -3208,14 +3208,14 @@ mod tests {
         g.node_mut(a).unwrap().cfg.model = "openai:gpt-4o".into();
         let none = |_: &str| -> Vec<EnvVar> { vec![] };
         // Only meaningful when the test machine has no such key; clear the lookup by naming a fresh variable.
-        g.node_mut(a).unwrap().cfg.model = "$GRELAY_TEST_MODEL_UNSET".into();
-        assert_eq!(g.missing_env(&none("")), vec!["GRELAY_TEST_MODEL_UNSET (the model name; no fallback is set)".to_string()]);
-        let set = vec![EnvVar::new("GRELAY_TEST_MODEL_UNSET", "no-provider-model", false)];
+        g.node_mut(a).unwrap().cfg.model = "$GRAPHLR_TEST_MODEL_UNSET".into();
+        assert_eq!(g.missing_env(&none("")), vec!["GRAPHLR_TEST_MODEL_UNSET (the model name; no fallback is set)".to_string()]);
+        let set = vec![EnvVar::new("GRAPHLR_TEST_MODEL_UNSET", "no-provider-model", false)];
         assert!(g.missing_env(&set).is_empty());
-        let set = vec![EnvVar::new("GRELAY_TEST_MODEL_UNSET", "groq:llama", false)];
+        let set = vec![EnvVar::new("GRAPHLR_TEST_MODEL_UNSET", "groq:llama", false)];
         let missing = g.missing_env(&set);
         assert!(missing.is_empty() || missing == vec!["GROQ_API_KEY".to_string()], "{missing:?}");
-        assert_eq!(g.model_vars(), vec!["LLM_MODEL".to_string(), "GRELAY_TEST_MODEL_UNSET".to_string()]);
+        assert_eq!(g.model_vars(), vec!["LLM_MODEL".to_string(), "GRAPHLR_TEST_MODEL_UNSET".to_string()]);
     }
 
     #[test]

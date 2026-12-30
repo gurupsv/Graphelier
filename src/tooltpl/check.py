@@ -23,7 +23,7 @@ proj = os.path.join(here, "project")
 outside = os.path.join(here, "outside")
 os.makedirs(proj)
 os.makedirs(outside)
-os.environ["GRELAY_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
 failures = []
 
 
@@ -107,16 +107,16 @@ ok(top[:3] == ["emptydir/", "linkout/", "manyfiles/"] and ".git" not in top and 
 ok("src/" in top and "notes.txt" in top and top.index("src/") < top.index("README.md"), "list_dir root", top)
 ok(call("list_dir", path="src") == "deep/\napp.py\nutil.py", "list_dir src", call("list_dir", path="src"))
 ok(call("list_dir", path="emptydir") == "(empty folder)", "list_dir empty folder")
-os.environ["GRELAY_LIST_DIR_ENTRIES"] = "1"
+os.environ["GRAPHLR_LIST_DIR_ENTRIES"] = "1"
 r = call("list_dir", path="src")
-ok(r.startswith("deep/\n...[2 more entries"), "GRELAY_LIST_DIR_ENTRIES limits the listing", r)
-os.environ["GRELAY_LIST_DIR_ENTRIES"] = "lots"
+ok(r.startswith("deep/\n...[2 more entries"), "GRAPHLR_LIST_DIR_ENTRIES limits the listing", r)
+os.environ["GRAPHLR_LIST_DIR_ENTRIES"] = "lots"
 ok(call("list_dir", path="src") == "deep/\napp.py\nutil.py", "a limit that is not a number falls back to the template's")
-del os.environ["GRELAY_LIST_DIR_ENTRIES"]
-os.environ["GRELAY_READ_FILE_LINES"] = "1"
+del os.environ["GRAPHLR_LIST_DIR_ENTRIES"]
+os.environ["GRAPHLR_READ_FILE_LINES"] = "1"
 r = call("read_file", path="src/app.py")
-ok(r.count("→") == 1, "GRELAY_READ_FILE_LINES sets the default window", r)
-del os.environ["GRELAY_READ_FILE_LINES"]
+ok(r.count("→") == 1, "GRAPHLR_READ_FILE_LINES sets the default window", r)
+del os.environ["GRAPHLR_READ_FILE_LINES"]
 ok(call("list_dir", path='"src"') == "deep/\napp.py\nutil.py", "list_dir: a quoted path is accepted")
 r = call("list_dir", path="sr")
 ok(r.startswith("error: folder not found: sr.") and "Did you mean: src" in r, "list_dir did-you-mean", r)
@@ -158,15 +158,15 @@ r = call("read_file", ranges=["nope.txt", ".env:1-2", "../outside/outside.txt", 
 ok("file not found" in r and "secrets file" in r and "sk-secret-123" not in r and "outside the project" in r and "names no file" in r and "    2→beta" in r, "read_file ranges: a bad entry does not lose the others", r)
 r = call("read_file", ranges=["wide.txt", "notes.txt"])
 ok(len(r) < 21000 and "size limit reached" in r and r.endswith("...[not read, ask again: notes.txt]"), "read_file ranges share the size limit", r[-200:])
-os.environ["GRELAY_READ_FILE_RANGES"] = "1"
+os.environ["GRAPHLR_READ_FILE_RANGES"] = "1"
 r = call("read_file", ranges=["notes.txt", "crlf.txt"])
-ok("=== crlf.txt" not in r and r.endswith("...[not read, ask again: crlf.txt]"), "GRELAY_READ_FILE_RANGES limits the entries", r)
-del os.environ["GRELAY_READ_FILE_RANGES"]
+ok("=== crlf.txt" not in r and r.endswith("...[not read, ask again: crlf.txt]"), "GRAPHLR_READ_FILE_RANGES limits the entries", r)
+del os.environ["GRAPHLR_READ_FILE_RANGES"]
 os.environ["RELAY_READ_FILE_LINES"] = "1"
 ok(call("read_file", path="crlf.txt").count("→") == 1, "the earlier name of a variable still works", call("read_file", path="crlf.txt"))
-os.environ["GRELAY_READ_FILE_LINES"] = "2"
+os.environ["GRAPHLR_READ_FILE_LINES"] = "2"
 ok(call("read_file", path="crlf.txt").count("→") == 2, "the new name wins over the earlier one", call("read_file", path="crlf.txt"))
-del os.environ["RELAY_READ_FILE_LINES"], os.environ["GRELAY_READ_FILE_LINES"]
+del os.environ["RELAY_READ_FILE_LINES"], os.environ["GRAPHLR_READ_FILE_LINES"]
 ok("not into start_line" in call("read_file", path="notes.txt", start_line=2, ranges=["1-1"]), "read_file ranges with start_line")
 ok(call("read_file") == "error: give `path`, or `ranges`", "read_file without arguments", call("read_file"))
 r = call("read_file", path=".env")
@@ -219,16 +219,16 @@ ok(r.startswith("error: invalid regular expression"), "grep bad regex", r)
 r = call("grep", pattern="hit", path="many.txt")
 ok(r.count("many.txt:") == 60 and "60 hit limit" in r, "grep stops at 60 hits", r[-100:])
 put("slow/one.txt", "a" * 60 + "!\n")
-os.environ["GRELAY_GREP_TIMEOUT"] = "2"
+os.environ["GRAPHLR_GREP_TIMEOUT"] = "2"
 import time as clock  # noqa: E402
 
 t0 = clock.monotonic()
 r = call("grep", pattern=r"(\w+\s?)*$", path="slow")
 ok("search stopped after 2s" in r and clock.monotonic() - t0 < 10, "grep stops a match that backtracks for ever", r)
-del os.environ["GRELAY_GREP_TIMEOUT"]
-os.environ["GRELAY_GREP_HITS"] = "3"
-ok(call("grep", pattern="h+it", path="many.txt").count("many.txt:") == 3, "GRELAY_GREP_HITS moves the hit limit", call("grep", pattern="h+it", path="many.txt"))
-del os.environ["GRELAY_GREP_HITS"]
+del os.environ["GRAPHLR_GREP_TIMEOUT"]
+os.environ["GRAPHLR_GREP_HITS"] = "3"
+ok(call("grep", pattern="h+it", path="many.txt").count("many.txt:") == 3, "GRAPHLR_GREP_HITS moves the hit limit", call("grep", pattern="h+it", path="many.txt"))
+del os.environ["GRAPHLR_GREP_HITS"]
 put("cfg/secrets/prod.txt", "needle-secret\n")
 put("cfg/secrets/load.py", "needle = 1\n")
 r = call("grep", pattern="needle", path="cfg")
@@ -236,14 +236,14 @@ ok("needle-secret" not in r and "load.py" in r, "a file in a secrets folder is l
 ok("looks like a secrets file" in call("read_file", path="cfg/secrets/prod.txt"), "read_file refuses a file in a secrets folder")
 shutil.rmtree(os.path.join(proj, "slow"))
 shutil.rmtree(os.path.join(proj, "cfg"))
-os.environ["GRELAY_LIST_DIR_ENTRIES"] = "\u00b2"
+os.environ["GRAPHLR_LIST_DIR_ENTRIES"] = "\u00b2"
 ok("...[50 more entries" in call("list_dir", path="manyfiles"), "a limit written as a superscript digit is ignored", call("list_dir", path="manyfiles")[-200:])
-del os.environ["GRELAY_LIST_DIR_ENTRIES"]
-os.environ["GRELAY_READ_FILE_LINES"] = "2"
+del os.environ["GRAPHLR_LIST_DIR_ENTRIES"]
+os.environ["GRAPHLR_READ_FILE_LINES"] = "2"
 for text, total in (("1\n2\n3\n4\n", 4), ("1\n2\n3\n4", 4), ("1\n2\n3\n", 3)):
     put("count.txt", text)
     ok(f"file has {total} lines" in call("read_file", path="count.txt"), f"read_file counts {text!r}", call("read_file", path="count.txt"))
-del os.environ["GRELAY_READ_FILE_LINES"]
+del os.environ["GRAPHLR_READ_FILE_LINES"]
 os.remove(os.path.join(proj, "count.txt"))
 ok(call("grep", pattern="x", path="src", glob="*.rs").startswith("No files matched glob '*.rs'"), "grep glob matches nothing")
 ok("Did you mean: src" in call("grep", pattern="x", path="sr"), "grep did-you-mean")
@@ -303,9 +303,9 @@ os.remove(os.path.join(proj, "src/big_change.txt"))
 put("src/huge.log", "".join(f"row {n} of a long build log\n" for n in range(1, 4001)))
 r = call("git_diff")
 ok("left out: 1 file with more than 3000 changed lines: src/huge.log" in r and "row 1 of" not in r and len(r) <= 8100, "git_diff leaves out a huge change and names it", r[-300:])
-os.environ["GRELAY_GIT_DIFF_LINES"] = "5000"
-ok("row 1 of" in call("git_diff") and "left out" not in call("git_diff"), "GRELAY_GIT_DIFF_LINES moves the limit", call("git_diff")[:120])
-del os.environ["GRELAY_GIT_DIFF_LINES"]
+os.environ["GRAPHLR_GIT_DIFF_LINES"] = "5000"
+ok("row 1 of" in call("git_diff") and "left out" not in call("git_diff"), "GRAPHLR_GIT_DIFF_LINES moves the limit", call("git_diff")[:120])
+del os.environ["GRAPHLR_GIT_DIFF_LINES"]
 one = call("git_diff", paths=["src/huge.log"])
 ok("row 1 of" in one and "diff truncated" in one, "git_diff shows a huge change on its own, capped", one[-200:])
 os.remove(os.path.join(proj, "src/huge.log"))
@@ -369,28 +369,28 @@ git("init", "-q", cwd=clean)
 put("a.txt", "a\n", base=clean)
 git("add", "-A", cwd=clean)
 git("commit", "-q", "-m", "x", cwd=clean)
-os.environ["GRELAY_PROJECT_DIR"] = clean
+os.environ["GRAPHLR_PROJECT_DIR"] = clean
 ok(call("git_diff") == "(no changes)", "git_diff with no changes", call("git_diff"))
 fresh = os.path.join(here, "fresh-repo")
 os.makedirs(fresh)
 git("init", "-q", cwd=fresh)
 put("first.txt", "hello\n", base=fresh)
-os.environ["GRELAY_PROJECT_DIR"] = fresh
+os.environ["GRAPHLR_PROJECT_DIR"] = fresh
 r = call("git_diff")
 ok("+++ b/first.txt" in r and "+hello" in r, "git_diff in a repository without commits", r)
 plain = os.path.join(here, "not-a-repo")
 os.makedirs(plain)
-os.environ["GRELAY_PROJECT_DIR"] = plain
+os.environ["GRAPHLR_PROJECT_DIR"] = plain
 r = call("git_diff")
 ok(r.startswith("error: ") and "not a git repository" in r, "git_diff outside a repository", r)
 sub_repo = os.path.join(clean, "pkg")
 os.makedirs(sub_repo)
 put("in_pkg.txt", "p\n", base=sub_repo)
 put("outside_pkg.txt", "o\n", base=clean)
-os.environ["GRELAY_PROJECT_DIR"] = sub_repo
+os.environ["GRAPHLR_PROJECT_DIR"] = sub_repo
 r = call("git_diff")
 ok("+++ b/in_pkg.txt" in r and "outside_pkg" not in r, "git_diff in a folder of a repository shows paths relative to it", r)
-os.environ["GRELAY_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
 
 # ------------------------------------------------------------------------------------------------ other git worktrees
 # A folder with another branch of the same repository, often an older or unfinished version of the same work: once an
@@ -408,7 +408,7 @@ for where in (".claude/worktrees/other", "pkg/beside"):
     put("only_there.py", "marker = 'other'\n", base=os.path.join(trees, where))
 put("sub/.git", "gitdir: ../.git/modules/sub\n", base=trees)
 put("sub/lib.py", "marker = 'submodule'\n", base=trees)
-os.environ["GRELAY_PROJECT_DIR"] = trees
+os.environ["GRAPHLR_PROJECT_DIR"] = trees
 r = call("grep", pattern="marker")
 ok(sorted(r.split("\n")) == ["main.py:1:marker = 'main'", "pkg/mod.py:1:marker = 'pkg'", "sub/lib.py:1:marker = 'submodule'"], "grep leaves out other worktrees, not submodules, and does not name them", r)
 r = call("grep", pattern="marker", path=".claude/worktrees")
@@ -423,19 +423,19 @@ for cmd, tree in (("grep -rn marker . --exclude-dir=.git", "other"), ("grep -rn 
     ok(r.startswith("error: refused by shell policy: ") and "another git worktree" in r and f"--exclude-dir={tree}" in r, f"run_shell refuses `{cmd}` over a worktree", r)
 r = call("run_shell", command="grep -rn marker . --exclude-dir=.git --exclude-dir=.claude --exclude-dir=beside")
 ok("refused" not in r and "main.py:1:" in r, "run_shell searches when the worktrees are left out", r)
-os.environ["GRELAY_PROJECT_DIR"] = os.path.join(trees, "pkg")
+os.environ["GRAPHLR_PROJECT_DIR"] = os.path.join(trees, "pkg")
 ok(call("grep", pattern="marker") == "mod.py:1:marker = 'pkg'", "a project in a folder of the repository leaves them out too", call("grep", pattern="marker"))
-os.environ["GRELAY_PROJECT_DIR"] = os.path.join(trees, ".claude/worktrees/other")
+os.environ["GRAPHLR_PROJECT_DIR"] = os.path.join(trees, ".claude/worktrees/other")
 r = call("grep", pattern="marker")
 ok("only_there.py:1:" in r and "main.py:1:" in r and "pkg/mod.py:1:" in r, "a project that is itself a worktree is searched", r)
 bare = os.path.join(here, "bare")  # a folder that only holds the worktrees of a bare repository: they are the project
 os.makedirs(bare)
 git("clone", "-q", "--bare", trees, os.path.join(bare, ".git"))
 made = git("worktree", "add", "-q", "-b", "one", "one", cwd=bare)
-os.environ["GRELAY_PROJECT_DIR"] = bare
+os.environ["GRAPHLR_PROJECT_DIR"] = bare
 r = call("grep", pattern="marker")
 ok("one/main.py:1:" in r, "the worktrees of a bare repository are searched", (r, made.stderr))
-os.environ["GRELAY_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
 
 # ------------------------------------------------------------------------------------------------ edit_file: text mode
 PY = "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n"
@@ -621,7 +621,7 @@ ok(r.startswith("No change made"), "edit line mode: writing the same text change
 
 # ---- two parallel edits of one file must both land (the model sends parallel tool calls)
 put("edit/race.txt", "A0\nB0\n")
-os.environ["GRELAY_EDIT_REPEAT"] = "0"  # this counts up 40 times on purpose
+os.environ["GRAPHLR_EDIT_REPEAT"] = "0"  # this counts up 40 times on purpose
 lost = []
 for n in range(40):
     gate = threading.Barrier(2)
@@ -637,7 +637,7 @@ for n in range(40):
         lost.append(n)
         put("edit/race.txt", f"A{n + 1}\nB{n + 1}\n")
 ok(not lost, "parallel edits of one file are not lost", lost)
-os.environ.pop("GRELAY_EDIT_REPEAT")
+os.environ.pop("GRAPHLR_EDIT_REPEAT")
 
 
 # ---- number-only edits of the same lines: a loop that renumbers a debug print before every rerun
@@ -657,10 +657,10 @@ ok(r.startswith("Edited"), "other lines of the file have their own count", r)
 ok(call("edit_file", path="edit/probe.py", old="limit = 2", new="limit = None").startswith("Edited"), "a real edit")
 r = bump(4)
 ok(r.startswith("Edited"), "a real edit starts the count again", r)
-os.environ["GRELAY_EDIT_REPEAT"] = "0"
+os.environ["GRAPHLR_EDIT_REPEAT"] = "0"
 done = [bump(n) for n in range(5, 12)]
-ok(all(r.startswith("Edited") for r in done), "GRELAY_EDIT_REPEAT=0 turns the refusal off", done)
-os.environ.pop("GRELAY_EDIT_REPEAT")
+ok(all(r.startswith("Edited") for r in done), "GRAPHLR_EDIT_REPEAT=0 turns the refusal off", done)
+os.environ.pop("GRAPHLR_EDIT_REPEAT")
 
 # ---- a debug marker renumbered around other edits: taking the print out does not start its count again
 put("edit/mark.swift", "let a = 1\nreturn a\n")
@@ -724,7 +724,7 @@ ok(final.count("\n") == 200 and len(set(final.split("\n")) - {""}) == 1, "parall
 put("cfg/settings.json", '{"k": "sk-cfg-789"}\n')
 put("app-cfg/settings.json", '{"k": "ordinary-project-file"}\n')
 os.symlink(os.path.join(proj, "cfg/settings.json"), os.path.join(proj, "cfg-link.txt"))
-for config_var in ("RELAY_CONFIG_DIR", "GRELAY_CONFIG_DIR"):
+for config_var in ("RELAY_CONFIG_DIR", "GRAPHLR_CONFIG_DIR"):
     os.environ[config_var] = os.path.join(proj, "cfg")
     for tool, kw in (("read_file", {"path": "cfg/settings.json"}), ("read_file", {"path": "cfg-link.txt"}), ("write_file", {"path": "cfg/settings.json", "content": "x"}), ("edit_file", {"path": "cfg/settings.json", "old": "789", "new": "x"}), ("run_shell", {"command": "cat cfg/settings.json"})):
         r = call(tool, **kw)
@@ -749,7 +749,7 @@ os.symlink(os.path.join(outside, "outside.txt"), os.path.join(deps, "lib", "out.
 ok("outside the project directory" in call("read_file", path=dep), "no read folders by default")
 r = call("run_shell", command=f"cat {dep}")
 ok("this command only reads" not in r, "no hint for a file the tools cannot open", r)
-os.environ["GRELAY_READ_ROOTS"] = deps
+os.environ["GRAPHLR_READ_ROOTS"] = deps
 r = call("read_file", path=dep)
 ok("pub struct Wheel;" in r, "read_file in a read folder", r)
 r = call("grep", pattern="Wheel|outside text|sk-dep", path=deps)
@@ -763,12 +763,12 @@ r = call("run_shell", command=f"grep -rn Wheel {deps}")
 ok("If you have grep" in r, "hint for a read folder", r)
 r = call("run_shell", command=f"ls {deps}")
 ok("this command only reads" not in r, "list_dir cannot open a read folder", r)
-del os.environ["GRELAY_READ_ROOTS"]
+del os.environ["GRAPHLR_READ_ROOTS"]
 
 # ------------------------------------------------------------------------------------------------ code graph tools
 noindex = os.path.join(here, "no-index")
 os.makedirs(noindex)
-os.environ["GRELAY_PROJECT_DIR"] = noindex
+os.environ["GRAPHLR_PROJECT_DIR"] = noindex
 for tool, kw in (("code_explore", {"query": "x"}), ("code_search", {"query": "x"}), ("code_node", {"symbol": "x"}), ("code_calls", {"symbol": "x"}), ("code_tests", {"paths": ["a.py"]})):
     r = call(tool, **kw)
     built_one = os.path.isfile(os.path.join(noindex, ".codegraph", "codegraph.db"))
@@ -783,7 +783,7 @@ if cg_exe:
     put(".env", "TOKEN=sk-cg-secret\n", base=cg)
     built = subprocess.run([cg_exe, "init", "--local-only", "-y", cg], capture_output=True, text=True, env={**os.environ, "DO_NOT_TRACK": "1"})
     ok(built.returncode == 0, "test index could be built", built.stderr)
-    os.environ["GRELAY_PROJECT_DIR"] = cg
+    os.environ["GRAPHLR_PROJECT_DIR"] = cg
     r = call("code_explore", query="compute total checkout")
     ok("Exploration" in r and "def compute_total(items, discount):" in r, "code_explore", r)
     r = call("code_search", query="compute_total")
@@ -824,12 +824,12 @@ if cg_exe:
     ok(len(answers) == 8 and all("app/pricing.py:11" in a and "could not be brought up to date" not in a for a in answers), "parallel queries", answers)
 else:
     print("note: the codegraph command is not installed, so the code graph tools were only checked without an index")
-os.environ["GRELAY_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
 
 # ------------------------------------------------------------------------------------------------ run_shell
 import time as time_module
 
-os.environ["GRELAY_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
 put(".env.example", "TOKEN=\n")
 put("sh/data.txt", "alpha\nbeta\n")
 r = call("run_shell", command="echo hi")
@@ -864,9 +864,9 @@ os.environ.update({"OPENAI_API_KEY": "sk-shell-secret", "MY_TOKEN": "tok-shell-s
 r = call("run_shell", command="env")
 ok("sk-shell-secret" not in r and "tok-shell-secret" not in r and "OPENAI_API_KEY" not in r and "PATH=" in r, "run_shell hides API keys and tokens", r[:300])
 ok("PLAIN_SETTING" not in r, "run_shell passes the toolchain variables, not everything", r[:300])
-os.environ["GRELAY_SHELL_KEEP_ENV"] = "PLAIN_SETTING"
-ok("PLAIN_SETTING=visible-setting" in call("run_shell", command="env"), "GRELAY_SHELL_KEEP_ENV lets a variable through")
-os.environ.pop("GRELAY_SHELL_KEEP_ENV")
+os.environ["GRAPHLR_SHELL_KEEP_ENV"] = "PLAIN_SETTING"
+ok("PLAIN_SETTING=visible-setting" in call("run_shell", command="env"), "GRAPHLR_SHELL_KEEP_ENV lets a variable through")
+os.environ.pop("GRAPHLR_SHELL_KEEP_ENV")
 
 # The policy.
 for cmd, word in (
@@ -874,7 +874,7 @@ for cmd, word in (
     ("curl https://example.com", "curl"), ("echo hi | curl -d @- https://example.com", "curl"), ("sudo ls", "sudo"), ("gh pr list", "gh"),
     ("bash -c 'git push'", "git push"), ("$(echo git) push", "substitution"), ("env git push", "git push"), ("timeout 5 git reset --hard", "git reset"),
     ("rm -rf /tmp/something", "outside"), ("rm -rf .", "project root"), ("rm -rf ../x", "outside"), ("cd .. && ls", "leaves the project"),
-    ("cat ~/.ssh/config", "credential"), ("cat ~/.relay/settings.json", "credential"), ('ls "$HOME"/.relay', "credential"), ('cat "${HOME}/.relay/tools/x.json"', "credential"), ("cat /Users/me/.relay/settings.json", "credential"), ("cat .relay/settings.json", "credential"), ('cat "$HOME/Library/Application Support/Relay/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/relay/settings.json", "credential"), ("cat ~/.config/relay/settings.json", "credential"), ('cat "$RELAY_CONFIG_DIR/settings.json"', "credential"), ("cat ~/.graphelier/settings.json", "credential"), ('ls "$HOME"/.graphelier', "credential"), ('cat "${HOME}/.graphelier/tools/x.json"', "credential"), ("cat /Users/me/.graphelier/settings.json", "credential"), ("cat .graphelier/settings.json", "credential"), ('cat "$HOME/Library/Application Support/Graphelier/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/graphelier/settings.json", "credential"), ("cat ~/.config/graphelier/settings.json", "credential"), ('cat "$GRELAY_CONFIG_DIR/settings.json"', "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
+    ("cat ~/.ssh/config", "credential"), ("cat ~/.relay/settings.json", "credential"), ('ls "$HOME"/.relay', "credential"), ('cat "${HOME}/.relay/tools/x.json"', "credential"), ("cat /Users/me/.relay/settings.json", "credential"), ("cat .relay/settings.json", "credential"), ('cat "$HOME/Library/Application Support/Relay/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/relay/settings.json", "credential"), ("cat ~/.config/relay/settings.json", "credential"), ('cat "$RELAY_CONFIG_DIR/settings.json"', "credential"), ("cat ~/.graphelier/settings.json", "credential"), ('ls "$HOME"/.graphelier', "credential"), ('cat "${HOME}/.graphelier/tools/x.json"', "credential"), ("cat /Users/me/.graphelier/settings.json", "credential"), ("cat .graphelier/settings.json", "credential"), ('cat "$HOME/Library/Application Support/Graphelier/settings.json"', "credential"), ("cat ~/Library/Application\\ Support/graphelier/settings.json", "credential"), ("cat ~/.config/graphelier/settings.json", "credential"), ('cat "$GRAPHLR_CONFIG_DIR/settings.json"', "credential"), ("cat .env", "secrets file"), ("head -1 config/prod.pem", "secrets file"),
     ("echo x >> .git/config", ".git config"), ("find ../ -delete", "outside"), ("sh", "stdin"),
     ("ps eww", "environment"), ("ps auxe", "environment"), ("ps -E -o pid", "environment"), ("ps axo pid e", "environment"), ("ps -o pid e", "environment"), ("cat /proc/$PPID/environ", "environ"),
     ("cat /proc/1/task/1/environ", "environ"), ("cat /proc/1//environ", "environ"), ("cat /proc/1/envir*", "wildcard under /proc"),
@@ -907,10 +907,10 @@ for cmd, word in ((f"cd {real}/.. && ls", "leaves the project"), (f"cd {real}-ot
 # One very long line (a compiler's command line) keeps its start and its end; the lines around it stay whole.
 r = call("run_shell", command="python3 -c \"print('first'); print('START' + 'x' * 9000 + 'END'); print('last')\"")
 ok(r.startswith("first\nSTARTx") and "characters of this line left out]" in r and "xEND\nlast\n" in r and len(r) < 1800 and "bytes of output dropped" not in r, "a very long line is shortened", r)
-os.environ["GRELAY_SHELL_LINE_CHARS"] = "20000"
+os.environ["GRAPHLR_SHELL_LINE_CHARS"] = "20000"
 r = call("run_shell", command="python3 -c \"print('START' + 'y' * 9000 + 'END')\"")
-ok("left out" not in r and len(r) > 9000, "GRELAY_SHELL_LINE_CHARS sets the limit", r[:200])
-os.environ.pop("GRELAY_SHELL_LINE_CHARS")
+ok("left out" not in r and len(r) > 9000, "GRAPHLR_SHELL_LINE_CHARS sets the limit", r[:200])
+os.environ.pop("GRAPHLR_SHELL_LINE_CHARS")
 
 # Commands that change files are refused: nothing runs.
 for cmd in ("echo x > created.txt", "echo x >> sh/data.txt", "sed -i s/alpha/gamma/ sh/data.txt", "cp sh/data.txt copy.txt", "touch made.txt", "python3 -c \"open('w.txt', 'w').write('x')\"", "tee sh/t.txt < sh/data.txt"):
@@ -981,10 +981,10 @@ for word in ("one", "two", "three"):
 ok("last 3 commands returned exactly this output" in r, "differently written commands with one result get a note", r)
 r = [call("run_shell", command=f"true # {word}") for word in ("one", "two", "three")][-1]
 ok("returned exactly this output" not in r, "commands without output get no such note", r)
-os.environ["GRELAY_SHELL_REPEAT"] = "0"
+os.environ["GRAPHLR_SHELL_REPEAT"] = "0"
 r = "".join(call("run_shell", command="echo other-output-loop") for _ in range(5))
-ok("times with the same output" not in r and "not run" not in r, "GRELAY_SHELL_REPEAT=0 turns the note and the refusal off", r)
-os.environ.pop("GRELAY_SHELL_REPEAT")
+ok("times with the same output" not in r and "not run" not in r, "GRAPHLR_SHELL_REPEAT=0 turns the note and the refusal off", r)
+os.environ.pop("GRAPHLR_SHELL_REPEAT")
 # One failure that comes back although files change in between: a note to trace it, whatever the command looks like.
 boom = "printf '%s\\n' 'Tests/a.swift:80: error: XCTAssertEqual failed' 'error: Build failed'"
 for n in (1, 2, 3, 4):
@@ -994,42 +994,42 @@ for n in (1, 2, 3, 4):
 for n in range(5, 12):
     r = call("run_shell", command=f"{boom}; true {n}")
 ok("come back in" not in r, "runs with no file changed are not counted", r)
-os.environ["GRELAY_SHELL_SAME_FAILURE"] = "0"
+os.environ["GRAPHLR_SHELL_SAME_FAILURE"] = "0"
 for n in range(6):
     put("sh/probe.txt", "y" * (n + 1))
     r = call("run_shell", command=f"printf '%s\\n' 'b.py:1: error: nope'; true {n}")
-ok("come back in" not in r, "GRELAY_SHELL_SAME_FAILURE=0 turns the note off", r)
-os.environ.pop("GRELAY_SHELL_SAME_FAILURE")
-os.environ["GRELAY_PROJECT_DIR"] = plain
+ok("come back in" not in r, "GRAPHLR_SHELL_SAME_FAILURE=0 turns the note off", r)
+os.environ.pop("GRAPHLR_SHELL_SAME_FAILURE")
+os.environ["GRAPHLR_PROJECT_DIR"] = plain
 r = [call("run_shell", command="echo no-git-loop") for _ in range(5)][-1]
 ok(r.startswith("no-git-loop") and "times with the same output" in r, "outside a git repository the command only gets the note", r)
-os.environ["GRELAY_PROJECT_DIR"] = proj
-os.environ["GRELAY_SHELL_DENY_EXTRA"] = "forbidden-word, other"
-ok("GRELAY_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "GRELAY_SHELL_DENY_EXTRA adds patterns")
-_new = os.environ.pop("GRELAY_SHELL_DENY_EXTRA", None)
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_SHELL_DENY_EXTRA"] = "forbidden-word, other"
+ok("GRAPHLR_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "GRAPHLR_SHELL_DENY_EXTRA adds patterns")
+_new = os.environ.pop("GRAPHLR_SHELL_DENY_EXTRA", None)
 os.environ["RELAY_SHELL_DENY_EXTRA"] = "forbidden-word"
-ok("RELAY_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "a safety setting under its earlier name is not ignored")
+ok("matches GRAPHLR_SHELL_DENY_EXTRA" in call("run_shell", command="echo forbidden-word"), "a safety setting under its earlier name is not ignored")
 os.environ.pop("RELAY_SHELL_DENY_EXTRA")
 if _new is not None:
-    os.environ["GRELAY_SHELL_DENY_EXTRA"] = _new
-os.environ.pop("GRELAY_SHELL_DENY_EXTRA")
-os.environ["GRELAY_SHELL_POLICY"] = "off"
+    os.environ["GRAPHLR_SHELL_DENY_EXTRA"] = _new
+os.environ.pop("GRAPHLR_SHELL_DENY_EXTRA")
+os.environ["GRAPHLR_SHELL_POLICY"] = "off"
 r = call("run_shell", command="echo off > policy_off.txt && cat policy_off.txt")
-ok(r.startswith("off\n") and os.path.exists(os.path.join(proj, "policy_off.txt")), "GRELAY_SHELL_POLICY=off turns the policy off", r)
-os.environ.pop("GRELAY_SHELL_POLICY")
+ok(r.startswith("off\n") and os.path.exists(os.path.join(proj, "policy_off.txt")), "GRAPHLR_SHELL_POLICY=off turns the policy off", r)
+os.environ.pop("GRAPHLR_SHELL_POLICY")
 os.remove(os.path.join(proj, "policy_off.txt"))
 
 # Time and size limits.
 t0 = time_module.monotonic()
 r = call("run_shell", command="sleep 30", timeout=1)
 ok(r.startswith("timed out after 1 seconds") and time_module.monotonic() - t0 < 12, "run_shell stops a command at its timeout", r)
-os.environ["GRELAY_SHELL_TIMEOUT"] = "1s"
+os.environ["GRAPHLR_SHELL_TIMEOUT"] = "1s"
 t0 = time_module.monotonic()
 r = call("run_shell", command="sleep 30")
-ok(r.startswith("timed out after 1 seconds") and time_module.monotonic() - t0 < 12, "GRELAY_SHELL_TIMEOUT sets the default", r)
-os.environ["GRELAY_SHELL_MAX_TIMEOUT"] = "1"
-ok(call("run_shell", command="sleep 30", timeout=500).startswith("timed out after 1 seconds"), "GRELAY_SHELL_MAX_TIMEOUT caps what the model asks for")
-for k in ("GRELAY_SHELL_TIMEOUT", "GRELAY_SHELL_MAX_TIMEOUT"):
+ok(r.startswith("timed out after 1 seconds") and time_module.monotonic() - t0 < 12, "GRAPHLR_SHELL_TIMEOUT sets the default", r)
+os.environ["GRAPHLR_SHELL_MAX_TIMEOUT"] = "1"
+ok(call("run_shell", command="sleep 30", timeout=500).startswith("timed out after 1 seconds"), "GRAPHLR_SHELL_MAX_TIMEOUT caps what the model asks for")
+for k in ("GRAPHLR_SHELL_TIMEOUT", "GRAPHLR_SHELL_MAX_TIMEOUT"):
     os.environ.pop(k)
 
 # ---- test runs that hang: stand-ins for the real tools, which start the "tests" in a process group of their own
@@ -1047,14 +1047,14 @@ if os.name == "posix":
     os.chmod(f.name, 0o755)
     old_path = os.environ["PATH"]
     os.environ["PATH"] = fakes + os.pathsep + old_path
-    os.environ["GRELAY_SHELL_TEST_TIMEOUT"] = "1"
-    selected = ["swift test --filter Icon", "for i in 1 2; do timeout 50 swift test --filter Icon; done", "cd src && swift test --filter=Icon", "cargo test --release -p grelay icon", "cargo test -- icon", "cargo test --test ui",
+    os.environ["GRAPHLR_SHELL_TEST_TIMEOUT"] = "1"
+    selected = ["swift test --filter Icon", "for i in 1 2; do timeout 50 swift test --filter Icon; done", "cd src && swift test --filter=Icon", "cargo test --release -p graphlr icon", "cargo test -- icon", "cargo test --test ui",
                 "pytest tests/test_a.py", "pytest -k icon", "go test ./... -run TestIcon", "npx vitest src/a.test.ts", "xcodebuild -scheme App test -only-testing:AppTests/Icon"]
-    whole = ["swift test", "cargo test", "cargo test --release -p grelay", "cargo test -- --nocapture", "pytest -q", "go test ./...", "npx jest", "swift test --filter Icon && swift test"]
+    whole = ["swift test", "cargo test", "cargo test --release -p graphlr", "cargo test -- --nocapture", "pytest -q", "go test ./...", "npx jest", "swift test --filter Icon && swift test"]
     others = ["swift build", "cargo build --release", "cd src && swift run test"]
     with ThreadPoolExecutor(6) as pool:
         got = dict(zip(selected + whole + others, pool.map(lambda c: call("run_shell", command=c, timeout=2), selected + whole + others)))
-    ok(all(got[c].startswith("timed out after 1 seconds") and "run ONE of these tests" in got[c] for c in selected), "GRELAY_SHELL_TEST_TIMEOUT limits a run of selected tests", {c: got[c][:60] for c in selected})
+    ok(all(got[c].startswith("timed out after 1 seconds") and "run ONE of these tests" in got[c] for c in selected), "GRAPHLR_SHELL_TEST_TIMEOUT limits a run of selected tests", {c: got[c][:60] for c in selected})
     ok(all(got[c].startswith("timed out after 2 seconds") and "the test run did not finish" in got[c] for c in whole), "a whole suite keeps the limit asked for", {c: got[c][:60] for c in whole})
     ok(all(got[c].startswith("timed out after 2 seconds") and "[note" not in got[c] for c in others), "other commands are left alone", {c: got[c][:60] for c in others})
     r = call("run_shell", command="swift test --filter Icon 2>&1 | grep -E 'Case|child' | tail -n 5; echo NEXT", timeout=50)
@@ -1062,7 +1062,7 @@ if os.name == "posix":
     child = int(re.search(r"child (\d+)", r)[1])
     time_module.sleep(0.3)
     ok(subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()[:1] in ("", "Z"), "tests in a process group of their own are stopped too", child)
-    os.environ.pop("GRELAY_SHELL_TEST_TIMEOUT")
+    os.environ.pop("GRAPHLR_SHELL_TEST_TIMEOUT")
     ok(call("run_shell", command="swift test --filter Icon", timeout=2).startswith("timed out after 2 seconds"), "without the variable there is no extra limit")
     with open(os.path.join(fakes, "timeout"), "w") as f:  # not every system has one
         f.write(f"#!{sys.executable}\nimport subprocess, sys\ntry:\n    subprocess.run(sys.argv[2:], timeout=float(sys.argv[1]))\nexcept subprocess.TimeoutExpired:\n    sys.exit(124)\n")
@@ -1081,19 +1081,19 @@ r = call("run_shell", command="python3 -c \"print(('a' * 99 + chr(10)) * 400, en
 ok("progress / passing-test lines omitted" in r and "FAIL: boom" in r and "Compiling module4999" not in r, "progress lines are dropped, the failure stays", r[-300:])
 
 # ------------------------------------------------------------------------------------------------ the project folder comes from the environment
-os.environ["GRELAY_PROJECT_DIR"] = os.path.join(proj, "src")
-ok(call("list_dir") == "deep/\napp.py\nnew_mod.py\nutil.py", "GRELAY_PROJECT_DIR decides the folder", call("list_dir"))
+os.environ["GRAPHLR_PROJECT_DIR"] = os.path.join(proj, "src")
+ok(call("list_dir") == "deep/\napp.py\nnew_mod.py\nutil.py", "GRAPHLR_PROJECT_DIR decides the folder", call("list_dir"))
 ok("outside the project directory" in call("read_file", path="../notes.txt"), "the folder is a sandbox for read_file too")
-del os.environ["GRELAY_PROJECT_DIR"]
+del os.environ["GRAPHLR_PROJECT_DIR"]
 os.chdir(os.path.join(proj, "emptydir"))
-ok(call("list_dir") == "(empty folder)", "without GRELAY_PROJECT_DIR the current folder is used", call("list_dir"))
+ok(call("list_dir") == "(empty folder)", "without GRAPHLR_PROJECT_DIR the current folder is used", call("list_dir"))
 
 # What a killed write left behind goes with the next write once it is an hour old; a newer one may be in use
 for name, age in ((".left.txt.relay-old.tmp", 7200), (".left.txt.relay-new.tmp", 0)):
     put(name, "x")
     then = os.path.getmtime(os.path.join(proj, name)) - age
     os.utime(os.path.join(proj, name), (then, then))
-os.environ["GRELAY_PROJECT_DIR"] = proj
+os.environ["GRAPHLR_PROJECT_DIR"] = proj
 call("write_file", path="left.txt", content="y")
 ok(not os.path.exists(os.path.join(proj, ".left.txt.relay-old.tmp")) and os.path.exists(os.path.join(proj, ".left.txt.relay-new.tmp")), "stale temp files are removed")
 os.remove(os.path.join(proj, ".left.txt.relay-new.tmp"))
@@ -1108,12 +1108,12 @@ if os.name == "posix":
     put(".codegraph/codegraph.db", "x", base=counted)
     put("a.py", "one = 1\n", base=counted)
     was = os.environ["PATH"]
-    os.environ["PATH"], os.environ["GRELAY_PROJECT_DIR"] = fake + os.pathsep + was, counted
+    os.environ["PATH"], os.environ["GRAPHLR_PROJECT_DIR"] = fake + os.pathsep + was, counted
     for change in (None, None, "two = 22\n", None):
         if change:
             put("a.py", change, base=counted)
         call("code_search", query="one")
-    os.environ["PATH"], os.environ["GRELAY_PROJECT_DIR"] = was, proj
+    os.environ["PATH"], os.environ["GRAPHLR_PROJECT_DIR"] = was, proj
     ran = open(synced).read().split()
     ok(ran == ["sync", "query", "query", "sync", "query", "query"], "codegraph syncs only after a change", ran)
 

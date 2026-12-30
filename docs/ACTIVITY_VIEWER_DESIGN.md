@@ -109,7 +109,7 @@ show the start of most texts, and saved runs do not hold the rest.
 **Decided:** Graphelier records full texts; large run files are fine, since runs that are not needed can be deleted in the
 Run tab's History.
 
-* The clip becomes `GRELAY_EVENT_CHARS`. Graphelier sets it to 0 (no clip) for its own runs. Unset, it stays 600, so CI logs do
+* The clip becomes `GRAPHLR_EVENT_CHARS`. Graphelier sets it to 0 (no clip) for its own runs. Unset, it stays 600, so CI logs do
   not change. The 6,000 cut on the result line goes too.
 * The text still goes through the `Scrubber` before it is shown or saved.
 * A run file still has a 64 MB cap, and today recording **stops** there, which would lose the end of the run. Instead,

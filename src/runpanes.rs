@@ -78,7 +78,14 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
             let bar_rect = |b: &runreport::Bar| Rect::from_min_max(pos2(x_of(b.start), top + 6.0), pos2(x_of(b.end).max(x_of(b.start) + 3.0), top + 20.0));
             for b in &lane.bars {
                 let r = bar_rect(b);
-                p.rect_filled(r, cr(3.0), state_color(b.state).gamma_multiply(0.85));
+                // a node that waited for a person: what it ran until then, and the wait in its own colour
+                if let Some(from) = b.waits_from {
+                    p.rect_filled(r, cr(3.0), state_color(GroupState::Waiting).gamma_multiply(0.85));
+                    let ran = if b.state == GroupState::Waiting { GroupState::Done } else { b.state };
+                    p.with_clip_rect(Rect::from_min_max(r.min, pos2(x_of(from).clamp(r.left(), r.right()), r.bottom())).intersect(p.clip_rect())).rect_filled(r, cr(3.0), state_color(ran));
+                } else {
+                    p.rect_filled(r, cr(3.0), state_color(b.state).gamma_multiply(0.85));
+                }
                 if b.iteration > 1 && r.width() > 26.0 {
                     text(&p, r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, &format!("#{}", b.iteration), 10.0, W::Medium, false, pal().panel);
                 }
@@ -95,6 +102,9 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
                 if let Some(b) = on_bar {
                     let g = &run.groups[b.group];
                     let mut tip = format!("{name} · run {} · {}\n{} → {} ({})", b.iteration, state_word(b.state), secs(b.start), secs(b.end), secs(b.end - b.start));
+                    if let Some(from) = b.waits_from {
+                        tip.push_str(&format!("\nWaited for you: {}", secs(b.end - from)));
+                    }
                     tip.push_str(&format!("\n{} model call{}, {} tool call{} · {} in / {} out tokens", g.llm, if g.llm == 1 { "" } else { "s" }, g.tools, if g.tools == 1 { "" } else { "s" }, tokens(g.tokens_in), tokens(g.tokens_out)));
                     tip.push_str("\nClick to open it in the log");
                     resp.clone().on_hover_text_at_pointer(tip);

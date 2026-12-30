@@ -3,15 +3,15 @@
 
 Needs `pip install langgraph` and a built binary (`cargo build`). Run from the repo root:
 
-    python tools/check_langgraph.py [--bin target/debug/grelay] [fixtures/*.py]
+    python tools/check_langgraph.py [--bin target/debug/graphlr] [fixtures/*.py]
 
 For every fixture it checks that
-  1. `grelay --dump` finds the same edges as `app.get_graph()`, and
-  2. `grelay --export` output compiles and yields the same graph again.
+  1. `graphlr --dump` finds the same edges as `app.get_graph()`, and
+  2. `graphlr --export` output compiles and yields the same graph again.
 A module written with the functional API (`@entrypoint` / `@task`) has no graph of tasks to compare: there the task
 names LangGraph knows must be Graphelier's nodes, and the export (a StateGraph sketch) must compile.
 A fixture in CUSTOM_FRAMEWORK imports a framework that is not installed, so LangGraph cannot load it: there its export
-(plain LangGraph) must load and have the edges `grelay --dump` finds, the decided-at-run-time ones left out.
+(plain LangGraph) must load and have the edges `graphlr --dump` finds, the decided-at-run-time ones left out.
 The fixtures below in KNOWN_GAPS use syntax the importer deliberately reports instead of
 understanding; a difference there is expected and does not fail the run.
 """
@@ -52,7 +52,7 @@ def load(path: pathlib.Path):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default="target/debug/grelay")
+    ap.add_argument("--bin", default="target/debug/graphlr")
     ap.add_argument("files", nargs="*")
     args = ap.parse_args()
     files = [pathlib.Path(f) for f in args.files] or sorted(pathlib.Path("fixtures").glob("*.py"))

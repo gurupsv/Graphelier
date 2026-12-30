@@ -114,7 +114,7 @@ impl App {
         changed
     }
 
-    /// Whether the shared instructions file is there, looked for where a run looks: `GRELAY_PROJECT_DIR`, else the
+    /// Whether the shared instructions file is there, looked for where a run looks: `GRAPHLR_PROJECT_DIR`, else the
     /// workflow's folder.
     fn shared_file_status(&self, file: &str, shell: &dyn Fn(&str) -> Option<String>) -> String {
         let var = crate::model::PROJECT_DIR_VAR;
@@ -246,7 +246,7 @@ impl App {
         kit::separator(ui);
         kit::section(ui, "Observability");
         kit::hint(ui, "Runs started from Graphelier are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Graphelier. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_BASE_URL (or the older LANGFUSE_HOST) for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
-        kit::hint(ui, "Only runs from Graphelier are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. GRELAY_LANGFUSE=0 switches tracing off without removing the keys.");
+        kit::hint(ui, "Only runs from Graphelier are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. GRAPHLR_LANGFUSE=0 switches tracing off without removing the keys.");
         ui.add_space(4.0);
         let (text, color) = tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
         ui.label(RichText::new(text).size(12.0).color(color));
@@ -389,7 +389,7 @@ impl App {
         let mut changed = false;
         kit::separator(ui);
         kit::section(ui, &format!("MCP servers ({})", self.graph.mcp_servers.len()));
-        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here. GRELAY_MCP_TIMEOUT (seconds) limits how long a server may take; unset, there is no limit.");
+        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here. GRAPHLR_MCP_TIMEOUT (seconds) limits how long a server may take; unset, there is no limit.");
         let mut remove: Option<usize> = None;
         let (mut ask, mut cancel) = (None, false);
         if let Some(listing) = self.mcp_list.as_mut() {
@@ -679,7 +679,7 @@ fn fold_toggle(ui: &mut Ui, open: bool) -> bool {
 pub fn tracing_line(t: &env::Tracing) -> (String, egui::Color32) {
     match t {
         env::Tracing::Off => ("Langfuse tracing: off (no LANGFUSE_* keys set)".to_string(), pal().muted),
-        env::Tracing::Disabled => ("Langfuse tracing: off (GRELAY_LANGFUSE=0)".to_string(), pal().muted),
+        env::Tracing::Disabled => ("Langfuse tracing: off (GRAPHLR_LANGFUSE=0)".to_string(), pal().muted),
         env::Tracing::Incomplete(missing) => (format!("Langfuse tracing: off, {missing} is not set"), pal().danger),
         env::Tracing::On { host: None } => ("Langfuse tracing: on (Langfuse Cloud)".to_string(), pal().success),
         env::Tracing::On { host: Some(h) } => (format!("Langfuse tracing: on ({h})"), pal().success),
@@ -779,10 +779,10 @@ mod shared_file_tests {
         app.project_path = Some(dir.join("nowhere").join("a.relay.json"));
         let none = |_: &str| None;
         let missing = app.shared_file_status("AGENTS.md", &none);
-        assert!(missing.starts_with("Not found in") && missing.contains("GRELAY_PROJECT_DIR is not set"), "{missing}");
-        app.graph.env.push(crate::env::EnvVar::new("GRELAY_PROJECT_DIR", &dir.display().to_string(), false));
+        assert!(missing.starts_with("Not found in") && missing.contains("GRAPHLR_PROJECT_DIR is not set"), "{missing}");
+        app.graph.env.push(crate::env::EnvVar::new("GRAPHLR_PROJECT_DIR", &dir.display().to_string(), false));
         let found = app.shared_file_status("AGENTS.md", &none);
-        assert!(found.starts_with("5 bytes in") && found.contains("GRELAY_PROJECT_DIR from Environment"), "{found}");
+        assert!(found.starts_with("5 bytes in") && found.contains("GRAPHLR_PROJECT_DIR from Environment"), "{found}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

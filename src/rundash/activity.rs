@@ -779,7 +779,7 @@ fn detail_of<'a>(rep: &'a RunReport, key: Key, live: Option<&Live>) -> Option<De
 /// folded, filtered or searched for on screen. It is built from the report, so it went through the scrubber.
 pub fn markdown(rep: &RunReport) -> String {
     let every = ActivityState { folds: (0..rep.passes.len()).map(|i| (i, true)).collect(), ..Default::default() };
-    let mut out = format!("# {}: {}\n\n", rep.workflow, rep.status.name());
+    let mut out = format!("# {}: {}\n\n", if rep.workflow.is_empty() { "Run" } else { &rep.workflow }, rep.status.name());
     let mut facts = vec![format!("{} passes", rep.passes.len())];
     if let Some(s) = rep.seconds {
         facts.insert(0, dur(s));

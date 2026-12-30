@@ -2,7 +2,8 @@
 //! Relay. Both are read everywhere. New files get the new names (`WRITE`); a file or folder that has old ones keeps them.
 //! See `docs/RENAME_PLAN.md`.
 //!
-//! `grelay` contains `relay`: compare whole names, never with a plain `contains`.
+//! Between the two, versions 0.1.0 to 0.1.4 called the command `grelay` and the variables `GRELAY_X`. Those names are not
+//! read (decided 30 December 2026), but `GRELAY_X` contains `RELAY_X`: compare whole names, never with a plain `contains`.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -50,7 +51,7 @@ pub static WRITE: &Names = &GRAPHELIER;
 /// Both sets, the one that wins first.
 pub static ALL: [&Names; 2] = [&GRAPHELIER, &RELAY];
 
-/// The version of this build, shown in Settings > General and by `grelay --version`. A release build takes it from the tag
+/// The version of this build, shown in Settings > General and by `graphlr --version`. A release build takes it from the tag
 /// it was built from: `build_production.sh` sets `GRAPHELIER_VERSION` at compile time. Any other build uses the version in
 /// `Cargo.toml`, so `cargo build` needs no environment. A workflow's own version (`Settings::version`) is not this one.
 pub const APP_VERSION: &str = match option_env!("GRAPHELIER_VERSION") {
@@ -119,14 +120,14 @@ pub fn is_hidden(path: &Path) -> bool {
 // ---- environment variables ------------------------------------------------------------------------
 
 const OLD_VAR: &str = "RELAY_";
-const NEW_VAR: &str = "GRELAY_";
+const NEW_VAR: &str = "GRAPHLR_";
 
 /// The app's own settings, which are no variables of the user's.
 pub fn is_own_var(name: &str) -> bool {
     twin(name).is_some()
 }
 
-/// The other name of one of the app's variables: `GRELAY_X` for `RELAY_X` and back.
+/// The other name of one of the app's variables: `GRAPHLR_X` for `RELAY_X` and back.
 pub fn twin(name: &str) -> Option<String> {
     if let Some(rest) = name.strip_prefix(NEW_VAR) {
         return Some(format!("{OLD_VAR}{rest}"));
@@ -212,28 +213,31 @@ mod tests {
             let v = vars(list);
             lookup(name, &|k| v.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
         };
-        for name in ["RELAY_X", "GRELAY_X"] {
+        for name in ["RELAY_X", "GRAPHLR_X"] {
             assert_eq!(find(&[("RELAY_X", "old")], name).as_deref(), Some("old"));
-            assert_eq!(find(&[("GRELAY_X", "new")], name).as_deref(), Some("new"));
-            assert_eq!(find(&[("RELAY_X", "old"), ("GRELAY_X", "new")], name).as_deref(), Some("new"));
-            assert_eq!(find(&[("RELAY_X", "old"), ("GRELAY_X", "")], name).as_deref(), Some("old"));
-            assert_eq!(find(&[("GRELAY_X", "")], name).as_deref(), Some(""), "set to nothing is not the same as not set");
+            assert_eq!(find(&[("GRAPHLR_X", "new")], name).as_deref(), Some("new"));
+            assert_eq!(find(&[("RELAY_X", "old"), ("GRAPHLR_X", "new")], name).as_deref(), Some("new"));
+            assert_eq!(find(&[("RELAY_X", "old"), ("GRAPHLR_X", "")], name).as_deref(), Some("old"));
+            assert_eq!(find(&[("GRAPHLR_X", "")], name).as_deref(), Some(""), "set to nothing is not the same as not set");
             assert_eq!(find(&[("X", "other")], name), None);
         }
-        assert!(twin("GRELAY_X").as_deref() == Some("RELAY_X") && twin("MY_RELAY_X").is_none() && twin("LLM_MODEL").is_none());
-        assert!(renamed("RELAY_X").as_deref() == Some("GRELAY_X") && renamed("GRELAY_X").is_none() && renamed("RELAY_").is_none());
+        assert!(twin("GRAPHLR_X").as_deref() == Some("RELAY_X") && twin("MY_RELAY_X").is_none() && twin("LLM_MODEL").is_none());
+        assert!(renamed("RELAY_X").as_deref() == Some("GRAPHLR_X") && renamed("GRAPHLR_X").is_none() && renamed("RELAY_").is_none());
+        // the prefix of 0.1.0 to 0.1.4 is nobody's other name
+        assert!(twin("GRELAY_X").is_none() && renamed("GRELAY_X").is_none() && !same_var("GRELAY_X", "GRAPHLR_X"));
+        assert_eq!(find(&[("GRELAY_X", "between")], "GRAPHLR_X"), None);
     }
 
     #[test]
     fn a_higher_layer_wins_whichever_name_it_uses() {
-        for (low, high) in [("RELAY_X", "GRELAY_X"), ("GRELAY_X", "RELAY_X")] {
+        for (low, high) in [("RELAY_X", "GRAPHLR_X"), ("GRAPHLR_X", "RELAY_X")] {
             let mut out = vars(&[(low, "profile"), ("LLM_MODEL", "m")]);
             put_layer(&mut out, vars(&[(high, "workflow")]));
             assert_eq!(out, vars(&[(high, "workflow"), ("LLM_MODEL", "m")]));
             assert_eq!(both(&out), vars(&[(high, "workflow"), (low, "workflow"), ("LLM_MODEL", "m")]), "nothing of the shell shows through");
         }
         let mut out = vec![];
-        put_layer(&mut out, vars(&[("RELAY_X", "old"), ("GRELAY_X", "new"), ("A", "1"), ("A", "2")]));
+        put_layer(&mut out, vars(&[("RELAY_X", "old"), ("GRAPHLR_X", "new"), ("A", "1"), ("A", "2")]));
         assert_eq!(out, vars(&[("RELAY_X", "new"), ("A", "2")]), "one entry per variable");
     }
 }

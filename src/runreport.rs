@@ -15,6 +15,8 @@ pub struct Bar {
     pub iteration: u32,
     pub start: f64,
     pub end: f64,
+    /// From here to `end` the node waited for a person.
+    pub waits_from: Option<f64>,
     pub state: GroupState,
 }
 
@@ -60,7 +62,7 @@ impl RunState {
                     lanes.len() - 1
                 }
             };
-            lanes[li].bars.push(Bar { group: gi, iteration: g.iteration, start: g.start, end, state: g.state });
+            lanes[li].bars.push(Bar { group: gi, iteration: g.iteration, start: g.start, end, waits_from: g.waits_from.map(|w| w.clamp(g.start, end)), state: g.state });
         }
         for l in &self.lines {
             let Some(lane) = lanes.iter_mut().find(|x| !l.node.is_empty() && x.ident == l.node) else { continue };
@@ -810,6 +812,29 @@ mod tests {
         feed(&mut r, 102.0, r#"{"event":"node_start","node":"writer"}"#);
         let tl = r.timeline(110.0);
         assert_eq!((tl.lanes[0].bars[0].start, tl.lanes[0].bars[0].end, tl.span), (2.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn the_time_a_node_waits_for_a_person_is_kept_apart_also_after_the_reply() {
+        let mut r = RunState::new();
+        r.started = Some(100.0);
+        r.status = RunStatus::Running;
+        feed(&mut r, 101.0, r#"{"event":"node_start","node":"approve"}"#);
+        feed(&mut r, 103.0, r#"{"event":"interrupt","value":["Approve?"],"next":["approve"]}"#);
+        let bar = |r: &RunState, i: usize| r.timeline(110.0).lanes[0].bars[i].clone();
+        assert_eq!((bar(&r, 0).state, bar(&r, 0).waits_from, bar(&r, 0).end), (GroupState::Waiting, Some(3.0), 10.0));
+        let back = RunState::replay(concat!(
+            r#"{"k":"head","v":1,"workflow":"wf","mock":true,"unix":1000,"input":"{}"}"#, "\n",
+            r#"{"k":"ev","t":1.0,"e":{"event":"node_start","node":"approve"}}"#, "\n",
+            r#"{"k":"ev","t":3.0,"e":{"event":"interrupt","value":["Approve?"],"next":["approve"]}}"#, "\n",
+            r#"{"k":"reply","t":9.0}"#, "\n",
+            r#"{"k":"ev","t":9.5,"e":{"event":"node_start","node":"approve"}}"#, "\n",
+            r#"{"k":"ev","t":10.0,"e":{"event":"node_end","node":"approve","ms":500}}"#, "\n",
+            r#"{"k":"ev","t":10.0,"e":{"event":"done","state":{}}}"#,
+        )).unwrap();
+        let first = bar(&back, 0);
+        assert_eq!((first.state, first.start, first.waits_from, first.end), (GroupState::Done, 1.0, Some(3.0), 9.0));
+        assert_eq!(bar(&back, 1).waits_from, None, "the pass after the reply only ran");
     }
 
     #[test]

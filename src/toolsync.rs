@@ -2,7 +2,7 @@
 //!
 //! A workflow holds *copies* of tools (see `toollib`); this module looks at saved workflows (project folders and
 //! `.graphelier.json` files) without opening a window: `scan` says how each linked tool stands, `update` brings the copies
-//! nobody edited up to date and writes the result. It serves `grelay --check-tools` / `--update-tools` (a CI gate and a
+//! nobody edited up to date and writes the result. It serves `graphlr --check-tools` / `--update-tools` (a CI gate and a
 //! one-command update for every pipeline of a repository) and the *Workflows* card of the Tool library page.
 //!
 //! Rules (the same as for the buttons of a tool card): an edited copy is never replaced, a library tool is replaced only
@@ -220,11 +220,11 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 fn usage(cmd: &str) -> i32 {
-    eprintln!("usage: grelay {cmd} [--library DIR]... PATH...   (PATH: a project folder, a .graphelier.json file, or a folder to search)");
+    eprintln!("usage: graphlr {cmd} [--library DIR]... PATH...   (PATH: a project folder, a .graphelier.json file, or a folder to search)");
     2
 }
 
-/// `grelay --check-tools PATH...` and `grelay --update-tools PATH...`: print one tab-separated line per linked tool
+/// `graphlr --check-tools PATH...` and `graphlr --update-tools PATH...`: print one tab-separated line per linked tool
 /// (`status path tool detail`), then a `summary` line. Exit code 0 when every linked tool is current, 1 when one is
 /// out of date (after an update: one that could not be updated), 2 when a path could not be read.
 pub fn run_cli(update_mode: bool, args: &[std::ffi::OsString]) -> i32 {

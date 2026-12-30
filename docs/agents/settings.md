@@ -10,7 +10,7 @@ repository root. Start at [AGENTS.md](../../AGENTS.md).
 environment variables: `EnvVar` (name, value, secret, and the contract fields `description` / `optional`; saved in the
 project file, never a secret value), `merge`, `$VAR|fallback` model refs, tracing status, `.env.example`
 
-**Two names** (`src/brand.rs`): `GRELAY_X` and `RELAY_X` are one variable. The new name wins within a layer, and a higher layer
+**Two names** (`src/brand.rs`): `GRAPHLR_X` and `RELAY_X` are one variable. The new name wins within a layer, and a higher layer
 wins whichever name it uses (`put_layer`: `merge`, `App::effective_env`). Compare names with `same_var`, read the shell with
 `brand::shell`. A started process gets both names (`brand::both`); `graphelier_run.alias_env` does the same on import, for the
 definition's defaults and for a retry. Exported modules have no alias: generated code and the tool
@@ -19,7 +19,7 @@ an old name offers *Rename* (`brand::renamed`).
 
 ### `src/config.rs`
 
-the per-user settings file `settings.json` (0600, atomic, in `config_dir()`, `GRELAY_CONFIG_DIR` or `RELAY_CONFIG_DIR` overrides; tests have
+the per-user settings file `settings.json` (0600, atomic, in `config_dir()`, `GRAPHLR_CONFIG_DIR` or `RELAY_CONFIG_DIR` overrides; tests have
 none unless they set it, so they never touch the developer's file). `config_dir()` is `~/.graphelier` on every system
 (shared with `venv/`), or an older folder (`old_config_dirs`: `~/.relay`, the system's application folder) while only that one
 holds data. `migrate_config_dir` moves the first old folder with data, all or nothing, settings first, and repoints paths into
@@ -51,7 +51,7 @@ the current one, `Config::active` is the one chosen last), `profile_id()` (falls
 Settings tab (`profiles_page`: profile chips with "n not set", Runs with, one card per variable with its state chips,
 own variables, add, Fill from Default, `.env` import = `import_dotenv`, delete with a second click, the *Effective
 environment* card that names the layer of each value and masks secrets, the migration notice and `move_to_workflow` for
-`PROJECT_SPECIFIC` variables such as `GRELAY_PROJECT_DIR`). A profile chip next to Mock | Live in `chrome::run_controls`,
+`PROJECT_SPECIFIC` variables such as `GRAPHLR_PROJECT_DIR`). A profile chip next to Mock | Live in `chrome::run_controls`,
 with a "Runs with" label beside it and a hover tooltip that explains what a profile is and what "n not set" counts.
 `Meta.profile` (history) keeps the profile's **name** only; the run log has a "Profile" line and, for a Live run, a "Not
 set in this profile" note
@@ -78,7 +78,7 @@ polled each frame). The Models and History pages of the design are not built
 ### `src/update.rs`
 
 The check for a new version (General page, `updates_section`; notice in `status_ui`). `App::poll_update` runs before every frame: it
-takes the answer of the one running job, or starts the daily check when `config.update_auto` is on, `GRELAY_UPDATE_CHECK` is not
+takes the answer of the one running job, or starts the daily check when `config.update_auto` is on, `GRAPHLR_UPDATE_CHECK` is not
 `0` and `update_checked` is a day old. Jobs run on a thread and use the system's `curl` (`-q`, https only) and `shasum`.
 * `read_release` accepts an installer only at this repository's release address and with a SHA-256 digest. `accept` removes a
   download whose size or checksum differs. Nothing is downloaded without a click.

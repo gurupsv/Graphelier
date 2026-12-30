@@ -37,6 +37,14 @@ fn bounds(g: &Graph) -> Rect {
     g.nodes.iter().fold(Rect::NOTHING, |bb, n| bb.union(Rect::from_min_size(n.pos, n.kind.size())))
 }
 
+/// What has to be in sight: the cards and the lines round them. A far return is left out, as its line shows only when
+/// asked for.
+fn drawn_bounds(g: &Graph, routes: &mut route::Cache) -> Rect {
+    let lines = routes.route(&route::cards(g), &route::links(g), g.settings.left_to_right);
+    let shown = lines.iter().zip(far_returns(g)).filter(|(_, back)| !back).flat_map(|(line, _)| line);
+    shown.fold(bounds(g), |bb, &p| bb.union(Rect::from_min_max(p, p)))
+}
+
 /// The zoom at which `bb` fits the canvas, with room for the title and buttons above, the toolbar below and a little
 /// at the sides.
 fn fit_zoom(bb: Rect, canvas: Rect, max_zoom: f32) -> f32 {
@@ -50,10 +58,10 @@ fn direction_offer(g: &mut Graph, canvas: Rect) -> Option<DirectionOffer> {
         return None;
     }
     let (positions_here, lr) = (positions(g), g.settings.left_to_right);
-    let zoom_here = fit_zoom(bounds(g), canvas, 1.0);
+    let zoom_here = fit_zoom(drawn_bounds(g, &mut Default::default()), canvas, 1.0);
     g.settings.left_to_right = !lr;
     crate::layout::auto_layout(g);
-    let zoom_there = fit_zoom(bounds(g), canvas, 1.0);
+    let zoom_there = fit_zoom(drawn_bounds(g, &mut Default::default()), canvas, 1.0);
     g.settings.left_to_right = lr;
     for (n, (_, pos)) in g.nodes.iter_mut().zip(&positions_here) {
         n.pos = *pos;
@@ -207,6 +215,42 @@ struct DrawnEdge {
     back: bool,
 }
 
+/// `line` (right angles only) moved sideways by `by`, to its left or, with a negative `by`, to its right.
+fn beside(line: &[Pos2], by: f32) -> Vec<Pos2> {
+    let sideways: Vec<Vec2> = line.windows(2).map(|s| (s[1] - s[0]).normalized().rot90() * by).collect();
+    let at = |i: usize| match (i.checked_sub(1).and_then(|b| sideways.get(b)), sideways.get(i)) {
+        // a corner moves with both its stretches; between two in the same direction it moves once
+        (Some(a), Some(b)) if a.dot(*b).abs() < 0.5 => *a + *b,
+        (Some(v), _) | (None, Some(v)) => *v,
+        (None, None) => Vec2::ZERO,
+    };
+    line.iter().enumerate().map(|(i, p)| *p + at(i)).collect()
+}
+
+/// How far `line` runs on top of the lines `others`.
+fn on_top_of(line: &[Pos2], others: &[Vec<Pos2>], near: f32) -> f32 {
+    let steps = |l: &[Pos2]| l.windows(2).map(|s| (s[0], s[1])).collect::<Vec<_>>();
+    others.iter().flat_map(|o| steps(o)).map(|o| steps(line).into_iter().map(|s| route::shared(s, o, near)).sum::<f32>()).sum()
+}
+
+/// A dashed line on top of a solid one (they leave or enter by the same port) looks solid there. It then runs `by`
+/// beside it, on the side where it crosses less.
+fn clear_of_solid(line: Vec<Pos2>, solid: &[Vec<Pos2>], by: f32) -> Vec<Pos2> {
+    if on_top_of(&line, solid, 1.0) < by {
+        return line;
+    }
+    let crossings = |l: &[Pos2]| {
+        let all = solid.iter().flat_map(|o| o.windows(2));
+        all.map(|o| l.windows(2).filter(|s| route::crosses((s[0], s[1]), (o[0], o[1]))).count()).sum::<usize>()
+    };
+    let (left, right) = (beside(&line, by), beside(&line, -by));
+    if crossings(&right) < crossings(&left) {
+        right
+    } else {
+        left
+    }
+}
+
 /// The route and label of every edge, in the order of `g.edges` (an edge with a missing port gets no points).
 /// `label_width` is the width of a label's box on screen.
 fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_width: &dyn Fn(&str) -> f32) -> Vec<DrawnEdge> {
@@ -215,7 +259,11 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
     let lines = routes.route(&route::cards(g), &route::links(g), g.settings.left_to_right);
     let mut drawn: Vec<DrawnEdge> = vec![];
     let mut names: Vec<Option<String>> = vec![];
-    for ((e, line), back) in g.edges.iter().zip(lines.iter()).zip(far_returns(g)) {
+    let far = far_returns(g);
+    let is_dashed = |e: &crate::model::Edge| e.kind == EdgeKind::Dynamic || g.node(e.from).is_some_and(Node::code_routes);
+    let corners_of = |line: &[Pos2]| line.iter().map(|&p| to_screen(p)).collect::<Vec<Pos2>>();
+    let solid: Vec<Vec<Pos2>> = g.edges.iter().zip(lines.iter()).zip(&far).filter(|((e, _), back)| !is_dashed(e) && !**back).map(|((_, line), _)| corners_of(line)).collect();
+    for ((e, line), back) in g.edges.iter().zip(lines.iter()).zip(far) {
         if line.is_empty() {
             drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false, back: false });
             names.push(None);
@@ -224,8 +272,11 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
         let from = g.node(e.from);
         let cond = from.is_some_and(|n| n.kind == Kind::Conditional);
         let routes = from.is_some_and(Node::code_routes);
-        let dashed = e.kind == EdgeKind::Dynamic || routes;
-        let corners: Vec<Pos2> = line.iter().map(|&p| to_screen(p)).collect();
+        let dashed = is_dashed(e);
+        let mut corners = corners_of(line);
+        if dashed && !back {
+            corners = clear_of_solid(corners, &solid, 4.5 * z.max(0.7));
+        }
         let pts = rounded(&corners, 8.0 * z);
         let mut name = if cond {
             from.and_then(|n| n.rules.get(e.port).map(|rule| branch_label(n, e.port, &rule.name)))
@@ -442,7 +493,7 @@ impl App {
             self.zoom = 1.0;
             return;
         }
-        let bb = bounds(&self.graph);
+        let bb = drawn_bounds(&self.graph, &mut self.routes);
         let z = fit_zoom(bb, canvas, max_zoom);
         self.zoom = z;
         let centre = bb.center().to_vec2() * z;
@@ -1157,6 +1208,58 @@ mod tests {
         assert!(offer.zoom_there > offer.zoom_here);
         assert!(positions(&g) == before && !g.settings.left_to_right, "trying it changed nothing");
         assert!(direction_offer(&mut g, Rect::from_min_size(Pos2::ZERO, vec2(500.0, 2000.0))).is_none());
+    }
+
+    /// Every sample workflow, laid out in both directions.
+    fn laid_out() -> Vec<(String, Graph)> {
+        let mut all = vec![];
+        for file in std::fs::read_dir("fixtures").unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "py")) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for lr in [false, true] {
+                let Ok(found) = crate::importer::import_python(&text, None) else { continue };
+                let mut g = found.graph;
+                g.settings.left_to_right = lr;
+                crate::layout::auto_layout(&mut g);
+                all.push((format!("{} lr {lr}", file.display()), g));
+            }
+        }
+        assert!(all.len() > 20);
+        all
+    }
+
+    #[test]
+    fn a_dashed_line_never_hides_on_a_solid_one() {
+        let mut dashed = 0;
+        for (name, g) in laid_out() {
+            for z in [0.5, 1.0] {
+                let drawn = plan_edges(&g, &mut Default::default(), Pos2::ZERO, z, &|s| s.len() as f32 * 6.3 + 14.0);
+                let solid: Vec<Vec<Pos2>> = drawn.iter().filter(|d| !d.dashed && !d.back).map(|d| d.pts.clone()).collect();
+                for (e, d) in g.edges.iter().zip(&drawn).filter(|(_, d)| d.dashed && !d.back) {
+                    dashed += 1;
+                    assert!(on_top_of(&d.pts, &solid, 2.0) < 6.0, "{name} at {z}: {:?} to {:?} lies on a solid line", g.node(e.from).map(|n| &n.name), g.node(e.to).map(|n| &n.name));
+                    let port = g.out_port(e.from, e.port).unwrap();
+                    assert!((d.pts[0] - pos2(port.x * z, port.y * z)).length() < 5.0, "{name}: it still starts at its port");
+                }
+            }
+        }
+        assert!(dashed > 0);
+    }
+
+    #[test]
+    fn fit_to_view_keeps_the_lines_in_sight() {
+        let canvas = Rect::from_min_size(Pos2::ZERO, vec2(886.0, 768.0));
+        for (name, g) in laid_out() {
+            let mut app = App::new();
+            app.graph = g;
+            app.fit_to_view(canvas, 1.0);
+            if app.zoom <= MIN_ZOOM {
+                continue; // too large for any zoom
+            }
+            let drawn = plan_edges(&app.graph, &mut Default::default(), app.pan.to_pos2(), app.zoom, &|s| s.len() as f32 * 6.3 + 14.0);
+            for p in drawn.iter().filter(|d| !d.back).flat_map(|d| &d.pts) {
+                assert!(canvas.contains(*p), "{name}: a line leaves the canvas at {p:?}");
+            }
+        }
     }
 
     #[test]

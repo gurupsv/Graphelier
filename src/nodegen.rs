@@ -971,8 +971,8 @@ const FMT_HELPER: &str = "def _fmt(template: str, state: dict) -> str:\n    \"\"
 
 pub const SHARED_PROMPT_HELPER: &str = r#"@lru_cache(maxsize=None)
 def _shared_file(name: str) -> str:
-    """The text of the shared instructions file, which must be inside GRELAY_PROJECT_DIR (else the current folder)."""
-    root = os.path.realpath(os.environ.get("GRELAY_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    """The text of the shared instructions file, which must be inside GRAPHLR_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("GRAPHLR_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
     path = os.path.realpath(os.path.join(root, name))
     up = os.path.relpath(path, root)
     if up == ".." or up.startswith(".." + os.sep):
@@ -1328,14 +1328,14 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro, loop=None):
-        raw = (os.environ.get("GRELAY_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
+        raw = (os.environ.get("GRAPHLR_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
         try:
             seconds = float(raw) if raw else None  # unset: no timeout of our own
         except ValueError:
             seconds = 0
         if seconds is not None and not seconds > 0:
             coro.close()
-            raise ValueError(f"MCP server {name}: GRELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
+            raise ValueError(f"MCP server {name}: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
         async def limited():
             clock = asyncio.get_running_loop().time
@@ -1347,7 +1347,7 @@ def _mcp_tools(name, server):
                 late = seconds is not None and clock() - started >= seconds
                 if not late and not isinstance(e, asyncio.TimeoutError):
                     raise
-                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRELAY_MCP_TIMEOUT)") from None
+                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRAPHLR_MCP_TIMEOUT)") from None
 
         if loop is not None:  # a kept session lives on its own loop
             return asyncio.run_coroutine_threadsafe(limited(), loop).result()

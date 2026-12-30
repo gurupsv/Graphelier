@@ -1,6 +1,6 @@
-# Folders outside the project that may be READ, such as where the dependencies' sources are: GRELAY_READ_ROOTS, absolute
+# Folders outside the project that may be READ, such as where the dependencies' sources are: GRAPHLR_READ_ROOTS, absolute
 # (or ~) paths separated like PATH. Unset: none. Writing tools never look here.
-read_roots = [os.path.realpath(p) for p in (os.path.expanduser(x.strip()) for x in setting("GRELAY_READ_ROOTS").split(os.pathsep)) if os.path.isabs(p)]
+read_roots = [os.path.realpath(p) for p in (os.path.expanduser(x.strip()) for x in setting("GRAPHLR_READ_ROOTS").split(os.pathsep)) if os.path.isabs(p)]
 
 
 def in_roots(full):

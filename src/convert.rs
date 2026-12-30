@@ -1,5 +1,5 @@
 //! Give a project folder made when Graphelier was called Relay the new file names (`docs/RENAME_PLAN.md`, 3.4):
-//! `grelay --convert-project DIR [--yes]` and Export > "Convert to the new file names…".
+//! `graphlr --convert-project DIR [--yes]` and Export > "Convert to the new file names…".
 //!
 //! Only the four files the app writes itself change: definition, layout, schema and runner. In the two JSON files the
 //! format fields change and nothing else, so a setting this build does not know survives. The new files are written and
@@ -223,7 +223,7 @@ fn mention(path: &Path) -> Option<Mention> {
     (!lines.is_empty()).then(|| Mention { path: path.to_path_buf(), lines, names })
 }
 
-/// `word` in `line`, not as a part of a longer name (`grelay..`, `my_relay_run`).
+/// `word` in `line`, not as a part of a longer name (`graphlr..`, `my_relay_run`).
 fn has_word(line: &str, word: &str) -> bool {
     let part = |c: char| c.is_alphanumeric() || c == '_';
     line.match_indices(word).any(|(i, _)| !line[..i].ends_with(part) && !line[i + word.len()..].starts_with(part))
@@ -250,12 +250,12 @@ pub const PARENTS: &str = "A project that runs this one as a subgraph needs its 
 
 // ---- the command -----------------------------------------------------------------------------------
 
-/// `grelay --convert-project DIR [--yes]`: lists what would change; `--yes` does it. Exit code 1: refused or failed.
+/// `graphlr --convert-project DIR [--yes]`: lists what would change; `--yes` does it. Exit code 1: refused or failed.
 pub fn run_cli(args: &[std::ffi::OsString]) -> i32 {
     let yes = args.iter().any(|a| a == "--yes");
     let rest: Vec<_> = args.iter().filter(|a| *a != "--yes").collect();
     let [dir] = rest[..] else {
-        eprintln!("usage: grelay --convert-project dir [--yes]   (without --yes: only show what would change)");
+        eprintln!("usage: graphlr --convert-project dir [--yes]   (without --yes: only show what would change)");
         return 2;
     };
     match convert_text(Path::new(dir), yes) {

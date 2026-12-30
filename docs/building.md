@@ -22,7 +22,7 @@ A target that fails is reported at the end while the others still build; the exi
 
 ## Versions
 
-The version in the archive names and the app's version (Settings > General, `grelay --version`) come from
+The version in the archive names and the app's version (Settings > General, `graphlr --version`) come from
 `GRAPHELIER_VERSION` when it is set, otherwise from `Cargo.toml`. A tag such as `v1.2.3` or `1.2.3` is accepted; anything
 else stops the build. The app reads the version when it is compiled, so a build without the variable reports the
 `Cargo.toml` version, as `cargo build` does.

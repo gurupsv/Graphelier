@@ -65,7 +65,7 @@ pub struct ScanCache {
 }
 
 /// The environment variables a tool's code reads (`os.environ["X"]`, `os.environ.get("X")`, `os.getenv("X")`),
-/// without Graphelier's own `GRELAY_*` settings, which have defaults.
+/// without Graphelier's own `GRAPHLR_*` settings, which have defaults.
 pub fn infer_requires(code: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for marker in ["os.environ[", "os.environ.get(", "os.getenv("] {
@@ -553,7 +553,7 @@ impl App {
     fn workflows_card(&mut self, ui: &mut Ui, now: f64) {
         kit::separator(ui);
         kit::section(ui, "Workflows");
-        kit::hint(ui, "The saved workflows you opened or saved here. A tool copy nobody edited can be brought up to the current version of its source (Graphelier's starter tools, or your library) in one click; an edited copy is never touched. The same from a terminal or in CI: grelay --check-tools PATH, grelay --update-tools PATH.");
+        kit::hint(ui, "The saved workflows you opened or saved here. A tool copy nobody edited can be brought up to the current version of its source (Graphelier's starter tools, or your library) in one click; an edited copy is never touched. The same from a terminal or in CI: graphlr --check-tools PATH, graphlr --update-tools PATH.");
         let rows = self.tool_ui.scan.as_ref().map(|c| c.rows.clone()).unwrap_or_default();
         let ready: Vec<std::path::PathBuf> = rows.iter().filter(|r| !r.open && r.scan.as_ref().is_ok_and(|s| s.updatable() > 0)).map(|r| r.path.clone()).collect();
         let count: usize = rows.iter().filter(|r| !r.open).filter_map(|r| r.scan.as_ref().ok()).map(Scan::updatable).sum();
@@ -714,7 +714,7 @@ mod tests {
 
     #[test]
     fn environment_variables_are_found_in_the_code_without_the_apps_own_settings() {
-        let code = "a = os.environ[\"PROJECT_TOKEN\"]\nb = os.environ.get('OTHER_VAR', '')\nc = os.getenv(\"PROJECT_TOKEN\")\nd = os.environ.get(\"GRELAY_SHELL_TIMEOUT\")\ne = os.environ[name]\n";
+        let code = "a = os.environ[\"PROJECT_TOKEN\"]\nb = os.environ.get('OTHER_VAR', '')\nc = os.getenv(\"PROJECT_TOKEN\")\nd = os.environ.get(\"GRAPHLR_SHELL_TIMEOUT\")\ne = os.environ[name]\n";
         assert_eq!(infer_requires(code), vec!["PROJECT_TOKEN".to_string(), "OTHER_VAR".to_string()]);
         assert!(infer_requires("return 1").is_empty());
     }

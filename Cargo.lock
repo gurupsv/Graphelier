@@ -1357,11 +1357,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "grelay"
+name = "graphlr"
 version = "0.1.2"
 dependencies = [
  "eframe",
  "egui",
+ "fontique",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "rfd",

@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn secrets_exported_in_the_shell_are_masked_even_when_no_profile_names_them() {
-        let name = format!("GRELAY_TEST_SCRUB_TOKEN_{}", std::process::id());
+        let name = format!("GRAPHLR_TEST_SCRUB_TOKEN_{}", std::process::id());
         std::env::set_var(&name, "shell-held-value-9876");
         let all: Vec<String> = environment_secrets().into_iter().chain(secret_values(&[], &[])).collect();
         assert!(all.iter().any(|v| v == "shell-held-value-9876"));

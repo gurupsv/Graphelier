@@ -14,13 +14,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** at that update, check that Graphelier restarts by itself with the same workflows open.
 * **Where:** `src/update.rs`.
 
-### P4. Try the last two things in the running app
-* **Why:** everything else that was listed here was clicked through in the running app on macOS (30 December 2026). The Langfuse
-  source was tried only against a stand-in server on the same machine.
-* **What:** *Choose file…* of a Subgraph block (it opens the system's own file dialog); and, with real Langfuse keys, the list of
-  traces, one loaded trace and *Open in Langfuse*.
-* **Where:** `src/inspector.rs`, `src/rundash/langfuse.rs`, `tools/graphelier_obs_langfuse.py`.
-
 ### P45. Search India's own trademark register for "Graphelier"
 * **Why:** the US, EU, WIPO and other registers in TMview have no such mark (29 December 2026, `docs/RENAME_PLAN.md`). India's
   copy there ends on 4 May 2026 and looks incomplete, so India is not settled. Another rename gets harder with every release.
@@ -32,7 +25,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P5. Postgres checkpoints
 * **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run.
-* **What:** run the resume test with `GRELAY_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
+* **What:** run the resume test with `GRAPHLR_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
 * **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P6. LangGraph Server: `dev` and `build`
@@ -104,16 +97,25 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
 
-### P80. Small drawing flaws seen in the running app
-* **Why:** none stops anyone, but each one hides something (seen 30 December 2026).
-* **What:**
-  1. A handoff's dashed line is nearly hidden when a solid line leaves the same port (`fixtures/command_authoring.py`, Writer to
-     Editor).
-  2. Fit to view counts the blocks only, so a line that returns around them can run out of the window
-     (`fixtures/supervisor_team.py`).
-  3. The run timeline draws the time a node waited for a person as "node ran".
-  4. In the forms, the text of menus, radio buttons and number boxes is larger (14) than the rest (12).
-* **Where:** `src/canvas.rs` (`plan_edges`, `fit_to_view`), `src/runpanes.rs`, `src/runreport.rs`, `src/theme.rs`.
+### P81. Waiting for a person counts as a node's own time
+* **Why:** the Run tab's timeline shows the wait apart, but *Compare* adds it to the node's time (a slow answer reads as a slower
+  node) and the Run viewer shows it in the pass's duration ("14s, Done").
+* **What:** take the wait out of `NodeSum::seconds` and show it apart in the Run viewer; decide the same for a run's total time.
+* **Where:** `LogGroup::waits_from` (`src/runview.rs`) has the figure; `summary` in `src/runreport.rs`, `from_run` in
+  `src/rundash/report.rs`.
+
+### P82. Tints: a weak hover shade, and runs not looked at
+* **Why:** white text on the hovered red button in dark Violet has a contrast of 4.38:1; the aim is 4.5:1. In dark Apricot the error
+  red and the accent orange are close for people with red-green colour blindness.
+* **What:** darken `danger_hover` in `DARK` and drop the exception in the test. Look at a failed run, in the Run tab and the Run
+  viewer, in dark Apricot and dark Rose: every error should also show an icon or a word.
+* **Where:** `src/theme.rs` (`DARK`, `every_tint_is_readable_in_light_and_dark`), `src/runlog.rs`, `src/rundash/view.rs`.
+
+### P83. Fonts: wide ones in the narrowest inspector, Windows and Linux
+* **Why:** with Verdana or Georgia some rows of the agent's form are wider than the narrowest inspector (270 points) and get cut off.
+  The font list and the system font were only tried on macOS.
+* **What:** let the widest rows wrap; choose a system, an interface and a code font on Windows and Linux.
+* **Where:** `src/inspector.rs`; check with `GRAPHLR_TEST_UI_FONT=Verdana cargo test inspector_forms_fit`. `src/fonts.rs`.
 
 ## 4. Documentation
 
@@ -131,9 +133,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
 
 ### P65. Environment presets leave out most documented variables
-* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. 21 of the 43 `GRELAY_*` variables in
-  `docs/reference/environment.md` are not, among them `GRELAY_MOCK_LLM`, `GRELAY_CHECKPOINTS`, `GRELAY_STREAM_TOKENS`,
-  `GRELAY_RUN_MODE`, `GRELAY_OPENAI_RESPONSES` and `GRELAY_EVENT_CHARS`. They work; they just cannot be found in the app.
+* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. 21 of the 43 `GRAPHLR_*` variables in
+  `docs/reference/environment.md` are not, among them `GRAPHLR_MOCK_LLM`, `GRAPHLR_CHECKPOINTS`, `GRAPHLR_STREAM_TOKENS`,
+  `GRAPHLR_RUN_MODE`, `GRAPHLR_OPENAI_RESPONSES` and `GRAPHLR_EVENT_CHARS`. They work; they just cannot be found in the app.
 * **What:** add them to `env::PRESETS` (the settings page) or decide which are meant to stay hidden, and say so in the docs.
 * **Where:** `src/env.rs`, `docs/reference/environment.md`.
 

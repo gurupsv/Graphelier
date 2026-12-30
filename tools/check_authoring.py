@@ -1,11 +1,11 @@
 """Ground-truth check for workflows authored in Graphelier (needs `cargo build` and `pip install langgraph langchain`).
 
 For every fixtures/*.relay.json and workflows/*.relay.json project it
-  1. exports Python with `grelay --export`,
+  1. exports Python with `graphlr --export`,
   2. imports the module with real LangGraph and checks that it compiles and that the compiled graph's
      nodes and edges match the project,
   3. runs it through tools/graphelier_runner.py with the offline mock model (answering human-input pauses),
-  4. parity with the standalone runtime: exports the same project as a folder (`grelay --export-project`), builds the graph
+  4. parity with the standalone runtime: exports the same project as a folder (`graphlr --export-project`), builds the graph
      with the folder's runner/graphelier_run.py and checks that it has the same State, nodes and edges as the generated module,
      then runs it with the mock model and checks that the same nodes ran in the same order with the same updates and the
      same final state.
@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GRELAY = os.path.join(ROOT, "target", "debug", "grelay")
+GRAPHLR = os.path.join(ROOT, "target", "debug", "graphlr")
 failures = 0
 
 
@@ -34,8 +34,8 @@ def check(cond, msg):
 for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")) + glob.glob(os.path.join(ROOT, "workflows", "*.relay.json"))):
     proj = json.load(open(proj_path))
     name = os.path.basename(proj_path)
-    code = subprocess.run([GRELAY, "--export", proj_path], capture_output=True, text=True)
-    check(code.returncode == 0, f"{name}: grelay --export succeeds {code.stderr.strip()}")
+    code = subprocess.run([GRAPHLR, "--export", proj_path], capture_output=True, text=True)
+    check(code.returncode == 0, f"{name}: graphlr --export succeeds {code.stderr.strip()}")
     tmp = tempfile.mkdtemp(prefix="graphelier-check-")
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)  # also when a check stops the script
     mod_path = os.path.join(tmp, "workflow.py")
@@ -46,7 +46,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
     import importlib
 
     sys.modules.pop("workflow", None)
-    os.environ["GRELAY_MOCK_LLM"] = "1"
+    os.environ["GRAPHLR_MOCK_LLM"] = "1"
     import langchain.chat_models as cm
     from langchain_core.language_models.chat_models import BaseChatModel  # noqa: F401
 
@@ -90,7 +90,7 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
         root = os.path.join(tmp, "project")
         os.makedirs(os.path.dirname(os.path.join(root, shared)), exist_ok=True)
         open(os.path.join(root, shared), "w").write("Follow the project's conventions.\n")
-        run_env["GRELAY_PROJECT_DIR"] = root
+        run_env["GRAPHLR_PROJECT_DIR"] = root
     p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "graphelier_runner.py"), mod_path, "--mock", "--input", json.dumps(state)],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=run_env)
     events = []
@@ -106,8 +106,8 @@ for proj_path in sorted(glob.glob(os.path.join(ROOT, "fixtures", "*.relay.json")
 
     # 4. the standalone runtime must agree with the generated module
     folder = os.path.join(tmp, "folder")
-    done = subprocess.run([GRELAY, "--export-project", proj_path, folder], capture_output=True, text=True)
-    check(done.returncode == 0, f"{name}: grelay --export-project succeeds {done.stderr.strip()}")
+    done = subprocess.run([GRAPHLR, "--export-project", proj_path, folder], capture_output=True, text=True)
+    check(done.returncode == 0, f"{name}: graphlr --export-project succeeds {done.stderr.strip()}")
     sys.path.insert(0, os.path.join(folder, "runner"))
     sys.modules.pop("graphelier_run", None)
     import graphelier_run

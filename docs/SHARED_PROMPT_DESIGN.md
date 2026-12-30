@@ -7,7 +7,7 @@ Status: built. The user-facing description is in `docs/USER_FEATURES.md`.
 Give every agent in a workflow the same standing rules, for example the project's `AGENTS.md`, without a loader
 node and without repeating `{state.project_rules}` in each system prompt.
 
-Today this takes a Tool node, `GRELAY_PROJECT_DIR` set by hand and one edit per agent. A forgotten agent runs
+Today this takes a Tool node, `GRAPHLR_PROJECT_DIR` set by hand and one edit per agent. A forgotten agent runs
 without the rules and nothing says so.
 
 ## What the user does
@@ -56,8 +56,8 @@ The typed text has no variable: it is content, like a system prompt, not a tunab
 
 * Read by the generated code and the runtime, at the first model call of a run, then cached. Never by the
   editor at import. A long-lived deployed module sees a changed file after a restart.
-* A relative path starts at `GRELAY_PROJECT_DIR`, else the current folder, as for the file tools.
-* Graphelier must set `GRELAY_PROJECT_DIR` for a run when a file is configured. Today it does so only for workflows
+* A relative path starts at `GRAPHLR_PROJECT_DIR`, else the current folder, as for the file tools.
+* Graphelier must set `GRAPHLR_PROJECT_DIR` for a run when a file is configured. Today it does so only for workflows
   with project tools (`App::run_env`), and built workflows run from a temporary folder.
 * The resolved path (after links) must be inside that folder, and the file must not have a secret-file name
   (the list in `tooltpl/prelude.py`). A workflow from someone else must not be able to send `~/.aws/credentials`
@@ -74,7 +74,7 @@ The typed text has no variable: it is content, like a system prompt, not a tunab
 | `schemas/graphelier.workflow.schema.json`, `project.rs`, `projectdir.rs` | the three keys, written only when set |
 | `nodegen.rs`, `export.rs` | a `_with_shared(system)` helper, emitted only when used |
 | `tools/graphelier_run.py` | the same helper and checks, same error text; bump `RUNTIME_VERSION` |
-| `runview.rs` | set `GRELAY_PROJECT_DIR` when a file is configured |
+| `runview.rs` | set `GRAPHLR_PROJECT_DIR` when a file is configured |
 | `env.rs`, `settings_view.rs`, `inspector.rs` | preset, section, checkbox |
 | `README.md`, `docs/USER_FEATURES.md`, `docs/agents/model.md` | description |
 

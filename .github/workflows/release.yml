@@ -1,5 +1,5 @@
 # Builds Graphelier when a version tag (v1.2.3) is pushed: a macOS app for Apple Silicon and a Windows x86-64 program.
-# The tag is the app's version: v1.2.3 is shown as 1.2.3 (Settings > General, `grelay --version`) and names the archives.
+# The tag is the app's version: v1.2.3 is shown as 1.2.3 (Settings > General, `graphlr --version`) and names the archives.
 # Each binary is built on its own runner by build_production.sh, so no cross tools are needed. The archives, the
 # macOS installer (.pkg) and a SHA256SUMS file are published as a GitHub release for the tag, once the tests (tests.yml) pass too.
 name: Release

@@ -283,7 +283,7 @@ impl App {
     /// Ask where to save the run shown, with every step and its texts, and write it.
     fn export_activity(&mut self, now: f64) {
         let Some(rep) = self.rundash.report.clone() else { return };
-        let name = format!("{}-activity.md", crate::export::slug(&self.workflow_name));
+        let name = format!("{}-activity.md", crate::export::slug(if rep.workflow.is_empty() { "run" } else { &rep.workflow }));
         let dir = crate::runview::project_dir(self.project_path.as_deref(), None);
         let Some(path) = rfd::FileDialog::new().set_title("Save the run's activity").set_file_name(name).set_directory(dir).add_filter("Markdown", &["md"]).save_file() else { return };
         match crate::safefs::write_atomic(&path, activity::markdown(&rep).as_bytes(), None) {
@@ -310,7 +310,7 @@ impl App {
         if self.rundash.pick == Pick::Live {
             self.rundash_live(now);
         }
-        let pal = Palette::new(crate::theme::is_dark());
+        let pal = Palette::new(crate::theme::is_dark(), crate::theme::tint());
         let p = ui.painter_at(r);
         p.rect_filled(r, 0.0, pal.bg);
         if self.rundash.loading || self.rundash.listing || (self.rundash.pick == Pick::Live && self.run.active()) {

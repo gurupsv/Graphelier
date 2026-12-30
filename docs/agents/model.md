@@ -142,7 +142,7 @@ Start at [AGENTS.md](../../AGENTS.md).
   design: `docs/SHARED_PROMPT_DESIGN.md`): agents, asked agents and Model nodes wrap their system prompt in
   `_with_shared` / `_system_messages` (`nodegen::SHARED_PROMPT_HELPER`, the same text in `graphelier_run.py`): the node's own, then the file
   (else `LLM_SHARED_PROMPT_FILE`), then the typed text. The helper is in generated code even with nothing set, so
-  the variable works there too. `App::run_env` sets `GRELAY_PROJECT_DIR` when `Graph::reads_shared_file`. Test:
+  the variable works there too. `App::run_env` sets `GRAPHLR_PROJECT_DIR` when `Graph::reads_shared_file`. Test:
   `runner::tests::shared_instructions_end_the_system_prompts_in_the_module_and_the_runtime`.
 * **Sub-agents** (`NodeCfg::subagents` on the caller, `ask_description` on the asked agent;
   `docs/AGENT_AS_TOOL_DESIGN.md`):
@@ -180,7 +180,7 @@ Start at [AGENTS.md](../../AGENTS.md).
 
 * **Environment (`src/env.rs`, `src/config.rs`)**: `Graph.env` (per workflow, in the project file) and `App.config`
   (`settings.json` in
-  `config::config_dir()`, override with `GRELAY_CONFIG_DIR`; its Default profile holds the shared list of variables). The
+  `config::config_dir()`, override with `GRAPHLR_CONFIG_DIR`; its Default profile holds the shared list of variables). The
   layers of a local run, lowest to highest: the shell Graphelier was started from, the **profile the tab runs with**
   (`App::profile_vars`; a profile gives exactly what its cells say: another profile is *not* layered over Default), the
   workflow's own values (they win; an empty one means "not set here"). A profile's empty value is passed (it beats the
@@ -196,13 +196,13 @@ Start at [AGENTS.md](../../AGENTS.md).
   and generated code only read it (`os.environ`) and must not `setdefault` / inject a value for it. If a
   tunable needs a value to work well, document the variable and the recommended value (README, UI hint,
   or the run log's status line) instead of baking it in. The only variables Graphelier itself sets are its own
-  `GRELAY_*` plumbing (`GRELAY_PROJECT_DIR`, `GRELAY_OPENAI_RESPONSES`, ...), which are not user configuration.
+  `GRAPHLR_*` plumbing (`GRAPHLR_PROJECT_DIR`, `GRAPHLR_OPENAI_RESPONSES`, ...), which are not user configuration.
   **Every new knob follows this pattern (framework design language; check it in review):**
   1. *Each tunable of the framework has an environment variable.* Model-call and agent behaviour use `LLM_*`
      (`LLM_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_REASONING_EFFORT`,
-     `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER`); tool templates use `GRELAY_<TOOL>_*` (`GRELAY_SHELL_*`,
-     `GRELAY_READ_FILE_*`, `GRELAY_GREP_*`, `GRELAY_GIT_DIFF_*`,
-     `GRELAY_LIST_DIR_*`, `GRELAY_CODEGRAPH_*`, `GRELAY_FETCH_URL_CHARS`, `GRELAY_MCP_TIMEOUT`). A number written into the runtime, the generator or a template
+     `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER`); tool templates use `GRAPHLR_<TOOL>_*` (`GRAPHLR_SHELL_*`,
+     `GRAPHLR_READ_FILE_*`, `GRAPHLR_GREP_*`, `GRAPHLR_GIT_DIFF_*`,
+     `GRAPHLR_LIST_DIR_*`, `GRAPHLR_CODEGRAPH_*`, `GRAPHLR_FETCH_URL_CHARS`, `GRAPHLR_MCP_TIMEOUT`). A number written into the runtime, the generator or a template
      that changes what a run does is a bug.
   2. *Precedence: the node's own setting, then the variable, then nothing.* A per-node field (`NodeCfg`) uses an "unset"
      value (0 / empty) that means "from the
@@ -210,7 +210,7 @@ Start at [AGENTS.md](../../AGENTS.md).
      its own default: never a Graphelier default.
   3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a
      fallback in the template, read through
-     `env_limit("GRELAY_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
+     `env_limit("GRAPHLR_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
      comment / README. Nothing else gets a fallback.
   4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/graphelier_run.py` read the same variables
      with the same precedence and the same
@@ -429,7 +429,7 @@ keys given to a run are left alone.
 
 Outside the model, `graphelier_run.Scrubber` redacts the named kinds (LangChain's detectors, always `redact`) from the log,
 events, summary and result, and `langfuse_callbacks` passes it as the Langfuse `mask`. Kinds come from
-`LLM_PII_TYPES`, the definition's nodes, and `GRELAY_PII_REDACT`, which the app sets for the runner from the graph
+`LLM_PII_TYPES`, the definition's nodes, and `GRAPHLR_PII_REDACT`, which the app sets for the runner from the graph
 (`runview.rs`; internal, not a user setting). The runner then turns token streaming off: a redactor cannot check
 pieces. Test: `runner::tests::guarded_state_and_log_parallel_history_and_returned_keys`.
 

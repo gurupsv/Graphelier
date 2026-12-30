@@ -10,7 +10,7 @@ Requests
 
 Answers
   list -> {"runs": [{"id", "unix", "label", "detail", "status"}]}          newest first
-  get  -> {"run": {"title", "input", "unix", "status", "headline", "detail", "seconds", "tokens": {...},
+  get  -> {"run": {"title", "workflow", "input", "output_texts", "unix", "status", "headline", "detail", "seconds", "tokens": {...},
                     "model_calls", "tool_calls", "model", "link", "passes": [...], "calls": [...], "activity": [...],
                     "steps": [...], "dropped", "final_state"}}
   any failure -> {"error": "what went wrong"} and exit code 1
@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 TAG_PREFIXES = ("graphelier-workflow:", "relay-workflow:")  # as written now, and before Relay became Graphelier
 TIMEOUT = 20
 TEXT_CAP = 4000
+TITLE_CAP = 1000
 # The steps of one trace: Graphelier reads at most 8 MB, so the texts share a budget and the longest ones are cut.
 MAX_STEPS = 2000
 STEP_TEXT_CAP = 20000
@@ -304,6 +305,20 @@ def status_of_trace(t, obs):
     return "completed"
 
 
+def title_texts(v):
+    """What a title is looked for in: the texts of a state, each cut short. The whole state cut at TEXT_CAP would no
+    longer be JSON."""
+    if isinstance(v, dict):
+        return json.dumps({k: x[:TITLE_CAP] for k, x in v.items() if isinstance(x, str) and x.strip()}, ensure_ascii=False)
+    return text_of(v)
+
+
+def workflow_of(tags):
+    """The workflow a trace belongs to, from its tag; empty when it has none."""
+    tags = [t for t in tags or [] if isinstance(t, str)]
+    return next((t[len(p):] for p in TAG_PREFIXES for t in tags if t.startswith(p)), "")
+
+
 def decoded(v):
     """The observations API sends input and output as text; JSON in it becomes a value again."""
     if isinstance(v, str) and v.lstrip()[:1] in ("{", "["):
@@ -346,7 +361,7 @@ def trace_from_observations(trace_id):
     for o in obs:
         o["input"], o["output"] = decoded(o.get("input")), decoded(o.get("output"))
     root = min((o for o in obs if not o.get("parentObservationId")), key=lambda o: o.get("startTime") or "", default={})
-    return {"id": trace_id, "name": root.get("traceName") or root.get("name"), "timestamp": root.get("startTime"), "latency": root.get("latency"), "input": root.get("input"), "output": root.get("output"), "project": root.get("projectId"), "observations": obs}
+    return {"id": trace_id, "name": root.get("traceName") or root.get("name"), "timestamp": root.get("startTime"), "latency": root.get("latency"), "input": root.get("input"), "output": root.get("output"), "tags": root.get("tags"), "project": root.get("projectId"), "observations": obs}
 
 
 def list_runs(req):
@@ -470,7 +485,8 @@ def get_run(req):
     if final is not None and len(json.dumps(final, default=str)) > STEP_TEXT_CAP * 5:
         final = None
     return {"run": {
-        "title": "", "input": text_of(t.get("input")), "name": t.get("name") or "", "unix": int(t0) if t0 else None,
+        "title": "", "workflow": workflow_of(t.get("tags")), "input": title_texts(t.get("input")),
+        "output_texts": title_texts(t.get("output")) if isinstance(t.get("output"), dict) else "", "name": t.get("name") or "", "unix": int(t0) if t0 else None,
         "status": status, "seconds": seconds,
         "tokens": {"input": totals[0], "cached": totals[1], "output": totals[2], "reasoning": totals[3]} if calls else None,
         "model_calls": len(calls) if calls else None, "tool_calls": sum(p["tools"] for p in passes), "model": model,

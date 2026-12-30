@@ -163,8 +163,8 @@ module per tool) for you to publish. Local runs build it themselves.
 **From a terminal or CI:**
 
 ```bash
-grelay --check-tools PATH...    # print outdated tools; exit 1 when there are any
-grelay --update-tools PATH...   # replace untouched copies
+graphlr --check-tools PATH...    # print outdated tools; exit 1 when there are any
+graphlr --update-tools PATH...   # replace untouched copies
 ```
 
 `PATH` is a project folder, a `.graphelier.json` file, or a folder to search. `--library DIR` adds a library folder.

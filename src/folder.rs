@@ -1404,7 +1404,7 @@ mod tests {
         assert!(g.nodes.iter().any(|n| n.cfg.system_prompt.contains("Edited elsewhere")));
     }
 
-    /// `grelay --convert-project` in a terminal while the project is open, with unsaved changes in the tab.
+    /// `graphlr --convert-project` in a terminal while the project is open, with unsaved changes in the tab.
     #[test]
     fn a_folder_converted_by_the_command_is_followed_and_loses_nothing() {
         let (mut app, dir) = old_project("convert-outside");

@@ -25,7 +25,9 @@ going on now is not a source: the page builds it straight from the tab (`Pick::L
 status change or twice a second while it runs).
 
 `palette.rs` **`Palette`** (dark = the Figma design, light = Graphelier's light colours): the page never uses `theme::pal()`;
-it picks its palette from `theme::is_dark()`, so it follows Graphelier's Light / Dark / Auto setting (`ui.md`). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
+it picks its palette from `theme::is_dark()`, so it follows Graphelier's Light / Dark / Auto setting (`ui.md`). `theme::tint()` picks the table: light uses the tint's
+light colours; dark uses the Figma palette for Violet and the tint's dark surfaces and accent for the others. The agent colours
+(`series`) are the same in every tint. `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
 `app::smoke_tests::the_run_viewer_*`.
 
 **Activity view** (`activity.rs` draws it, `steps.rs` builds `RunReport::steps` from the log lines, turns nested with
@@ -48,8 +50,10 @@ environment, which is just the `LANGFUSE_*` and proxy variables of the workflow 
 documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
 **All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename; each tag is asked for in a request of its own and the answers are merged):
-`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Graphelier passes `GRELAY_WORKFLOW`
-(`runview::run_env`) so imported graphs get it too. The script maps LangGraph spans to passes (children of the root
+`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Graphelier passes `GRAPHLR_WORKFLOW`
+(`runview::run_env`) so imported graphs get it too. A trace is shown under the name in its tag, never the tab's
+(`RunReport::workflow`, empty without a tag); its title comes from the input, else from the task keys of the output (a
+retried run has no input). The script maps LangGraph spans to passes (children of the root
 span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
 makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level
 deeper). It keeps at most 2000 steps and cuts the longest texts to fit a shared budget, as Graphelier reads at most 8 MB.

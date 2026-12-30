@@ -37,7 +37,7 @@ const CTL: char = '\u{1e}';
 
 /// Where the runner script is written (it is tiny; rewriting it keeps it in step with the app).
 /// Environment variable the runner reads to ask OpenAI models for the Responses API.
-pub const RESPONSES_API_VAR: &str = "GRELAY_OPENAI_RESPONSES";
+pub const RESPONSES_API_VAR: &str = "GRAPHLR_OPENAI_RESPONSES";
 
 /// Where the two scripts of a run live: the runner (the GUI protocol) and the runtime next to it, which it imports.
 pub fn script_dir() -> Result<PathBuf, String> {
@@ -257,8 +257,8 @@ mod tests {
         let streamed: String = tokens.iter().map(|&i| events[i].s("text")).collect();
         assert!(events[llm.unwrap()].s("text").starts_with(&streamed), "{streamed:?} vs {:?}", events[llm.unwrap()].s("text"));
 
-        // GRELAY_STREAM_TOKENS=0 turns streaming off; the run is the same
-        let env = [("GRELAY_STREAM_TOKENS".to_string(), "0".to_string())];
+        // GRAPHLR_STREAM_TOKENS=0 turns streaming off; the run is the same
+        let env = [("GRAPHLR_STREAM_TOKENS".to_string(), "0".to_string())];
         let mut h = Handle::spawn(&py, &module, &input, 25, true, &env).unwrap();
         let mut quiet: Vec<Value> = vec![];
         let t = Instant::now();
@@ -333,8 +333,8 @@ mod tests {
         let dir = crate::safefs::test_dir().join("run");
         std::fs::create_dir_all(&dir).unwrap();
         let module = dir.join("reads_env.py");
-        std::fs::write(&module, "import os\nraise ValueError(os.environ['GRELAY_TEST_VAR'])\n").unwrap();
-        let env = vec![("GRELAY_TEST_VAR".to_string(), "http://localhost:8000/v1".to_string())];
+        std::fs::write(&module, "import os\nraise ValueError(os.environ['GRAPHLR_TEST_VAR'])\n").unwrap();
+        let env = vec![("GRAPHLR_TEST_VAR".to_string(), "http://localhost:8000/v1".to_string())];
         let mut h = Handle::spawn(&py, &module, "{}", 25, true, &env).unwrap();
         let msgs = collect(&mut h);
         let err = msgs.iter().find_map(|m| match m {
@@ -404,8 +404,8 @@ mod tests {
         }
         let (_, log) = run_with_fake_langfuse("one-key", &[("LANGFUSE_PUBLIC_KEY", "pk")]);
         assert_eq!(log, "", "one key is not enough");
-        let (_, log) = run_with_fake_langfuse("off", &[("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk"), ("GRELAY_LANGFUSE", "0")]);
-        assert_eq!(log, "", "GRELAY_LANGFUSE=0 switches tracing off");
+        let (_, log) = run_with_fake_langfuse("off", &[("LANGFUSE_PUBLIC_KEY", "pk"), ("LANGFUSE_SECRET_KEY", "sk"), ("GRAPHLR_LANGFUSE", "0")]);
+        assert_eq!(log, "", "GRAPHLR_LANGFUSE=0 switches tracing off");
     }
 
     /// A Langfuse server on another network once filled the log with "Failed to export spans batch", which hid that the
@@ -483,7 +483,7 @@ assert r.server_problem("http://192.0.2.1:1") is None
         let run = |keys: bool| {
             let log = dir.join(if keys { "on.log" } else { "off.log" });
             let mut c = Command::new(&py);
-            c.arg(dir.join("traced.py")).env("PYTHONPATH", &dir).env("TRACE_LOG", &log).env_remove("LANGFUSE_PUBLIC_KEY").env_remove("LANGFUSE_SECRET_KEY").env_remove("GRELAY_LANGFUSE").env_remove("CHECKPOINT_URL");
+            c.arg(dir.join("traced.py")).env("PYTHONPATH", &dir).env("TRACE_LOG", &log).env_remove("LANGFUSE_PUBLIC_KEY").env_remove("LANGFUSE_SECRET_KEY").env_remove("GRAPHLR_LANGFUSE").env_remove("CHECKPOINT_URL");
             if keys {
                 c.env("LANGFUSE_PUBLIC_KEY", "pk").env("LANGFUSE_SECRET_KEY", "sk");
             }
@@ -969,7 +969,7 @@ sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
 import graphelier_run
 graphelier_run.install_mock_llm()
-os.environ["GRELAY_PROJECT_DIR"] = os.path.join(sys.argv[1], "project")
+os.environ["GRAPHLR_PROJECT_DIR"] = os.path.join(sys.argv[1], "project")
 import shared_mod
 from langchain_core.callbacks import BaseCallbackHandler
 
@@ -1146,7 +1146,7 @@ out["keys"] = [",".join(graphelier_run.returned_keys(c)) for c in codes]
 print(json.dumps(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
-        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("GRELAY_PII_REDACT").stdin(Stdio::null()).output().unwrap();
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("GRAPHLR_PII_REDACT").stdin(Stdio::null()).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
         for name in ["gen", "rt"] {
@@ -2259,7 +2259,7 @@ print(json.dumps(out))
     }
 
     /// CACHE_URL=redis://...: a second process gets the first one's result, which expires as the node says, in the exported
-    /// module and the runtime. Needs the `redis` package and a server that GRELAY_TEST_REDIS_URL names. Without a server that
+    /// module and the runtime. Needs the `redis` package and a server that GRAPHLR_TEST_REDIS_URL names. Without a server that
     /// answers, a run still works and nothing is cached.
     #[test]
     fn a_redis_cache_serves_a_later_process_and_a_missing_server_does_not_stop_a_run() {
@@ -2280,10 +2280,10 @@ print(json.dumps(out))
         assert!(g.connect(start, 0, slow, 0) && g.connect(slow, 0, end, 0));
         assert!(g.issues().is_empty(), "{:?}", g.issues());
 
-        let url = std::env::var("GRELAY_TEST_REDIS_URL").ok().filter(|u| !u.is_empty());
+        let url = std::env::var("GRAPHLR_TEST_REDIS_URL").ok().filter(|u| !u.is_empty());
         let Some(py) = python() else { return };
         if !Command::new(&py).args(["-c", "import redis"]).output().unwrap().status.success() {
-            assert!(url.is_none(), "GRELAY_TEST_REDIS_URL is set, but the `redis` package is not installed");
+            assert!(url.is_none(), "GRAPHLR_TEST_REDIS_URL is set, but the `redis` package is not installed");
             eprintln!("skipped the Redis cache: the `redis` package is not installed");
             return;
         }
@@ -2669,7 +2669,7 @@ print(json.dumps({
 }))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
-        let run = Command::new(&py).arg("-c").arg(script).arg(&tools).arg(server.py()).arg(kept.py()).env_remove("GRELAY_MCP_TIMEOUT").stdin(Stdio::null()).output().unwrap();
+        let run = Command::new(&py).arg("-c").arg(script).arg(&tools).arg(server.py()).arg(kept.py()).env_remove("GRAPHLR_MCP_TIMEOUT").stdin(Stdio::null()).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         let text = String::from_utf8_lossy(&run.stdout).trim().to_string();
         let v = json::parse(&text).unwrap();
@@ -2877,14 +2877,14 @@ print(json.dumps(out))
 
     /// The settings and message shapes a fake model takes without complaint, against real providers: tool choice, parallel
     /// calls, provider arguments, a tool that returns a picture, and routers that pick several branches or hand out tasks, in
-    /// the exported module and the runtime. It costs money, so it runs only for the models GRELAY_TEST_LIVE_MODELS lists
+    /// the exported module and the runtime. It costs money, so it runs only for the models GRAPHLR_TEST_LIVE_MODELS lists
     /// (`provider:model`, separated by commas; they must read images), with each provider's key in the environment. A key alone never starts it.
     #[test]
-    #[ignore = "calls real models, which costs money: set GRELAY_TEST_LIVE_MODELS and add `-- --ignored`"]
+    #[ignore = "calls real models, which costs money: set GRAPHLR_TEST_LIVE_MODELS and add `-- --ignored`"]
     fn real_providers_accept_what_graphelier_sends() {
         use crate::model::{Graph, Kind, NodeCfg, ToolDef};
-        let models = std::env::var("GRELAY_TEST_LIVE_MODELS").ok().filter(|m| !m.trim().is_empty()).expect("GRELAY_TEST_LIVE_MODELS lists the models to call (provider:model, separated by commas)");
-        let py = python().expect("GRELAY_TEST_LIVE_MODELS is set, but python3 has no langgraph");
+        let models = std::env::var("GRAPHLR_TEST_LIVE_MODELS").ok().filter(|m| !m.trim().is_empty()).expect("GRAPHLR_TEST_LIVE_MODELS lists the models to call (provider:model, separated by commas)");
+        let py = python().expect("GRAPHLR_TEST_LIVE_MODELS is set, but python3 has no langgraph");
 
         let agent = |drawn: bool, set: &dyn Fn(&mut NodeCfg)| {
             let mut g = Graph::default();
@@ -3043,7 +3043,7 @@ def problem(name, app):
     return "" if ok else f"calls per reply {calls}, most output tokens {seen.tokens}, reply {reply[:200]!r}, done {end.get('done')}"
 
 wrong, ran = [], 0
-for model in [m.strip() for m in os.environ["GRELAY_TEST_LIVE_MODELS"].split(",") if m.strip()]:
+for model in [m.strip() for m in os.environ["GRAPHLR_TEST_LIVE_MODELS"].split(",") if m.strip()]:
     os.environ["LLM_MODEL"] = model  # read when a graph is built or run
     openai = model.startswith("openai:") and "api.openai.com" in os.environ.get("OPENAI_BASE_URL", "https://api.openai.com")
     jobs = []
@@ -3069,7 +3069,7 @@ print(json.dumps({"ran": ran, "wrong": wrong}))
         let mut run = Command::new(&py);
         run.args(["-c", script]).arg(&dir).arg(&tools).args(cases.iter().map(|(name, _)| name)).stdin(Stdio::null());
         // the test's own settings only: the keys, base URLs and timeout of the shell stay
-        for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("LLM_") || k == "CHECKPOINT_URL" || k == "GRELAY_MOCK_LLM") {
+        for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("LLM_") || k == "CHECKPOINT_URL" || k == "GRAPHLR_MOCK_LLM") {
             run.env_remove(name);
         }
         // A cap on the answer: where a forced call is not enforced a model can ramble, and hold up the cases beside it.
@@ -3606,11 +3606,11 @@ print(json.dumps(out))
             f(&mut n.cfg);
         };
         set(&mut g, costly, "costly", &|c| {
-            c.code = "open(os.environ[\"GRELAY_TEST_LOG\"], \"a\").write(\"costly\\n\")\nreturn {}".into();
+            c.code = "open(os.environ[\"GRAPHLR_TEST_LOG\"], \"a\").write(\"costly\\n\")\nreturn {}".into();
             c.cache = true;
         });
         set(&mut g, flaky, "flaky", &|c| {
-            c.code = "open(os.environ[\"GRELAY_TEST_LOG\"], \"a\").write(\"flaky\\n\")\nraise ValueError(\"no luck\")".into();
+            c.code = "open(os.environ[\"GRAPHLR_TEST_LOG\"], \"a\").write(\"flaky\\n\")\nraise ValueError(\"no luck\")".into();
             c.retry = 3;
             c.retry_initial = 0.01;
             c.retry_backoff = 1.0;
@@ -3646,11 +3646,11 @@ sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
 import graphelier_run
 def twice(app, log):
-    os.environ["GRELAY_TEST_LOG"] = os.path.join(sys.argv[1], log)
+    os.environ["GRAPHLR_TEST_LOG"] = os.path.join(sys.argv[1], log)
     cfg = {"configurable": {"thread_id": "t"}}
     first = app.invoke({"topic": "x"}, cfg)
     app.invoke({"topic": "x"}, cfg)
-    return {"state": first, "log": open(os.environ["GRELAY_TEST_LOG"]).read().split()}
+    return {"state": first, "log": open(os.environ["GRAPHLR_TEST_LOG"]).read().split()}
 import reliable_mod
 out = {"gen": twice(reliable_mod.app, "gen.log")}
 out["rt"] = twice(graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "project"))), "rt.log")
@@ -3956,7 +3956,7 @@ for i, a in enumerate((mcp_ask.app, ask_rt)):
 server = {"transport": "stdio", "command": sys.executable, "args": [sys.argv[3]], "env": []}
 out["late"] = []
 for seconds in ("0.001", "soon"):
-    os.environ["GRELAY_MCP_TIMEOUT"] = seconds
+    os.environ["GRAPHLR_MCP_TIMEOUT"] = seconds
     for make in (mcp_mod._mcp_tools, graphelier_run._mcp_tools):
         try:
             make("late", server)
@@ -3974,7 +3974,7 @@ async def fails_at_once(self, **k):
     raise OSError("no such server")
 out["broken"] = []
 for seconds, get_tools in (("0.05", breaks_when_cancelled), ("60", fails_at_once)):
-    os.environ["GRELAY_MCP_TIMEOUT"] = seconds
+    os.environ["GRAPHLR_MCP_TIMEOUT"] = seconds
     MultiServerMCPClient.get_tools = get_tools
     for make in (mcp_mod._mcp_tools, graphelier_run._mcp_tools):
         try:
@@ -4003,10 +4003,10 @@ print(json.dumps(out))
         assert!(!text.contains("whisper"), "the server's tools list keeps only shout: {text}");
         let late: Vec<&str> = v.get("late").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
         assert_eq!(late.len(), 4, "{text}");
-        assert!(late[..2].iter().all(|m| m.contains("did not answer within 0.001 seconds (GRELAY_MCP_TIMEOUT)")) && late[2..].iter().all(|m| m.contains("must be a number of seconds")), "{late:?}");
+        assert!(late[..2].iter().all(|m| m.contains("did not answer within 0.001 seconds (GRAPHLR_MCP_TIMEOUT)")) && late[2..].iter().all(|m| m.contains("must be a number of seconds")), "{late:?}");
         assert_eq!((late[0], late[2]), (late[1], late[3]), "the generated module and the runtime say the same");
         let broken: Vec<&str> = v.get("broken").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
-        let timeout = "TimeoutError: MCP server late did not answer within 0.05 seconds (GRELAY_MCP_TIMEOUT)";
+        let timeout = "TimeoutError: MCP server late did not answer within 0.05 seconds (GRAPHLR_MCP_TIMEOUT)";
         assert_eq!(broken, [timeout, timeout, "OSError: no such server", "OSError: no such server"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4314,14 +4314,14 @@ print(json.dumps(out))
         assert_eq!(code, Some(2), "{err}");
         assert!(err.contains("--resume needs a durable CHECKPOINT_URL"), "{err}");
 
-        // SQLite when its package is installed; a real Postgres server too when GRELAY_TEST_POSTGRES_URL names one
+        // SQLite when its package is installed; a real Postgres server too when GRAPHLR_TEST_POSTGRES_URL names one
         let mut urls = vec![];
         if has_sqlite_saver(&py) {
             urls.push(format!("sqlite:{}", dir.join("cp.db").display()));
         } else {
             eprintln!("skipped SQLite resume: langgraph-checkpoint-sqlite is not installed");
         }
-        urls.extend(std::env::var("GRELAY_TEST_POSTGRES_URL").ok().filter(|u| !u.is_empty()));
+        urls.extend(std::env::var("GRAPHLR_TEST_POSTGRES_URL").ok().filter(|u| !u.is_empty()));
         for url in urls {
             // 1. the run stops at the question, says its thread id and how to resume
             let (code, _, err) = run(&[], Some(&url));
@@ -4721,7 +4721,7 @@ app = g.compile()
         assert!(!cp.is_empty());
         std::fs::write(dir.join("fixed"), "1").unwrap();
         log.clear();
-        let env = json::obj(vec![("GRELAY_TEST_VAR", json::string("1"))]);
+        let env = json::obj(vec![("GRAPHLR_TEST_VAR", json::string("1"))]);
         h.control(&ctl(vec![("cmd", json::string("retry")), ("checkpoint", json::string(&cp)), ("step", Value::Bool(false)), ("env", env)]));
         let done = until(&mut h, "done", &mut log);
         let trail: Vec<String> = done.get("state").and_then(|s| s.get("trail")).unwrap().arr().iter().filter_map(|v| v.str().map(str::to_string)).collect();

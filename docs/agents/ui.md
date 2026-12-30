@@ -11,10 +11,10 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 * **Headings and lines**: section headings come from `ui_kit::section` (or `ui_kit::heading` for a folding section):
   14 pt, `ink`, sentence case. Lines between sections and panels use `pal().divider`; boxes and fields use
   `pal().border`.
-* **Light and dark**: never write a colour outside `theme.rs` and `rundash/palette.rs`. Draw with `pal().ink`,
+* **Light and dark**: never write a colour outside `theme.rs`, `tints.rs` and `rundash/palette.rs`. Draw with `pal().ink`,
   `pal().panel` and so on, read in the frame that paints (never stored). `primary` / `danger` are for text, icons and
   lines; a fill under white text is `accent_fill` / `danger_fill` with `ON_ACCENT`. A new token needs a value in both
-  `LIGHT` and `DARK`. Look at a change in both appearances.
+  `LIGHT` and `DARK`, and in `tints.rs` when it carries the tint. Look at a change in both appearances.
 * Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
   hit areas. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable global ids.
 * The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
@@ -25,7 +25,9 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   round the right side with its own height per loop) when that hits no card; otherwise it takes the cheapest
   orthogonal path round the cards (A* over lines from the card edges). Unrelated lines left on one track are moved
   apart; lines from one port or into one port may share a trunk. `canvas::elbow` is now only the line being dragged
-  from a port. "asks" and handoff lines are straight and not routed. Dynamic edges use `Shape::dashed_line`.
+  from a port. "asks" and handoff lines are straight and not routed. Dynamic edges use `Shape::dashed_line`; one that lies on
+  a solid line (same port) is moved beside it when drawn (`canvas::clear_of_solid`), as the router lets such lines share.
+  `fit_to_view` fits `drawn_bounds`: the cards and every line but the far returns.
 * Grid (`model.rs`: `GRID` 16, `HALF_GRID` 8): a card is on the grid when its **centre** is, as the ports are in the
   middle of its sides; `Kind::on_grid` moves a corner accordingly. Place new or moved cards through `App::place`, which
   respects `Config::snap`; a group moves by one shift, so it keeps its shape. `layout.rs` always ends on the grid. Ports
@@ -90,8 +92,26 @@ colour tokens: `Colors` with a `LIGHT` (from Figma) and a `DARK` table, read thr
 Light / Dark, `Config::appearance`, saved as `appearance`, absent = Auto) is resolved by `theme::apply`, which
 `App::app_ui` calls first in every frame: it gives egui both sets of `Visuals`, sets its `ThemePreference` (so Auto
 follows the system live, and the window's title bar matches) and sets the thread-local flag behind `pal()` /
-`is_dark()`. A frame drawn without `app_ui` (some tests) is light. Also text helpers: text(), measure(), cr(), rgb(),
+`is_dark()`. A frame drawn without `app_ui` (some tests) is light and Violet.
+`Tint` (`Config::tint`, saved as `tint`, absent = Violet) picks the pair of tables: Violet is `LIGHT` / `DARK`, the others are
+in `src/tints.rs`, written as differences from Violet. In Apricot and Rose the error (and, in Apricot, warning) colours are moved
+away from the accent. `theme::tests` checks the contrast of every table. Also text helpers: text(), measure(), cr(), rgb(),
 W weights
+
+`Look` (`Config::look`) is everything `theme::apply` needs: appearance, tint, `TextWeight` (egui's `color_transfer_function`) and
+`crisp` (`subpixel_binning` off). egui always smooths text, in grey only.
+
+### `src/fonts.rs`, `src/fontpage.rs`
+
+`fonts::apply` (from `App::apply_fonts`, every frame, works only when `Config::fonts` changed) loads the chosen families with
+`fontique` and gives them to `theme::install_fonts`, which puts them **before** the bundled fonts of each family. **egui panics on a font
+it cannot parse**: `fonts::load` tries each face on its own under `catch_unwind` first, so never hand egui an unchecked file. A
+font that fails leaves the bundled one, a toast and a line on the page; the choice stays saved. `BUILT_IN` / `BUILT_IN_MONO` are
+always the bundled fonts. `fonts::families` lists what can be chosen, found on a thread. `fontpage.rs` draws that part of the
+Appearance page. Keep the `fontique` version equal to eframe's.
+
+Check a layout with another font: `GRAPHLR_TEST_UI_FONT="Avenir Next" GRAPHLR_TEST_CODE_FONT=Menlo cargo test inspector_forms_fit`
+(also `ui_tests::no_screen_paints_text_over_text`). Verdana and Georgia are known to lose some points in the narrowest inspector.
 
 ### `src/appicon.rs`
 
@@ -169,6 +189,9 @@ that much room (`REMOVE_W` for a *Remove* button). A row that clips and holds a 
 **Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
 everything; painted panels need no code for it. A larger size leaves fewer points in the window:
 `ui_tests::no_screen_paints_text_over_text` covers the smallest window at each size.
+
+**Widget text.** `theme::install` sets egui's Body and Button text to 12, the size of `ui_kit`'s fields and checkboxes, so
+menus, radio buttons and number boxes need no size of their own.
 
 **Fonts.** Inter and IBM Plex Mono (`assets/fonts`) lead the two egui families; heavier weights are named families.
 Painted text takes a `W`; widget text takes `.medium(ui)`, `.semi(ui)` or `.semi_mono(ui)` (`theme::Weighted`), as

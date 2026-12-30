@@ -96,7 +96,7 @@
     },
     "mcp_servers": {
       "type": "array",
-      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. GRELAY_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
+      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. GRAPHLR_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
       "items": {
         "type": "object",
         "required": ["name", "transport"],

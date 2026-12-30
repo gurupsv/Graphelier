@@ -39,18 +39,18 @@ Generated modules always compile with `checkpointer=_checkpointer(True|False)`; 
 durable store, without `--thread-id`, for an unknown or finished thread); the exit-3 message gives the resume command.
 **`tools/graphelier_runner.py` removes `CHECKPOINT_URL` before anything runs**, so Graphelier's own runs never write checkpoints
 (see "Pause and retry"). Tests: `runner::tests::the_checkpointer_comes_from_checkpoint_url`,
-`a_run_stopped_for_human_input_is_resumed_by_another_process` (set `GRELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
+`a_run_stopped_for_human_input_is_resumed_by_another_process` (set `GRAPHLR_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
 
 Tests against real services. The first two are skipped, and pass, when their variable is unset; the third is ignored unless asked for:
-* `GRELAY_TEST_REDIS_URL=redis://127.0.0.1:6379/0`: the Redis cache; needs the `redis` package. CI sets it on Linux.
-* `GRELAY_TEST_POSTGRES_URL`: see above.
-* `GRELAY_TEST_LIVE_MODELS=provider:model,provider:model`: real model calls, **which cost money** (20 small workflows, each as a
+* `GRAPHLR_TEST_REDIS_URL=redis://127.0.0.1:6379/0`: the Redis cache; needs the `redis` package. CI sets it on Linux.
+* `GRAPHLR_TEST_POSTGRES_URL`: see above.
+* `GRAPHLR_TEST_LIVE_MODELS=provider:model,provider:model`: real model calls, **which cost money** (20 small workflows, each as a
   module and in the runtime, per model). The models must read images. Keys come from the shell (`ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`), never from a file here. Never run it in CI. A self-hosted server may fail the `named` and `serial` cases because it
   does not support those settings (LM Studio style servers do not). OpenAI's own service gets the picture cases through its
   Responses API, as its chat API refuses pictures from tools. The command, with the keys exported:
-  `GRELAY_TEST_LIVE_MODELS=anthropic:claude-haiku-5-5,openai:gpt-4o-mini cargo test real_providers_accept -- --ignored`
+  `GRAPHLR_TEST_LIVE_MODELS=anthropic:claude-haiku-5-5,openai:gpt-4o-mini cargo test real_providers_accept -- --ignored`
 
 `--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
 (routers are flattened to `source -> destination`), `warn <message>`.
@@ -67,7 +67,7 @@ project folder in
 `graphelier_run.build_app(load_definition(..))`; the run log
 has a "Runtime" line saying so (and when the folder's own `runner/graphelier_run.py` is another version). Imported graphs run
 their own code (next to the source).
-`GRELAY_RUN_MODE=codegen` in the environment Graphelier starts in brings back the generated module for built graphs (a way
+`GRAPHLR_RUN_MODE=codegen` in the environment Graphelier starts in brings back the generated module for built graphs (a way
 out, and what `export::langgraph_python` still serves for
 "Python module (.py)"). `tools/graphelier_runner.py` keeps only the GUI protocol (events, pause / step / retry, stdin) and
 **imports the tracer, the offline model, the Responses API switch and Langfuse from
@@ -92,10 +92,10 @@ carries `calls: [{name, args}]`, which the Run tab answers with buttons (`App::a
 `runner::tests::custom_events_of_a_node_reach_the_in_app_runner`,
 `runview::tests::custom_events_show_under_the_running_node_and_replay_from_a_saved_run`.
 **Streamed replies (4.3a)**:
-* `graphelier_runner.py` adds LangGraph's `messages` stream mode, unless `GRELAY_STREAM_TOKENS=0`. That makes models stream;
+* `graphelier_runner.py` adds LangGraph's `messages` stream mode, unless `GRAPHLR_STREAM_TOKENS=0`. That makes models stream;
   the
   loop ignores those chunks.
-* The runner sets `GRELAY_STREAM_TOKENS=0` when a guardrail names personal data (see "Guardrails" in model.md).
+* The runner sets `GRAPHLR_STREAM_TOKENS=0` when a guardrail names personal data (see "Guardrails" in model.md).
 * The tracer's `on_llm_new_token` batches pieces (12 characters or a newline) into `llm_token {node, text}` events.
 * `RunState::streaming` holds each node's text so far: re-scrubbed as a whole after every piece, the last `STREAM_KEEP`
   characters kept. `llm_start` / `llm_end` / `llm_error` and `reset` clear it.
@@ -133,7 +133,7 @@ failed call is open by default and never folds away; when a node ran more than `
 resets them). `RunLine::call` (`CallInfo`) keeps duration, tokens and model / tool name as numbers: use it, never parse
 titles.
 **Text sizes in events:** the tracer clips prompts, replies, tool input and output by `graphelier_run._event_chars`:
-`GRELAY_EVENT_CHARS` (0 = whole), unset = 600 (system / user prompts 20 000), so CI logs stay small. `runview::run_env`
+`GRAPHLR_EVENT_CHARS` (0 = whole), unset = 600 (system / user prompts 20 000), so CI logs stay small. `runview::run_env`
 sets 0 for Graphelier's runs unless the Environment sets it. Anything that draws a log text must cut it itself
 (`runlog::block`, `activity::block`).
 Everything from the runner goes through `RunState::ingest` (`scrub.rs`) before `apply_event`: **never log a secret**.
@@ -184,7 +184,7 @@ old tool results cleared";
 has `tokens_cached`; the Input tokens tile shows the cached share. `RunState::rail` lists the workflow's nodes with
 their state; `node_filter` limits the
 log to one of them. **Responses API option** (Run tab -> Run options, `RunState::responses_api`, remembered in the tab's
-profile, as Mock / Live is): `start_run` adds `GRELAY_OPENAI_RESPONSES=1`
+profile, as Mock / Live is): `start_run` adds `GRAPHLR_OPENAI_RESPONSES=1`
 to the spawn environment only (it is not one of the user's variables and stays out of the log's variable list);
 `graphelier_runner.py`
 `install_responses_api` then wraps `init_chat_model` so OpenAI / Azure OpenAI models get `use_responses_api=True` unless
@@ -192,7 +192,7 @@ the code sets it.
 Live runs only; models built another way (`ChatOpenAI(...)` directly) are not touched, and generated code stays free of
 it.
 **Pause and retry** (`graphelier_runner.py`, `runview.rs`): the runner streams LangGraph's `checkpoints` mode (a checkpointer
-is injected with `app.checkpointer = InMemorySaver()` when the graph has none; `GRELAY_CHECKPOINTS=0` or a LangGraph
+is injected with `app.checkpointer = InMemorySaver()` when the graph has none; `GRAPHLR_CHECKPOINTS=0` or a LangGraph
 without that mode turns it off, and the `start` event says `controls`). Stdin lines starting with U+001E are JSON
 control commands (`pause`, `resume{step}`, `retry{checkpoint, step, env}`); every other line is a reply (`Handle::reply`
 strips U+001E). A `Control` thread reads stdin so `pause` works while a node runs; the main thread holds *between*
@@ -229,7 +229,7 @@ lines and node durations show when the work happened, not when a frame read the 
 used to show 0 s nodes). Add new event kinds there, with a test feeding JSON lines to `apply_event`.
 
 Tracing: `graphelier_runner.py` adds `langfuse.langchain.CallbackHandler` to the run `config["callbacks"]` when both
-`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`GRELAY_LANGFUSE=0` disables it), and calls
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are in the environment (`GRAPHLR_LANGFUSE=0` disables it), and calls
 `get_client().flush()` after the last event (the process is short-lived). It degrades to a stderr message if the
 package is missing, never to a failed run. `langfuse_callbacks` first asks `server_problem` (a TCP connect, 3 s, skipped
 behind a proxy): when nothing accepts the connection it says so and the run is not traced. `warn_unreachable_models`
@@ -278,7 +278,7 @@ tool input, `[exit code N]` outcome
 
 ### `src/runreport.rs`
 
-pure functions of `RunState`: `timeline` (lanes, bars, call marks), `summary` / `compare_totals` / `compare_nodes` /
+pure functions of `RunState`: `timeline` (lanes, bars with the wait for a person from `LogGroup::waits_from`, call marks), `summary` / `compare_totals` / `compare_nodes` /
 `compare_state`, `trace_json`
 
 ### `src/runpanes.rs`

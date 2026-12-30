@@ -38,7 +38,7 @@ Prompts, notes and code are kept in their own files only when they are long or s
 ## Single-file workflows
 
 An older workflow saved as one file, `<name>.graphelier.json`, still opens and saves as that one file. Use
-**Export > Runner project (folder)** or `grelay --export-project` to turn it into a project folder.
+**Export > Runner project (folder)** or `graphlr --export-project` to turn it into a project folder.
 
 ## Imported Python
 

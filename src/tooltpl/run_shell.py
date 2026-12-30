@@ -7,18 +7,18 @@ import threading
 import time
 
 # Everything here is configured from the environment (the workflow's Environment table), nothing is baked in:
-#   GRELAY_SHELL_TIMEOUT (default 180 s), GRELAY_SHELL_MAX_TIMEOUT (900 s), GRELAY_SHELL_POLICY=off, GRELAY_SHELL_DENY_EXTRA (comma separated regexes
-#   matched against the whole command), GRELAY_SHELL_KEEP_ENV (comma separated names of variables the command may see),
-#   GRELAY_SHELL_TEST_TIMEOUT (off): the most seconds a run of selected tests may take, whatever the model asks for: a few
+#   GRAPHLR_SHELL_TIMEOUT (default 180 s), GRAPHLR_SHELL_MAX_TIMEOUT (900 s), GRAPHLR_SHELL_POLICY=off, GRAPHLR_SHELL_DENY_EXTRA (comma separated regexes
+#   matched against the whole command), GRAPHLR_SHELL_KEEP_ENV (comma separated names of variables the command may see),
+#   GRAPHLR_SHELL_TEST_TIMEOUT (off): the most seconds a run of selected tests may take, whatever the model asks for: a few
 #   tests that take minutes hang. A whole suite keeps the limits above.
-#   GRELAY_SHELL_HEAD_BYTES (16000) / GRELAY_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
-#   GRELAY_SHELL_LINE_CHARS (1500): a longer line keeps its start and its end (a compiler prints its whole command in one).
-#   GRELAY_SHELL_REPEAT (3): the same command run this many times with no file changed, and the next one is not run; 0 = off.
+#   GRAPHLR_SHELL_HEAD_BYTES (16000) / GRAPHLR_SHELL_TAIL_BYTES (48000): how much of the output the model sees.
+#   GRAPHLR_SHELL_LINE_CHARS (1500): a longer line keeps its start and its end (a compiler prints its whole command in one).
+#   GRAPHLR_SHELL_REPEAT (3): the same command run this many times with no file changed, and the next one is not run; 0 = off.
 #   The same command: also when only the names of the temporary files it writes differ, if the output stayed the same.
-#   GRELAY_SHELL_SAME_FAILURE (4): a failure that comes back in this many runs, with files changed in between, gets a note
+#   GRAPHLR_SHELL_SAME_FAILURE (4): a failure that comes back in this many runs, with files changed in between, gets a note
 #   to stop trying variations and trace the value to the line that builds it; 0 = off.
-head_bytes, tail_bytes = env_limit("GRELAY_SHELL_HEAD_BYTES", 16000), env_limit("GRELAY_SHELL_TAIL_BYTES", 48000)
-line_chars = env_limit("GRELAY_SHELL_LINE_CHARS", 1500)
+head_bytes, tail_bytes = env_limit("GRAPHLR_SHELL_HEAD_BYTES", 16000), env_limit("GRAPHLR_SHELL_TAIL_BYTES", 48000)
+line_chars = env_limit("GRAPHLR_SHELL_LINE_CHARS", 1500)
 git_allowed = {"status", "diff", "log", "show", "blame", "ls-files", "grep", "rev-parse", "describe", "shortlog", "cat-file", "ls-tree", "show-ref", "rev-list", "name-rev", "diff-tree", "diff-index", "check-ignore", "version", "help"}
 git_opts_with_arg = {"-C", "--git-dir", "--work-tree", "--namespace"}
 git_bad_opts = ("-c", "--config-env", "--exec-path")
@@ -37,7 +37,7 @@ wrapper_positionals = {"timeout": 1, "gtimeout": 1, "flock": 1, "script": 1, "ta
 wrapper_shell_opts = {"env": {"-S", "--split-string"}, "script": {"-c", "--command"}, "flock": {"-c", "--command"}}
 shell_string_wrappers = {"watch"}
 shells = {"bash", "sh", "zsh", "dash", "ksh"}
-cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b|(?i:application\\?[ ]support/(?:relay|graphelier))\b|\.config/(?:relay|graphelier)\b|(~\w*|\$\{?HOME\}?[\"']?|/(Users|home)/[^/\s\"']+|/root)/\.(?:relay|graphelier)(?![\w.-])|\.(?:relay|graphelier)/settings\b|\bG?RELAY_CONFIG_DIR\b)")
+cred_paths = re.compile(r"(\.ssh\b|\.aws\b|\.config/gh\b|\.netrc\b|\.gnupg\b|\.git-credentials|\.docker/config|\.kube/|\.config/gcloud|Library/Keychains|\bid_(rsa|ed25519|ecdsa)\b|(?i:application\\?[ ]support/(?:relay|graphelier))\b|\.config/(?:relay|graphelier)\b|(~\w*|\$\{?HOME\}?[\"']?|/(Users|home)/[^/\s\"']+|/root)/\.(?:relay|graphelier)(?![\w.-])|\.(?:relay|graphelier)/settings\b|\b(?:GRAPHLR_|RELAY_)CONFIG_DIR\b)")
 git_state_paths = re.compile(r"\.git(/(config|hooks|info)\b|attributes\b|modules\b)", re.IGNORECASE)
 write_hint = re.compile(r"(>|\btee\b|\bsed\b.*\s-i|\bcp\b|\bmv\b|\bln\b|\btouch\b|\bchmod\b|\binstall\b|\bdd\b|\bmkdir\b|\bgit\s+(-C\s+\S+\s+)?config\b|\b(python3?|perl|ruby|node|php|awk|sh|bash|zsh|dash|ksh)\b)")
 secret_word = re.compile(r"(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|DSN|DATABASE_URL)", re.I)
@@ -507,14 +507,14 @@ def check_git(toks):
 
 def check_policy(cmd, depth=0):
     """A refusal reason, or None when the command is allowed."""
-    if setting("GRELAY_SHELL_POLICY").lower() in ("off", "0", "false", "no"):
+    if setting("GRAPHLR_SHELL_POLICY").lower() in ("off", "0", "false", "no"):
         return None
     if depth > 4:
         return "commands nested too deeply to check"
     if depth == 0:
-        for rx in filter(None, (r.strip() for r in setting("GRELAY_SHELL_DENY_EXTRA").split(","))):
+        for rx in filter(None, (r.strip() for r in setting("GRAPHLR_SHELL_DENY_EXTRA").split(","))):
             if re.search(rx, cmd):
-                return f"matches GRELAY_SHELL_DENY_EXTRA pattern {rx!r}"
+                return f"matches GRAPHLR_SHELL_DENY_EXTRA pattern {rx!r}"
         for t in tokens(cmd):
             if t.startswith(("--exclude=", "--exclude-dir=", "--glob=!", "!")):
                 continue  # leaving a secrets file out of a search reads nothing
@@ -631,8 +631,8 @@ def seconds(name, default):
 
 def child_env():
     """An allowlist: toolchain variables only, so API keys and tokens never reach the command (a name that looks secret is dropped even if
-    allowed). GRELAY_SHELL_KEEP_ENV=NAME1,NAME2 adds variables the command needs."""
-    keep = {k.strip() for k in setting("GRELAY_SHELL_KEEP_ENV").split(",") if k.strip()}
+    allowed). GRAPHLR_SHELL_KEEP_ENV=NAME1,NAME2 adds variables the command needs."""
+    keep = {k.strip() for k in setting("GRAPHLR_SHELL_KEEP_ENV").split(",") if k.strip()}
     env = {k: v for k, v in os.environ.items() if k in keep or ((k in env_allow or k.startswith(env_allow_prefix)) and not secret_word.search(k))}
     for k, v in (("NO_COLOR", "1"), ("CI", "1"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat"), ("PAGER", "cat")):
         env.setdefault(k, v)
@@ -921,7 +921,7 @@ failure_line = re.compile(r"(?:\.\w+:\d+(?::\d+)?:.*\b(?:error|failure)\b)|^\s*F
 def stuck_note(out, state):
     """A note when one failure has come back again and again although files changed in between: each try was a new one, so
     the repeat guards see nothing, yet none of the edits reached the cause."""
-    limit = int(seconds("GRELAY_SHELL_SAME_FAILURE", 4))
+    limit = int(seconds("GRAPHLR_SHELL_SAME_FAILURE", 4))
     if not limit or state is None:  # not a git repository: edits cannot be told apart from reruns
         return ""
     seen = sys.__dict__.setdefault("_relay_shell_failures", {})
@@ -949,16 +949,16 @@ def run():
     if reason:
         return f"error: refused by shell policy: {reason}"
     what = write_reason(cmd)
-    if what and setting("GRELAY_SHELL_POLICY").lower() not in ("off", "0", "false", "no"):
+    if what and setting("GRAPHLR_SHELL_POLICY").lower() not in ("off", "0", "false", "no"):
         return f"error: refused: this command changes files ({what}). Nothing was run. Change files with edit_file or write_file, which check the result; to check a file use a command that only reads it."
     if escaped_quote(cmd):
         return "error: not run: the command has a backslash before a double quote outside quotes (\\\"). The shell passes that as a literal quote character and splits the arguments (`grep -E \\\"a|b\\\"` becomes several words). Write plain quotes: `grep -E \"a|b\"` or `grep -E 'a|b'`."
-    limit = max(1, min(timeout or seconds("GRELAY_SHELL_TIMEOUT", 180), seconds("GRELAY_SHELL_MAX_TIMEOUT", 900)))
+    limit = max(1, min(timeout or seconds("GRAPHLR_SHELL_TIMEOUT", 180), seconds("GRAPHLR_SHELL_MAX_TIMEOUT", 900)))
     tests = test_run(cmd)
-    if tests == "some" and (most := seconds("GRELAY_SHELL_TEST_TIMEOUT", 0)):
+    if tests == "some" and (most := seconds("GRAPHLR_SHELL_TEST_TIMEOUT", 0)):
         limit = max(1, min(limit, most))
     seen = sys.__dict__.setdefault("_relay_shell_history", {})  # per process: the same command again and again is a loop
-    again = seconds("GRELAY_SHELL_REPEAT", 3)
+    again = seconds("GRAPHLR_SHELL_REPEAT", 3)
     key = (root, scratch_names(cmd), limit)
     last = seen.get(key)  # the last few commands are remembered, so that two that take turns are seen too
     before = workspace() if again and last else None  # only a repeat needs it
@@ -979,7 +979,7 @@ def run():
     if code == 0 and not ended and re.search(r"(?m)command not found|: No such file or directory|\bsyntax error\b|^\S*sh: \d+: (?:.*: not found$|Syntax error)", out):
         text += "\n[note: the output shows an error although the exit code is 0: a pipeline (`a | b`) reports only the last command's code. Fix the command before relying on this result.]"
     n = last["n"] + 1 if last and last["out"] == text else 1
-    state = workspace() if again or seconds("GRELAY_SHELL_SAME_FAILURE", 4) else None
+    state = workspace() if again or seconds("GRAPHLR_SHELL_SAME_FAILURE", 4) else None
     shape = (code, re.sub(r"\d+", "#", text))  # the result up to times and counts
     seen.pop(key, None)
     seen[key] = {"cmd": cmd, "out": text, "code": code, "n": n, "runs": last["runs"] + 1 if unchanged else 1,

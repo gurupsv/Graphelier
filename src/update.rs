@@ -25,7 +25,7 @@ const RETRY: f64 = 3600.0;
 const MAX_BYTES: u64 = 300_000_000;
 /// Where the installer puts the app (`build_production.sh`, `package_pkg`), wherever this program runs from.
 const INSTALLED_APP: &str = "/Applications/Graphelier.app";
-/// `grelay --reopen N PATH...` opens these workflows with number N (from 0) in front: how a restart gets its tabs back.
+/// `graphlr --reopen N PATH...` opens these workflows with number N (from 0) in front: how a restart gets its tabs back.
 const REOPEN: &str = "--reopen";
 /// What the new version is started with. Set when the window has closed for a restart.
 static RESTART: OnceLock<Vec<OsString>> = OnceLock::new();
@@ -329,7 +329,7 @@ fn due(checked: u64, now: u64) -> bool {
     checked > now || now - checked >= DAY
 }
 
-/// `GRELAY_UPDATE_CHECK=0` turns the daily check off, whatever the switch says (for computers someone else manages).
+/// `GRAPHLR_UPDATE_CHECK=0` turns the daily check off, whatever the switch says (for computers someone else manages).
 fn turned_off(value: Option<String>) -> bool {
     value.is_some_and(|v| v.trim() == "0")
 }
@@ -499,7 +499,7 @@ impl App {
             return;
         }
         self.update.next_look = now + 60.0;
-        if self.config.update_auto && !turned_off(crate::brand::shell("GRELAY_UPDATE_CHECK")) && due(self.config.update_checked, crate::history::unix_now()) {
+        if self.config.update_auto && !turned_off(crate::brand::shell("GRAPHLR_UPDATE_CHECK")) && due(self.config.update_checked, crate::history::unix_now()) {
             self.update.next_look = now + RETRY;
             self.start_update_job(Job::Check { asked: false });
         }
@@ -553,8 +553,8 @@ impl App {
             });
         });
         ui.add_space(4.0);
-        if turned_off(crate::brand::shell("GRELAY_UPDATE_CHECK")) {
-            kit::hint(ui, "The daily check is off: GRELAY_UPDATE_CHECK is 0.");
+        if turned_off(crate::brand::shell("GRAPHLR_UPDATE_CHECK")) {
+            kit::hint(ui, "The daily check is off: GRAPHLR_UPDATE_CHECK is 0.");
         } else if kit::check(ui, &mut self.config.update_auto, "Check for a new version once a day") {
             self.save_config(now);
         }
@@ -650,8 +650,8 @@ mod tests {
 
     #[test]
     fn only_an_app_bundle_is_updated_in_place() {
-        assert!(in_app_bundle(Path::new("/Applications/Graphelier.app/Contents/MacOS/grelay")));
-        for exe in ["/src/target/release/grelay", "/usr/local/bin/grelay", "/x/Contents/MacOS/grelay", "grelay", "/"] {
+        assert!(in_app_bundle(Path::new("/Applications/Graphelier.app/Contents/MacOS/graphlr")));
+        for exe in ["/src/target/release/graphlr", "/usr/local/bin/graphlr", "/x/Contents/MacOS/graphlr", "graphlr", "/"] {
             assert!(!in_app_bundle(Path::new(exe)), "{exe}");
         }
     }
@@ -682,7 +682,7 @@ mod tests {
         files.iter().for_each(|f| app.import_file(f, 0.0));
         app.open_graph(crate::docs::blank_graph(), "Never saved".into(), false);
         app.switch_to(app.find_doc_by_path(&files[1]).unwrap());
-        let mut args: Vec<OsString> = vec!["grelay".into()];
+        let mut args: Vec<OsString> = vec!["graphlr".into()];
         args.extend(app.reopen_list());
         std::fs::remove_file(&files[0]).unwrap(); // gone in the meantime: left out, without an error
         let (front, paths) = reopen_args(&args).unwrap();
@@ -693,8 +693,8 @@ mod tests {
         assert_eq!(new.find_doc_by_path(&files[1]), Some(new.active));
 
         let line = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(reopen_args(&line(&["grelay"])).is_none() && reopen_args(&line(&["grelay", "a.py"])).is_none());
-        assert_eq!(reopen_args(&line(&["grelay", "--reopen"])), Some((0, &[][..])));
+        assert!(reopen_args(&line(&["graphlr"])).is_none() && reopen_args(&line(&["graphlr", "a.py"])).is_none());
+        assert_eq!(reopen_args(&line(&["graphlr", "--reopen"])), Some((0, &[][..])));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -708,8 +708,8 @@ mod tests {
         let script = include_str!("../build_production.sh");
         let start = script.find("<?xml version=\"1.0\" encoding=\"UTF-8\"?>").unwrap();
         let plist = &script[start..start + script[start..].find("</plist>").unwrap() + 9];
-        std::fs::write(app.join("Contents/Info.plist"), plist.replace("$VERSION", "0.2.0").replace("$BIN", "grelay").replace("$BUNDLE_ID", "test.graphelier").replace("$APP_NAME", "Graphelier")).unwrap();
-        std::fs::copy("/usr/bin/true", app.join("Contents/MacOS/grelay")).unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), plist.replace("$VERSION", "0.2.0").replace("$BIN", "graphlr").replace("$BUNDLE_ID", "test.graphelier").replace("$APP_NAME", "Graphelier")).unwrap();
+        std::fs::copy("/usr/bin/true", app.join("Contents/MacOS/graphlr")).unwrap();
         assert_eq!(bundle_version(&app).as_deref(), Some("0.2.0"));
         assert!(!is_installed(&app, "0.2.0"), "not signed: still being copied");
         assert!(Command::new("/usr/bin/codesign").args(["--force", "--deep", "--sign", "-"]).arg(&app).stderr(Stdio::null()).status().unwrap().success());

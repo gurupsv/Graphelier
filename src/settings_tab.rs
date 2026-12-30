@@ -51,7 +51,7 @@ impl Page {
     fn subtitle(self) -> &'static str {
         match self {
             Page::General => "Where Graphelier keeps your settings on this computer.",
-            Page::Appearance => "Colours and size of the interface.",
+            Page::Appearance => "Colours, size and fonts of the interface.",
             Page::Profiles => "The variables, keys and run settings of each setup you run with locally.",
             Page::Tools => "Tools you keep on this computer, with versions, to use in any workflow.",
             Page::Share => "Export and import tools and MCP servers, to share a setup with your team.",
@@ -95,6 +95,7 @@ pub struct SettingsState {
     /// What the move of the settings folder at start-up left open, shown on the Files page.
     folder_note: String,
     reset_confirm: bool,
+    pub fonts: crate::fontpage::FontPage,
     pub prof: crate::profiles::ProfileUi,
     pub share: crate::sharepage::ShareUi,
     /// The installation into Graphelier's own environment: running, or the last one of this session.
@@ -107,7 +108,7 @@ pub struct SettingsState {
 impl Default for SettingsState {
     fn default() -> Self {
         let (tx, rx) = channel();
-        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, folder_note: String::new(), reset_confirm: false, prof: Default::default(), share: Default::default(), venv: None, venv_result: None, venv_base: String::new() }
+        SettingsState { open: false, active: false, page: Page::General, add_label: String::new(), add_path: String::new(), detected: None, checks: HashMap::new(), tx, rx, files: None, folder_note: String::new(), reset_confirm: false, fonts: Default::default(), prof: Default::default(), share: Default::default(), venv: None, venv_result: None, venv_base: String::new() }
     }
 }
 
@@ -234,6 +235,17 @@ impl App {
         });
         kit::hint(ui, "Auto follows your system's light or dark setting, also while Graphelier is open. The Run viewer follows the same choice.");
         kit::separator(ui);
+        kit::section(ui, "Tint");
+        ui.horizontal_wrapped(|ui| {
+            for choice in Tint::ALL {
+                if kit::swatch_chip(ui, choice.label(), choice.colors(crate::theme::is_dark()), self.config.tint == choice) && self.config.tint != choice {
+                    self.config.tint = choice;
+                    self.save_config(now);
+                }
+            }
+        });
+        kit::hint(ui, "The colour of the interface. Every tint has a light and a dark version. The app icon stays the same.");
+        kit::separator(ui);
         kit::section(ui, "Text size");
         ui.horizontal(|ui| {
             for choice in TextSize::ALL {
@@ -244,6 +256,8 @@ impl App {
             }
         });
         kit::hint(ui, "Medium is the standard size. The whole interface scales with the text, so that everything stays in proportion.");
+        kit::separator(ui);
+        self.fonts_section(ui, now);
     }
 
     fn general_page(&mut self, ui: &mut Ui, now: f64) {
@@ -278,12 +292,12 @@ impl App {
                 kit::hint(ui, "The export keeps names, non-secret values and choices, and leaves every secret value out. Share that one.");
             }
             None => {
-                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set GRELAY_CONFIG_DIR to a folder you own.");
+                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set GRAPHLR_CONFIG_DIR to a folder you own.");
             }
         }
         kit::separator(ui);
         kit::section(ui, "What is kept here");
-        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the daily update check, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
+        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance, tint, fonts and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the daily update check, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
         kit::separator(ui);
         kit::section(ui, "Reset");
         if !self.settings_tab.reset_confirm {
@@ -720,7 +734,7 @@ impl App {
         for row in &rows {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&row.what).strong().semi(ui).size(12.0).color(pal().ink));
+                    // The size and the button first: what is left is for the description, which is cut when it is longer.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add_enabled(row.size.is_some(), egui::Button::new(RichText::new("Reveal").size(11.0).color(pal().muted)).fill(pal().panel).stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(cr(5.0))).clicked() {
                             if let Err(e) = reveal(&row.path) {
@@ -733,6 +747,9 @@ impl App {
                             None => "not there yet".to_string(),
                         };
                         ui.label(RichText::new(size).size(11.0).color(pal().muted));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(&row.what).strong().semi(ui).size(12.0).color(pal().ink)).truncate());
+                        });
                     });
                 });
                 ui.label(RichText::new(row.path.display().to_string()).monospace().size(11.0).color(pal().muted));

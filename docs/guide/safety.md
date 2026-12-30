@@ -19,7 +19,7 @@ and what you should check.
 
 - **Keys live in `~/.graphelier/settings.json`, as plain text.** Only your user account can read the file, but anyone
   with access to your account can. Do not print, paste or share it. To see your settings without secret values, run
-  `grelay --show-settings`, or use **Export without secrets** on the settings page.
+  `graphlr --show-settings`, or use **Export without secrets** on the settings page.
 - **Secret values never go into project files or exported Python.** Mark a variable **secret** in the environment, and
   its value stays out of the workflow, the exported code and the project's `.env.example`, which lists only names.
 - **Run logs hide secrets.** Everything a run prints passes a filter first. Values of secret variables, common key
@@ -53,7 +53,7 @@ removed from run logs, saved runs, CI output and Langfuse traces. See [Guardrail
 ## Update checks
 
 - **Once a day Graphelier asks GitHub for its newest release.** GitHub sees your internet address, as for any visit. Graphelier
-  sends no name, settings or workflow. Turn it off under **Settings > General**, or with `GRELAY_UPDATE_CHECK=0`.
+  sends no name, settings or workflow. Turn it off under **Settings > General**, or with `GRAPHLR_UPDATE_CHECK=0`.
 - **Nothing is downloaded or installed until you click.** The installer comes only from Graphelier's own releases, over an
   encrypted connection, and is removed if its checksum differs from the one in the release.
 - **The checksum finds a damaged download, not a false release.** The installer is not signed by a registered developer yet.
