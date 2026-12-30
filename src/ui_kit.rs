@@ -1,12 +1,13 @@
 //! Small form widgets shared by the inspector, the "State & tools" page and the run console.
 //! Every editor returns `true` when the value changed.
 
-use egui::{Color32, FontId, RichText, Stroke, TextEdit, Ui};
+use egui::{Color32, FontId, Response, RichText, Stroke, TextEdit, Ui};
 
 use crate::theme::*;
 
-pub fn label(ui: &mut Ui, s: &str) {
-    ui.label(RichText::new(s).size(11.5).medium(ui).color(pal().ink));
+/// A caption. Give it to a field with `labelled_by`, so that a screen reader says what the field is for.
+pub fn label(ui: &mut Ui, s: &str) -> Response {
+    ui.label(RichText::new(s).size(11.5).medium(ui).color(pal().ink))
 }
 
 pub fn hint(ui: &mut Ui, s: &str) {
@@ -33,33 +34,54 @@ pub fn separator(ui: &mut Ui) {
     ui.add_space(8.0);
 }
 
-/// One-line text field with a caption above it.
-pub fn field(ui: &mut Ui, caption: &str, value: &mut String, mono: bool) -> bool {
-    label(ui, caption);
-    line(ui, value, mono)
+/// Gives a field that has no caption of its own a name for a screen reader.
+pub fn name(field: &Response, name: &str) {
+    field.ctx.accesskit_node_builder(field.id, |node| node.set_label(name));
 }
 
-pub fn line(ui: &mut Ui, value: &mut String, mono: bool) -> bool {
-    line_before(ui, value, mono, 0.0)
+/// One-line text field with a caption above it.
+pub fn field(ui: &mut Ui, caption: &str, value: &mut String, mono: bool) -> bool {
+    let caption = label(ui, caption);
+    one_line(ui, value, mono, 0.0).labelled_by(caption.id).changed()
+}
+
+/// One-line text field; `spoken` is what a screen reader calls it.
+pub fn line(ui: &mut Ui, spoken: &str, value: &mut String, mono: bool) -> bool {
+    line_before(ui, spoken, value, mono, 0.0)
 }
 
 /// The width a "Remove" button takes at the end of a row.
 pub const REMOVE_W: f32 = 66.0;
 
 /// A one-line text field that leaves `room` points of the row for the widget that follows it.
-pub fn line_before(ui: &mut Ui, value: &mut String, mono: bool, room: f32) -> bool {
+pub fn line_before(ui: &mut Ui, spoken: &str, value: &mut String, mono: bool, room: f32) -> bool {
+    let field = one_line(ui, value, mono, room);
+    name(&field, spoken);
+    field.changed()
+}
+
+fn one_line(ui: &mut Ui, value: &mut String, mono: bool, room: f32) -> Response {
     let font = if mono { FontId::monospace(11.5) } else { FontId::proportional(12.0) };
     let width = (ui.available_width() - room).max(40.0);
-    ui.add(TextEdit::singleline(value).font(font).text_color(pal().ink).desired_width(width)).changed()
+    ui.add(TextEdit::singleline(value).font(font).text_color(pal().ink).desired_width(width))
 }
 
 /// Multi-line text area with a caption above it.
 pub fn area(ui: &mut Ui, caption: &str, value: &mut String, rows: usize, mono: bool) -> bool {
-    if !caption.is_empty() {
-        label(ui, caption);
-    }
+    let caption = label(ui, caption);
+    many_lines(ui, value, rows, mono).labelled_by(caption.id).changed()
+}
+
+/// [`area`] without a visible caption; `spoken` is what a screen reader calls it.
+pub fn bare_area(ui: &mut Ui, spoken: &str, value: &mut String, rows: usize, mono: bool) -> bool {
+    let field = many_lines(ui, value, rows, mono);
+    name(&field, spoken);
+    field.changed()
+}
+
+fn many_lines(ui: &mut Ui, value: &mut String, rows: usize, mono: bool) -> Response {
     let font = if mono { FontId::monospace(11.5) } else { FontId::proportional(12.0) };
-    ui.add(TextEdit::multiline(value).font(font).text_color(pal().ink).desired_rows(rows).desired_width(f32::INFINITY).lock_focus(true)).changed()
+    ui.add(TextEdit::multiline(value).font(font).text_color(pal().ink).desired_rows(rows).desired_width(f32::INFINITY).lock_focus(true))
 }
 
 pub fn check(ui: &mut Ui, value: &mut bool, text: &str) -> bool {

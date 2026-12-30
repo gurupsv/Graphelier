@@ -10,7 +10,7 @@ Every variable Graphelier, its runner and its exported code read. How to set the
 wins. Versions 0.1.0 to 0.1.4 used another prefix, which is not read any more: see [Upgrading](../guide/upgrading.md). A Python
 module only knows the names of the version that exported it: export it again to use the new ones.
 
-*Add variable…* in **State & tools > Environment** offers these as presets, such as *Fallback models*, *Summarise long
+*Add variable…* in **State & tools > Variables** offers these as presets, such as *Fallback models*, *Summarise long
 conversations* and *Durable checkpoints*. Every `GRAPHLR_…` variable here is offered except these, which are read when
 Graphelier starts, are set by Graphelier itself, or are switches kept out on purpose (type them by hand if you need them):
 `GRAPHLR_RUN_MODE`, `GRAPHLR_UPDATE_CHECK`, `GRAPHLR_CONFIG_DIR`, `GRAPHLR_PROJECT_DIR`, `GRAPHLR_SHELL_POLICY` (`off` turns

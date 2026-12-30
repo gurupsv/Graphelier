@@ -2,7 +2,7 @@
 
 use egui::{pos2, vec2, Align2, CursorIcon, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
-use crate::app::{border_line, button, App, Sel};
+use crate::app::{border_line, button, describe, App, Sel};
 use crate::icons::{self, Icon};
 use crate::model::{Kind, GRID};
 use crate::theme::*;
@@ -18,7 +18,7 @@ impl App {
     pub(crate) fn show_library_button(&mut self, ui: &mut Ui, canvas: Rect) {
         let p = ui.painter_at(canvas);
         let b = Rect::from_min_size(pos2(canvas.left() + 20.0, canvas.top() + 27.0), vec2(30.0, 28.0));
-        let resp = button(ui, b, "open_library");
+        let resp = button(ui, b, "open_library", "Show node library");
         p.rect_filled(b, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
         p.rect_stroke(b, cr(6.0), Stroke::new(1.0, pal().border), StrokeKind::Inside);
         icons::paint(&p, Icon::SidebarLeft, b.center(), 16.0, pal().muted);
@@ -42,7 +42,7 @@ impl App {
         text(&p, pos2(x0, r.top() + 44.0 + 8.5), Align2::LEFT_CENTER, "Drag blocks onto the canvas", 12.0, W::Regular, false, pal().muted);
 
         let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, r.top() + 29.0), vec2(24.0, 24.0));
-        let cresp = button(ui, collapse, "collapse_library");
+        let cresp = button(ui, collapse, "collapse_library", "Hide node library");
         if cresp.hovered() {
             p.rect_filled(collapse, cr(5.0), pal().surface);
         }
@@ -135,6 +135,10 @@ impl App {
                     let resp = ui
                         .interact(card, ui.scope_id().with(("lib", kind.label())), Sense::click_and_drag())
                         .on_hover_cursor(CursorIcon::Grab);
+                    describe(&resp, egui::Role::Button, &format!("Add {}: {}", kind.label(), kind.subtitle()), None);
+                    if resp.gained_focus() {
+                        resp.scroll_to_me(None);
+                    }
                     let hot = resp.hovered() || self.lib_drag == Some(kind);
                     p.rect_filled(card, cr(7.0), if hot { pal().surface } else { pal().panel });
                     p.rect_stroke(card, cr(7.0), Stroke::new(1.0, if hot { pal().label_border } else { pal().border }), StrokeKind::Inside);

@@ -12,7 +12,7 @@ use crate::json::{self, Value};
 use crate::brand;
 use crate::model::PROJECT_DIR_VAR;
 
-const SHARED_FILE_VAR: &str = "LLM_SHARED_PROMPT_FILE";
+pub(crate) const SHARED_FILE_VAR: &str = "LLM_SHARED_PROMPT_FILE";
 use crate::runner::{Handle, Msg};
 use crate::scrub::Scrubber;
 use crate::theme::*;

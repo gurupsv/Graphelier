@@ -23,7 +23,7 @@ writes them to disk only when a checkpoint address is set. See
 never changed; the export is a new file. See [Exporting Python](../guide/projects.md#exporting-python).
 
 **Environment** — The variables a workflow and its runs read: API keys, model names and limits. Stored in
-**State & tools > Environment** and in your profiles. See [Environment variables](environment.md).
+**State & tools > Variables** and in your profiles. See [Environment variables](environment.md).
 
 **Guardrail** — A rule that keeps personal data from the model, and can stop a run. See
 [Guardrails](../guide/building-workflows.md#guardrails).

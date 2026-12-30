@@ -5,10 +5,10 @@ use egui::{
     StrokeKind, Ui, Vec2,
 };
 
-use crate::app::{button, App, Connecting, NodeDrag, Sel, Tab, Tool};
+use crate::app::{button, describe, toggle_button, App, Connecting, NodeDrag, Sel, Tab, Tool};
 use crate::icons::{self, Icon};
 use crate::library::draw_tile;
-use crate::model::{EdgeKind, Graph, Kind, Node, NodeId, GRID};
+use crate::model::{EdgeKind, GRID, Graph, Kind, Node, NodeId, Place};
 use crate::route::{self, segment_meets};
 use crate::runview::NodeRun;
 use crate::theme::*;
@@ -448,7 +448,7 @@ fn draw_simple_face(p: &Painter, n: &Node, rect: Rect) -> bool {
 }
 
 /// `name`, cut short with an ellipsis until `width_of` says it fits in `room`.
-fn shorten(name: &str, room: f32, width_of: &dyn Fn(&str) -> f32) -> String {
+pub(crate) fn shorten(name: &str, room: f32, width_of: &dyn Fn(&str) -> f32) -> String {
     if width_of(name) <= room {
         return name.to_string();
     }
@@ -521,8 +521,8 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
             NodeRun::Failed => (pal().danger, pal().danger_soft),
         };
         let c = pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z);
-        p.circle_filled(c, 7.0 * z, ring);
         if st == NodeRun::Running {
+            p.circle_filled(c, 7.0 * z, ring);
             // A spinner: an arc that turns.
             let a0 = (now * 5.0) as f32;
             let pts: Vec<Pos2> = (0..=14).map(|i| {
@@ -531,7 +531,7 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
             }).collect();
             p.add(egui::Shape::line(pts, Stroke::new((1.8 * z).max(1.2), col)));
         } else {
-            p.circle_filled(c, 4.0 * z, col);
+            run_badge(p, st, c, (7.0 * z).max(5.5), col);
         }
     }
     if let (true, Some(what)) = (running && z >= 0.55, activity) {
@@ -547,6 +547,20 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
         icons::paint(p, Icon::Dots, pos2(rect.right() - 13.0 * z - 8.0 * z, cy), 16.0 * z, pal().muted);
     }
     cut
+}
+
+/// The narrowest canvas that still shows the minimap.
+const MINIMAP_FROM_WIDTH: f32 = 640.0;
+
+/// Where the mark of a node with a problem sits: on its top left corner, so it covers neither the tile nor the run badge.
+fn problem_spot(rect: Rect, z: f32) -> Rect {
+    Rect::from_center_size(rect.min + vec2(4.0, 4.0) * z, Vec2::splat((15.0 * z).max(11.0)))
+}
+
+/// A warning triangle on a disc: a shape of its own, so it does not depend on its colour.
+fn draw_problem_mark(p: &Painter, spot: Rect) {
+    p.circle_filled(spot.center(), spot.width() / 2.0 + 1.0, pal().panel);
+    icons::paint(p, Icon::Alert, spot.center(), spot.width(), pal().danger);
 }
 
 impl App {
@@ -616,7 +630,9 @@ impl App {
         let to_screen = |w: Pos2| pos2(origin.x + w.x * z, origin.y + w.y * z);
 
         // Background interaction first, so everything drawn later sits above it.
-        let bg = ui.interact(r, ui.scope_id().with("canvas_bg"), Sense::click_and_drag());
+        // not focusable: a ring around the whole canvas would say nothing
+        let bg = ui.interact(r, ui.scope_id().with("canvas_bg"), Sense::CLICK | Sense::DRAG);
+        describe(&bg, egui::Role::Canvas, "Workflow canvas", None);
         match self.tool {
             Tool::Pan => {
                 ui.ctx().set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
@@ -774,6 +790,7 @@ impl App {
         }
 
         // Nodes (selected last so it renders on top)
+        let problems = self.graph.located_issues();
         let chosen = self.selection();
         let mut order: Vec<NodeId> = self.graph.nodes.iter().map(|n| n.id).collect();
         if let Some(sel) = self.selected_node() {
@@ -795,6 +812,17 @@ impl App {
             }
             let resp = ui.interact(hit, ui.scope_id().with(("node", *id)), Sense::click_and_drag());
             let selected = chosen.contains(id);
+            resp.widget_info(|| {
+                let run = match self.run.node_run.get(&n.ident) {
+                    Some(NodeRun::Running) => ", running",
+                    Some(NodeRun::Done) => ", done",
+                    Some(NodeRun::Waiting) => ", waiting",
+                    Some(NodeRun::Failed) => ", failed",
+                    None => "",
+                };
+                let wrong = if problems.iter().any(|(at, _)| *at == Place::Node(*id)) { ", has a problem" } else { "" };
+                egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("{} node {}{run}{wrong}", n.kind.label(), n.name))
+            });
             if resp.hovered() && connecting.is_none() {
                 ui.ctx().set_cursor_icon(match self.tool {
                     Tool::Connect => CursorIcon::Crosshair,
@@ -807,8 +835,15 @@ impl App {
             let cut = draw_node(&p, n, rect, z, selected, resp.hovered(), node_run, now, activity.as_deref());
             // where the run-status dot is; pointing at it has its own tooltip
             let badge = Rect::from_center_size(pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z), vec2(16.0, 16.0) * z.max(1.0));
+            let wrong: Vec<&str> = problems.iter().filter(|(at, _)| *at == Place::Node(*id)).map(|(_, message)| message.as_str()).collect();
+            let spot = problem_spot(rect, z);
+            if !wrong.is_empty() {
+                draw_problem_mark(&p, spot);
+                ui.interact(spot.intersect(hit), ui.scope_id().with(("problem", *id)), Sense::hover()).on_hover_text(wrong.join("\n"));
+            }
             // A card that cut its name short says it in full when pointed at.
-            if cut && connecting.is_none() && !(node_run.is_some() && resp.hover_pos().is_some_and(|q| badge.contains(q))) {
+            let on_mark = |q| (node_run.is_some() && badge.contains(q)) || (!wrong.is_empty() && spot.contains(q));
+            if cut && connecting.is_none() && !resp.hover_pos().is_some_and(on_mark) {
                 resp.clone().on_hover_ui(|ui| {
                     ui.set_max_width(340.0);
                     ui.label(RichText::new(&n.name).size(12.0).semi(ui).color(pal().ink));
@@ -906,7 +941,9 @@ impl App {
                 }
                 let cond = n.kind == Kind::Conditional;
                 let hit = Rect::from_center_size(c, vec2(22.0, 22.0));
-                let resp = ui.interact(hit, ui.scope_id().with(("out", *id, j)), Sense::drag());
+                // dragged only, so the keyboard does not stop at it
+                let resp = ui.interact(hit, ui.scope_id().with(("out", *id, j)), Sense::DRAG);
+                describe(&resp, egui::Role::Button, &format!("Output {} of {}: drag to connect", j + 1, n.name), None);
                 if resp.hovered() || resp.dragged() {
                     ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
                 }
@@ -1055,11 +1092,11 @@ impl App {
         let close = Rect::from_min_size(pos2(corner.x - 27.0, corner.y), vec2(27.0, 27.0));
         let w = measure(p, &label, 11.0, false) + 24.0;
         let offer = Rect::from_min_size(pos2(close.left() - 4.0 - w, corner.y), vec2(w, 27.0));
-        let take = button(ui, offer, "direction_offer");
+        let take = button(ui, offer, "direction_offer", &label);
         p.rect_filled(offer, cr(6.0), if take.hovered() { pal().surface } else { pal().primary_soft });
         p.rect_stroke(offer, cr(6.0), Stroke::new(1.0, pal().primary), StrokeKind::Inside);
         text(p, offer.center(), Align2::CENTER_CENTER, &label, 11.0, W::Medium, false, pal().primary);
-        let dismiss = button(ui, close, "direction_offer_close");
+        let dismiss = button(ui, close, "direction_offer_close", "Keep this direction");
         p.rect_filled(close, cr(6.0), if dismiss.hovered() { pal().surface } else { pal().panel });
         p.rect_stroke(close, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
         text(p, close.center(), Align2::CENTER_CENTER, "×", 14.0, W::Medium, false, pal().muted);
@@ -1073,45 +1110,60 @@ impl App {
     }
 
     fn canvas_overlays(&mut self, ui: &mut Ui, p: &Painter, r: Rect, now: f64) {
-        // Title block
-        // a hidden library leaves its "show" button in this corner: the title moves aside for it
-        let left = if self.library_open { 24.0 } else { 62.0 };
-        let tb = Rect::from_min_size(r.min + vec2(left, 20.0), vec2(260.0, 50.0));
-        p.rect_filled(tb, 0.0, pal().canvas);
-        text_tracked(p, pos2(tb.left(), tb.top() + 7.5), "WORKFLOW / 01", 10.0, W::Medium, true, 1.15, pal().primary);
-        // The buttons on the right sit at the same height. The name is cut short before them, so that a long one
-        // never runs under them; the room is worked out from their widths here, as they are placed below.
+        // The buttons on the right are placed from the right edge. The workflow's name sits level with them and is cut
+        // short before them, so that a long one never runs under them.
         let part = self.selection().len() > 1;
         let narrow = r.width() < 680.0;
         let (arrange_w, align_w) = (if part { 116.0 } else { 92.0 }, if narrow { 48.0 } else { 92.0 });
-        let buttons_left = r.right() - 19.0 - 115.0 - 8.0 - arrange_w - 8.0 - align_w;
-        // measured in the weight the name is drawn in (semibold is narrower than bold)
-        let name_width = |s: &str| p.layout_no_wrap(s.to_string(), egui::FontId::new(25.0, family(p.ctx(), W::Bold, false)), egui::Color32::WHITE).size().x;
-        let name = shorten(&self.workflow_name, buttons_left - 16.0 - tb.left(), &name_width);
-        text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &name, 25.0, W::Bold, false, pal().ink);
-
-        // Direction of flow (click to switch) and auto-layout
-        let lr = self.graph.settings.left_to_right;
         let pill = Rect::from_min_size(pos2(r.right() - 19.0 - 115.0, r.top() + 27.0), vec2(115.0, 27.0));
-        let resp = button(ui, pill, "orientation");
-        p.rect_filled(pill, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
-        p.rect_stroke(pill, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
-        icons::paint(p, if lr { Icon::LeftToRight } else { Icon::TopToBottom }, pill.left_center() + vec2(9.0 + 7.0, 0.0), 14.0, pal().muted);
-        text(p, pill.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, if lr { "Left to right" } else { "Top to bottom" }, 11.0, W::Medium, false, pal().muted);
-        let tip = if lr { "Switch to top to bottom (lays the graph out again)" } else { "Switch to left to right (lays the graph out again)" };
-        if resp.on_hover_text(tip).clicked() {
-            self.graph.settings.left_to_right = !lr;
-            self.auto_arrange(now);
-        }
-        // with two or more blocks selected it arranges those only
         let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - arrange_w, pill.top()), vec2(arrange_w, 27.0));
-        let resp = button(ui, arrange, "auto_layout");
-        p.rect_filled(arrange, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
-        p.rect_stroke(arrange, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+        let align = Rect::from_min_size(pos2(arrange.left() - 8.0 - align_w, pill.top()), vec2(align_w, 27.0));
+
+        // Name and version
+        // a hidden library leaves its "show" button in this corner: the title moves aside for it
+        let left = r.left() + if self.library_open { 24.0 } else { 62.0 };
+        let version = crate::chrome::version_label(&self.graph.settings.version);
+        let version_w = version.as_ref().map_or(0.0, |v| measure(p, v, 11.0, true) + 10.0);
+        // measured in the weight the name is drawn in (semibold is narrower than bold)
+        let name_width = |s: &str| p.layout_no_wrap(s.to_string(), egui::FontId::new(22.0, family(p.ctx(), W::Bold, false)), egui::Color32::WHITE).size().x;
+        let name = shorten(&self.workflow_name, align.left() - 16.0 - left - version_w, &name_width);
+        let cy = pill.center().y;
+        // the canvas colour behind the words only, so the graph shows everywhere else
+        p.rect_filled(Rect::from_min_size(pos2(left - 4.0, cy - 16.0), vec2(name_width(&name) + version_w + 8.0, 32.0)), cr(4.0), pal().canvas);
+        let end = text(p, pos2(left, cy), Align2::LEFT_CENTER, &name, 22.0, W::Bold, false, pal().ink).right();
+        if let Some(version) = version {
+            text(p, pos2(end + 10.0, cy + 2.0), Align2::LEFT_CENTER, &version, 11.0, W::Medium, true, pal().muted);
+        }
+
+        let chip = |resp: &egui::Response, rect: Rect, hot: bool| {
+            p.rect_filled(rect, cr(6.0), if hot && resp.hovered() { pal().surface } else { pal().panel });
+            p.rect_stroke(rect, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
+        };
+        // made from left to right, the order Tab walks them in
+
+        // greyed out when there is nothing to move; a short name where the canvas is narrow
+        let label = if narrow { "Align" } else { "Align to grid" };
+        let off = !crate::layout::aligned(&self.graph, &self.to_align());
+        let resp = button(ui, align, "align_to_grid", label);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, off, "Align to grid"));
+        chip(&resp, align, off);
+        text(p, align.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if off { pal().muted } else { pal().faint });
+        let tip = match (off, part) {
+            (false, _) => "Already on the grid",
+            (true, true) => "Move the selected nodes to the nearest place on the grid (Undo puts them back)",
+            (true, false) => "Move all nodes to the nearest place on the grid (Undo puts them back)",
+        };
+        if resp.on_hover_text(tip).clicked() && off {
+            self.align_to_grid(now);
+        }
+
+        // with two or more blocks selected it arranges those only
         let (label, tip) = match part {
             true => ("Arrange selection", "Arrange the selected nodes only (Undo puts them back)"),
             false => ("Auto-layout", "Arrange all nodes (Undo puts them back)"),
         };
+        let resp = button(ui, arrange, "auto_layout", label);
+        chip(&resp, arrange, true);
         text(p, arrange.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, pal().muted);
         if resp.on_hover_text(tip).clicked() {
             if part {
@@ -1121,21 +1173,18 @@ impl App {
                 self.direction_offer = direction_offer(&mut self.graph, r);
             }
         }
-        // greyed out when there is nothing to move; a short name where the canvas is narrow
-        let label = if narrow { "Align" } else { "Align to grid" };
-        let align = Rect::from_min_size(pos2(arrange.left() - 8.0 - align_w, pill.top()), vec2(align_w, 27.0));
-        let off = !crate::layout::aligned(&self.graph, &self.to_align());
-        let resp = button(ui, align, "align_to_grid");
-        p.rect_filled(align, cr(6.0), if off && resp.hovered() { pal().surface } else { pal().panel });
-        p.rect_stroke(align, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
-        text(p, align.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if off { pal().muted } else { pal().faint });
-        let tip = match (off, part) {
-            (false, _) => "Already on the grid",
-            (true, true) => "Move the selected nodes to the nearest place on the grid (Undo puts them back)",
-            (true, false) => "Move all nodes to the nearest place on the grid (Undo puts them back)",
-        };
-        if resp.on_hover_text(tip).clicked() && off {
-            self.align_to_grid(now);
+
+        // Direction of flow (click to switch)
+        let lr = self.graph.settings.left_to_right;
+        let way = if lr { "Left to right" } else { "Top to bottom" };
+        let resp = button(ui, pill, "orientation", &format!("Flow direction: {way}"));
+        chip(&resp, pill, true);
+        icons::paint(p, if lr { Icon::LeftToRight } else { Icon::TopToBottom }, pill.left_center() + vec2(9.0 + 7.0, 0.0), 14.0, pal().muted);
+        text(p, pill.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, way, 11.0, W::Medium, false, pal().muted);
+        let tip = if lr { "Switch to top to bottom (lays the graph out again)" } else { "Switch to left to right (lays the graph out again)" };
+        if resp.on_hover_text(tip).clicked() {
+            self.graph.settings.left_to_right = !lr;
+            self.auto_arrange(now);
         }
         self.direction_offer_ui(ui, p, pos2(pill.right(), pill.bottom() + 8.0), now);
 
@@ -1150,8 +1199,8 @@ impl App {
         ];
         for (i, (tool, icon, tip)) in defs.iter().enumerate() {
             let b = Rect::from_min_size(tools.min + vec2(5.0 + i as f32 * 34.0, 5.0), vec2(31.0, 30.0));
-            let resp = button(ui, b, tip);
             let active = self.tool == *tool;
+            let resp = toggle_button(ui, b, tip, tip, active);
             if active {
                 p.rect_filled(b, cr(5.0), pal().primary_soft);
             } else if resp.hovered() {
@@ -1167,7 +1216,7 @@ impl App {
             Stroke::new(1.0, pal().node_border),
         );
         let fit = Rect::from_min_size(tools.min + vec2(145.0, 5.0), vec2(31.0, 30.0));
-        let fresp = button(ui, fit, "fit");
+        let fresp = button(ui, fit, "fit", "Fit to view");
         if fresp.hovered() {
             p.rect_filled(fit, cr(5.0), pal().surface);
         }
@@ -1184,8 +1233,8 @@ impl App {
         let plus = Rect::from_center_size(pos2(zr.left() + 70.0 + 7.5, cy), vec2(22.0, 24.0));
         let label = Rect::from_center_size(pos2(zr.left() + 34.0 + 13.5, cy), vec2(34.0, 24.0));
         let centre = r.center();
-        for (rect, icon, delta, id) in [(minus, Icon::Minus, -0.1_f32, "zoom_out"), (plus, Icon::Plus, 0.1, "zoom_in")] {
-            let resp = button(ui, rect, id);
+        for (rect, icon, delta, id, name) in [(minus, Icon::Minus, -0.1_f32, "zoom_out", "Zoom out"), (plus, Icon::Plus, 0.1, "zoom_in", "Zoom in")] {
+            let resp = button(ui, rect, id, name);
             if resp.hovered() {
                 p.rect_filled(rect, cr(4.0), pal().surface);
             }
@@ -1195,7 +1244,7 @@ impl App {
                 self.zoom_about(nz, centre, r);
             }
         }
-        let lresp = button(ui, label, "zoom_reset");
+        let lresp = button(ui, label, "zoom_reset", &format!("Zoom {}%: reset to 100%", (self.zoom * 100.0).round()));
         text(p, label.center(), Align2::CENTER_CENTER, &format!("{}%", (self.zoom * 100.0).round()), 11.0, W::Medium, true, pal().ink);
         if lresp.on_hover_text("Reset zoom to 100%").clicked() {
             self.zoom_about(1.0, centre, r);
@@ -1212,7 +1261,9 @@ impl App {
             (1.0, Icon::Redo, "redo", redo, format!("Redo ({ukey}Shift+Z)")),
         ] {
             let rect = Rect::from_center_size(pos2(ur.left() + 17.0 + i * 28.0, ur.center().y), vec2(24.0, 24.0));
-            let resp = button(ui, rect, id);
+            let name = if icon == Icon::Undo { "Undo" } else { "Redo" };
+            let resp = button(ui, rect, id, name);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
             if enabled && resp.hovered() {
                 p.rect_filled(rect, cr(4.0), pal().surface);
             }
@@ -1231,7 +1282,17 @@ impl App {
 
     fn minimap(&mut self, ui: &mut Ui, p: &Painter, r: Rect) {
         let card_r = Rect::from_min_size(pos2(r.right() - 16.0 - 149.0, r.bottom() - 16.0 - 101.0), vec2(149.0, 101.0));
-        if r.width() < 520.0 {
+        let z = self.zoom;
+        let vis = Rect::from_min_size(pos2(-self.pan.x / z, -self.pan.y / z), r.size() / z);
+        let mut bb = Rect::NOTHING;
+        for n in &self.graph.nodes {
+            bb = bb.union(Rect::from_min_size(n.pos, n.kind.size()));
+        }
+        // It helps to find what is out of sight. On a narrow canvas it would cover too much of the graph, and with all of
+        // the graph in view it has nothing to say (unless it is being dragged: it must not vanish under the pointer).
+        let id = ui.scope_id().with("minimap");
+        let all_in_view = !bb.is_positive() || vis.contains_rect(bb);
+        if r.width() < MINIMAP_FROM_WIDTH || (all_in_view && !ui.ctx().is_being_dragged(id)) {
             return;
         }
         card(p, card_r, 8.0);
@@ -1240,13 +1301,7 @@ impl App {
         p.rect_filled(ov, cr(4.0), pal().primary_hint);
         p.rect_stroke(ov, cr(4.0), Stroke::new(1.0, pal().label_border), StrokeKind::Inside);
 
-        let mut bb = Rect::NOTHING;
-        for n in &self.graph.nodes {
-            bb = bb.union(Rect::from_min_size(n.pos, n.kind.size()));
-        }
         let chosen = self.selection();
-        let z = self.zoom;
-        let vis = Rect::from_min_size(pos2(-self.pan.x / z, -self.pan.y / z), r.size() / z);
         if !bb.is_positive() {
             bb = vis;
         }
@@ -1265,7 +1320,9 @@ impl App {
         mp.rect_filled(vr, 0.0, pal().primary.gamma_multiply(0.055));
         mp.rect_stroke(vr, cr(2.0), Stroke::new(1.0, pal().primary), StrokeKind::Inside);
 
-        let resp = ui.interact(ov, ui.scope_id().with("minimap"), Sense::click_and_drag());
+        // a pointer control: the keyboard has nowhere to point
+        let resp = ui.interact(ov, id, Sense::CLICK | Sense::DRAG);
+        describe(&resp, egui::Role::Button, "Overview map", None);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -1275,6 +1332,28 @@ impl App {
                 self.pan = r.size() / 2.0 - vec2(w.x, w.y) * z;
             }
         }
+    }
+}
+
+/// The strokes of the sign inside a status badge of radius `r` around `c`: a tick when the node is done, two bars when it
+/// waits for an answer, a cross when it failed. The three states differ in shape, so colour is not what tells them
+/// apart. A running node has its spinner instead.
+fn run_mark(st: NodeRun, c: Pos2, r: f32) -> Vec<Vec<Pos2>> {
+    let at = |x: f32, y: f32| c + vec2(x, y) * r;
+    match st {
+        NodeRun::Done => vec![vec![at(-0.5, 0.05), at(-0.14, 0.4), at(0.52, -0.32)]],
+        NodeRun::Waiting => vec![vec![at(-0.24, -0.4), at(-0.24, 0.4)], vec![at(0.24, -0.4), at(0.24, 0.4)]],
+        NodeRun::Failed => vec![vec![at(-0.34, -0.34), at(0.34, 0.34)], vec![at(0.34, -0.34), at(-0.34, 0.34)]],
+        NodeRun::Running => vec![],
+    }
+}
+
+/// A finished or waiting status as a filled disc with its sign, in the colour of the panel so that it shows in every
+/// tint.
+pub(crate) fn run_badge(p: &Painter, st: NodeRun, c: Pos2, r: f32, col: Color32) {
+    p.circle_filled(c, r, col);
+    for line in run_mark(st, c, r) {
+        p.add(egui::Shape::line(line, Stroke::new((r * 0.27).max(1.2), pal().panel)));
     }
 }
 
@@ -1295,6 +1374,17 @@ fn card(p: &Painter, rect: Rect, radius: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_finished_or_waiting_status_has_a_shape_of_its_own() {
+        let marks: Vec<Vec<Vec<Pos2>>> = [NodeRun::Done, NodeRun::Waiting, NodeRun::Failed].into_iter().map(|st| run_mark(st, pos2(0.0, 0.0), 10.0)).collect();
+        for (i, a) in marks.iter().enumerate() {
+            assert!(!a.is_empty());
+            // inside the disc, with room for the stroke
+            assert!(a.iter().flatten().all(|p| p.to_vec2().length() < 8.0), "{a:?}");
+            assert!(marks.iter().skip(i + 1).all(|b| a != b));
+        }
+    }
 
     #[test]
     fn the_other_direction_is_offered_only_when_it_fits_clearly_larger() {

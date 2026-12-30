@@ -55,8 +55,8 @@ pub fn state_word(run: &RunState) -> Option<(&'static str, Color32)> {
     }
 }
 
-/// The dot on the Run tab: yellow and pulsing while running, an amber ring while the run waits, then green (finished),
-/// red (failed) or grey (stopped). Nothing before the first run. It stays until the next run starts.
+/// The mark on the Run tab: a yellow pulsing dot while running, an amber ring while the run waits, then a tick
+/// (finished), a cross (failed) or a grey square (stopped), each in its colour. Nothing before the first run. It stays until the next run starts.
 pub fn tab_dot(p: &egui::Painter, c: egui::Pos2, run: &RunState, now: f64) {
     match run.status {
         RunStatus::Idle => {}
@@ -70,8 +70,14 @@ pub fn tab_dot(p: &egui::Painter, c: egui::Pos2, run: &RunState, now: f64) {
             p.circle_stroke(c, 3.5, Stroke::new(1.8, pal().glyph_amber));
         }
         _ => {
-            if let Some((_, color)) = state_word(run) {
-                p.circle_filled(c, 4.0, color);
+            let Some((_, color)) = state_word(run) else { return };
+            // finished, failed and stopped also differ in shape
+            if run.status == RunStatus::Finished {
+                crate::canvas::run_badge(p, NodeRun::Done, c, 6.0, color);
+            } else if !run.stopped {
+                crate::canvas::run_badge(p, NodeRun::Failed, c, 6.0, color);
+            } else {
+                p.rect_filled(egui::Rect::from_center_size(c, egui::vec2(8.0, 8.0)), 1.0, color);
             }
         }
     }
@@ -584,6 +590,7 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
 fn fold_title(ui: &mut Ui, id: egui::Id, title: &str, preview: &str, open: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
     let resp = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::app::describe(&resp, egui::Role::Button, title, Some(open));
     let p = ui.painter();
     let cy = rect.center().y;
     chevron(p, pos2(rect.left() + 5.0, cy), open, if resp.hovered() { pal().ink } else { pal().muted });
@@ -687,6 +694,7 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
         // merely hovering grew the scroll content, which moved the rows and the pointer with them (jitter
         // while the log follows a running workflow). Interact and paint at a fixed spot instead.
         let copy = ui.interact(r, id.with("copy"), Sense::click());
+        crate::app::describe(&copy, egui::Role::Button, "Copy this entry", None);
         let col = if copy.hovered() { pal().primary.gamma_multiply(0.75) } else { pal().primary };
         let tr = text(ui.painter(), r.right_center(), Align2::RIGHT_CENTER, "copy", 11.0, W::Regular, false, col);
         ui.painter().hline(tr.x_range(), tr.bottom() + 0.5, Stroke::new(1.0, col));
@@ -706,6 +714,14 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
     let g = &run.groups[gi];
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, HEADER_H), Sense::click());
+    let spoken = match g.state {
+        GroupState::Running => format!("{}, running", g.node),
+        GroupState::Waiting => format!("{}, waiting for you", g.node),
+        GroupState::Failed => format!("{}, failed", g.node),
+        GroupState::Stopped => format!("{}, stopped", g.node),
+        GroupState::Done => g.node.clone(),
+    };
+    crate::app::describe(&resp, egui::Role::Button, &spoken, Some(open));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -790,6 +806,7 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
         let w = measure(p, label, 11.0, false) + 20.0;
         let pill = Rect::from_min_size(pos2(rect.right() - 12.0 - w, cy - 10.0), vec2(w, 20.0));
         let pr = ui.interact(pill, ui.scope_id().with(("retry", gi)), Sense::click());
+        crate::app::describe(&pr, egui::Role::Button, label, None);
         p.rect_filled(pill, cr(10.0), if pr.hovered() { pal().primary_soft } else { pal().panel });
         p.rect_stroke(pill, cr(10.0), Stroke::new(1.0, if pr.hovered() { pal().label_border } else { pal().border }), egui::StrokeKind::Inside);
         text(p, pill.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if pr.hovered() { pal().primary } else { pal().muted });
@@ -842,6 +859,7 @@ fn turn_row(ui: &mut Ui, run: &RunState, t: &Turn, open: bool, indent: f32) -> b
     let lines = &run.lines;
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TURN_H), Sense::click());
+    crate::app::describe(&resp, egui::Role::Button, &format!("Turn {}", t.n), Some(open));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -926,6 +944,7 @@ fn earlier_row(ui: &mut Ui, e: &runturn::Earlier, indent: f32) -> bool {
     let left = rect.left() + indent;
     chevron(p, pos2(left + 8.0, cy), !folded, pal().muted);
     let head = if folded { format!("{count} earlier turns ({from}–{to})") } else { format!("Earlier turns ({from}–{to})") };
+    crate::app::describe(&resp, egui::Role::Button, &head, Some(!folded));
     let r = text(p, pos2(left + 20.0, cy), Align2::LEFT_CENTER, &head, 11.5, W::Semi, false, pal().ink);
     let mut meta = vec![millis(ms)];
     if tok > 0 {
@@ -1065,22 +1084,33 @@ fn nested_row(ui: &mut Ui, run: &RunState, nested: &runturn::Nested, li: usize, 
     }
 }
 
-/// The Mock | Live switch. Returns true when the choice changed. Live is amber so it is never missed.
+/// The size of the words in the Mock | Live switch, and the space between its two halves.
+const MODE_TEXT: f32 = 11.5;
+const MODE_GAP: f32 = 3.0;
+
+/// How wide [`mode_switch`] comes out.
+pub fn mode_switch_width(ui: &Ui) -> f32 {
+    let p = ui.painter();
+    ["Mock", "Live"].iter().map(|label| measure(p, label, MODE_TEXT, false) + 2.0 * ui.spacing().button_padding.x).sum::<f32>() + MODE_GAP + 2.0
+}
+
+/// The Mock | Live switch, laid out left to right. Returns true when the choice changed. Live is amber so it is never missed.
 pub fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
     let seg = |ui: &mut Ui, label: &str, on: bool, fg: Color32, fill: Color32, tip: &str| -> bool {
         let (fg, fill, edge) = if on { (fg, fill, pal().label_border) } else { (pal().muted, pal().panel, pal().border) };
-        let b = egui::Button::new(RichText::new(label).size(11.5).strong().semi(ui).color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
-        ui.add(b).on_hover_text(tip).clicked()
+        let b = egui::Button::new(RichText::new(label).size(MODE_TEXT).strong().semi(ui).color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
+        let resp = ui.add(b);
+        crate::app::describe(&resp, egui::Role::Button, label, Some(on));
+        resp.on_hover_text(tip).clicked()
     };
     let mut changed = false;
-    ui.spacing_mut().item_spacing.x = 3.0;
-    // right to left: Live is added first so it sits at the right of Mock
-    if seg(ui, "Live", !*mock, pal().amber_text, pal().tile_amber, "Real models, using your API keys. They cost money, and tools such as bash really run.") && *mock {
-        *mock = false;
-        changed = true;
-    }
+    ui.spacing_mut().item_spacing.x = MODE_GAP;
     if seg(ui, "Mock", *mock, pal().primary, pal().primary_soft, "Offline fake model: no keys, no network, no cost.") && !*mock {
         *mock = true;
+        changed = true;
+    }
+    if seg(ui, "Live", !*mock, pal().amber_text, pal().tile_amber, "Real models, using your API keys. They cost money, and tools such as bash really run.") && *mock {
+        *mock = false;
         changed = true;
     }
     changed
@@ -1170,7 +1200,9 @@ impl App {
 
         // The divider between the panes.
         let handle = Rect::from_min_max(pos2(left.right() + 4.0, top), pos2(left.right() + 20.0, bottom));
-        let hr = ui.interact(handle, ui.scope_id().with("run_split"), Sense::drag());
+        // dragged only: the keyboard has nothing to do on it, so Tab does not stop there
+        let hr = ui.interact(handle, ui.scope_id().with("run_split"), Sense::DRAG);
+        crate::app::describe(&hr, egui::Role::Splitter, "Resize the panes of the Run tab", None);
         if hr.hovered() || hr.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             p.rect_filled(Rect::from_center_size(handle.center(), vec2(3.0, (handle.height() - 24.0).max(10.0))), cr(1.5), if hr.dragged() { pal().primary } else { pal().label_border });

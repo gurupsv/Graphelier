@@ -21,8 +21,8 @@ step-by-step instructions from it.
 
 **What it is for.** Working in a dark or a light window, or matching the rest of the computer.
 
-**How to use.** Settings (the gear, `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
-Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a light and a dark version.
+**How to use.** Settings (the **Settings** button, or `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
+Run viewer included, and to the app icon (window, macOS Dock, the logo at the top left), which has a light and a dark version.
 *Auto* follows the system's setting and changes with it while Graphelier is open. The same page has
 *Tint*: *Violet* (the standard), *Cream* (warm paper, blue accent), *Apricot* (orange), *Ocean* (blue), *Rose* or *Graphite* (grey). It
 colours the whole interface and the Run viewer, in light and dark; the app icon stays the same. Below it is
@@ -235,8 +235,16 @@ project folder in a new tab, or switches to it if it is open. `Ctrl/Cmd+W` or **
 elsewhere. An example, `workflows/dev_pipeline.relay.json`, shows a preflight, developer, tester, reviewer and finalizer
 loop.
 
+**Window.** The top row has a tab for each open workflow, then **New**, **Open**, **Save**, **Export** and **Settings**
+(icons only on a narrow window). The second row has the views of the workflow in front (**Graph**, **State & tools**,
+**Run**, **Run viewer**) and the run controls. Two workflows of the same name also show where each is kept.
+
+**Keyboard and screen readers.** `Tab` walks the window from the top and a ring shows which control has the keyboard;
+`Return` or Space presses it. Controls have names for screen readers. **Limits.** Nodes, lines and the minimap are not
+reached by every keyboard action, and it was not tried with VoiceOver.
+
 **Version.** *State & tools > Workflow > Version* gives the workflow a version of your choice (`1.2.0`), saved with it and
-shown in the top bar; empty shows nothing. Graphelier does not raise it for you, and runs and exported code do not use it.
+shown beside its name on the canvas; empty shows nothing. Graphelier does not raise it for you, and runs and exported code do not use it.
 
 **App version.** *Settings > General* shows the version of Graphelier itself, from the release it was built from, and `graphlr --version` prints it. It is separate from a workflow's version.
 
@@ -255,7 +263,8 @@ was tried with a stand-in for the installer.
 **Use.** Drag a card from the library (Graph tab; `/` searches) or click it. The library list scrolls when the window is short. Drag from an output port to an input port
 to connect (the Connect tool drags from anywhere on a node). Click an edge to choose *as soon as the source finishes*
 or *after all joined sources finish*. Pan by dragging the background or with the Pan tool; zoom with Ctrl+scroll,
-pinch or the zoom box; fit-to-view; snap to grid; minimap. `Delete` removes the selection; undo and redo.
+pinch or the zoom box; fit-to-view; snap to grid; a minimap while part of the graph is out of sight (not on a narrow
+canvas). `Delete` removes the selection; undo and redo.
 *Auto-layout* (top right) arranges every node; the button next to it switches between *Top to bottom* and *Left to
 right* and arranges again. The direction is saved with the workflow and changes nothing in the code.
 Shift- or Cmd/Ctrl-click adds a node to the selection and Shift+drag on the background selects a box; selected nodes
@@ -264,8 +273,11 @@ the tools and MCP servers their agents use into the other tab. Find a node by na
 match). Drag a document tab to reorder it. The
 inspector holds each block's settings, name, connections, last output and notes. Drag the edge of the library or the
 inspector to resize it (double-click the edge for the usual width); the button in its corner hides it and a button
-(top left of the canvas, or beside Run) shows it again. Both choices are remembered. The status bar lists validation
-problems (unconnected outputs, unreachable nodes, bad or duplicate names, missing model or output key, unknown tools).
+(top left of the canvas) shows it again. Both choices are remembered.
+**Problems.** The status bar counts them (unconnected outputs, unreachable nodes, bad or duplicate names, missing model
+or output key, unknown tools, a missing shared instructions file). Click the count to list them, and click one to go to
+its node or its page of *State & tools*. A node with a problem carries a warning triangle; point at it to read why.
+Notices appear at the top right of the canvas.
 **Shortcuts.** `Ctrl/Cmd+,` Settings, `N` new tab, `W` close, `O` open, `S` save (`Shift+S` save as), `Enter` run,
 `Z` undo (`Shift+Z` or `Ctrl+Y` redo); `C` copy, `X` cut, `V` paste, `D` duplicate, `A` select all, `F` find node; `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
 **Tracing lines.** Point at a block, or select it: its lines (also handoff and *asks* lines) are highlighted and the
@@ -416,6 +428,8 @@ pause before / after. Unset means LangGraph's defaults. These are per node, not 
 
 ## State and tools
 
+A list at the left chooses the page: *State schema* (where the tab opens), *Tools*, *MCP servers*, *Workflow*, *Shared
+instructions*, *Variables*, *Observability*, *Generated Python*.
 **State:** fields with types and reducers (chat messages, append lists, merging dicts, adding numbers). Nodes running in
 parallel that write one key need a reducer. **Checkpointer** and **recursion limit** are set here; the tab previews the
 generated Python.
@@ -473,7 +487,7 @@ No secret values are written. Tool code and server arguments are exported as wri
 
 ## Environment variables, profiles, settings
 
-**State & tools > Environment:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
+**State & tools > Variables:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
 The settings file holds keys as plain text: do not share it; `graphlr --show-settings` prints it without secrets.
 **Variables this workflow uses:** descriptions, *optional* marks, *Check against profile*, copy `.env.example`,
 `requirements.txt` or a CI `env:` block.

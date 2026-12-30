@@ -665,6 +665,13 @@ mod tests {
                 check("amber_text on tile_amber", c.amber_text, c.tile_amber, 4.5);
                 check("glyph_amber on tile_amber", c.glyph_amber, c.tile_amber, 3.0);
                 check("toast", c.toast_text, c.toast_bg, 4.5);
+                // `faint` is for decoration and disabled things, so it has no floor here; `ui_tests` checks that no
+                // line to read is painted with it. The Run viewer has a palette of its own.
+                let viewer = crate::rundash::palette::Palette::new(dark, tint);
+                for bg in [viewer.bg, viewer.card, viewer.inset] {
+                    check("Run viewer muted", viewer.muted, bg, 4.5);
+                }
+                check("Run viewer line", viewer.line, viewer.card, 3.0);
                 for (what, bg) in [("accent_fill", c.accent_fill), ("accent_hover", c.accent_hover), ("danger_fill", c.danger_fill), ("danger_hover", c.danger_hover)] {
                     // Known: the hovered red button of dark Violet is at 4.38:1, a shade from before the other tints.
                     let least = if (tint, dark, what) == (Tint::Violet, true, "danger_hover") { 4.3 } else { 4.5 };

@@ -961,7 +961,7 @@ mod tests {
         app.graph.tools = vec![app.library.get("read_it").unwrap().snapshot()];
         app.graph.tools[0].code = "return 'mine'".into();
         app.tab = crate::app::Tab::StateSchema;
-        app.tools_open = true;
+        app.state_page = crate::settings_view::StatePage::Tools;
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 4000.0))),
         ..Default::default()

@@ -5,7 +5,7 @@
 
 use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
 
-use crate::app::{border_line, button, App, Sel};
+use crate::app::{border_line, button, tab_button, App, Sel};
 use crate::icons::{self, Icon};
 use crate::library::draw_tile;
 use crate::model::{slug_ident, EdgeKind, Kind, NodeId, MODEL_SUGGESTIONS, REASONING_LEVELS};
@@ -37,7 +37,7 @@ impl App {
 
         text_tracked(&p, pos2(x0, top + 18.0 + 8.0), "NODE INSPECTOR", 10.0, W::Bold, false, 1.0, pal().muted);
         let collapse = Rect::from_center_size(pos2(r.right() - 18.0 - 8.0, top + 26.0), vec2(24.0, 24.0));
-        let cresp = button(ui, collapse, "collapse_inspector");
+        let cresp = button(ui, collapse, "collapse_inspector", "Hide inspector");
         if cresp.hovered() {
             p.rect_filled(collapse, cr(5.0), pal().surface);
         }
@@ -157,7 +157,7 @@ impl App {
             let col = if active { pal().primary } else { pal().muted };
             let tr = text(p, pos2(tx, top + 105.0 + 8.5), Align2::LEFT_CENTER, label, 12.0, if active { W::Semi } else { W::Medium }, false, col);
             let hit = Rect::from_min_max(pos2(tr.left() - 4.0, top + 100.0), pos2(tr.right() + 4.0, top + 131.0));
-            if button(ui, hit, label).clicked() {
+            if tab_button(ui, hit, label, label, active).clicked() {
                 self.insp_tab = i;
             }
             if active {
@@ -192,7 +192,8 @@ impl App {
             Some(out) => {
                 kit::label(ui, "Last update returned by this node");
                 let mut shown = out.clone();
-                ui.add(egui::TextEdit::multiline(&mut shown).font(egui::FontId::monospace(11.0)).desired_width(f32::INFINITY).desired_rows(10));
+                let field = ui.add(egui::TextEdit::multiline(&mut shown).font(egui::FontId::monospace(11.0)).desired_width(f32::INFINITY).desired_rows(10));
+                kit::name(&field, "Last update returned by this node");
             }
             None => {
                 let msg = if n.kind == Kind::Conditional {
@@ -589,7 +590,7 @@ impl App {
         changed |= Self::limits_and_options(ui, nid, c);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("System prompt").size(11.5).strong().semi(ui).color(pal().ink)).id_salt(("system_prompt", nid)).default_open(false).show(ui, |ui| {
-            changed |= kit::area(ui, "", &mut c.system_prompt, 4, false);
+            changed |= kit::bare_area(ui, "System prompt", &mut c.system_prompt, 4, false);
             kit::hint(ui, "The agent's role and rules. {state.key} inserts a value from the graph state.");
         });
         changed |= kit::check(ui, &mut c.shared_prompt, "Use shared instructions");
@@ -840,7 +841,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 kit::label(ui, "Tool choice");
-                changed |= kit::line(ui, &mut c.tool_choice, true);
+                changed |= kit::line(ui, "Tool choice", &mut c.tool_choice, true);
             });
             kit::hint(ui, "auto, required (calls a tool before answering), none or a tool name; empty = LLM_TOOL_CHOICE.");
             ui.horizontal_wrapped(|ui| {
@@ -858,7 +859,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 kit::label(ui, "Provider args");
-                changed |= kit::line(ui, &mut c.model_args, true);
+                changed |= kit::line(ui, "Provider args", &mut c.model_args, true);
             });
             kit::hint(ui, "A JSON object for the chat model, e.g. {\"frequency_penalty\": 0.5}; empty = LLM_MODEL_ARGS. Keys and tokens belong in the environment.");
             kit::hint(ui, "A value set here wins over the variable. A provider that does not know an option (seed, top_p) rejects the call.");
@@ -908,7 +909,7 @@ impl App {
             for (i, m) in models.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{}.", i + 1)).size(10.5).color(pal().muted));
-                    changed |= kit::line_before(ui, m, true, kit::REMOVE_W);
+                    changed |= kit::line_before(ui, &format!("Fallback model {}", i + 1), m, true, kit::REMOVE_W);
                     if kit::small_button(ui, "Remove", "Remove this model") {
                         remove = Some(i);
                     }
@@ -943,13 +944,13 @@ impl App {
                     if narrow {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("field").size(10.5).color(pal().muted));
-                            changed |= kit::line(ui, name, true);
+                            changed |= kit::line(ui, "Answer field", name, true);
                         });
                     }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(if narrow { "type" } else { "field" }).size(10.5).color(pal().muted));
                         if !narrow {
-                            changed |= kit::line_before(ui, name, true, 104.0); // the type menu
+                            changed |= kit::line_before(ui, "Answer field", name, true, 104.0); // the type menu
                         }
                         let shown = if kind.starts_with("enum:") { "enum" } else { kind.as_str() }.to_string();
                         egui::ComboBox::from_id_salt(("answer_type", nid, i)).selected_text(shown).width(92.0).show_ui(ui, |ui| {
@@ -969,7 +970,7 @@ impl App {
                         let mut choices = choices.to_string();
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("choices").size(10.5).color(pal().muted));
-                            if kit::line(ui, &mut choices, true) {
+                            if kit::line(ui, "Choices", &mut choices, true) {
                                 kind = format!("enum:{}", choices.replace('?', ""));
                                 edited = true;
                             }
@@ -982,7 +983,7 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("about").size(10.5).color(pal().muted));
-                        changed |= kit::line_before(ui, about, false, kit::REMOVE_W);
+                        changed |= kit::line_before(ui, "About the answer field", about, false, kit::REMOVE_W);
                         if kit::small_button(ui, "Remove", "Remove this field") {
                             remove = Some(i);
                         }
@@ -1007,7 +1008,7 @@ impl App {
         let returns = if self.graph.nodes[idx].cfg.goto_code { "Command" } else { "dict" };
         kit::label(ui, "Python step");
         ui.label(RichText::new(format!("def {ident}(state: State) -> {returns}:")).monospace().size(11.0).color(pal().muted));
-        let mut changed = kit::area(ui, "", &mut self.graph.nodes[idx].cfg.code, 10, true);
+        let mut changed = kit::bare_area(ui, "Python code of the node", &mut self.graph.nodes[idx].cfg.code, 10, true);
         let c = &mut self.graph.nodes[idx].cfg;
         changed |= kit::check(ui, &mut c.goto_code, "The code picks the next node (returns Command)");
         if c.goto_code {
@@ -1027,11 +1028,11 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("key").size(10.5).color(pal().muted));
-                    changed |= kit::line(ui, k, true);
+                    changed |= kit::line(ui, "State key", k, true);
                 });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("value").size(10.5).color(pal().muted));
-                    changed |= kit::line(ui, e, true);
+                    changed |= kit::line(ui, "Value expression", e, true);
                 });
                 if kit::small_button(ui, "Remove", "Remove this field") {
                     remove = Some(i);
@@ -1075,13 +1076,13 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("name").size(10.5).color(pal().muted));
-                    changed |= kit::line(ui, &mut rule.name, true);
+                    changed |= kit::line(ui, "Route name", &mut rule.name, true);
                 });
                 match rule.expr.as_mut() {
                     Some(expr) => {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("if").size(10.5).color(pal().muted));
-                            changed |= kit::line(ui, expr, true);
+                            changed |= kit::line(ui, "Route condition", expr, true);
                         });
                     }
                     None => {
@@ -1175,9 +1176,13 @@ impl App {
         for (i, (a, b)) in rows.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 let w = ((ui.available_width() - 40.0) / 2.0).max(60.0);
-                changed |= ui.add(egui::TextEdit::singleline(a).id_salt((salt, i, 0)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
+                let left = ui.add(egui::TextEdit::singleline(a).id_salt((salt, i, 0)).font(egui::FontId::monospace(11.5)).desired_width(w));
+                kit::name(&left, &format!("{title}, row {}, left key", i + 1));
+                changed |= left.changed();
                 ui.label(RichText::new("←").color(pal().muted));
-                changed |= ui.add(egui::TextEdit::singleline(b).id_salt((salt, i, 1)).font(egui::FontId::monospace(11.5)).desired_width(w)).changed();
+                let right = ui.add(egui::TextEdit::singleline(b).id_salt((salt, i, 1)).font(egui::FontId::monospace(11.5)).desired_width(w));
+                kit::name(&right, &format!("{title}, row {}, right key", i + 1));
+                changed |= right.changed();
                 if ui.small_button("×").on_hover_text("Remove this row").clicked() {
                     remove = Some(i);
                 }
@@ -1273,7 +1278,7 @@ impl App {
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("name").size(10.5).color(pal().muted));
-                    changed |= kit::line(ui, &mut rule.name, true);
+                    changed |= kit::line(ui, "Route name", &mut rule.name, true);
                 });
                 match rule.expr.as_mut() {
                     _ if map => {
@@ -1283,7 +1288,7 @@ impl App {
                     Some(expr) => {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(if llm { "when" } else { "if" }).size(10.5).color(pal().muted));
-                            changed |= kit::line(ui, expr, !llm);
+                            changed |= kit::line(ui, if llm { "Route when" } else { "Route condition" }, expr, !llm);
                         });
                     }
                     None => {
@@ -1321,7 +1326,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Reads").size(11.5).color(pal().muted));
                 if reads.is_empty() {
-                    ui.label(RichText::new("—").color(pal().faint));
+                    ui.label(RichText::new("—").color(pal().muted));
                 }
                 for k in reads {
                     kit::chip(ui, &format!("state.{k}"), pal().primary, pal().primary_soft);
@@ -1337,7 +1342,7 @@ impl App {
         for (label, arrow, items) in [("Incoming", "←", incoming), ("Outgoing", "→", outgoing)] {
             kit::label(ui, label);
             if items.is_empty() {
-                ui.label(RichText::new("none").size(11.5).color(pal().faint));
+                ui.label(RichText::new("none").size(11.5).color(pal().muted));
             }
             for it in items {
                 ui.label(RichText::new(format!("{arrow} {it}")).monospace().size(11.0).color(pal().muted));

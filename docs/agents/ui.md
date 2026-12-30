@@ -5,9 +5,10 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 
 ## UI conventions and egui 0.38 gotchas
 
-* Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `DOCTABS_H=38`, `LIBRARY_W=248`,
+* Layout constants are in `app.rs`: `DOCTABS_H=46`, `TABS_H=46`, `STATUS_H=28`, `LIBRARY_W=248`,
   `INSPECTOR_W=306`. Regions are positioned from the Figma coordinates; keep pixel values
-  from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
+  from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`). The header does not follow
+  Figma, which has three bars: it is two rows, to leave the graph more room.
 * **Headings and lines**: section headings come from `ui_kit::section` (or `ui_kit::heading` for a folding section):
   14 pt, `ink`, sentence case. Lines between sections and panels use `pal().divider`; boxes and fields use
   `pal().border`.
@@ -15,8 +16,17 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   `pal().panel` and so on, read in the frame that paints (never stored). `primary` / `danger` are for text, icons and
   lines; a fill under white text is `accent_fill` / `danger_fill` with `ON_ACCENT`. A new token needs a value in both
   `LIGHT` and `DARK`, and in `tints.rs` when it carries the tint. Look at a change in both appearances.
-* Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
-  hit areas. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable global ids.
+* Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id, name)` (in `app.rs`) for
+  hit areas, or `tab_button` / `toggle_button`. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable
+  global ids.
+* **Names, focus, Tab.** egui cannot see painted text, so every control says its name: the helpers above, `describe` for
+  one with a `Sense` of its own, `labelled_by(caption.id)` for a field under a caption, and `kit::line`'s `spoken` for
+  one without. `app::focus_ring` draws the ring for whatever has the keyboard, painted or not; do not draw another. `Tab`
+  follows the order widgets are created in, so create the bars first, from the top. A new screen goes into
+  `ui_tests::every_screen`, where `every_control_has_a_name_for_screen_readers` checks it.
+* **Problems** are `(model::Place, message)` pairs: `Graph::located_issues`, plus what `App::problems` adds from outside
+  the graph. The status bar's count opens `issue_list_ui`, `go_to_problem` follows a row (a `Place::Workflow(Part)` to its
+  `StatePage`), and the canvas marks the node. A new check says where it is.
 * The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
   `App::pending_fit = Some(max_zoom)` requests a one-shot fit-to-view on the next canvas frame
   (used after import).
@@ -92,8 +102,9 @@ entry point, window options, CLI modes (--dump, --export, --export-project, --va
 
 ### `src/app.rs`
 
-App state, top-level frame layout, shortcuts, toast (ordinary ones expire after 3.5 s; a sticky one, with a ×, stays
-until closed and wraps inside the canvas — the tools-updated tip after an Open), unsaved-close and open-error modals,
+App state, top-level frame layout, shortcuts, toast (at the top right of the canvas, under its buttons; ordinary ones
+expire after 3.5 s; a sticky one, with a ×, stays until closed, such as the tools-updated tip after an Open), unsaved-close
+and open-error modals,
 import notes card, drag-and-drop, Import entry points
 
 ### `src/theme.rs`
@@ -127,7 +138,7 @@ Check a layout with another font: `GRAPHLR_TEST_UI_FONT="Avenir Next" GRAPHLR_TE
 
 the app icon in the current appearance. `sync` (from `App::app_ui`, after `theme::apply`) sends `ViewportCommand::Icon`
 (Windows, X11) and, on macOS, sets the Dock tile's content view (safe API; `setApplicationIconImage` is `unsafe`, so
-the app switcher keeps the dark launch icon). `logo` is the top bar texture. The PNGs and `AppIcon.icns` (bundle, dark
+the app switcher keeps the dark launch icon). `logo` is the texture at the top left. The PNGs and `AppIcon.icns` (bundle, dark
 only, copied by `build_production.sh`) are generated: change `assets/icon/make.py`, never the images.
 
 ### Window title
@@ -142,8 +153,9 @@ painter-drawn icons (stand-ins for the Figma SVGs), 16x16 grid scaled at draw ti
 
 ### `src/canvas.rs`
 
-canvas: dot grid, edges (elbow + loop routing, dashed), nodes, ports, minimap, zoom/pan, fit_to_view, State-schema tab
-view
+canvas: dot grid, edges (elbow + loop routing, dashed), nodes, ports, problem marks, minimap, zoom/pan, fit_to_view,
+State-schema tab view. The minimap is drawn only while a node is out of sight and the canvas is at least
+`MINIMAP_FROM_WIDTH` wide
 
 Flow direction is `Settings::left_to_right` (saved as `settings.layout`): `Graph::out_port` / `in_port` pick the card
 sides, routing reuses the top-to-bottom code with the axes swapped, and `layout::auto_layout` does the same.
@@ -168,8 +180,10 @@ wins the pointer; `app_ui` narrows both for one frame when the canvas would get 
 
 ### `src/chrome.rs`
 
-top bar (New / Open / Save / Export), document tabs, the tab row with the run controls at its right end ("Needs your
-reply" notice, Mock | Live switch, Run / Stop: on every tab; the Run tab button carries the run's dot), status bar
+two rows: document tabs with New / Open / Save / Export / Settings at the right (icons only below
+`ICON_BUTTONS_BELOW`), then the views (Graph, State & tools, Run, Run viewer) with the run controls at their right end
+("Needs your reply" notice, Mock | Live switch, Run / Stop: on every tab; the Run tab button carries the run's dot; words
+give way one step at a time when the row is narrow). Then the status bar and the list of problems
 
 ### `src/undo.rs`
 
@@ -184,7 +198,8 @@ Ctrl+Y (not while a text field has focus: it keeps its own undo), buttons next t
 
 ### `src/settings_view.rs`
 
-"State & tools" tab (state fields, tools, settings, generated-code preview); a tool card folds to one line
+"State & tools" tab: a side list (`settings_tab::side_nav`, shared with Settings) and one page at a time
+(`StatePage`, `App::state_page`, the state schema first); a tool card folds to one line
 (`App::tools_folded`, by name, `built-in:<name>` for built-ins; UI only, not saved)
 
 ### `src/ui_kit.rs`

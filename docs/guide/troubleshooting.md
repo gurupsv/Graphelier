@@ -31,7 +31,7 @@ is not here, search this page for a word from it.
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| A real run says a key is missing, or the model call is rejected | The key is not set in the profile you run with. | Open **State & tools > Environment** or **Settings > Profiles**, add the key under **Global** (for API keys), and check the profile under **Runs with**. |
+| A real run says a key is missing, or the model call is rejected | The key is not set in the profile you run with. | Open **State & tools > Variables** or **Settings > Profiles**, add the key under **Global** (for API keys), and check the profile under **Runs with**. |
 | A Live run fails, but Mock works | The network, the key, or the model name is wrong. | Check the key and the model name first. Run once with **Mock** to confirm the workflow itself is fine. |
 | OpenAI answers `Image URLs are only allowed for messages with role 'user'` | One of your tools returns a picture. OpenAI takes pictures from tools only through its Responses API. | In Graphelier, turn on *Use Responses API* (Run options). For an exported Python file, set the node's *Provider arguments* to `{"use_responses_api": true}`; for a project's own runner, that or `GRAPHLR_OPENAI_RESPONSES=1`. |
 | A custom server answers `Invalid tool_choice type: 'object'` | The server cannot be told to call one tool by name (seen with an LM Studio style server). | Set *Tool choice* to `required` and give the agent only that tool. |

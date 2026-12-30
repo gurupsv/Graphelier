@@ -304,7 +304,7 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
                     let mut text = t.arg_docs.iter().find(|(n, _)| n.trim() == name).map(|(_, d)| d.clone()).unwrap_or_default();
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&name).monospace().size(11.0).color(pal().muted));
-                        if kit::line(ui, &mut text, false) {
+                        if kit::line(ui, &format!("About the parameter {name}"), &mut text, false) {
                             t.arg_docs.retain(|(n, _)| n.trim() != name);
                             if !text.trim().is_empty() {
                                 t.arg_docs.push((name.clone(), text.clone()));

@@ -2,11 +2,21 @@
 
 ## Not released yet
 
-- **The Dev pipeline example runs as shipped:** it now comes with the `AGENTS.md` it names. A copy written by an earlier
-  version does not get the file: add one beside it.
 - **MCP servers:** a remote server now needs `https://`; plain `http://` is for `localhost` and loopback addresses only.
   Calls and *List tools* stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` sets another limit. A Python file exported
   earlier keeps the old behaviour until you export it again.
+- **The Dev pipeline example runs as shipped:** it now comes with the `AGENTS.md` it names. A copy written by an earlier
+  version does not get the file: add one beside it.
+- **Less room for the bars.** The top of the window is two rows instead of three: workflow tabs with New, Open, Save,
+  Export and Settings; then the views and the run controls.
+- **Problems lead you to them.** Click the count in the status bar for the list, and a problem to go to its block or
+  setting. Blocks with a problem carry a warning triangle. A missing shared instructions file is counted too.
+- **State & tools** has a list of pages at the left and opens on the state schema. Variables are on the *Variables* page.
+- **Keyboard:** a ring shows which control has the focus, and `Tab` goes from the top of the window down. `Delete` and the
+  tool keys also work while a button has the focus, and not behind a dialog or menu.
+- **Screen readers:** buttons and fields have names.
+- **Easier to read:** faint text is darker, and a block's run status differs by shape as well as colour.
+- **Notices** appear at the top right of the canvas. The minimap shows only while part of the graph is out of sight.
 - **Arrowheads** on the canvas show which way each line goes.
 - **Long names** on a card end in an ellipsis instead of being cut mid-letter; point at the block to read them. Zoomed
   out, a name that does not fit takes the icon's room.

@@ -10,10 +10,11 @@ use crate::model::{Graph, Kind, NodeId};
 use crate::runview::RunState;
 use crate::theme::*;
 
-pub const TOPBAR_H: f32 = 64.0;
-pub const DOCTABS_H: f32 = 38.0;
-pub const TABS_H: f32 = 54.0;
-pub const STATUS_H: f32 = 34.0;
+/// The row of document tabs and file buttons.
+pub const DOCTABS_H: f32 = 46.0;
+/// The row of views and run controls.
+pub const TABS_H: f32 = 46.0;
+pub const STATUS_H: f32 = 28.0;
 pub const LIBRARY_W: f32 = 248.0;
 pub const INSPECTOR_W: f32 = 306.0;
 /// What the canvas keeps when the panels beside it are wide.
@@ -98,8 +99,8 @@ pub struct App {
     pub library_open: bool,
     /// Tools folded to one line on the State & tools tab (by name; built-ins as `built-in:<name>`).
     pub tools_folded: std::collections::HashSet<String>,
-    /// State & tools: the "Tools for agents" section is open (closed by default; UI only, not saved).
-    pub tools_open: bool,
+    /// The page of the State & tools tab that is shown.
+    pub state_page: crate::settings_view::StatePage,
     /// The tool library (phase 4) and the UI state of its page and of the tool cards.
     pub library: crate::toollib::Library,
     pub tool_ui: crate::toolpage::ToolUi,
@@ -148,6 +149,8 @@ pub struct App {
     pub menu: Option<(crate::folder::Menu, Rect)>,
     /// The drop-down row just clicked and when, while it is still lit.
     pub menu_pick: Option<(usize, f64)>,
+    /// Whether the list of the workflow's problems is open above the status bar.
+    pub issue_list: bool,
     pub new_dialog: Option<crate::folder::NewDialog>,
     /// The "Convert to the new file names" dialog.
     pub convert: Option<crate::folder::ConvertDialog>,
@@ -206,7 +209,7 @@ impl App {
             inspector_open: panels.inspector,
             library_open: panels.library,
             tools_folded: Default::default(),
-            tools_open: false,
+            state_page: Default::default(),
             library,
             tool_ui: Default::default(),
             hist_sel: Default::default(),
@@ -233,6 +236,7 @@ impl App {
             external: None,
             menu: None,
             menu_pick: None,
+            issue_list: false,
             new_dialog: None,
             convert: None,
             last_location: None,
@@ -650,10 +654,53 @@ impl App {
     }
 }
 
-/// A clickable hit-rect with a pointing-hand cursor.
-pub fn button(ui: &Ui, rect: Rect, id: &str) -> Response {
+/// A clickable hit-rect with a pointing-hand cursor. `name` is what a screen reader calls it: egui cannot see what is
+/// painted over the rect.
+pub fn button(ui: &Ui, rect: Rect, id: &str, name: &str) -> Response {
+    let resp = hit(ui, rect, id);
+    describe(&resp, egui::Role::Button, name, None);
+    resp
+}
+
+/// [`button`] for a tab: a screen reader also says whether it is the one shown.
+pub fn tab_button(ui: &Ui, rect: Rect, id: &str, name: &str, selected: bool) -> Response {
+    let resp = hit(ui, rect, id);
+    describe(&resp, egui::Role::Tab, name, Some(selected));
+    resp
+}
+
+/// [`button`] for a switch or one of a set of tools: a screen reader also says whether it is on.
+pub fn toggle_button(ui: &Ui, rect: Rect, id: &str, name: &str, on: bool) -> Response {
+    let resp = hit(ui, rect, id);
+    describe(&resp, egui::Role::Button, name, Some(on));
+    resp
+}
+
+fn hit(ui: &Ui, rect: Rect, id: &str) -> Response {
     ui.interact(rect, ui.scope_id().with(id), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Tells a screen reader what a painted control is. `selected` is for a tab or a switch.
+pub fn describe(resp: &Response, role: egui::Role, name: &str, selected: Option<bool>) {
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(role, resp.enabled(), name);
+        info.selected = selected;
+        info
+    });
+}
+
+/// A ring around the control that has the keyboard. Painted controls show nothing of their own, so it is drawn for every
+/// control, after everything else and on the control's own layer. A text field has its caret and border instead.
+fn focus_ring(ctx: &egui::Context) {
+    if ctx.text_edit_focused() {
+        return;
+    }
+    let Some(resp) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) else { return };
+    if !resp.interact_rect.is_positive() {
+        return; // scrolled out of sight
+    }
+    ctx.layer_painter(resp.layer_id).rect_stroke(resp.interact_rect.expand(2.0), cr(8.0), Stroke::new(2.0, pal().primary), egui::StrokeKind::Outside);
 }
 
 impl eframe::App for App {
@@ -673,7 +720,6 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// The whole window: top bar, tabs, the active tab's panels and the status bar.
     /// Show or hide the node library (`library`) or the inspector, and remember it.
     pub(crate) fn set_panel(&mut self, library: bool, show: bool, now: f64) {
         let open = if library { &mut self.library_open } else { &mut self.inspector_open };
@@ -695,7 +741,9 @@ impl App {
     fn panel_divider(&mut self, ui: &mut Ui, x: f32, y0: f32, y1: f32, library: bool) {
         let handle = Rect::from_min_max(pos2(x - 4.0, y0), pos2(x + 4.0, y1));
         let id = ui.scope_id().with(if library { "library_divider" } else { "inspector_divider" });
-        let resp = ui.interact(handle, id, egui::Sense::click_and_drag());
+        // not focusable: the keyboard cannot drag it
+        let resp = ui.interact(handle, id, egui::Sense::CLICK | egui::Sense::DRAG);
+        describe(&resp, egui::Role::Splitter, if library { "Resize the node library" } else { "Resize the inspector" }, None);
         if resp.hovered() || resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             ui.painter().rect_filled(Rect::from_min_max(pos2(x - 1.5, y0), pos2(x + 1.5, y1)), 0.0, if resp.dragged() { pal().primary } else { pal().label_border });
@@ -721,6 +769,7 @@ impl App {
         }
     }
 
+    /// The whole window: the two top rows, the active tab's panels and the status bar.
     pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
         crate::theme::apply(ui, self.config.look());
@@ -786,7 +835,7 @@ impl App {
             self.next_doc(1);
         }
         // Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z or Ctrl+Y redoes; a focused text field keeps these keys for its own undo.
-        if !ui.ctx().egui_wants_keyboard_input() && !self.overlay_active() {
+        if !ui.ctx().text_edit_focused() && !self.overlay_active() {
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y)) {
                 self.redo(now);
             } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
@@ -811,9 +860,11 @@ impl App {
         let dropping = ui.input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_ref().is_none_or(|p| openable(p))));
 
         // Global shortcuts (only when no text field is being edited).
-        if !ui.ctx().egui_wants_keyboard_input() && !self.overlay_active() {
-            let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.convert.is_some() || self.external.is_some() || self.menu.is_some();
-            if self.tab == Tab::Graph && !asking {
+        // A button that has the keyboard is not a text field: the single keys still work after Tab. A dialog or menu that
+        // waits for an answer keeps them from the graph behind it.
+        let asking = self.pending.is_some() || self.open_error.is_some() || self.new_dialog.is_some() || self.convert.is_some() || self.external.is_some() || self.menu.is_some() || self.issue_list;
+        if !ui.ctx().text_edit_focused() && !self.overlay_active() && !asking {
+            if self.tab == Tab::Graph {
                 self.clipboard_shortcuts(ui, now);
             }
             let del = ui.input_mut(|i| {
@@ -841,10 +892,12 @@ impl App {
             }
         }
 
-        let top = Rect::from_min_size(screen.min, vec2(screen.width(), TOPBAR_H));
-        let doctabs = Rect::from_min_max(top.left_bottom(), pos2(screen.right(), top.bottom() + DOCTABS_H));
+        // The two top rows are made first, so Tab walks the window from the top.
+        let doctabs = Rect::from_min_size(screen.min, vec2(screen.width(), DOCTABS_H));
         let tabs = Rect::from_min_max(doctabs.left_bottom(), pos2(screen.right(), doctabs.bottom() + TABS_H));
         let status = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STATUS_H), screen.max);
+        self.doctabs_ui(ui, doctabs);
+        self.tabs_ui(ui, tabs);
         let (y0, y1) = (tabs.bottom(), status.top());
         // The node library and the inspector are for building the graph: they show on the Graph tab only.
         let on_graph = self.tab == Tab::Graph && !self.overlay_active();
@@ -862,6 +915,10 @@ impl App {
         let insp = Rect::from_min_max(pos2(screen.right() - insp_w, y0), pos2(screen.right(), y1));
         let canvas = Rect::from_min_max(pos2(lib.right(), y0), pos2(insp.left(), y1));
 
+        // left to right: library, canvas, inspector
+        if show_library {
+            self.library_ui(ui, lib, canvas);
+        }
         if self.rundash.active {
             self.rundash_ui(ui, canvas);
         } else if self.settings_tab.active {
@@ -869,9 +926,7 @@ impl App {
         } else {
             self.canvas_ui(ui, canvas);
         }
-        if show_library {
-            self.library_ui(ui, lib, canvas);
-        } else if on_graph {
+        if on_graph && !show_library {
             self.show_library_button(ui, canvas);
         }
         if show_inspector {
@@ -884,9 +939,6 @@ impl App {
         if show_inspector {
             self.panel_divider(ui, insp.left(), y0, y1, false);
         }
-        self.tabs_ui(ui, tabs);
-        self.doctabs_ui(ui, doctabs);
-        self.topbar_ui(ui, top);
         self.status_ui(ui, status);
         self.notes_ui(ui, canvas);
         self.toast_ui(ui, canvas, now);
@@ -908,6 +960,7 @@ impl App {
         if self.history.observe(&self.graph, now, self.last_edit, busy) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
+        focus_ring(ui.ctx());
         // Last, so that a tab switched, opened or renamed in this frame is named at once.
         sync_title(ui.ctx(), &self.workflow_name);
     }
@@ -1066,6 +1119,7 @@ impl App {
         text(&painter, card.min + vec2(14.0, 20.0), Align2::LEFT_CENTER, &format!("Import notes ({})", self.notes.len()), 12.0, W::Bold, false, pal().ink);
         let close = Rect::from_center_size(pos2(card.right() - 20.0, card.top() + 20.0), vec2(24.0, 24.0));
         let resp = ui.interact(close, Id::unique("notes_close"), egui::Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        describe(&resp, egui::Role::Button, "Close the import notes", None);
         text(&painter, close.center(), Align2::CENTER_CENTER, "×", 17.0, W::Medium, false, if resp.hovered() { pal().ink } else { pal().muted });
         for (i, n) in self.notes.iter().take(shown).enumerate() {
             let y = card.top() + 44.0 + i as f32 * row_h;
@@ -1086,7 +1140,7 @@ impl App {
                 .on_hover_text(n);
         }
         if self.notes.len() > shown {
-            text(&painter, pos2(card.left() + 14.0, card.bottom() - 14.0), Align2::LEFT_CENTER, &format!("+ {} more", self.notes.len() - shown), 11.0, W::Medium, false, pal().faint);
+            text(&painter, pos2(card.left() + 14.0, card.bottom() - 14.0), Align2::LEFT_CENTER, &format!("+ {} more", self.notes.len() - shown), 11.0, W::Medium, false, pal().muted);
         }
         if resp.clicked() {
             self.notes.clear();
@@ -1108,46 +1162,33 @@ impl App {
             egui::Order::Tooltip,
             Id::unique("toast"),
         ));
-        // a sticky toast carries a × and wraps inside the canvas: a long list of tools must not run off the screen
-        let w = if sticky { (measure(&painter, &msg, 12.0, false) + 68.0).min(canvas.width().max(120.0) - 32.0) } else { measure(&painter, &msg, 12.0, false) + 32.0 };
-        let (r, g) = if sticky {
-            // the text keeps 40 pt on the right for the ×, and is laid out at that width so that it wraps
-            let g = Self::sticky_tip_galley(&painter, &msg, w - 54.0);
-            // the box is centred where a toast always is. A tall one grows both ways; once its bottom would reach the status
-            // bar it is pinned 8 pt above it and grows upward, so it never covers the status bar
-            let mut r = Rect::from_center_size(
-                pos2(canvas.center().x, canvas.bottom() - 84.0),
-                vec2(w, (g.size().y + 20.0).max(36.0)),
-            );
-            r.max.y = r.max.y.min(canvas.bottom() - 8.0);
-            r.min.y = r.max.y - r.height();
-            (r, Some(g))
-        } else {
-            (
-                Rect::from_center_size(pos2(canvas.center().x, canvas.bottom() - 84.0), vec2(w, 36.0)),
-                None,
-            )
-        };
+        // At the top right, so it hides neither the lowest nodes nor what a page starts with. It wraps inside the canvas: a long list of tools must not run off the screen. A sticky one carries a ×.
+        let close_room = if sticky { 26.0 } else { 0.0 };
+        let widest = (canvas.width() - 38.0).max(160.0);
+        let g = Self::toast_galley(&painter, &msg, widest - 28.0 - close_room);
+        let size = vec2(g.size().x + 28.0 + close_room, (g.size().y + 20.0).max(36.0));
+        // under the offer to switch the direction of flow too, while that is up
+        let offered = self.tab == Tab::Graph && self.direction_offer.is_some() && !self.overlay_active();
+        // Only the graph and the Run viewer have buttons up there to stay under; lower down, the Run tab has its own.
+        let under_buttons = self.rundash.active || (self.tab == Tab::Graph && !self.settings_tab.active);
+        let top = canvas.top() + if offered { 97.0 } else if under_buttons { 62.0 } else { 10.0 };
+        let mut r = Rect::from_min_size(pos2(canvas.right() - 19.0 - size.x, top), size);
+        // a very tall one moves up rather than covering the status bar
+        r = r.translate(vec2(0.0, -(r.bottom() - (canvas.bottom() - 8.0)).clamp(0.0, (top - canvas.top() - 8.0).max(0.0))));
         painter.rect_filled(r, cr(9.0), pal().toast_bg);
+        painter.galley(pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0), g, pal().toast_text);
         if sticky {
             let close = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), vec2(24.0, 24.0));
             let resp = ui.interact(close, Id::unique("toast_close"), egui::Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            describe(&resp, egui::Role::Button, "Close the tip", None);
             text(&painter, close.center(), Align2::CENTER_CENTER, "×", 17.0, W::Medium, false, if resp.hovered() { pal().toast_text } else { pal().toast_text.gamma_multiply(0.6) });
-            if let Some(g) = g {
-                painter.galley(pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0), g, pal().toast_text);
-            }
             if resp.clicked() {
                 self.toast = None;
             }
-        } else {
-            text(&painter, r.center(), Align2::CENTER_CENTER, &msg, 12.0, W::Medium, false, pal().toast_text);
         }
     }
 
-    /// The laid-out text of a sticky tip, `width` pt wide. The tip and its tests both lay it out here, so the tests measure
-    /// what is drawn. The default wrap is kept: it breaks between words, and egui still breaks a word wider than the box.
-    /// `break_anywhere` must stay off, because it would split words that fit.
-    fn sticky_tip_galley(painter: &egui::Painter, msg: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    fn toast_galley(painter: &egui::Painter, msg: &str, width: f32) -> std::sync::Arc<egui::Galley> {
         let font = egui::FontId::new(12.0, family(painter.ctx(), W::Medium, false));
         painter.layout_job(egui::text::LayoutJob::simple(msg.to_owned(), font, pal().toast_text, width))
     }
@@ -1384,9 +1425,7 @@ mod smoke_tests {
             app.graph.tools.push(t);
         }
         let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
-        let closed = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
-        assert!(has(&closed, "Tools for agents (2)") && !has(&closed, "Remove tool") && !has(&closed, "Collapse all"), "the tools section starts closed: {closed:?}");
-        app.tools_open = true;
+        app.state_page = crate::settings_view::StatePage::Tools;
         let open = window_texts_sized(&mut app, Tab::StateSchema, 4000.0);
         assert!(has(&open, "Collapse all") && has(&open, "Expand all"), "{open:?}");
         assert!(open.iter().filter(|x| *x == "Remove tool").count() == 2, "both tools show their fields: {open:?}");
@@ -1502,8 +1541,8 @@ mod smoke_tests {
         let id = app.graph.add_node(Kind::Agent, pos2(100.0, 100.0));
         app.sel = Sel::Node(id);
         frame(&mut app, |a, ui, r| {
-            a.topbar_ui(ui, Rect::from_min_size(r.min, vec2(r.width(), TOPBAR_H)));
-            a.tabs_ui(ui, Rect::from_min_size(pos2(0.0, TOPBAR_H), vec2(r.width(), TABS_H)));
+            a.doctabs_ui(ui, Rect::from_min_size(r.min, vec2(r.width(), DOCTABS_H)));
+            a.tabs_ui(ui, Rect::from_min_size(pos2(0.0, DOCTABS_H), vec2(r.width(), TABS_H)));
             a.library_ui(ui, Rect::from_min_max(pos2(0.0, 118.0), pos2(LIBRARY_W, 886.0)), Rect::from_min_max(pos2(248.0, 118.0), pos2(1134.0, 886.0)));
             a.status_ui(ui, Rect::from_min_max(pos2(0.0, 886.0), pos2(1440.0, 920.0)));
         });
@@ -1546,7 +1585,7 @@ mod smoke_tests {
         app.pending = Some(Pending::Close(1));
         app.mark_dirty(0.0);
         frame(&mut app, |a, ui, r| {
-            a.doctabs_ui(ui, Rect::from_min_size(pos2(0.0, TOPBAR_H), vec2(r.width(), DOCTABS_H)));
+            a.doctabs_ui(ui, Rect::from_min_size(r.min, vec2(r.width(), DOCTABS_H)));
             a.import_modal(ui, 0.0);
         });
         // a narrow window too
@@ -1882,7 +1921,7 @@ mod smoke_tests {
             widest = g.intrinsic_size().x;
             rows = g.rows.len();
             // the same layout the tip draws, at the width it gives the text
-            let wrapped = App::sticky_tip_galley(ui.painter(), &msg, (canvas_right - canvas_left - 68.0).round());
+            let wrapped = App::toast_galley(ui.painter(), &msg, (canvas_right - canvas_left - 68.0).round());
             widest = widest.max(wrapped.intrinsic_size().x);
             rows = rows.max(wrapped.rows.len());
         });
@@ -1909,13 +1948,13 @@ mod smoke_tests {
         texts
     }
 
-    /// A word wider than the tip's text wraps inside the tip, and does not run under the ×. Guards the tip's shared layout.
+    /// A word wider than a toast's text wraps inside it, and does not run under the ×. Guards the shared layout.
     #[test]
     fn a_word_wider_than_the_tip_wraps_inside_it() {
         let ctx = egui::Context::default();
         let (mut rows, mut width) = (0, 0.0f32);
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0))), ..Default::default() }, |ui| {
-            let g = App::sticky_tip_galley(ui.painter(), &"n".repeat(80), 200.0);
+            let g = App::toast_galley(ui.painter(), &"n".repeat(80), 200.0);
             rows = g.rows.len();
             width = g.size().x;
         });
@@ -2121,7 +2160,7 @@ mod smoke_tests {
         assert!(app.rundash.active && !app.settings_tab.active && app.settings_tab.open);
         for active in [true, false] {
             app.rundash.active = active;
-            frame(&mut app, |a, ui, r| a.doctabs_ui(ui, Rect::from_min_size(pos2(0.0, TOPBAR_H), vec2(r.width(), DOCTABS_H))));
+            frame(&mut app, |a, ui, r| a.doctabs_ui(ui, Rect::from_min_size(r.min, vec2(r.width(), DOCTABS_H))));
         }
         app.rundash.active = true;
         key_press(&mut app, Key::W, Modifiers::COMMAND);
@@ -2419,7 +2458,7 @@ mod smoke_tests {
         // the tab row renders both states
         for active in [true, false] {
             app.settings_tab.active = active;
-            frame(&mut app, |a, ui, r| a.doctabs_ui(ui, Rect::from_min_size(pos2(0.0, TOPBAR_H), vec2(r.width(), DOCTABS_H))));
+            frame(&mut app, |a, ui, r| a.doctabs_ui(ui, Rect::from_min_size(r.min, vec2(r.width(), DOCTABS_H))));
         }
     }
 
@@ -2467,6 +2506,7 @@ mod smoke_tests {
         app.graph.env = vec![EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), EnvVar::new("OPENAI_API_KEY", "sk-x", true), EnvVar::default()];
         app.config.set_default_vars(&[EnvVar::new("ANTHROPIC_API_KEY", "sk-y", true), EnvVar::new("ANTHROPIC_API_KEY", "", true)]);
         app.tab = Tab::StateSchema;
+        app.state_page = crate::settings_view::StatePage::Variables;
         frame(&mut app, |a, ui, r| a.settings_view(ui, r));
     }
 
@@ -2480,6 +2520,7 @@ mod smoke_tests {
         app.graph.env = vec![model, EnvVar::new("TEAM_TOKEN", "tok-local-secret", true)];
         let t = {
             app.tab = Tab::StateSchema;
+            app.state_page = crate::settings_view::StatePage::Variables;
             let ctx = egui::Context::default();
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 3000.0))), ..Default::default() };
             let mut texts = vec![];

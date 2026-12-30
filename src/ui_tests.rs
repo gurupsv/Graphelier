@@ -5,10 +5,12 @@ use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Rect};
 use crate::app::{App, Sel, Tab};
 use crate::model::{Kind, NodeId};
 use crate::settings_tab::Page;
+use crate::settings_view::StatePage;
 
 /// One painted line of text and the part of it that shows.
 struct Painted {
     text: String,
+    color: egui::Color32,
     shown: Rect,
     /// The same, one area for each row of a text that is broken into several.
     rows: Vec<Rect>,
@@ -27,6 +29,8 @@ struct Window {
     /// Every filled or outlined box, with the area it is clipped to.
     boxes: Vec<(Rect, Rect)>,
     copied: Option<String>,
+    /// The accessibility tree of the last frame, once `ctx.enable_accesskit()` was called.
+    tree: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Window {
@@ -41,7 +45,7 @@ impl Window {
                 *font = name;
             }
         }
-        let mut win = Self { app, ctx: egui::Context::default(), size: vec2(w, h), time: 1.0, painted: vec![], lost: vec![], boxes: vec![], copied: None };
+        let mut win = Self { app, ctx: egui::Context::default(), size: vec2(w, h), time: 1.0, painted: vec![], lost: vec![], boxes: vec![], copied: None, tree: None };
         win.settle();
         win
     }
@@ -68,7 +72,9 @@ impl Window {
                             area.translate(t.pos.to_vec2()).intersect(clip)
                         };
                         let rows = t.galley.rows.iter().map(row).filter(|r| r.is_positive()).collect();
-                        into.push(Painted { text: t.galley.text().to_string(), shown, rows, cut: whole.right() - shown.right() });
+                        let own = t.galley.job.sections.first().map_or(egui::Color32::PLACEHOLDER, |s| s.format.color);
+                        let color = t.override_text_color.unwrap_or(if own == egui::Color32::PLACEHOLDER { t.fallback_color } else { own });
+                        into.push(Painted { text: t.galley.text().to_string(), color, shown, rows, cut: whole.right() - shown.right() });
                     }
                 }
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, into, lost)),
@@ -86,7 +92,31 @@ impl Window {
                 self.copied = Some(t.clone());
             }
         }
+        self.tree = out.platform_output.accesskit_update.take();
         out.textures_delta.clear();
+    }
+
+    /// Controls a screen reader can reach but not name, as "role at x,y".
+    fn unnamed(&self) -> Vec<String> {
+        use egui::accesskit::Action;
+        let tree = self.tree.as_ref().expect("no accessibility tree");
+        let named = |n: &egui::accesskit::Node| n.label().is_some_and(|l| !l.trim().is_empty()) || !n.labelled_by().is_empty();
+        let text_field = |n: &egui::accesskit::Node| matches!(n.role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::MultilineTextInput | egui::accesskit::Role::PasswordInput);
+        tree.nodes
+            .iter()
+            .map(|(_, n)| n)
+            .filter(|n| (n.supports_action(Action::Click) || n.supports_action(Action::Focus)) && !n.is_hidden())
+            // an empty field with a placeholder is announced by it
+            .filter(|n| !named(n) && n.placeholder().is_none_or(str::is_empty))
+            // a button or list drawn with a text says that text; what is typed into a field is not its name
+            .filter(|n| text_field(n) || n.value().is_none_or(|v| v.trim().is_empty()))
+            // the tree's root, and egui's own scroll bars, which a screen reader knows as such
+            .filter(|n| !matches!(n.role(), egui::accesskit::Role::Window | egui::accesskit::Role::ScrollBar))
+            .map(|n| {
+                let at = n.bounds().map_or_else(String::new, |b| format!(" at {:.0},{:.0} {:.0}x{:.0}", b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0));
+                format!("{:?}{at}", n.role())
+            })
+            .collect()
     }
 
     fn settle(&mut self) {
@@ -469,9 +499,9 @@ fn dragging_a_tab_reorders_the_tabs() {
     app.open_graph(crate::docs::blank_graph(), "Third".into(), false);
     let mut w = Window::new(app);
     let titles = |w: &Window| (0..w.app.doc_count()).map(|i| w.app.doc_title(i).0).collect::<Vec<_>>();
-    // the tab strip is the first place each name is painted from the top after the top bar
+    // the tab strip is the top row; the canvas's own title is below it
     let tab = |w: &Window, name: &str| {
-        w.painted.iter().filter(|p| p.text == name && p.shown.center().y < 110.0).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center()
+        w.painted.iter().filter(|p| p.text == name && p.shown.center().y < crate::app::DOCTABS_H).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center()
     };
     let (first, third) = (tab(&w, "First"), tab(&w, "Third"));
     w.drag(first, third + vec2(40.0, 0.0), Modifiers::NONE);
@@ -481,6 +511,212 @@ fn dragging_a_tab_reorders_the_tabs() {
 
 type SetUp = Box<dyn Fn(&mut App)>;
 
+/// A finished run of the first agent, with one model and one tool call.
+fn fake_run(app: &mut App) {
+    let node = app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).map(|n| n.ident.clone()).expect("an agent");
+    app.run.reset();
+    app.run.started = Some(0.0);
+    app.run.status = crate::runview::RunStatus::Running;
+    for line in [
+        r#"{"event":"start","graph":"app"}"#.to_string(),
+        format!(r#"{{"event":"node_start","node":"{node}"}}"#),
+        format!(r#"{{"event":"llm_start","node":"{node}","model":"m","system":"s","user":"u"}}"#),
+        format!(r#"{{"event":"llm_end","node":"{node}","model":"m","ms":1,"text":"t","input_tokens":1,"output_tokens":1,"tool_calls":["read_file"]}}"#),
+        format!(r#"{{"event":"tool_start","node":"{node}","tool":"read_file","input":"i","id":"t1"}}"#),
+        format!(r#"{{"event":"tool_end","node":"{node}","tool":"read_file","ms":1,"output":"o","id":"t1","chars":1}}"#),
+        format!(r#"{{"event":"node_end","node":"{node}","ms":2}}"#),
+        r#"{"event":"done","state":{"output":"done"}}"#.to_string(),
+    ] {
+        app.run.apply_event(&crate::json::parse(&line).unwrap(), 2.0);
+    }
+}
+
+/// Screens with a workflow, a run and each page, for the checks that look at every control.
+fn every_screen() -> Vec<(String, SetUp)> {
+    let mut screens: Vec<(String, SetUp)> = vec![
+        ("graph".into(), Box::new(|_| {})),
+        ("node selected".into(), Box::new(|a| a.sel = Sel::Node(a.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id))),
+        ("edge selected".into(), Box::new(|a| a.sel = Sel::Edge(0))),
+        ("run tab".into(), Box::new(|a| a.tab = Tab::RunHistory)),
+        ("finished run".into(), Box::new(|a| {
+            fake_run(a);
+            a.tab = Tab::RunHistory;
+        })),
+        ("run viewer".into(), Box::new(|a| {
+            fake_run(a);
+            a.open_rundash();
+        })),
+        ("new workflow dialog".into(), Box::new(|a| a.open_new_dialog())),
+        ("list of problems".into(), Box::new(|a| {
+            a.graph.add_node(Kind::Agent, pos2(96.0, 640.0));
+            a.issue_list = true;
+        })),
+    ];
+    for page in Page::ALL {
+        screens.push((format!("settings {}", page.title()), Box::new(move |a| a.open_settings(Some(page)))));
+    }
+    for page in StatePage::ALL {
+        screens.push((format!("state and tools: {}", page.title()), Box::new(move |a| {
+            a.tab = Tab::StateSchema;
+            a.state_page = page;
+        })));
+    }
+    screens
+}
+
+#[test]
+fn every_control_has_a_name_for_screen_readers() {
+    let mut problems = vec![];
+    for (name, set_up) in every_screen() {
+        let mut app = App::new();
+        app.graph = crate::project::from_json(&std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap()).unwrap().graph;
+        set_up(&mut app);
+        let mut w = Window::new(app);
+        w.ctx.enable_accesskit();
+        w.settle();
+        problems.extend(w.unnamed().into_iter().map(|p| format!("{name}: {p}")));
+    }
+    assert!(problems.is_empty(), "controls without a name:\n{}", problems.join("\n"));
+}
+
+/// The count of problems opens a list; a problem in it leads to its node, or to the workflow's settings.
+#[test]
+fn a_problem_in_the_list_leads_to_where_it_is() {
+    let (mut w, _, b) = two_agents();
+    let count = |w: &Window| format!("{} issues", w.app.graph.issues().len());
+    let open = |w: &mut Window| {
+        let at = w.at(&count(w));
+        w.click(at);
+        w.settle();
+    };
+    open(&mut w);
+    let problem = format!("{} has no incoming edge", w.app.graph.node(b).unwrap().name);
+    w.app.pan += vec2(-400.0, 150.0);
+    w.click(w.at(&problem));
+    w.settle();
+    assert_eq!(w.app.selected_node(), Some(b));
+    assert!(!w.app.issue_list, "the list closes once it has led somewhere");
+    assert!((w.node(b) - w.app.canvas_rect.center()).length() < 2.0, "the node is brought to the middle");
+
+    open(&mut w);
+    assert!(w.shows(&problem));
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.app.issue_list && !w.shows(&problem), "Escape closes the list");
+    assert_eq!(w.app.selected_node(), Some(b), "and leaves the selection alone");
+
+    w.app.graph.state_fields.push(("bad name".into(), "str".into()));
+    w.settle();
+    open(&mut w);
+    w.app.state_page = StatePage::Python;
+    w.click(w.at("State field “bad name” is not a valid Python name"));
+    w.settle();
+    assert_eq!((w.app.tab, w.app.state_page), (Tab::StateSchema, StatePage::State), "on the page where it is mended");
+}
+
+/// State & tools has a side list, and opens on what it is named after.
+#[test]
+fn state_and_tools_opens_on_the_state_and_has_a_list_of_its_parts() {
+    let mut app = App::new();
+    app.tab = Tab::StateSchema;
+    let mut w = Window::new(app);
+    let rows: Vec<f32> = StatePage::ALL.iter().map(|page| w.painted.iter().find(|p| p.text == page.title() && p.shown.left() < 200.0).expect("in the list").shown.center().y).collect();
+    assert!(rows.windows(2).all(|pair| pair[0] < pair[1]) && StatePage::ALL[..2] == [StatePage::State, StatePage::Tools], "{rows:?}");
+    assert!(w.shows("The data every node reads and updates") && !w.shows("Set for the Python process"));
+    w.click(pos2(40.0, rows[5]));
+    w.settle();
+    assert_eq!(w.app.state_page, StatePage::Variables);
+    assert!(w.shows("Set for the Python process") && !w.shows("The data every node reads and updates"));
+}
+
+/// A node with a problem says so: the mark is a shape on the card, and a screen reader hears it.
+#[test]
+fn a_node_with_a_problem_says_so() {
+    let (mut w, ..) = two_agents();
+    w.ctx.enable_accesskit();
+    w.settle();
+    let labels: Vec<String> = w.tree.as_ref().unwrap().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    let marked = labels.iter().filter(|l| l.ends_with(", has a problem")).count();
+    let nodes_with_problems = w.app.graph.nodes.iter().filter(|n| w.app.graph.located_issues().iter().any(|(at, _)| *at == crate::model::Place::Node(n.id))).count();
+    assert!(marked > 0 && marked == nodes_with_problems, "{marked} of {nodes_with_problems}: {labels:?}");
+}
+
+/// A toast is at the top right of the canvas, under the buttons there: not over the graph's lowest nodes.
+#[test]
+fn a_toast_is_at_the_top_right_under_the_buttons() {
+    let mut w = Window::new(App::new());
+    let buttons = w.at("Auto-layout");
+    w.app.show_toast("Saved", w.time);
+    w.settle();
+    let (canvas, toast) = (w.app.canvas_rect, w.at("Saved"));
+    assert!(toast.y > buttons.y + 13.0 && toast.y < canvas.top() + 100.0, "under the buttons, at the top: {toast:?} in {canvas:?}");
+    assert!(toast.x > canvas.right() - 80.0 && toast.x < canvas.right(), "at the right: {toast:?} in {canvas:?}");
+
+    w.app.tab = Tab::RunHistory;
+    w.app.show_toast("Saved", w.time);
+    w.settle();
+    let (toast, log_buttons) = (w.at("Saved"), w.at("Expand all"));
+    assert!(toast.y + 18.0 < log_buttons.y - 11.0, "a page without buttons up there has it at its very top: {toast:?} {log_buttons:?}");
+}
+
+/// The minimap is for finding what is out of sight: it is not there when everything is in view or the canvas is narrow.
+#[test]
+fn the_minimap_shows_only_when_something_is_out_of_sight() {
+    // its title is painted letter by letter, so the card is found by its size
+    let shown = |w: &Window| w.boxes.iter().any(|(r, _)| (r.size() - vec2(149.0, 101.0)).length() < 0.5);
+    let (mut w, ..) = two_agents();
+    w.app.zoom = 0.5;
+    w.app.pan = vec2(100.0, 100.0);
+    w.settle();
+    assert!(!shown(&w), "all of the graph is in view");
+    w.app.pan = vec2(-4000.0, 100.0);
+    w.settle();
+    assert!(shown(&w), "the graph is out of sight");
+
+    let mut narrow = Window::sized(App::new(), 1100.0, 640.0);
+    narrow.app.pan = vec2(-4000.0, 100.0);
+    narrow.settle();
+    assert!(narrow.app.canvas_rect.width() < 640.0 && !shown(&narrow), "{:?}", narrow.app.canvas_rect);
+}
+
+#[test]
+fn the_run_viewer_keeps_the_workflows_tab_selected() {
+    let mut app = App::new();
+    app.open_rundash();
+    let name = app.workflow_name.clone();
+    let w = Window::new(app);
+    let pale = crate::theme::pal().muted;
+    let title = w.painted.iter().find(|p| p.text == name && p.shown.center().y < crate::app::DOCTABS_H).expect("the workflow's tab");
+    assert_ne!(title.color, pale, "the tab looks as if another one were in front");
+}
+
+#[test]
+fn tab_goes_through_the_bars_first_and_shows_where_it_is() {
+    use crate::app::{DOCTABS_H, TABS_H};
+    let mut w = Window::new(App::new());
+    let views = w.at("State & tools");
+    let row = |y: f32| if y < DOCTABS_H { 0 } else if y < DOCTABS_H + TABS_H { 1 } else { 2 };
+    let mut rows = vec![];
+    let reached = (1..=20).any(|press| {
+        w.key(Key::Tab, Modifiers::NONE);
+        let id = w.ctx.memory(|m| m.focused()).expect("nothing has the focus");
+        let rect = w.ctx.read_response(id).expect("the focused control").interact_rect;
+        assert!(w.boxes.iter().any(|(r, _)| *r == rect.expand(2.0)), "press {press}: no ring around {rect:?}");
+        rows.push(row(rect.center().y));
+        rect.contains(views)
+    });
+    assert!(reached, "State & tools is more than 20 presses away: {rows:?}");
+    assert!(rows[0] == 0 && rows.windows(2).all(|pair| pair[0] <= pair[1]), "Tab jumps around: {rows:?}");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.tab, Tab::StateSchema, "Return presses the focused control");
+}
+
+/// Painted in the second row of the window: the views and the run controls.
+fn in_tab_row(p: &Painted) -> bool {
+    let y = p.shown.center().y;
+    y > crate::app::DOCTABS_H && y < crate::app::DOCTABS_H + crate::app::TABS_H
+}
+
 /// The profile chip in the tab row: a purpose label beside it and a tooltip that explains what it is for.
 #[test]
 fn the_profile_chip_shows_its_purpose_and_a_tooltip() {
@@ -489,8 +725,8 @@ fn the_profile_chip_shows_its_purpose_and_a_tooltip() {
     let mut w = Window::new(app);
     // The purpose label sits beside the chip in the tab row: left of it, not just anywhere on screen.
     assert!(w.shows("Runs with"), "the purpose label is missing");
-    let label = w.painted.iter().filter(|p| p.text == "Runs with" && p.shown.center().y > 110.0 && p.shown.center().y < 150.0).map(|p| p.shown.center()).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
-    let chip = w.painted.iter().filter(|p| p.text == "Default" && p.shown.center().y > 110.0 && p.shown.center().y < 150.0).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center();
+    let label = w.painted.iter().filter(|p| p.text == "Runs with" && in_tab_row(p)).map(|p| p.shown.center()).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    let chip = w.painted.iter().filter(|p| p.text == "Default" && in_tab_row(p)).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center();
     assert!(chip.x > label.x, "the purpose label should sit beside (left of) the chip");
     // Hovering the chip shows the tooltip that explains what the dropdown is for. egui shows a tooltip
     // only after the pointer has been still for a moment, so the frames have to advance.
@@ -509,7 +745,7 @@ fn the_profile_chip_tooltip_is_not_shown_when_the_pointer_is_elsewhere() {
     let mut app = App::new();
     app.run.mock = false;
     let mut w = Window::new(app);
-    let chip = w.painted.iter().filter(|p| p.text == "Default" && p.shown.center().y > 110.0 && p.shown.center().y < 150.0).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center();
+    let chip = w.painted.iter().filter(|p| p.text == "Default" && in_tab_row(p)).max_by(|a, b| a.shown.center().y.total_cmp(&b.shown.center().y)).unwrap().shown.center();
     // Move away from the chip (empty canvas) and let the hover delay pass.
     w.frame(vec![Event::PointerMoved(pos2(chip.x, 500.0))], Modifiers::NONE);
     for _ in 0..10 {
@@ -673,7 +909,9 @@ fn canvas_name_is_cut_short_before_the_buttons() {
             app.graph = crate::project::from_json(&std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap()).unwrap().graph;
             app.workflow_name = name.into();
             let win = Window::sized(app, w, 920.0);
-            let shown = win.painted.iter().find(|p| p.text == name || (p.text.ends_with('…') && name.starts_with(p.text.trim_end_matches('…'))));
+            // the title on the canvas, not the document tab above it
+            let under = crate::app::DOCTABS_H + crate::app::TABS_H;
+            let shown = win.painted.iter().find(|p| p.shown.center().y > under && (p.text == name || (p.text.ends_with('…') && name.starts_with(p.text.trim_end_matches('…')))));
             let Some(title) = shown else {
                 problems.push(format!("{w}: no name painted for {name:?}"));
                 continue;
@@ -687,6 +925,47 @@ fn canvas_name_is_cut_short_before_the_buttons() {
                     problems.push(format!("{w}: {:?} runs under {:?} at {:?}", title.text, other.text, both.min));
                 }
             }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// `faint` is too pale to read: it is for decoration and for what is switched off. Anything to read is `muted` or ink.
+#[test]
+fn no_line_to_read_is_painted_faint() {
+    // a disabled button, and the slash between the parts of a heading
+    let allowed = ["Align", "Align to grid", "/"];
+    let run = concat!(
+        "{\"k\":\"head\",\"v\":1,\"workflow\":\"wf\",\"mock\":true,\"unix\":1000,\"input\":\"{}\"}\n",
+        "{\"k\":\"ev\",\"t\":0.5,\"e\":{\"event\":\"node_start\",\"node\":\"dev_agent\"}}\n",
+        "{\"k\":\"ev\",\"t\":3.0,\"e\":{\"event\":\"node_end\",\"node\":\"dev_agent\"}}\n",
+    );
+    let mut screens: Vec<(&str, SetUp)> = vec![
+        ("Graph", Box::new(|a| a.tab = Tab::Graph)),
+        ("edge", Box::new(|a| a.sel = Sel::Edge(0))),
+        ("State", Box::new(|a| a.tab = Tab::StateSchema)),
+        ("Run", Box::new(|a| a.tab = Tab::RunHistory)),
+        ("Settings", Box::new(|a| a.open_settings(Some(Page::General)))),
+        ("Run viewer, no run", Box::new(|a| a.open_rundash())),
+    ];
+    screens.push((
+        "Run viewer",
+        Box::new(move |a| {
+            a.run = crate::runview::RunState::replay(run).expect("replays");
+            a.open_rundash();
+        }),
+    ));
+    let mut problems = vec![];
+    for appearance in [crate::theme::Appearance::Light, crate::theme::Appearance::Dark] {
+        for (name, set_up) in &screens {
+            let mut app = App::new();
+            app.graph = crate::project::from_json(&std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap()).unwrap().graph;
+            app.config.appearance = appearance;
+            set_up(&mut app);
+            let win = Window::sized(app, 1440.0, 920.0);
+            let dark = appearance == crate::theme::Appearance::Dark;
+            let faint = [crate::theme::pal().faint, crate::rundash::palette::Palette::new(dark, win.app.config.tint).faint];
+            problems.extend(win.painted.iter().filter(|p| faint.contains(&p.color) && !allowed.contains(&p.text.as_str())).map(|p| format!("{appearance:?} {name}: {:?}", p.text)));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -952,7 +1231,7 @@ fn the_library_and_inspector_resize_by_their_edge_and_hide_and_come_back() {
     let x_of = |w: &Window, text: &str| w.painted.iter().find(|p| p.text == text).map(|p| p.shown.center().x);
     let screen = w.size.x;
     // the panels start under the tab row
-    let top = crate::app::TOPBAR_H + crate::app::DOCTABS_H + crate::app::TABS_H;
+    let top = crate::app::DOCTABS_H + crate::app::TABS_H;
     // the inspector centres this line, so it tells how wide the panel is
     let middle = |w: &Window, width: f32| x_of(w, "Nothing selected").is_some_and(|x| (x - (screen - width / 2.0)).abs() < 1.0);
     assert!(middle(&w, INSPECTOR_W));

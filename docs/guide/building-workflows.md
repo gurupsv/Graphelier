@@ -45,14 +45,16 @@ ask.
 3. Drag from a block's output port to another block's input port. With the Connect tool you can drag from anywhere on
    a block.
 4. Select a block to configure it in the inspector.
-5. Watch the status bar: it reports unconnected outputs, unreachable nodes, invalid or duplicate names, agents without a
-   model or output key, unknown tools and more.
+5. Watch the status bar: it counts unconnected outputs, unreachable nodes, invalid or duplicate names, agents without a
+   model or output key, unknown tools, a missing shared instructions file and more. Click the count to list them, and
+   click one to go to the block or the setting it is about. A block with a problem carries a warning triangle.
 
 **Joining parallel branches.** Click an edge to choose when its target runs: *as soon as the source finishes* or *after
 all joined sources finish*.
 
 **Moving around.** Drag the background, scroll, or use the Pan tool to pan. Zoom with Ctrl+scroll, pinch or the zoom
-box. There is a fit-to-view button and a minimap you can click or drag. Blocks you drag, add or paste land with
+box. There is a fit-to-view button, and while part of the graph is out of sight
+a minimap you can click or drag (not on a narrow canvas). Blocks you drag, add or paste land with
 their middle on a 16 px grid; click **Snap on** in the status bar to switch that off. Zoomed out below
 60%, blocks show a readable name and their icon, or a bar in the icon's colour where both do not fit. Point at a block
 whose name ends in an ellipsis to read it in full.
@@ -303,12 +305,14 @@ with `ainvoke` / `astream`.
 ## Name and version
 
 **State & tools → Workflow** holds the workflow's name, workspace, version and description. The version is optional and yours to
-choose, such as `1.2.0`. It is saved with the workflow and shown in the top bar; without one, nothing is shown.
+choose, such as `1.2.0`. It is saved with the workflow and shown beside its name on the canvas; without one, nothing is
+shown.
 
 ## Workflow state
 
-The **State & tools** tab holds the state fields, tools, checkpointer, recursion limit and a live preview of the
-generated Python.
+The **State & tools** tab has a list of its pages at the left: the state schema, tools, MCP servers, the workflow's own
+settings (checkpointer and recursion limit among them), shared instructions, variables, observability and a live preview
+of the generated Python. It opens on the state schema.
 
 Each field has a type and, where needed, a reducer that says how repeated writes combine: chat messages, lists each node
 appends to, dicts that merge, or numbers that add up. Any `Annotated[type, reducer]` works. Nodes that run in parallel

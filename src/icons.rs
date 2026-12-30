@@ -9,7 +9,6 @@ use crate::theme::cr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
-    Breadcrumb,
     Cloud,
     Export,
     Import,
@@ -191,7 +190,6 @@ pub fn paint(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
             g.path(&pts, true);
             g.path(&[(6.4, 9.0), (7.6, 10.3), (9.8, 7.9)], false);
         }
-        Icon::Breadcrumb => g.path(&[(5.5, 3.0), (10.5, 8.0), (5.5, 13.0)], false),
         Icon::TopToBottom => {
             g.line((8.0, 3.0), (8.0, 13.0));
             g.path(&[(4.5, 9.5), (8.0, 13.0), (11.5, 9.5)], false);

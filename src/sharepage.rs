@@ -166,8 +166,7 @@ impl App {
     fn share_file_section(&mut self, ui: &mut Ui, now: f64) {
         kit::section(ui, "Team share file");
         kit::hint(ui, "One JSON file with tools and MCP servers. Keep it in a folder or repository your team shares: export when you change something, import when a teammate did. It holds no secret values, so it is safe to commit.");
-        kit::label(ui, "Share file");
-        if kit::line(ui, &mut self.settings_tab.share.path, true) {
+        if kit::field(ui, "Share file", &mut self.settings_tab.share.path, true) {
             self.settings_tab.share.error = None;
             self.settings_tab.share.existing = None;
         }
@@ -259,7 +258,7 @@ impl App {
                             }
                         });
                         if let Some(Resolution::Rename(n)) = self.settings_tab.share.resolutions.get_mut(&k) {
-                            kit::line(ui, n, true);
+                            kit::line(ui, "New name", n, true);
                         }
                     });
                 }

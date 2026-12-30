@@ -138,8 +138,7 @@ impl App {
         if self.settings_tab.prof.adding {
             let sel_name = self.config.profile(&sel).map(|p| p.name.clone()).unwrap_or_default();
             kit::card(ui, |ui| {
-                kit::label(ui, "Name of the new profile");
-                kit::line(ui, &mut self.settings_tab.prof.new_name, false);
+                kit::field(ui, "Name of the new profile", &mut self.settings_tab.prof.new_name, false);
                 ui.horizontal(|ui| {
                     let name = self.settings_tab.prof.new_name.trim().to_string();
                     let ok = !name.is_empty();
@@ -186,7 +185,9 @@ impl App {
             if old.is_empty() && !is_default {
                 let mut text = buf;
                 ui.horizontal(|ui| {
-                    let edited = ui.add(TextEdit::singleline(&mut text).desired_width(220.0)).changed();
+                    let field = ui.add(TextEdit::singleline(&mut text).desired_width(220.0));
+                    crate::ui_kit::name(&field, "New name of the profile");
+                    let edited = field.changed();
                     if edited {
                         self.settings_tab.prof.renaming = Some((String::new(), text.clone()));
                     }
@@ -417,7 +418,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if let Some((old, buf)) = self.settings_tab.prof.renaming.clone().filter(|(o, _)| o == name && !o.is_empty()) {
                     let mut text = buf;
-                    if ui.add(TextEdit::singleline(&mut text).font(egui::FontId::monospace(11.5)).desired_width(200.0)).changed() {
+                    let field = ui.add(TextEdit::singleline(&mut text).font(egui::FontId::monospace(11.5)).desired_width(200.0));
+                    crate::ui_kit::name(&field, "New name of the variable");
+                    if field.changed() {
                         self.settings_tab.prof.renaming = Some((old.clone(), text.clone()));
                     }
                     if kit::small_button(ui, "Apply", "") {

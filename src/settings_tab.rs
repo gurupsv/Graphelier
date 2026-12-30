@@ -11,7 +11,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
 
-use crate::app::{border_line, button, App};
+use crate::app::{border_line, tab_button, App};
 use crate::config::Config;
 use crate::interp::{self, Candidate, Report};
 use crate::theme::*;
@@ -112,6 +112,29 @@ impl Default for SettingsState {
     }
 }
 
+/// A list of pages down the left side of a tab, `current` marked. Returns the page that was clicked.
+pub(crate) fn side_nav(ui: &Ui, r: Rect, id: &str, titles: &[&str], current: usize) -> Option<usize> {
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0.0, pal().surface);
+    border_line(&p, r.right_top(), r.right_bottom());
+    let mut picked = None;
+    for (i, title) in titles.iter().enumerate() {
+        let rect = Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 20.0 + i as f32 * 36.0), vec2(r.width() - 20.0, 32.0));
+        let active = i == current;
+        let resp = tab_button(ui, rect, &format!("{id}_{title}"), title, active);
+        if active {
+            p.rect_filled(rect, cr(6.0), pal().primary_soft);
+        } else if resp.hovered() {
+            p.rect_filled(rect, cr(6.0), pal().border);
+        }
+        text(&p, pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, title, 12.5, W::Semi, false, if active { pal().primary } else { pal().ink });
+        if resp.clicked() {
+            picked = Some(i);
+        }
+    }
+    picked
+}
+
 impl App {
     /// Open the Settings tab (or bring it to the front), on `page` when given.
     pub fn open_settings(&mut self, page: Option<Page>) {
@@ -199,25 +222,11 @@ impl App {
     }
 
     fn settings_nav(&mut self, ui: &mut Ui, r: Rect) {
-        let p = ui.painter_at(r);
-        p.rect_filled(r, 0.0, pal().surface);
-        border_line(&p, r.right_top(), r.right_bottom());
-        let mut y = r.top() + 20.0;
-        for page in Page::ALL {
-            let rect = Rect::from_min_size(pos2(r.left() + 10.0, y), vec2(r.width() - 20.0, 32.0));
-            let resp = button(ui, rect, &format!("settings_page_{}", page.title()));
-            let active = self.settings_tab.page == page;
-            if active {
-                p.rect_filled(rect, cr(6.0), pal().primary_soft);
-            } else if resp.hovered() {
-                p.rect_filled(rect, cr(6.0), pal().border);
-            }
-            text(&p, pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, page.title(), 12.5, W::Semi, false, if active { pal().primary } else { pal().ink });
-            if resp.clicked() {
-                self.settings_tab.page = page;
-                self.settings_tab.files = None;
-            }
-            y += 36.0;
+        let titles = Page::ALL.map(Page::title);
+        let current = Page::ALL.iter().position(|page| *page == self.settings_tab.page).unwrap_or(0);
+        if let Some(picked) = side_nav(ui, r, "settings_page", &titles, current) {
+            self.settings_tab.page = Page::ALL[picked];
+            self.settings_tab.files = None;
         }
     }
 
@@ -422,13 +431,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(170.0);
-                kit::label(ui, "Name");
-                kit::line(ui, &mut self.settings_tab.add_label, false);
+                kit::field(ui, "Name", &mut self.settings_tab.add_label, false);
             });
             ui.vertical(|ui| {
                 ui.set_width(380.0);
-                kit::label(ui, "Path or command");
-                kit::line(ui, &mut self.settings_tab.add_path, true);
+                kit::field(ui, "Path or command", &mut self.settings_tab.add_path, true);
             });
         });
         ui.horizontal(|ui| {
@@ -523,8 +530,7 @@ impl App {
             ui.label(RichText::new(requirements.trim_end()).monospace().size(11.0).color(pal().ink));
         });
         if !exists {
-            kit::label(ui, "Python to create it with (3.11 or newer; empty = found automatically)");
-            kit::line(ui, &mut self.settings_tab.venv_base, true);
+            kit::field(ui, "Python to create it with (3.11 or newer; empty = found automatically)", &mut self.settings_tab.venv_base, true);
         }
         ui.horizontal(|ui| {
             let label = if running { "Installing…" } else if exists { "Install packages and use it" } else { "Create environment and use it" };
@@ -681,8 +687,7 @@ impl App {
     fn new_workflows_page(&mut self, ui: &mut Ui, now: f64) {
         let mut changed = false;
         let mut model = self.config.defaults.default_model.clone().unwrap_or_default();
-        kit::label(ui, "Default model");
-        if kit::line(ui, &mut model, true) {
+        if kit::field(ui, "Default model", &mut model, true) {
             self.config.defaults.default_model = Some(model).filter(|m| !m.trim().is_empty());
             changed = true;
         }

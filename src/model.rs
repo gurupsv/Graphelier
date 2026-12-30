@@ -9,6 +9,26 @@ use crate::theme::*;
 
 pub type NodeId = u32;
 
+/// Where a problem of the workflow is, so a list of problems can take the user there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Node(NodeId),
+    /// Something the graph as a whole is missing.
+    Graph,
+    /// A setting of the workflow, on the State & tools tab.
+    Workflow(Part),
+}
+
+/// The parts of a workflow's settings that can have a problem.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    State,
+    Tools,
+    McpServers,
+    Variables,
+    SharedInstructions,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Start,
@@ -646,7 +666,7 @@ pub struct Settings {
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
     /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
     pub left_to_right: bool,
-    /// The workflow's own version, as its author writes it (e.g. "1.2.0"), shown in the top bar. Saved as `version` in the
+    /// The workflow's own version, as its author writes it (e.g. "1.2.0"), shown beside its name on the canvas. Saved as `version` in the
     /// settings; absent = none. Not the format version at the top of the file.
     pub version: String,
     /// State key the Run tab's chat writes the request into (saved as `chat_input`; empty = `runreport::input_key`).
@@ -1451,135 +1471,81 @@ impl Graph {
         }
     }
 
-    /// Human-readable problems that make the graph invalid.
     /// Whether a configured shared instructions file (`env_file`: `LLM_SHARED_PROMPT_FILE` is set) would be read.
     pub fn reads_shared_file(&self, env_file: bool) -> bool {
         (env_file || !self.settings.shared_prompt_file.trim().is_empty())
             && self.nodes.iter().any(|n| matches!(n.kind, Kind::Agent | Kind::Model) && n.cfg.shared_prompt && !self.is_imported(n.id))
     }
 
+    /// Human-readable problems that make the graph invalid.
     pub fn issues(&self) -> Vec<String> {
-        let mut out = vec![];
-        out.extend(shared_file_issue(&self.settings.shared_prompt_file));
+        self.located_issues().into_iter().map(|(_, message)| message).collect()
+    }
+
+    /// `issues()`, each with the place it is about.
+    pub fn located_issues(&self) -> Vec<(Place, String)> {
+        let mut out: Vec<(Place, String)> = vec![];
+        out.extend(shared_file_issue(&self.settings.shared_prompt_file).map(|m| (Place::Workflow(Part::SharedInstructions), m)));
         for n in &self.nodes {
             if !n.cfg.reasoning.is_empty() && !REASONING_LEVELS.contains(&n.cfg.reasoning.as_str()) {
-                out.push(format!("{}: reasoning effort “{}” is not one of {}", n.name, n.cfg.reasoning, REASONING_LEVELS.join(", ")));
+                out.push((Place::Node(n.id), format!("{}: reasoning effort “{}” is not one of {}", n.name, n.cfg.reasoning, REASONING_LEVELS.join(", "))));
             }
         }
         if !self.nodes.iter().any(|n| n.kind == Kind::Start) {
-            out.push("No Start node".to_string());
+            out.push((Place::Graph, "No Start node".to_string()));
         }
         if !self.nodes.iter().any(|n| n.kind == Kind::End) {
-            out.push("No End node".to_string());
+            out.push((Place::Graph, "No End node".to_string()));
         }
         for n in &self.nodes {
-            // an agent's handoff is a way in too
-            let handed = self.nodes.iter().any(|a| {
-                (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)) || (!self.is_imported(a.id) && a.cfg.on_error.trim() == n.ident)
-            });
-            let helper = self.is_helper(n);
-            if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed && !helper {
-                out.push(format!("{} has no incoming edge", n.name));
-            }
-            for p in 0..if helper { 0 } else { self.output_count(n) } {
-                if !self.edges.iter().any(|e| e.from == n.id && e.port == p) {
-                    out.push(format!("{} has an unconnected output", n.name));
-                    break;
-                }
-            }
-            self.router_target_issues(n, &mut out); // imported ones too: a new branch can lead anywhere
-            if self.is_imported(n.id) || matches!(n.kind, Kind::Start | Kind::End) {
-                continue;
-            }
-            if !is_py_ident(&n.ident) {
-                out.push(format!("{}: “{}” is not a valid Python name", n.name, n.ident));
-            }
-            if self.nodes.iter().any(|o| o.id != n.id && o.ident == n.ident) {
-                out.push(format!("{}: the name “{}” is used by another node", n.name, n.ident));
-            }
-            match n.kind {
-                Kind::Agent => {
-                    if self.model_of(&n.cfg.model).trim().is_empty() {
-                        out.push(format!("{} has no model (set one, or a default model on the State & tools tab)", n.name));
-                    }
-                    if n.cfg.output_key.trim().is_empty() && !helper {
-                        out.push(format!("{} has no output key", n.name));
-                    }
-                    for t in &n.cfg.tools {
-                        if let Some(s) = crate::mcp::server_of(t) {
-                            if !self.mcp_servers.iter().any(|m| m.name == s) {
-                                out.push(format!("{} uses the unknown MCP server “{s}”", n.name));
-                            }
-                        } else if self.find_tool(t).is_none() {
-                            out.push(format!("{} uses the unknown tool “{t}”", n.name));
-                        }
-                    }
-                }
-                Kind::Human if n.cfg.answer_key.trim().is_empty() => {
-                    out.push(format!("{} has no answer key", n.name));
-                }
-                Kind::Conditional => {
-                    let mut names: Vec<&str> = vec![];
-                    for r in &n.rules {
-                        if names.contains(&r.name.as_str()) {
-                            out.push(format!("{} has two branches named “{}”", n.name, r.name));
-                        }
-                        names.push(&r.name);
-                        if r.name.trim().is_empty() {
-                            out.push(format!("{} has an unnamed branch", n.name));
-                        }
-                    }
-                    if n.cfg.llm_router && self.model_of(&n.cfg.router_model).trim().is_empty() {
-                        out.push(format!("{} has no router model", n.name));
-                    }
-                }
-                _ => {}
-            }
-            if n.kind == Kind::Agent && self.is_asked(n) && !self.tool_write_keys(n).is_empty() {
-                out.push(format!("{}: another agent asks it, so what its tools write to the state would be lost: remove “Writes state keys” from its tools", n.name));
-            }
-            self.node_key_and_rule_issues(n, &mut out);
+            let mut found = vec![];
+            self.node_issues(n, &mut found);
+            out.extend(found.into_iter().map(|m| (Place::Node(n.id), m)));
         }
+        let mut set: Vec<String> = vec![];
         if self.provenance.is_none() {
             let mut declared: Vec<&str> = vec![];
             for (k, t) in &self.state_fields {
                 let k = k.trim();
                 if !type_allowed(t) {
-                    out.push(format!("State field “{k}” has a type Graphelier does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
+                    set.push(format!("State field “{k}” has a type Graphelier does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
                 }
                 if !is_py_ident(k) {
-                    out.push(format!("State field “{k}” is not a valid Python name"));
+                    set.push(format!("State field “{k}” is not a valid Python name"));
                 }
                 if declared.contains(&k) {
-                    out.push(format!("Two state fields are named “{k}”"));
+                    set.push(format!("Two state fields are named “{k}”"));
                 }
                 declared.push(k);
             }
         }
+        out.extend(set.drain(..).map(|m| (Place::Workflow(Part::State), m)));
         self.parallel_write_issues(&mut out);
-        out.extend(env::problems(&self.env, "Workflow"));
+        out.extend(env::problems(&self.env, "Workflow").into_iter().map(|m| (Place::Workflow(Part::Variables), m)));
         let mut tool_names: Vec<&str> = vec![];
         for t in &self.tools {
             if !is_py_ident(&t.name) {
-                out.push(format!("Tool “{}” is not a valid Python name", t.name));
+                set.push(format!("Tool “{}” is not a valid Python name", t.name));
             }
             if tool_names.contains(&t.name.as_str()) {
-                out.push(format!("Two tools are named “{}”", t.name));
+                set.push(format!("Two tools are named “{}”", t.name));
             }
             tool_names.push(&t.name);
             if t.description.trim().is_empty() {
-                out.push(format!("Tool “{}” needs a description (the model reads it)", t.name));
+                set.push(format!("Tool “{}” needs a description (the model reads it)", t.name));
             }
-            out.extend(t.option_problems());
+            set.extend(t.option_problems());
         }
+        out.extend(set.drain(..).map(|m| (Place::Workflow(Part::Tools), m)));
         let mut servers: Vec<&str> = vec![];
         for m in &self.mcp_servers {
             if servers.contains(&m.name.as_str()) {
-                out.push(format!("Two MCP servers are named “{}”", m.name));
+                set.push(format!("Two MCP servers are named “{}”", m.name));
             }
             servers.push(&m.name);
-            out.extend(m.problems());
+            set.extend(m.problems());
         }
+        out.extend(set.into_iter().map(|m| (Place::Workflow(Part::McpServers), m)));
         // Everything should be reachable from Start, otherwise it can never run.
         if let Some(start) = self.nodes.iter().find(|n| n.kind == Kind::Start) {
             let mut seen = vec![start.id];
@@ -1595,11 +1561,81 @@ impl Graph {
             }
             for n in &self.nodes {
                 if !seen.contains(&n.id) && n.kind.inputs() > 0 && self.edges.iter().any(|e| e.to == n.id) {
-                    out.push(format!("{} can't be reached from Start", n.name));
+                    out.push((Place::Node(n.id), format!("{} can't be reached from Start", n.name)));
                 }
             }
         }
         out
+    }
+
+    /// The checks of one node.
+    fn node_issues(&self, n: &Node, out: &mut Vec<String>) {
+        // an agent's handoff is a way in too
+        let handed = self.nodes.iter().any(|a| {
+            (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)) || (!self.is_imported(a.id) && a.cfg.on_error.trim() == n.ident)
+        });
+        let helper = self.is_helper(n);
+        if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed && !helper {
+            out.push(format!("{} has no incoming edge", n.name));
+        }
+        for p in 0..if helper { 0 } else { self.output_count(n) } {
+            if !self.edges.iter().any(|e| e.from == n.id && e.port == p) {
+                out.push(format!("{} has an unconnected output", n.name));
+                break;
+            }
+        }
+        self.router_target_issues(n, out); // imported ones too: a new branch can lead anywhere
+        if self.is_imported(n.id) || matches!(n.kind, Kind::Start | Kind::End) {
+            return;
+        }
+        if !is_py_ident(&n.ident) {
+            out.push(format!("{}: “{}” is not a valid Python name", n.name, n.ident));
+        }
+        if self.nodes.iter().any(|o| o.id != n.id && o.ident == n.ident) {
+            out.push(format!("{}: the name “{}” is used by another node", n.name, n.ident));
+        }
+        match n.kind {
+            Kind::Agent => {
+                if self.model_of(&n.cfg.model).trim().is_empty() {
+                    out.push(format!("{} has no model (set one, or a default model on the State & tools tab)", n.name));
+                }
+                if n.cfg.output_key.trim().is_empty() && !helper {
+                    out.push(format!("{} has no output key", n.name));
+                }
+                for t in &n.cfg.tools {
+                    if let Some(s) = crate::mcp::server_of(t) {
+                        if !self.mcp_servers.iter().any(|m| m.name == s) {
+                            out.push(format!("{} uses the unknown MCP server “{s}”", n.name));
+                        }
+                    } else if self.find_tool(t).is_none() {
+                        out.push(format!("{} uses the unknown tool “{t}”", n.name));
+                    }
+                }
+            }
+            Kind::Human if n.cfg.answer_key.trim().is_empty() => {
+                out.push(format!("{} has no answer key", n.name));
+            }
+            Kind::Conditional => {
+                let mut names: Vec<&str> = vec![];
+                for r in &n.rules {
+                    if names.contains(&r.name.as_str()) {
+                        out.push(format!("{} has two branches named “{}”", n.name, r.name));
+                    }
+                    names.push(&r.name);
+                    if r.name.trim().is_empty() {
+                        out.push(format!("{} has an unnamed branch", n.name));
+                    }
+                }
+                if n.cfg.llm_router && self.model_of(&n.cfg.router_model).trim().is_empty() {
+                    out.push(format!("{} has no router model", n.name));
+                }
+            }
+            _ => {}
+        }
+        if n.kind == Kind::Agent && self.is_asked(n) && !self.tool_write_keys(n).is_empty() {
+            out.push(format!("{}: another agent asks it, so what its tools write to the state would be lost: remove “Writes state keys” from its tools", n.name));
+        }
+        self.node_key_and_rule_issues(n, out);
     }
 
     /// A branch goes to a node, and in LangGraph a router is not one: the graph is not built, or (`commands`) the run
@@ -1807,25 +1843,25 @@ impl Graph {
     /// Two nodes on different branches that write one key in the same step make LangGraph stop with `InvalidUpdateError`
     /// unless the key has a reducer; and one that trims the message history would lose the other's messages.
     /// `tools/graphelier_run.py` `parallel_write_problems` has the same rules and texts.
-    fn parallel_write_issues(&self, out: &mut Vec<String>) {
+    fn parallel_write_issues(&self, out: &mut Vec<(Place, String)>) {
         let types = self.all_state_fields();
         let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
         for n in &self.nodes {
             if n.cfg.keep_history > 0 && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
-                out.push(format!("{}: keeps at most {} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone", n.name, n.cfg.keep_history));
+                out.push((Place::Node(n.id), format!("{}: keeps at most {} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone", n.name, n.cfg.keep_history)));
             }
             if n.cfg.summarize_after > 0 && n.kind == Kind::Model && self.writes_history_beside(n.id) {
-                out.push(format!("{}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone", n.name));
+                out.push((Place::Node(n.id), format!("{}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone", n.name)));
             }
         }
         for (k, a, b) in self.side_by_side() {
             if reduced(&k) {
                 continue;
             }
-            out.push(format!(
+            out.push((Place::Node(self.nodes[a].id), format!(
                 "“{}” and “{}” run in parallel and both write “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”), or let only one of them write it",
                 self.nodes[a].name, self.nodes[b].name
-            ));
+            )));
         }
     }
 

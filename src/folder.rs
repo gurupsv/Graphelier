@@ -1021,16 +1021,16 @@ impl App {
             ui.set_width(480.0);
             ui.label(RichText::new("New workflow").size(16.0).strong().semi(ui));
             ui.add_space(8.0);
-            ui.label("Name");
-            let name = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
+            let caption = ui.label("Name");
+            let name = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY)).labelled_by(caption.id);
             if d.first {
                 name.request_focus();
                 d.first = false;
             }
             ui.add_space(6.0);
-            ui.label("Create it in");
+            let caption = ui.label("Create it in");
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut d.location).desired_width(370.0));
+                ui.add(egui::TextEdit::singleline(&mut d.location).desired_width(370.0)).labelled_by(caption.id);
                 if ui.button("Browse…").clicked() {
                     act = Some(Do::Browse);
                 }

@@ -5,6 +5,7 @@ use egui::{pos2, vec2, Align2, Color32, Painter, Rect, Sense, Stroke, StrokeKind
 
 use super::palette::Palette;
 use super::report::{dur, label, offset, pct, PassResult, RunReport, Status};
+use crate::app::describe;
 use crate::history;
 use crate::icons::{self, Icon};
 use crate::runlog::tokens as tok;
@@ -238,14 +239,18 @@ fn head(ui: &mut Ui, p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) -> Op
     if let Some(url) = &rep.link {
         let name = if rep.source == "local" { "Open".to_string() } else { format!("Open in {}", label(&rep.source)) };
         let c = chip(p, right, r.top() + 12.0, &name, 12.0, pal.muted, pal.card, pal.border);
-        if ui.interact(c, ui.scope_id().with("rd_open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let open = ui.interact(c, ui.scope_id().with("rd_open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        describe(&open, egui::Role::Button, &name, None);
+        if open.clicked() {
             action = Some(Action::Open(url.clone()));
         }
         right = c.left() - 8.0;
     }
     if rep.source == "local" {
         let c = chip(p, right, r.top() + 12.0, "Replay", 12.0, pal.muted, pal.card, pal.border);
-        if ui.interact(c, ui.scope_id().with("rd_replay"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open this run in the Run tab (log, timeline, results)").clicked() {
+        let replay = ui.interact(c, ui.scope_id().with("rd_replay"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        describe(&replay, egui::Role::Button, "Replay", None);
+        if replay.on_hover_text("Open this run in the Run tab (log, timeline, results)").clicked() {
             action = Some(Action::Replay);
         }
     }
@@ -324,7 +329,7 @@ fn kpis(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
         card(p, pal, t);
         text(p, pos2(t.left() + 22.0, t.top() + 24.0), Align2::LEFT_CENTER, name, 12.5, W::Medium, false, pal.muted);
         text(p, pos2(t.left() + 22.0, t.top() + 52.0), Align2::LEFT_CENTER, value, 28.0, W::Semi, false, pal.text);
-        text(p, pos2(t.left() + 22.0, t.top() + 80.0), Align2::LEFT_CENTER, &fit(p, sub, 11.5, t.width() - 44.0), 11.5, W::Regular, false, pal.faint);
+        text(p, pos2(t.left() + 22.0, t.top() + 80.0), Align2::LEFT_CENTER, &fit(p, sub, 11.5, t.width() - 44.0), 11.5, W::Regular, false, pal.muted);
     }
 }
 
@@ -340,7 +345,7 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     p.rect_filled(plot, cr(10.0), pal.inset);
     let agents = rep.agents();
     if agents.is_empty() {
-        text(p, plot.center(), Align2::CENTER_CENTER, "No passes yet", 13.0, W::Regular, false, pal.faint);
+        text(p, plot.center(), Align2::CENTER_CENTER, "No passes yet", 13.0, W::Regular, false, pal.muted);
         return;
     }
     let lane_w = (plot.width() * 0.3).min(160.0);
@@ -372,10 +377,10 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     for k in 1..n {
         let (a, b) = (pos[k - 1], pos[k]);
         let mid = (b.x - a.x) / 2.0;
-        p.add(egui::epaint::CubicBezierShape::from_points_stroke([a, pos2(a.x + mid, a.y), pos2(b.x - mid, b.y), b], false, Color32::TRANSPARENT, Stroke::new(1.4, pal.faint)));
+        p.add(egui::epaint::CubicBezierShape::from_points_stroke([a, pos2(a.x + mid, a.y), pos2(b.x - mid, b.y), b], false, Color32::TRANSPARENT, Stroke::new(1.4, pal.line)));
         if radius >= 8.0 {
             let tip = pos2(b.x - radius - 1.0, b.y);
-            p.add(egui::Shape::convex_polygon(vec![tip, tip + vec2(-6.0, -4.0), tip + vec2(-6.0, 4.0)], pal.faint, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![tip, tip + vec2(-6.0, -4.0), tip + vec2(-6.0, 4.0)], pal.line, Stroke::NONE));
         }
     }
     for (k, ps) in rep.passes.iter().enumerate() {
@@ -399,7 +404,7 @@ fn cache_card(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     let plot = Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 84.0), pos2(r.right() - 24.0, r.bottom() - 24.0));
     p.rect_filled(plot, cr(10.0), pal.inset);
     if rep.calls.is_empty() {
-        text(p, plot.center(), Align2::CENTER_CENTER, "No model calls with cache figures", 13.0, W::Regular, false, pal.faint);
+        text(p, plot.center(), Align2::CENTER_CENTER, "No model calls with cache figures", 13.0, W::Regular, false, pal.muted);
         return;
     }
     call_bars(p, pal, plot, ["100%", "50%", "0%"], pal.bars, rep.calls.len(), |calls| {
@@ -416,7 +421,7 @@ fn context_card(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     p.rect_filled(plot, cr(10.0), pal.inset);
     let peak = rep.calls.iter().map(|c| c.input).max().unwrap_or(0);
     if peak == 0 {
-        text(p, plot.center(), Align2::CENTER_CENTER, &fit(p, "No model calls with token figures", 13.0, plot.width() - 16.0), 13.0, W::Regular, false, pal.faint);
+        text(p, plot.center(), Align2::CENTER_CENTER, &fit(p, "No model calls with token figures", 13.0, plot.width() - 16.0), 13.0, W::Regular, false, pal.muted);
         return;
     }
     // Left out where the card is too narrow to hold it beside the title.
@@ -505,7 +510,7 @@ fn timeline(ui: &mut Ui, p: &Painter, pal: &Palette, r: Rect, rep: &RunReport, f
     let mut y = head.bottom();
     if rows.is_empty() {
         p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.border));
-        text(p, pos2(r.left() + 26.0, y + TL_ROW / 2.0), Align2::LEFT_CENTER, if rep.passes.is_empty() { "No passes yet" } else { "No pass matches these filters" }, 13.0, W::Regular, false, pal.faint);
+        text(p, pos2(r.left() + 26.0, y + TL_ROW / 2.0), Align2::LEFT_CENTER, if rep.passes.is_empty() { "No passes yet" } else { "No pass matches these filters" }, 13.0, W::Regular, false, pal.muted);
         y += TL_ROW;
     }
     for ps in &rows {
@@ -565,19 +570,22 @@ fn activity(ui: &mut Ui, p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) -
     card_title(p, pal, r, "Recent activity", "Key updates from the run, newest first.");
     let name = rep.entries.map_or("Open activity".to_string(), |n| format!("Open activity ({n} entries)"));
     let open = chip(p, r.right() - 24.0, r.top() + 36.0, &name, 12.0, pal.accent, pal.accent_soft, pal.accent_soft);
-    if ui.interact(open, ui.scope_id().with("rd_activity"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Every step of the run, with its details").clicked() {
+    let all = ui.interact(open, ui.scope_id().with("rd_activity"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    describe(&all, egui::Role::Button, &name, None);
+    if all.on_hover_text("Every step of the run, with its details").clicked() {
         action = Some(Action::Activity(None));
     }
     let agents = rep.agents();
     let mut y = r.top() + ACT_HEAD;
     if rep.activity.is_empty() {
         p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.border));
-        text(p, pos2(r.left() + 26.0, y + ACT_ROW / 2.0), Align2::LEFT_CENTER, "Nothing has happened yet", 13.0, W::Regular, false, pal.faint);
+        text(p, pos2(r.left() + 26.0, y + ACT_ROW / 2.0), Align2::LEFT_CENTER, "Nothing has happened yet", 13.0, W::Regular, false, pal.muted);
         return action;
     }
     for (i, a) in rep.activity.iter().take(ACT_MAX).enumerate() {
         let row = Rect::from_min_size(pos2(r.left() + 1.0, y), vec2(r.width() - 2.0, ACT_ROW));
         let click = ui.interact(row, ui.scope_id().with(("rd_act", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        describe(&click, egui::Role::Button, &format!("{}: {}", a.agent, a.text), None);
         if click.hovered() {
             p.rect_filled(row, 0.0, pal.inset);
         }

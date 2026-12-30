@@ -24,7 +24,8 @@ Start at [AGENTS.md](../../AGENTS.md).
   * `Join`: one of several sources in `add_edge([a, b], c)`; the target is typically a `Merge` node.
   * `Dynamic`: decided at run time (`Command(goto=..)`, `Send`, `destinations=`). Drawn dashed,
     **never exported** and not validated.
-* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected outputs, ...). For nodes
+* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected outputs, ...), the messages
+  of `located_issues()`, which also says where each one is (`Place`). For nodes
   built in Graphelier, `node_key_and_rule_issues` also requires that declared state fields and the keys nodes write (output /
   context / answer / update keys) are Python names, that a rule-based router's branch without a condition is the last
   one and the last one has none (the generator returns the last branch unconditionally, so a condition there was

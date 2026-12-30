@@ -44,7 +44,7 @@ edits count as edits.
 * Background runs: `RunState::poll` is called for every document each frame (`App::poll_run`), so a run
   continues and finishes while another tab is in front. Closing a tab drops its `Handle`, which kills the
   Python process.
-* Layout: `DOCTABS_H` bar between the top bar and the Graph / State & tools / Run tabs.
+* Layout: the `DOCTABS_H` row at the top of the window, above the row with the Graph / State & tools / Run tabs.
 
 ## Modules
 

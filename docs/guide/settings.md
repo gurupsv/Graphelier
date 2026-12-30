@@ -1,7 +1,7 @@
 # Settings, profiles and Python
 
-What belongs to your computer rather than to one workflow. Open **Settings** with the gear at the right end of the tab row,
-or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../reference/environment.md).
+What belongs to your computer rather than to one workflow. Open **Settings** with the **Settings** button at the right of the top
+row, or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../reference/environment.md).
 
 - [Environment variables](#environment-variables)
 - [Profiles](#profiles)
@@ -13,7 +13,7 @@ or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](../refe
 
 ## Environment variables
 
-**State & tools > Environment** has two lists:
+**State & tools > Variables** has two lists:
 
 - **This workflow** is saved in the project. Use it for a base URL or model that belongs to one workflow.
 - **Global** is stored on this computer and applies to every run from every tab. Use it for API keys.
@@ -51,7 +51,7 @@ A real run warns about required variables that are not set. The Run log and Hist
 
 ## What a workflow needs in production
 
-**Variables this workflow uses** (State & tools, below Environment) lists the variables you declared plus the keys and model
+**Variables this workflow uses** (State & tools > Variables, below Environment) lists the variables you declared plus the keys and model
 names its agents imply. Give a declared one a description, or mark it *optional*.
 
 *Check against profile* shows for each variable whether the profile provides it, only the workflow has a default, or
