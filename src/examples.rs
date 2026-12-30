@@ -21,7 +21,7 @@ macro_rules! file {
 
 /// In the order the recent list shows them.
 const EXAMPLES: [Example; 2] = [
-    Example { open: "dev_pipeline.relay.json", files: &[file!("dev_pipeline.relay.json")] },
+    Example { open: "dev_pipeline.relay.json", files: &[file!("AGENTS.md"), file!("dev_pipeline.relay.json")] },
     Example {
         open: "WeatherHelper",
         files: &[
@@ -102,6 +102,10 @@ mod tests {
             app.open_error = None;
             app.import_file(Path::new(path), 2.0);
             assert!(app.open_error.is_none(), "{path}: {:?}", app.open_error);
+            // a run stops without the shared instructions file a workflow names
+            let shared = app.graph.settings.shared_prompt_file.clone();
+            let folder = if Path::new(path).is_dir() { Path::new(path) } else { Path::new(path).parent().unwrap() };
+            assert!(shared.is_empty() || folder.join(&shared).is_file(), "{path}: {shared} did not come with the example");
         }
         assert_eq!(app.workflow_name, "Weather based Travel Planner");
         // the agent can call the tool; its code is the body of the function and its description comes from its own file

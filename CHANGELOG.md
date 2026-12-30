@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **The Dev pipeline example runs as shipped:** it now comes with the `AGENTS.md` it names. A copy written by an earlier
+  version does not get the file: add one beside it.
 - **MCP servers:** a remote server now needs `https://`; plain `http://` is for `localhost` and loopback addresses only.
   Calls and *List tools* stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` sets another limit. A Python file exported
   earlier keeps the old behaviour until you export it again.

@@ -343,6 +343,9 @@ The shortcuts for the canvas, the tabs and the run viewer are in [Keyboard short
 ## Example: the dev pipeline
 
 The Dev pipeline example (in the repository's `workflows/` folder) is a preflight → developer → tester → reviewer → finalizer workflow.
+Its agents read the `AGENTS.md` beside it as their [shared instructions](#shared-instructions). To have the pipeline work
+on your own project, set `GRAPHLR_PROJECT_DIR` to that folder; the `AGENTS.md` there is then the one read, and a run
+stops if it has none.
 
 - Preflight sends invalid requests straight to the finalizer.
 - The tester sends work back only for a failure or a fix the source needs. `STATUS: pass_needs_seam` (tests pass, but some
