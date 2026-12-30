@@ -49,7 +49,9 @@ documents the contract and reads it into `RunEntry` / `RunReport` (every field o
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
 **All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename; each tag is asked for in a request of its own and the answers are merged):
 `graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Graphelier passes `GRELAY_WORKFLOW`
-(`runview::run_env`) so imported graphs get it too. The script maps LangGraph spans to passes (children of the root
+(`runview::run_env`) so imported graphs get it too. A trace is shown under the name in its tag, never the tab's
+(`RunReport::workflow`, empty without a tag); its title comes from the input, else from the task keys of the output (a
+retried run has no input). The script maps LangGraph spans to passes (children of the root
 span), model calls to `calls` (cached tokens from `usageDetails`), `TOOL` observations to tool counts, and `steps_of`
 makes the Activity steps (model and tool calls, events, innermost errors; inside a `TOOL` = a sub-agent, one level
 deeper). It keeps at most 2000 steps and cuts the longest texts to fit a shared budget, as Graphelier reads at most 8 MB.

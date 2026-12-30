@@ -3,10 +3,13 @@
 //! text of the wrong type is skipped, never an error, and nothing here panics on what a program printed.
 //!
 //! * `list`  -> `{"runs": [{"id", "unix", "label", "detail", "status"}]}`, newest first
-//! * `get`   -> `{"run": {"title", "input", "name", "unix", "status", "headline", "detail", "output", "seconds",
+//! * `get`   -> `{"run": {"title", "workflow", "input", "output_texts", "name", "unix", "status", "headline", "detail", "output", "seconds",
 //!               "tokens": {"input", "cached", "output", "reasoning"}, "model_calls", "tool_calls", "model", "link",
 //!               "passes": [{"agent", "result", "start", "secs", "tools", "input", "cached", "output"}],
 //!               "calls": [{"input", "cached"}], "activity": [{"t", "agent", "text"}]}}`
+//!
+//! `workflow` is the one the run belongs to: empty when the provider cannot tell, left out when it is always the one
+//! asked for. Without a `title` it is looked for in `input`, then in `output_texts` (both JSON objects as text).
 //!
 //! `get` may also carry the steps of the Activity view (without them it says they are not provided):
 //! `"steps": [{"pass": <index into passes>, "kind": "model|tool|waiting|error|note", "depth", "title", "start", "secs",
@@ -16,7 +19,7 @@
 //! `status` is completed / failed / running / waiting / stopped / unknown; a pass `result` is done / failed /
 //! running / waiting / stopped.
 
-use super::report::{dur, label, title_of_input, Activity, CallSample, Pass, PassResult, RunReport, Status};
+use super::report::{dur, label, title_of_input, title_of_output, Activity, CallSample, Pass, PassResult, RunReport, Status};
 use super::source::RunEntry;
 use super::steps::{Named, Step, StepKind};
 use crate::json::{self, Value};
@@ -131,11 +134,14 @@ fn steps_of(r: &Value, passes: &[Pass]) -> (Vec<Step>, bool) {
 pub fn report(v: &Value, id: &str, source: &str, workflow: &str) -> Result<RunReport, String> {
     let r = v.get("run").filter(|r| matches!(r, Value::Obj(_))).ok_or("the provider's answer has no run")?;
     let mut rep = RunReport::blank(source, id);
-    rep.workflow = workflow.to_string();
+    rep.workflow = r.get("workflow").and_then(Value::str).unwrap_or(workflow).trim().to_string();
     rep.trace_id = Some(id.to_string());
     let (title, sub) = match text(r, "title") {
         Some(t) => (t, text(r, "subtitle").unwrap_or_default()),
-        None => title_of_input(&text(r, "input").unwrap_or_default(), &text(r, "name").unwrap_or_else(|| workflow.to_string())),
+        None => Some(title_of_input(&text(r, "input").unwrap_or_default(), ""))
+            .filter(|(title, _)| !title.is_empty())
+            .or_else(|| title_of_output(&text(r, "output_texts")?))
+            .unwrap_or_else(|| (text(r, "name").unwrap_or_else(|| rep.workflow.clone()), String::new())),
     };
     rep.title = title;
     rep.subtitle = sub;

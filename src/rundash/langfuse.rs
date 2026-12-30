@@ -199,12 +199,44 @@ mod tests {
         assert!(seen[0].contains("Basic cGstdGVzdDpzay10ZXN0LXNlY3JldA=="), "{}", seen[0]);
     }
 
+    /// With "All traces" the trace may be another workflow's, and a retried run has no input: the name comes from the
+    /// trace's tag and the title from the state it ended with. A long state has a title too.
+    #[test]
+    fn a_trace_of_another_workflow_keeps_its_name_and_finds_its_title() {
+        let Some(py) = python() else { return };
+        let (host, server) = fake_server(4, |line| {
+            let long = "x".repeat(200_000);
+            let (tags, input, output) = if line.contains("/traces/retry") {
+                (r#""graphelier","graphelier-workflow:Dev pipeline""#, "null".to_string(), format!(r#"{{"diff":"{long}","request":"Fix the menu"}}"#))
+            } else if line.contains("/traces/old") {
+                (r#""relay-workflow:Dev pipeline""#, format!(r#"{{"diff":"{long}","request":"Fix the login"}}"#), "null".to_string())
+            } else if line.contains("/traces/bare") {
+                ("", "null".to_string(), r#"{"approval":"yes"}"#.to_string())
+            } else {
+                return (404, "{}".into());
+            };
+            (200, format!(r#"{{"id":"t","name":"LangGraph","timestamp":"2026-12-21T12:00:00.000Z","tags":[{tags}],"input":{input},"output":{output},"observations":[]}}"#))
+        });
+        let src = LangfuseSource {
+            python: py,
+            env: vec![("LANGFUSE_PUBLIC_KEY".into(), "pk".into()), ("LANGFUSE_SECRET_KEY".into(), "sk".into()), ("LANGFUSE_BASE_URL".into(), host)],
+            scrub: Scrubber::default(),
+            workflow: "Tab in front".into(),
+        };
+        let shown = |id: &str| src.load(id).map(|r| (r.workflow, r.title)).expect("loads");
+        assert_eq!(shown("retry"), ("Dev pipeline".into(), "Fix the menu".into()), "no input: the title is in the output");
+        assert_eq!(shown("old"), ("Dev pipeline".into(), "Fix the login".into()), "the tag from before the rename, a long input");
+        assert_eq!(shown("bare"), (String::new(), "LangGraph".into()), "no tag: no name rather than a wrong one; an answer is no title");
+        assert!(src.load("none").is_err());
+        server.join().expect("server");
+    }
+
     /// Langfuse v4 in events-only mode: no `/traces`, only observations, with input and output as JSON text.
     fn events_only(line: &str) -> (u16, String) {
         if !line.contains("/api/public/v2/observations") {
             return (404, r#"{"message":"This endpoint is not available on deployments running in Langfuse v4 events_only mode."}"#.to_string());
         }
-        let root = r#"{"id":"r","traceId":"t1","projectId":"p1","type":"CHAIN","name":"LangGraph","traceName":"LangGraph","latency":42.5,"startTime":"2026-12-21T12:00:00.000Z","endTime":"2026-12-21T12:00:42.500Z","parentObservationId":null,"input":"{\"task\":\"Fix the login\"}"}"#;
+        let root = r#"{"id":"r","traceId":"t1","projectId":"p1","type":"CHAIN","name":"LangGraph","traceName":"LangGraph","latency":42.5,"startTime":"2026-12-21T12:00:00.000Z","endTime":"2026-12-21T12:00:42.500Z","parentObservationId":null,"tags":["graphelier","graphelier-workflow:Other"],"input":"{\"task\":\"Fix the login\"}"}"#;
         let node = r#"{"id":"n1","traceId":"t1","type":"CHAIN","name":"developer","startTime":"2026-12-21T12:00:01.000Z","endTime":"2026-12-21T12:00:20.000Z","parentObservationId":"r"}"#;
         let call = r#"{"id":"g1","traceId":"t1","type":"GENERATION","name":"ChatOpenAI","model":"gpt-x","startTime":"2026-12-21T12:00:02.000Z","endTime":"2026-12-21T12:00:05.000Z","parentObservationId":"n1","input":"[{\"role\":\"user\",\"content\":\"Go\"}]","output":"{\"role\":\"assistant\",\"content\":\"Done\"}","usageDetails":{"input":100,"output":20}}"#;
         let body = if !line.contains("traceId=t1") {
@@ -232,7 +264,7 @@ mod tests {
         assert_eq!((list.len(), list[0].id.as_str(), list[0].unix, list[0].detail.as_str()), (1, "t1", 1_797_854_400, "LangGraph · 42s"));
         let r = src.load("t1").expect("loads");
         assert_eq!((r.title.as_str(), r.status, r.passes.len(), r.model_calls, r.seconds), ("Fix the login", Status::Completed, 1, Some(1), Some(42.5)));
-        assert_eq!((r.passes[0].agent.as_str(), r.passes[0].input), ("developer", Some(100)));
+        assert_eq!((r.passes[0].agent.as_str(), r.passes[0].input, r.workflow.as_str()), ("developer", Some(100), "Other"));
         assert!(r.steps[0].blocks.iter().any(|(l, t)| l == "Reply" && t == "Done"), "{:?}", r.steps[0].blocks);
         assert!(r.link.as_deref().is_some_and(|l| l.ends_with("/project/p1/traces/t1")), "{:?}", r.link);
         let seen = server.join().expect("server");

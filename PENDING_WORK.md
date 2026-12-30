@@ -14,19 +14,22 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** at that update, check that Graphelier restarts by itself with the same workflows open.
 * **Where:** `src/update.rs`.
 
-### P4. Try the last two things in the running app
-* **Why:** everything else that was listed here was clicked through in the running app on macOS (30 December 2026). The Langfuse
-  source was tried only against a stand-in server on the same machine.
-* **What:** *Choose file…* of a Subgraph block (it opens the system's own file dialog); and, with real Langfuse keys, the list of
-  traces, one loaded trace and *Open in Langfuse*.
-* **Where:** `src/inspector.rs`, `src/rundash/langfuse.rs`, `tools/graphelier_obs_langfuse.py`.
-
 ### P45. Search India's own trademark register for "Graphelier"
 * **Why:** the US, EU, WIPO and other registers in TMview have no such mark (29 December 2026, `docs/RENAME_PLAN.md`). India's
   copy there ends on 4 May 2026 and looks incomplete, so India is not settled. Another rename gets harder with every release.
 * **What:** search `graphelier`, `graphel` and `grafel` in classes 9 and 42 (a person has to: it needs a code sent by email or
   phone, and a captcha). Ask a trademark lawyer before registering the name, selling, or marketing in France ("Graphélie").
 * **Where:** https://tmrsearch.ipindia.gov.in/tmrpublicsearch/; outside the code.
+
+### P82. Rename the CLI and environment prefix to `graphlr` / `GRAPHLR_*`
+* **Why:** the command is still `grelay` and the variables `GRELAY_*`, which carry the old name Relay; the product is Graphelier.
+  The product is not released, so the old command and variables need no compatibility (decided 30 December 2026). `graphlr` is
+  not registered on crates.io, PyPI or Homebrew (checked 30 December 2026; npm, Docker Hub, apt and GitHub not checked).
+* **What:** rename the command to `graphlr` and `GRELAY_*` to `GRAPHLR_*`, with no `grelay` or `GRELAY_*` aliases. Old Relay
+  project files keep being read (`src/brand.rs`). Check the other registries before shipping.
+* **Where:** `src/brand.rs`, `src/env.rs` (`PRESETS`), `tools/graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`),
+  `tools/graphelier_runner.py`, `tools/check_authoring.py`, `build_production.sh`, `docs/reference/environment.md`, `AGENTS.md`,
+  and the tests and docs that name `grelay` or `GRELAY_*`.
 
 ## 2. Unverified paths
 
@@ -104,16 +107,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
 
-### P80. Small drawing flaws seen in the running app
-* **Why:** none stops anyone, but each one hides something (seen 30 December 2026).
-* **What:**
-  1. A handoff's dashed line is nearly hidden when a solid line leaves the same port (`fixtures/command_authoring.py`, Writer to
-     Editor).
-  2. Fit to view counts the blocks only, so a line that returns around them can run out of the window
-     (`fixtures/supervisor_team.py`).
-  3. The run timeline draws the time a node waited for a person as "node ran".
-  4. In the forms, the text of menus, radio buttons and number boxes is larger (14) than the rest (12).
-* **Where:** `src/canvas.rs` (`plan_edges`, `fit_to_view`), `src/runpanes.rs`, `src/runreport.rs`, `src/theme.rs`.
+### P81. Waiting for a person counts as a node's own time
+* **Why:** the Run tab's timeline shows the wait apart, but *Compare* adds it to the node's time (a slow answer reads as a slower
+  node) and the Run viewer shows it in the pass's duration ("14s, Done").
+* **What:** take the wait out of `NodeSum::seconds` and show it apart in the Run viewer; decide the same for a run's total time.
+* **Where:** `LogGroup::waits_from` (`src/runview.rs`) has the figure; `summary` in `src/runreport.rs`, `from_run` in
+  `src/rundash/report.rs`.
 
 ## 4. Documentation
 

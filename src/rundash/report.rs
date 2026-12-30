@@ -231,7 +231,18 @@ pub fn title_of_input(input: &str, fallback: &str) -> (String, String) {
         Ok(Value::Str(s)) if !s.trim().is_empty() => Some(s),
         _ => None,
     };
-    let Some(text) = text else { return (fallback.to_string(), String::new()) };
+    text.map_or_else(|| (fallback.to_string(), String::new()), |t| title_and_rest(&t))
+}
+
+/// The same from the state a run ended with, for a run without input (one that was retried). Only the keys that name
+/// a task count here: any other text is a result.
+pub fn title_of_output(output: &str) -> Option<(String, String)> {
+    let state = json::parse(output).ok()?;
+    let text = TASK_KEYS.iter().find_map(|k| state.get(k).and_then(|x| x.str()).filter(|s| !s.trim().is_empty()))?;
+    Some(title_and_rest(text))
+}
+
+fn title_and_rest(text: &str) -> (String, String) {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or("").to_string();
     let rest: Vec<&str> = lines.collect();

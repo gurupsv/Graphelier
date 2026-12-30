@@ -148,7 +148,7 @@ fn clear(line: &[Pos2], cards: &[Rect]) -> bool {
 }
 
 /// How far two axis-parallel segments on the same track run beside each other (0 when they do not).
-fn shared(a: (Pos2, Pos2), b: (Pos2, Pos2), near: f32) -> f32 {
+pub fn shared(a: (Pos2, Pos2), b: (Pos2, Pos2), near: f32) -> f32 {
     let span = |p: f32, q: f32, r: f32, s: f32| (p.max(q).min(r.max(s)) - p.min(q).max(r.min(s))).max(0.0);
     let flat = |s: (Pos2, Pos2)| (s.0.y - s.1.y).abs() < 0.5;
     let upright = |s: (Pos2, Pos2)| (s.0.x - s.1.x).abs() < 0.5;

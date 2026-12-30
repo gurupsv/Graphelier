@@ -278,7 +278,7 @@ tool input, `[exit code N]` outcome
 
 ### `src/runreport.rs`
 
-pure functions of `RunState`: `timeline` (lanes, bars, call marks), `summary` / `compare_totals` / `compare_nodes` /
+pure functions of `RunState`: `timeline` (lanes, bars with the wait for a person from `LogGroup::waits_from`, call marks), `summary` / `compare_totals` / `compare_nodes` /
 `compare_state`, `trace_json`
 
 ### `src/runpanes.rs`

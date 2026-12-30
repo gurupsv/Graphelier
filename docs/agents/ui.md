@@ -25,7 +25,9 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   round the right side with its own height per loop) when that hits no card; otherwise it takes the cheapest
   orthogonal path round the cards (A* over lines from the card edges). Unrelated lines left on one track are moved
   apart; lines from one port or into one port may share a trunk. `canvas::elbow` is now only the line being dragged
-  from a port. "asks" and handoff lines are straight and not routed. Dynamic edges use `Shape::dashed_line`.
+  from a port. "asks" and handoff lines are straight and not routed. Dynamic edges use `Shape::dashed_line`; one that lies on
+  a solid line (same port) is moved beside it when drawn (`canvas::clear_of_solid`), as the router lets such lines share.
+  `fit_to_view` fits `drawn_bounds`: the cards and every line but the far returns.
 * Grid (`model.rs`: `GRID` 16, `HALF_GRID` 8): a card is on the grid when its **centre** is, as the ports are in the
   middle of its sides; `Kind::on_grid` moves a corner accordingly. Place new or moved cards through `App::place`, which
   respects `Config::snap`; a group moves by one shift, so it keeps its shape. `layout.rs` always ends on the grid. Ports
@@ -169,6 +171,9 @@ that much room (`REMOVE_W` for a *Remove* button). A row that clips and holds a 
 **Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
 everything; painted panels need no code for it. A larger size leaves fewer points in the window:
 `ui_tests::no_screen_paints_text_over_text` covers the smallest window at each size.
+
+**Widget text.** `theme::install` sets egui's Body and Button text to 12, the size of `ui_kit`'s fields and checkboxes, so
+menus, radio buttons and number boxes need no size of their own.
 
 **Fonts.** Inter and IBM Plex Mono (`assets/fonts`) lead the two egui families; heavier weights are named families.
 Painted text takes a `W`; widget text takes `.medium(ui)`, `.semi(ui)` or `.semi_mono(ui)` (`theme::Weighted`), as

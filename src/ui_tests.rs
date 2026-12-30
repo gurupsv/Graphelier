@@ -843,6 +843,21 @@ fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
     }
 }
 
+/// egui's own widgets name no text size; theirs is that of the fields and checkboxes beside them.
+#[test]
+fn menus_and_radio_buttons_have_the_text_size_of_the_form() {
+    let mut app = App::new();
+    app.graph = crate::project::from_json(&std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap()).unwrap().graph;
+    let id = app.graph.nodes.iter().find(|n| n.kind == Kind::Conditional && n.name == "Triage").expect("the router").id;
+    app.sel = Sel::Node(id);
+    let win = Window::sized(app, 1440.0, 5000.0);
+    let height = |text: &str| win.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("no {text}")).shown.height();
+    let checkbox = height("Set temperature");
+    for text in ["By asking a model", "Pick a suggestion…", "From environment"] {
+        assert!((height(text) - checkbox).abs() < 0.6, "{text} is {} high, a checkbox's text {checkbox}", height(text));
+    }
+}
+
 /// The bar under the request box clips what is in it, so it has to be as high as its buttons.
 #[test]
 fn the_chat_buttons_are_drawn_whole() {

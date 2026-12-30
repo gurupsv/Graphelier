@@ -367,11 +367,20 @@ impl Weighted for RichText {
     }
 }
 
+/// The text size of egui's own widgets, the same as `ui_kit`'s fields and checkboxes.
+const WIDGET_TEXT: f32 = 12.0;
+
 fn install(ctx: &Context) {
     install_fonts(ctx);
     ctx.set_visuals_of(Theme::Light, visuals(&LIGHT, false));
     ctx.set_visuals_of(Theme::Dark, visuals(&DARK, true));
-    ctx.all_styles_mut(|s| s.spacing.item_spacing = vec2(8.0, 6.0));
+    ctx.all_styles_mut(|s| {
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        // menus, radio buttons, number boxes and empty fields name no size: the one of the text around them
+        for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
+            s.text_styles.insert(style, FontId::proportional(WIDGET_TEXT));
+        }
+    });
     ctx.options_mut(|o| o.fallback_theme = Theme::Light);
 }
 

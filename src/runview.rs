@@ -312,6 +312,8 @@ pub struct LogGroup {
     /// Seconds since the run started.
     pub start: f64,
     pub end: Option<f64>,
+    /// When it stopped to wait for a person; the rest of its time, up to `end`, is waiting.
+    pub waits_from: Option<f64>,
     pub state: GroupState,
     pub llm: u32,
     pub tools: u32,
@@ -731,7 +733,7 @@ impl RunState {
             return g;
         }
         let gi = self.groups.len();
-        self.groups.push(LogGroup { node: "Run started".into(), intro: true, iteration: 1, start: 0.0, end: Some(0.0), state: GroupState::Done, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new(), checkpoint: None });
+        self.groups.push(LogGroup { node: "Run started".into(), intro: true, iteration: 1, start: 0.0, end: Some(0.0), waits_from: None, state: GroupState::Done, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new(), checkpoint: None });
         self.intro = Some(gi);
         self.add(RunLine::new(LineKind::Node, "Run started", "", "", 0.0, "", Some(gi)));
         gi
@@ -759,7 +761,7 @@ impl RunState {
     fn begin_group(&mut self, node: &str, at: f64) {
         let iteration = self.groups.iter().filter(|g| !g.intro && g.node == node).count() as u32 + 1;
         let gi = self.groups.len();
-        self.groups.push(LogGroup { node: node.into(), intro: false, iteration, start: at, end: None, state: GroupState::Running, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new(), checkpoint: self.last_cp.get(node).cloned() });
+        self.groups.push(LogGroup { node: node.into(), intro: false, iteration, start: at, end: None, waits_from: None, state: GroupState::Running, llm: 0, tools: 0, tokens_in: 0, tokens_out: 0, open: None, summary: String::new(), checkpoint: self.last_cp.get(node).cloned() });
         self.active_group.insert(node.to_string(), gi);
         self.add(RunLine::new(LineKind::Node, node, "", "", at, node, Some(gi)));
     }
@@ -1170,6 +1172,7 @@ impl RunState {
                     if let Some(g) = r.group_of(n) {
                         if g.state == GroupState::Running {
                             g.state = GroupState::Waiting;
+                            g.waits_from = Some(at);
                         }
                     }
                 }
