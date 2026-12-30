@@ -938,9 +938,19 @@ impl App {
                     let mut optional = ty.ends_with('?');
                     let mut kind = ty.trim_end_matches('?').to_string();
                     let mut edited = false;
+                    // In a narrow panel the type menu gets a row of its own, so that the name keeps its room.
+                    let narrow = ui.available_width() < 220.0;
+                    if narrow {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("field").size(10.5).color(pal().muted));
+                            changed |= kit::line(ui, name, true);
+                        });
+                    }
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("field").size(10.5).color(pal().muted));
-                        changed |= kit::line_before(ui, name, true, 104.0); // the type menu
+                        ui.label(RichText::new(if narrow { "type" } else { "field" }).size(10.5).color(pal().muted));
+                        if !narrow {
+                            changed |= kit::line_before(ui, name, true, 104.0); // the type menu
+                        }
                         let shown = if kind.starts_with("enum:") { "enum" } else { kind.as_str() }.to_string();
                         egui::ComboBox::from_id_salt(("answer_type", nid, i)).selected_text(shown).width(92.0).show_ui(ui, |ui| {
                             for t in crate::model::ANSWER_TYPES {

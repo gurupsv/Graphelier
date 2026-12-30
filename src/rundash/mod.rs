@@ -310,7 +310,7 @@ impl App {
         if self.rundash.pick == Pick::Live {
             self.rundash_live(now);
         }
-        let pal = Palette::new(crate::theme::is_dark());
+        let pal = Palette::new(crate::theme::is_dark(), crate::theme::tint());
         let p = ui.painter_at(r);
         p.rect_filled(r, 0.0, pal.bg);
         if self.rundash.loading || self.rundash.listing || (self.rundash.pick == Pick::Live && self.run.active()) {

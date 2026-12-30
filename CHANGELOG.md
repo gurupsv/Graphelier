@@ -16,6 +16,16 @@ They were `grelay` and `GRELAY_*`. **The `grelay` names are no longer read, and 
 
 `RELAY_*` variables and project files from before the app was called Graphelier still work.
 
+### Choose a tint
+
+*Settings > Appearance > Tint* colours the interface: *Violet* (as before), *Cream*, *Apricot*, *Ocean*, *Rose* or *Graphite*, each for
+light and dark. The Run viewer follows.
+
+### Choose fonts and how text is drawn
+
+*Settings > Appearance* now has the interface font (Inter, the system font or any installed one), the code font, the text weight
+(*Lighter*, *Standard*, *Stronger*) and the letter spacing (*Even*, *Crisp*).
+
 ### Fixes and improvements
 
 - **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With

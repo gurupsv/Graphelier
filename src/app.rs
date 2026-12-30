@@ -722,11 +722,12 @@ impl App {
     }
 
     pub(crate) fn app_ui(&mut self, ui: &mut Ui) {
-        crate::theme::apply(ui, self.config.appearance);
+        let now = ui.input(|i| i.time);
+        crate::theme::apply(ui, self.config.look());
+        self.apply_fonts(ui.ctx(), now);
         crate::appicon::sync(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark);
         crate::theme::apply_size(ui.ctx(), self.config.text_size);
         let screen = ui.max_rect();
-        let now = ui.input(|i| i.time);
 
         ui.painter().rect_filled(screen, 0.0, pal().panel);
 
@@ -2172,7 +2173,7 @@ mod smoke_tests {
         let mut app = demo();
         app.open_settings(Some(crate::settings_tab::Page::Appearance));
         let texts = window_texts(&mut app, Tab::Graph);
-        for want in ["Theme", "Auto", "Light", "Dark", "Text size", "Small", "Medium", "Large"] {
+        for want in ["Theme", "Auto", "Light", "Dark", "Tint", "Violet", "Cream", "Apricot", "Ocean", "Rose", "Graphite", "Interface font", "Inter", "System font", "Code font", "IBM Plex Mono", "Text weight", "Text size", "Small", "Medium", "Large"] {
             assert!(texts.iter().any(|t| t.eq_ignore_ascii_case(want)), "{want} missing: {texts:?}");
         }
     }

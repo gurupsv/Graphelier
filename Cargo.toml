@@ -10,6 +10,8 @@ description = "Graphelier · Agentic Workflow IDE — a native Rust (egui) imple
 eframe = "0.38.1"
 egui = "0.38.1"
 rfd = "0.18.0"
+# The fonts of this computer (`fonts.rs`); eframe already depends on this version.
+fontique = "0.13.0"
 
 # Only to switch off the default macOS menu (`main.rs`); eframe already depends on this version.
 [target.'cfg(target_os = "macos")'.dependencies]

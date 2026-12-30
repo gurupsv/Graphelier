@@ -104,6 +104,19 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `LogGroup::waits_from` (`src/runview.rs`) has the figure; `summary` in `src/runreport.rs`, `from_run` in
   `src/rundash/report.rs`.
 
+### P82. Tints: a weak hover shade, and runs not looked at
+* **Why:** white text on the hovered red button in dark Violet has a contrast of 4.38:1; the aim is 4.5:1. In dark Apricot the error
+  red and the accent orange are close for people with red-green colour blindness.
+* **What:** darken `danger_hover` in `DARK` and drop the exception in the test. Look at a failed run, in the Run tab and the Run
+  viewer, in dark Apricot and dark Rose: every error should also show an icon or a word.
+* **Where:** `src/theme.rs` (`DARK`, `every_tint_is_readable_in_light_and_dark`), `src/runlog.rs`, `src/rundash/view.rs`.
+
+### P83. Fonts: wide ones in the narrowest inspector, Windows and Linux
+* **Why:** with Verdana or Georgia some rows of the agent's form are wider than the narrowest inspector (270 points) and get cut off.
+  The font list and the system font were only tried on macOS.
+* **What:** let the widest rows wrap; choose a system, an interface and a code font on Windows and Linux.
+* **Where:** `src/inspector.rs`; check with `GRAPHLR_TEST_UI_FONT=Verdana cargo test inspector_forms_fit`. `src/fonts.rs`.
+
 ## 4. Documentation
 
 ### P13. Check documents against behaviour

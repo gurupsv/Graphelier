@@ -98,6 +98,21 @@ pub fn toggle_chip(ui: &mut Ui, text: &str, on: bool) -> bool {
     ui.add(b).clicked()
 }
 
+/// A [`toggle_chip`] for a tint, with a dot in its canvas and accent colours before the name.
+pub fn swatch_chip(ui: &mut Ui, text: &str, tint: &Colors, on: bool) -> bool {
+    use egui::AtomExt as _;
+    const DOT: f32 = 10.0;
+    let (fg, fill, edge) = if on { (pal().primary, pal().primary_soft, pal().label_border) } else { (pal().muted, pal().panel, pal().border) };
+    // An empty piece before the name keeps the room for the dot.
+    let room = egui::Atom::default().atom_size(egui::vec2(DOT, DOT));
+    let name = RichText::new(text).size(11.5).color(fg);
+    let r = ui.add(egui::Button::new((room, name)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(egui::vec2(0.0, 22.0)));
+    let center = egui::pos2(r.rect.left() + ui.spacing().button_padding.x + DOT / 2.0, r.rect.center().y);
+    ui.painter().circle(center, DOT / 2.0, tint.canvas, Stroke::new(1.0, tint.primary));
+    ui.painter().circle_filled(center, 3.0, tint.primary);
+    r.clicked()
+}
+
 /// A pill showing `text` (for destinations, state keys, ...).
 pub fn chip(ui: &mut Ui, text: &str, color: Color32, bg: Color32) {
     egui::Frame::new().fill(bg).corner_radius(cr(5.0)).inner_margin(egui::Margin::symmetric(7, 3)).show(ui, |ui| {

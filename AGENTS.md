@@ -13,7 +13,7 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 | --- | --- |
 | Language / edition | Rust 2021 (binary crate `graphlr`, no library target) |
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
-| Other dependency | `rfd` 0.18 (native file dialogs). Nothing else: the Python parser and JSON are hand written |
+| Other dependencies | `rfd` 0.18 (native file dialogs), `fontique` 0.13 (finds installed fonts; the version eframe uses). Nothing else: the Python parser and JSON are hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
 | Test | `cargo test` (headless UI smoke tests; real Python runs when `langgraph` is installed, otherwise skipped silently) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
@@ -168,6 +168,9 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `undo.rs` | undo / redo |
 | `update.rs` | check for a new version, and the macOS installer download |
 | `theme.rs` | colours and text helpers |
+| `tints.rs` | the colour tables of the tints other than Violet |
+| `fonts.rs` | the fonts of this computer: list, check, load |
+| `fontpage.rs` | fonts and text rendering on the Appearance page |
 | `appicon.rs` | app icon that follows the appearance: window, Dock, top bar (images from `assets/icon/make.py`) |
 | `icons.rs` | painted icons |
 | `ui_kit.rs` | form widgets |

@@ -25,7 +25,9 @@ going on now is not a source: the page builds it straight from the tab (`Pick::L
 status change or twice a second while it runs).
 
 `palette.rs` **`Palette`** (dark = the Figma design, light = Graphelier's light colours): the page never uses `theme::pal()`;
-it picks its palette from `theme::is_dark()`, so it follows Graphelier's Light / Dark / Auto setting (`ui.md`). `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
+it picks its palette from `theme::is_dark()`, so it follows Graphelier's Light / Dark / Auto setting (`ui.md`). `theme::tint()` picks the table: light uses the tint's
+light colours; dark uses the Figma palette for Violet and the tint's dark surfaces and accent for the others. The agent colours
+(`series`) are the same in every tint. `view.rs` draws the page with the painter from fixed section heights (`page_height`). Tests:
 `app::smoke_tests::the_run_viewer_*`.
 
 **Activity view** (`activity.rs` draws it, `steps.rs` builds `RunReport::steps` from the log lines, turns nested with

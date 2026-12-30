@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use crate::brand;
 use crate::env::EnvVar;
 use crate::json::{self, obj, string, Value};
-use crate::theme::{Appearance, TextSize};
+use crate::fonts::FontChoice;
+use crate::theme::{Appearance, TextSize, TextWeight, Tint};
 
 /// The file format this build writes.
 pub const VERSION: u32 = 2;
@@ -29,7 +30,7 @@ pub const VERSION: u32 = 2;
 pub const DEFAULT_ID: &str = "default";
 
 /// The keys of the file this build understands; every other top-level key is kept as it is.
-const KNOWN: [&str; 21] = ["updates", "old_folder_told", "snap", "panels", "appearance", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
+const KNOWN: [&str; 26] = ["updates", "old_folder_told", "snap", "panels", "appearance", "tint", "ui_font", "code_font", "text_weight", "crisp_text", "text_size", "last_open_dir", "mcp_servers", "share_file", "projects", "tool_folders", "migrated", "version", "profiles", "active_profile", "interpreters", "defaults", "loop_stop", "env", "run_mock", "responses_api"];
 
 /// What a profile says about one variable. A variable with no cell is *Not set* in that profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +172,13 @@ pub struct Config {
     pub loop_stop: Option<u32>,
     /// Light, dark or whatever the system says (Settings -> General).
     pub appearance: Appearance,
+    /// The colour family (Settings -> Appearance).
+    pub tint: Tint,
+    /// The fonts chosen in Settings -> Appearance.
+    pub fonts: FontChoice,
+    pub text_weight: TextWeight,
+    /// Letters start on whole pixels (letter spacing: Crisp).
+    pub crisp_text: bool,
     /// Settings -> Appearance.
     pub text_size: TextSize,
     /// The node library and the inspector of the Graph tab: shown or hidden, and how wide.
@@ -192,7 +200,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false, update_auto: true, update_checked: 0, update_latest: String::new() }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, tint: Tint::Violet, fonts: FontChoice::default(), text_weight: TextWeight::Standard, crisp_text: false, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false, update_auto: true, update_checked: 0, update_latest: String::new() }
     }
 }
 
@@ -200,6 +208,11 @@ impl Default for Config {
 pub const MAX_PROJECTS: usize = 50;
 
 impl Config {
+    /// What `theme::apply` needs.
+    pub fn look(&self) -> crate::theme::Look {
+        crate::theme::Look { appearance: self.appearance, tint: self.tint, weight: self.text_weight, crisp: self.crisp_text }
+    }
+
     /// Put `path` first in the list of known workflows. Returns whether the list changed.
     pub fn remember_project(&mut self, path: &str) -> bool {
         if self.projects.first().is_some_and(|p| p == path) {
@@ -626,6 +639,10 @@ impl Config {
         c.from_v1 = v.b("migrated");
         c.old_folder_told = v.b("old_folder_told");
         c.appearance = Appearance::from_key(&v.s("appearance"));
+        c.tint = Tint::from_key(&v.s("tint"));
+        c.fonts = FontChoice { ui: v.s("ui_font"), code: v.s("code_font") };
+        c.text_weight = TextWeight::from_key(&v.s("text_weight"));
+        c.crisp_text = v.b("crisp_text");
         c.text_size = TextSize::from_key(&v.s("text_size"));
         c.panels = v.get("panels").map_or_else(Panels::default, Panels::from_json);
         c.snap = !matches!(v.get("snap"), Some(Value::Bool(false)));
@@ -816,6 +833,20 @@ impl Config {
         }
         if self.appearance != Appearance::Auto {
             items.push(("appearance", string(self.appearance.key())));
+        }
+        if self.tint != Tint::Violet {
+            items.push(("tint", string(self.tint.key())));
+        }
+        for (key, name) in [("ui_font", &self.fonts.ui), ("code_font", &self.fonts.code)] {
+            if !name.is_empty() {
+                items.push((key, string(name)));
+            }
+        }
+        if self.text_weight != TextWeight::Standard {
+            items.push(("text_weight", string(self.text_weight.key())));
+        }
+        if self.crisp_text {
+            items.push(("crisp_text", Value::Bool(true)));
         }
         if self.text_size != TextSize::Medium {
             items.push(("text_size", string(self.text_size.key())));
@@ -1134,6 +1165,31 @@ mod tests {
         }
         let odd = json::parse(r#"{"version": 2, "text_size": "huge"}"#).expect("json");
         assert_eq!(Config::from_json(&odd).text_size, TextSize::Medium);
+    }
+
+    #[test]
+    fn fonts_and_text_choices_are_saved_and_read_back() {
+        let plain = Config::default().to_json();
+        assert!(["ui_font", "code_font", "text_weight", "crisp_text"].iter().all(|k| plain.get(k).is_none()), "the standard is not written");
+        for w in TextWeight::ALL {
+            let c = Config { fonts: FontChoice { ui: "Avenir Next".into(), code: "Menlo".into() }, text_weight: w, crisp_text: true, ..Config::default() };
+            let back = Config::from_json(&c.to_json());
+            assert_eq!((back.fonts, back.text_weight, back.crisp_text), (c.fonts, w, true));
+        }
+        let odd = json::parse(r#"{"version": 2, "ui_font": 7, "text_weight": "huge", "crisp_text": "yes"}"#).expect("json");
+        let c = Config::from_json(&odd);
+        assert_eq!((c.fonts, c.text_weight, c.crisp_text), (FontChoice::default(), TextWeight::Standard, false));
+    }
+
+    #[test]
+    fn the_tint_is_saved_and_read_back_and_anything_else_means_violet() {
+        assert!(Config::default().to_json().get("tint").is_none(), "the standard tint is not written");
+        for t in Tint::ALL {
+            let c = Config { tint: t, ..Config::default() };
+            assert_eq!(Config::from_json(&c.to_json()).tint, t);
+        }
+        let odd = json::parse(r#"{"version": 2, "tint": "plaid"}"#).expect("json");
+        assert_eq!(Config::from_json(&odd).tint, Tint::Violet);
     }
 
     #[test]

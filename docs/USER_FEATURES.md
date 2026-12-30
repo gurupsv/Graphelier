@@ -24,19 +24,39 @@ step-by-step instructions from it.
 **How to use.** Settings (the gear, `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
 Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a light and a dark version.
 *Auto* follows the system's setting and changes with it while Graphelier is open. The same page has
+*Tint*: *Violet* (the standard), *Cream* (warm paper, blue accent), *Apricot* (orange), *Ocean* (blue), *Rose* or *Graphite* (grey). It
+colours the whole interface and the Run viewer, in light and dark; the app icon stays the same. Below it is
 *Text size*: *Small*, *Medium* (the standard) or *Large*. It scales the whole interface and is remembered.
 
-**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto* and *Medium*. *Reset all settings*
+**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto*, *Violet* and *Medium*. *Reset all settings*
 returns to them. There is no environment variable.
 
 **Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this
 choice. The icon in Finder, and the Dock icon while Graphelier is closed, is always the dark one; so is the macOS app
 switcher's (Cmd+Tab). Linux on Wayland and the Windows `.exe` file show no Graphelier icon yet.
 
-**Verified.** Tests cover saving, the switch from a simulated system theme and both appearances. Screens were checked
+**Verified.** Tests cover saving, the switch from a simulated system theme, both appearances and the text contrast of every tint. Screens were checked
 in images rendered without a window, and the dark graph screen in the running app on macOS. Not tried: switching the
 real system appearance, Windows, Linux.
 The app icon showed in both appearances in the macOS app, and followed a change while it ran (checked by hand).
+
+
+## Fonts and text rendering
+
+**What it is for.** Reading more comfortably: a familiar font, heavier or lighter letters.
+
+**How to use.** Settings > **Appearance**. *Interface font*: *Inter*, *System font* or *Other font…*, which opens a list to search.
+*Code font*: *IBM Plex Mono* or an installed font with fixed width. *Text weight*: *Lighter*, *Standard*, *Stronger*. *Letter spacing*:
+*Even* or *Crisp*. Each choice applies at once; *Preview* shows a sample. *Reset fonts and text* is always drawn in Inter.
+
+**Settings.** Kept in the settings file on this computer (not in workflows). There is no environment variable.
+
+**Limits.** Fonts without the basic letters, symbol fonts and damaged files are not offered or not used. A missing font is
+replaced by the standard one until it is back. Wide fonts such as Verdana can cut off texts in a narrow inspector. Text is always
+smoothed, in grey only: there is no way to switch that off or to use coloured (ClearType) smoothing.
+
+**Verified.** Tests cover saving, searching, choosing, a missing and a damaged font. Layout tests ran with seven interface and two code
+fonts on macOS. Not tried: Windows, Linux.
 
 
 ## Agent loop drawn as blocks (Model and Tool node)

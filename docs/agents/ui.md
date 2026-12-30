@@ -11,10 +11,10 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 * **Headings and lines**: section headings come from `ui_kit::section` (or `ui_kit::heading` for a folding section):
   14 pt, `ink`, sentence case. Lines between sections and panels use `pal().divider`; boxes and fields use
   `pal().border`.
-* **Light and dark**: never write a colour outside `theme.rs` and `rundash/palette.rs`. Draw with `pal().ink`,
+* **Light and dark**: never write a colour outside `theme.rs`, `tints.rs` and `rundash/palette.rs`. Draw with `pal().ink`,
   `pal().panel` and so on, read in the frame that paints (never stored). `primary` / `danger` are for text, icons and
   lines; a fill under white text is `accent_fill` / `danger_fill` with `ON_ACCENT`. A new token needs a value in both
-  `LIGHT` and `DARK`. Look at a change in both appearances.
+  `LIGHT` and `DARK`, and in `tints.rs` when it carries the tint. Look at a change in both appearances.
 * Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
   hit areas. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable global ids.
 * The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
@@ -92,8 +92,26 @@ colour tokens: `Colors` with a `LIGHT` (from Figma) and a `DARK` table, read thr
 Light / Dark, `Config::appearance`, saved as `appearance`, absent = Auto) is resolved by `theme::apply`, which
 `App::app_ui` calls first in every frame: it gives egui both sets of `Visuals`, sets its `ThemePreference` (so Auto
 follows the system live, and the window's title bar matches) and sets the thread-local flag behind `pal()` /
-`is_dark()`. A frame drawn without `app_ui` (some tests) is light. Also text helpers: text(), measure(), cr(), rgb(),
+`is_dark()`. A frame drawn without `app_ui` (some tests) is light and Violet.
+`Tint` (`Config::tint`, saved as `tint`, absent = Violet) picks the pair of tables: Violet is `LIGHT` / `DARK`, the others are
+in `src/tints.rs`, written as differences from Violet. In Apricot and Rose the error (and, in Apricot, warning) colours are moved
+away from the accent. `theme::tests` checks the contrast of every table. Also text helpers: text(), measure(), cr(), rgb(),
 W weights
+
+`Look` (`Config::look`) is everything `theme::apply` needs: appearance, tint, `TextWeight` (egui's `color_transfer_function`) and
+`crisp` (`subpixel_binning` off). egui always smooths text, in grey only.
+
+### `src/fonts.rs`, `src/fontpage.rs`
+
+`fonts::apply` (from `App::apply_fonts`, every frame, works only when `Config::fonts` changed) loads the chosen families with
+`fontique` and gives them to `theme::install_fonts`, which puts them **before** the bundled fonts of each family. **egui panics on a font
+it cannot parse**: `fonts::load` tries each face on its own under `catch_unwind` first, so never hand egui an unchecked file. A
+font that fails leaves the bundled one, a toast and a line on the page; the choice stays saved. `BUILT_IN` / `BUILT_IN_MONO` are
+always the bundled fonts. `fonts::families` lists what can be chosen, found on a thread. `fontpage.rs` draws that part of the
+Appearance page. Keep the `fontique` version equal to eframe's.
+
+Check a layout with another font: `GRAPHLR_TEST_UI_FONT="Avenir Next" GRAPHLR_TEST_CODE_FONT=Menlo cargo test inspector_forms_fit`
+(also `ui_tests::no_screen_paints_text_over_text`). Verdana and Georgia are known to lose some points in the narrowest inspector.
 
 ### `src/appicon.rs`
 

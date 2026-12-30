@@ -77,7 +77,16 @@ here. See [Upgrading from the earlier name](upgrading.md#before-you-start-graphe
 ## Appearance and other settings
 
 - **Theme:** *Auto* (follows the system), *Light* or *Dark*.
+- **Tint:** the colour of the interface: *Violet* (the standard), *Cream*, *Apricot*, *Ocean*, *Rose* or *Graphite*. Each has a
+  light and a dark version.
 - **Text size:** *Small*, *Medium* or *Large*. The whole interface scales.
+- **Interface font:** *Inter* (the standard), the *System font*, or any other font of this computer.
+- **Code font:** *IBM Plex Mono* (the standard) or any installed font whose letters all have the same width.
+- **Text weight:** *Lighter*, *Standard* or *Stronger* letters.
+- **Letter spacing:** *Even* (the standard) or *Crisp*, which is sharper on a standard display but has less even gaps.
+
+*Reset fonts and text* returns to the standard fonts, weight and spacing. A font that is not installed any more is replaced by the
+standard one, and the page says so. A wide font can cut off some texts in narrow places.
 - **New workflows:** default model, recursion limit and checkpointer.
 - **Run:** the limit for *Auto-stop on repeats*.
 - **Files:** the files Graphelier keeps for you.

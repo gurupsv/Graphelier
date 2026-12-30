@@ -18,6 +18,8 @@ mod env;
 mod examples;
 mod export;
 mod folder;
+mod fontpage;
+mod fonts;
 mod history;
 mod icons;
 mod importer;
@@ -60,6 +62,7 @@ mod settings_view;
 mod share;
 mod sharepage;
 mod theme;
+mod tints;
 mod tooltpl;
 mod ui_kit;
 mod update;
@@ -281,9 +284,9 @@ fn main() -> eframe::Result {
         "Graphelier",
         options,
         Box::new(|cc| {
-            // Before the first frame, so that it already has the heavier families.
-            theme::install_fonts(&cc.egui_ctx);
             let mut app = app::App::new();
+            // Before the first frame, so that it already has the heavier families and the chosen fonts.
+            app.apply_fonts(&cc.egui_ctx, 0.0);
             app.offer_examples(0.0);
             app.tell_about_folder(moved, 0.0);
             // Also before the first frame: opening a file fits the graph to the window, in points of the chosen size.

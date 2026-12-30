@@ -34,7 +34,13 @@ impl Window {
         Self::sized(app, 1440.0, 920.0)
     }
 
-    fn sized(app: App, w: f32, h: f32) -> Self {
+    /// `GRAPHLR_TEST_UI_FONT` and `GRAPHLR_TEST_CODE_FONT` name fonts of this computer to check the layout with.
+    fn sized(mut app: App, w: f32, h: f32) -> Self {
+        for (var, font) in [("GRAPHLR_TEST_UI_FONT", &mut app.config.fonts.ui), ("GRAPHLR_TEST_CODE_FONT", &mut app.config.fonts.code)] {
+            if let Ok(name) = std::env::var(var) {
+                *font = name;
+            }
+        }
         let mut win = Self { app, ctx: egui::Context::default(), size: vec2(w, h), time: 1.0, painted: vec![], lost: vec![], boxes: vec![], copied: None };
         win.settle();
         win
@@ -676,8 +682,6 @@ fn inspector_forms_fit(width: f32) {
         app.sel = Sel::Node(id);
         // tall enough to show the whole form without scrolling
         let mut win = Window::sized(app, 1440.0, 5000.0);
-        crate::theme::install_fonts(&win.ctx);
-        win.settle();
         // the sections that start closed; the others are open because the block above fills them in
         for section in ["Guardrails", "System prompt", "Tools the agent may call", "Agents it may ask", "Can hand off to"] {
             if let Some(header) = win.painted.iter().find(|p| p.text.starts_with(section) && p.shown.left() > 1440.0 - width).map(|p| p.shown.center()) {
@@ -948,7 +952,7 @@ fn heavier_text_has_faces_of_its_own_once_the_fonts_are_in() {
     let ctx = egui::Context::default();
     ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
     assert_eq!(family(&ctx, W::Semi, false), FontFamily::Proportional, "a context without the fonts must not ask for them");
-    crate::theme::install_fonts(&ctx);
+    crate::theme::install_fonts(&ctx, Default::default());
     ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
     for (w, mono, want) in [(W::Medium, false, "medium"), (W::Semi, false, "semibold"), (W::Bold, false, "bold"), (W::Medium, true, "mono-medium"), (W::Bold, true, "mono-semibold")] {
         assert_eq!(family(&ctx, w, mono), FontFamily::Name(want.into()));
@@ -967,4 +971,65 @@ fn a_text_size_scales_the_interface_when_it_is_chosen() {
         w.settle();
         assert_eq!(w.ctx.zoom_factor(), size.zoom());
     }
+}
+
+#[test]
+fn a_click_on_a_tint_colours_the_window_and_is_kept() {
+    use crate::theme::{pal, Tint};
+    let mut app = App::new();
+    app.open_settings(Some(crate::settings_tab::Page::Appearance));
+    let mut w = Window::new(app);
+    for tint in [Tint::Apricot, Tint::Graphite, Tint::Violet] {
+        w.click(w.at(tint.label()));
+        assert_eq!(w.app.config.tint, tint);
+        assert_eq!(pal().primary, tint.colors(crate::theme::is_dark()).primary, "{tint:?} is drawn at once");
+    }
+}
+
+#[test]
+fn text_choices_are_made_on_the_appearance_page_and_reset_there() {
+    use crate::theme::TextWeight;
+    let mut app = App::new();
+    app.config.fonts.ui = "No Such Font 123".into();
+    app.open_settings(Some(Page::Appearance));
+    // tall enough to show the whole page
+    let mut w = Window::sized(app, 1440.0, 2000.0);
+    assert!(w.shows("“No Such Font 123” is not in use: it is not installed. Graphelier uses Inter."));
+    assert_eq!(w.app.config.fonts.ui, "No Such Font 123", "it is used again once it is installed");
+    w.click(w.at("Stronger"));
+    w.click(w.at("Crisp"));
+    assert_eq!((w.app.config.text_weight, w.app.config.crisp_text), (TextWeight::Stronger, true));
+    assert!(!w.ctx.global_style().visuals.text_options.subpixel_binning);
+    w.click(w.at("Reset fonts and text"));
+    assert_eq!((&w.app.config.fonts, w.app.config.text_weight, w.app.config.crisp_text), (&Default::default(), TextWeight::Standard, false));
+    assert!(!w.shows("Reset fonts and text") && !w.shows("is not in use"));
+}
+
+/// The list appears once the fonts are found, narrows down while typing, and a click puts the font in use.
+#[test]
+fn a_font_is_found_by_name_and_used() {
+    let ctx = egui::Context::default();
+    let start = std::time::Instant::now();
+    let list = loop {
+        match crate::fonts::families(&ctx) {
+            Some(list) => break list,
+            None if start.elapsed().as_secs() > 60 => panic!("the fonts were not found"),
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    // a computer without fonts (a bare Linux container) has nothing to choose
+    let Some(font) = list.iter().find(|f| f.mono && f.name.is_ascii()) else { return };
+    let mut app = App::new();
+    app.open_settings(Some(Page::Appearance));
+    let mut w = Window::sized(app, 1440.0, 2000.0);
+    let other = w.painted.iter().filter(|p| p.text == "Other font…").map(|p| p.shown.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect("the code font can be chosen");
+    w.click(other);
+    w.click(w.at("Find a font"));
+    w.send(Event::Text(font.name.clone()));
+    // the search field shows the name as well, above the list
+    let row = w.painted.iter().filter(|p| p.text == font.name).map(|p| p.shown.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect("the font is listed");
+    w.click(row);
+    assert_eq!(w.app.config.fonts.code, font.name);
+    let first = w.ctx.fonts(|f| f.definitions().families[&egui::FontFamily::Monospace][0].clone());
+    assert_eq!(first, "chosen-code-0");
 }
