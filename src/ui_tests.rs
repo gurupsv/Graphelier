@@ -979,7 +979,7 @@ fn no_line_to_read_is_painted_faint() {
 
 /// The inspector of every block with its sections open: every line ends inside the panel. One row that is too wide
 /// used to widen the form, which cut off the fields and hints below it too.
-fn inspector_forms_fit(width: f32) {
+fn inspector_forms_fit(width: f32, font: Option<&str>) {
     let mut problems = vec![];
     let kinds = [Kind::Agent, Kind::Model, Kind::ToolNode, Kind::Tool, Kind::Human, Kind::Subgraph, Kind::UpdateState, Kind::Conditional, Kind::Merge];
     for kind in kinds {
@@ -996,6 +996,9 @@ fn inspector_forms_fit(width: f32) {
         c.answer_fields = vec![("verdict".into(), "enum:approve|reject".into(), "What to do".into())];
         (c.top_p, c.seed, c.llm_max_retries, c.max_model_calls) = (Some(1.0), Some(7), Some(2), 5);
         app.config.panels.inspector_w = width;
+        if let Some(font) = font {
+            app.config.fonts.ui = font.into();
+        }
         app.sel = Sel::Node(id);
         // tall enough to show the whole form without scrolling
         let mut win = Window::sized(app, 1440.0, 5000.0);
@@ -1018,12 +1021,22 @@ fn inspector_forms_fit(width: f32) {
 
 #[test]
 fn inspector_forms_fit_the_usual_panel() {
-    inspector_forms_fit(crate::app::INSPECTOR_W);
+    inspector_forms_fit(crate::app::INSPECTOR_W, None);
 }
 
 #[test]
 fn inspector_forms_fit_the_narrowest_panel() {
-    inspector_forms_fit(*crate::config::Panels::INSPECTOR.start());
+    inspector_forms_fit(*crate::config::Panels::INSPECTOR.start(), None);
+}
+
+/// Wide fonts a user may choose. One that is not installed here (Linux) is left out.
+#[test]
+fn inspector_forms_fit_with_wide_fonts() {
+    for font in ["Verdana", "Georgia"] {
+        if crate::fonts::load(font, &[400.0]).is_ok() {
+            inspector_forms_fit(*crate::config::Panels::INSPECTOR.start(), Some(font));
+        }
+    }
 }
 
 fn chat_window() -> Window {

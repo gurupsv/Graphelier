@@ -48,8 +48,16 @@ pub fn line(ui: &mut Ui, spoken: &str, value: &mut String, mono: bool) -> bool {
     line_before(ui, spoken, value, mono, 0.0)
 }
 
-/// The width a "Remove" button takes at the end of a row.
-pub const REMOVE_W: f32 = 66.0;
+/// The room a "Remove" button takes at the end of a row. Measured, because the interface font can be changed.
+pub fn remove_room(ui: &Ui) -> f32 {
+    let text = ui.painter().layout_no_wrap("Remove".into(), FontId::proportional(11.0), pal().muted).size().x;
+    text + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 2.0
+}
+
+/// A folding section. egui's header does not wrap its title by itself, and one long title widens the whole form.
+pub fn fold(title: RichText) -> egui::CollapsingHeader<'static> {
+    egui::CollapsingHeader::new(title).wrap_mode(egui::TextWrapMode::Wrap)
+}
 
 /// A one-line text field that leaves `room` points of the row for the widget that follows it.
 pub fn line_before(ui: &mut Ui, spoken: &str, value: &mut String, mono: bool, room: f32) -> bool {

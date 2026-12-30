@@ -135,7 +135,8 @@ always the bundled fonts. `fonts::families` lists what can be chosen, found on a
 Appearance page. Keep the `fontique` version equal to eframe's.
 
 Check a layout with another font: `GRAPHLR_TEST_UI_FONT="Avenir Next" GRAPHLR_TEST_CODE_FONT=Menlo cargo test inspector_forms_fit`
-(also `ui_tests::no_screen_paints_text_over_text`). Verdana and Georgia are known to lose some points in the narrowest inspector.
+(also `ui_tests::no_screen_paints_text_over_text`). `ui_tests::inspector_forms_fit_with_wide_fonts` checks Verdana and Georgia when
+they are installed. A folding section comes from `ui_kit::fold`, which wraps its title.
 
 ### `src/appicon.rs`
 

@@ -52,7 +52,7 @@ The app icon showed in both appearances in the macOS app, and followed a change 
 **Settings.** Kept in the settings file on this computer (not in workflows). There is no environment variable.
 
 **Limits.** Fonts without the basic letters, symbol fonts and damaged files are not offered or not used. A missing font is
-replaced by the standard one until it is back. Wide fonts such as Verdana can cut off texts in a narrow inspector. Text is always
+replaced by the standard one until it is back. Text is always
 smoothed, in grey only: there is no way to switch that off or to use coloured (ClearType) smoothing.
 
 **Verified.** Tests cover saving, searching, choosing, a missing and a damaged font. Layout tests ran with seven interface and two code

@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Wide fonts fit:** with Verdana or Georgia, the narrowest inspector no longer cuts off the agent's settings.
 - **MCP servers:** a remote server now needs `https://`; plain `http://` is for `localhost` and loopback addresses only.
   Calls and *List tools* stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` sets another limit. A Python file exported
   earlier keeps the old behaviour until you export it again.

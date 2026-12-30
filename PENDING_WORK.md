@@ -84,11 +84,10 @@ P87, P97 and P98 come from a review of the screens on 30 December 2026, on macOS
   viewer, in dark Apricot and dark Rose: every error should also show an icon or a word.
 * **Where:** `src/theme.rs` (`DARK`, `every_tint_is_readable_in_light_and_dark`), `src/runlog.rs`, `src/rundash/view.rs`.
 
-### P83. Fonts: wide ones in the narrowest inspector, Windows and Linux
-* **Why:** with Verdana or Georgia some rows of the agent's form are wider than the narrowest inspector (270 points) and get cut off.
-  The font list and the system font were only tried on macOS.
-* **What:** let the widest rows wrap; choose a system, an interface and a code font on Windows and Linux.
-* **Where:** `src/inspector.rs`; check with `GRAPHLR_TEST_UI_FONT=Verdana cargo test inspector_forms_fit`. `src/fonts.rs`.
+### P83. Fonts on Windows and Linux
+* **Why:** the font list and the system font were only tried on macOS.
+* **What:** choose a system, an interface and a code font on Windows and Linux.
+* **Where:** `src/fonts.rs`, `src/fontpage.rs`.
 
 ### P84. How long the old names are still read
 * **Why:** the app was called Relay before, and the old names are still read next to the new ones: `RELAY_…` variables,
