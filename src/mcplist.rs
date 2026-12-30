@@ -55,6 +55,11 @@ pub fn key(server: &McpServer) -> String {
 }
 
 fn start(python: &str, server: &McpServer, env: &[(String, String)], scrub: Scrubber) -> Result<Listing, String> {
+    start_script(python, SCRIPT, server, env, scrub)
+}
+
+/// [`start`] with the script given, so that a test can stand in a command that never answers.
+fn start_script(python: &str, script: &str, server: &McpServer, env: &[(String, String)], scrub: Scrubber) -> Result<Listing, String> {
     let raw_timeout = env
         .iter()
         .find(|(name, value)| name == "GRAPHLR_MCP_TIMEOUT" && !value.trim().is_empty())
@@ -74,7 +79,7 @@ fn start(python: &str, server: &McpServer, env: &[(String, String)], scrub: Scru
     let dir = crate::runner::script_dir()?;
     let all = McpServer { tools: vec![], resources: false, prompts: false, keep_session: false, ..server.clone() };
     let mut child = Command::new(python)
-        .args(["-c", SCRIPT])
+        .args(["-c", script])
         .arg(&dir)
         .arg(&all.name)
         .arg(all.py())
@@ -184,6 +189,45 @@ mod tests {
         }
         let names: Vec<String> = listing.result.take().expect("no answer").unwrap().into_iter().map(|t| t.0).collect();
         assert_eq!(names, ["shout", "whisper"]);
+    }
+
+    /// Lists with `script` run by the shell in place of Python, and waits for the answer.
+    #[cfg(unix)]
+    fn shell(script: &str, env: &[(&str, &str)]) -> Tools {
+        let env: Vec<_> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let mut listing = start_script("/bin/sh", script, &McpServer::new("slow"), &env, Scrubber::default()).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !listing.poll() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        listing.result.take().expect("no answer")
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_server_that_does_not_answer_is_stopped_at_the_time_limit() {
+        // `exec`: the process that is stopped is the one that holds the pipes
+        for name in ["GRAPHLR_MCP_TIMEOUT", "RELAY_MCP_TIMEOUT"] {
+            let began = Instant::now();
+            let message = shell("exec sleep 30", &[(name, "0.2")]).unwrap_err();
+            assert_eq!(message, "MCP server slow did not answer within 0.2 seconds (GRAPHLR_MCP_TIMEOUT)");
+            assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        }
+        let message = shell("exec head -c 2000000 /dev/zero", &[("GRAPHLR_MCP_TIMEOUT", "20")]).unwrap_err();
+        assert_eq!(message, "MCP server returned too much output while listing its tools");
+        assert_eq!(shell("echo '[[\"add\", \"Adds\"]]'", &[("GRAPHLR_MCP_TIMEOUT", "20")]), Ok(vec![("add".into(), "Adds".into())]));
+    }
+
+    #[test]
+    fn a_time_limit_that_is_not_one_is_refused_before_anything_starts() {
+        let refused = |raw: &str| {
+            let env = [("GRAPHLR_MCP_TIMEOUT".to_string(), raw.to_string())];
+            start_script("/no/such/python", "", &McpServer::new("slow"), &env, Scrubber::default()).err().unwrap()
+        };
+        for raw in ["0", "-1", "soon", "inf", "NaN"] {
+            assert_eq!(refused(raw), format!("MCP server slow: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw:?}"));
+        }
+        assert_eq!(refused("1e300"), "MCP server slow: GRAPHLR_MCP_TIMEOUT is too large");
     }
 
     #[test]

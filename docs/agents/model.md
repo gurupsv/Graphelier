@@ -209,10 +209,12 @@ Start at [AGENTS.md](../../AGENTS.md).
      value (0 / empty) that means "from the
      environment"; a value set on the node wins. Unset everywhere = the feature is off or the provider / library keeps
      its own default: never a Graphelier default.
-  3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a
+  3. *Two exceptions.* Output budgets of tool templates: a tool cannot return unbounded text, so its limits have a
      fallback in the template, read through
      `env_limit("GRAPHLR_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
-     comment / README. Nothing else gets a fallback.
+     comment / README. And the MCP time limit, `GRAPHLR_MCP_TIMEOUT`, 60 seconds when unset (`nodegen::MCP_HELPER`,
+     `mcplist.rs`): an MCP server is a program of someone else's, and one that never answers would hold the run or the
+     window for good; a bad value is refused, not replaced. Nothing else gets a fallback.
   4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/graphelier_run.py` read the same variables
      with the same precedence and the same
      `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern:

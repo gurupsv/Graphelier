@@ -66,7 +66,7 @@ Code:
 Configuration comes from the environment, never from hardcoded defaults. For every new knob:
 1. It has an environment variable (`LLM_*` for models and agents, `GRAPHLR_<TOOL>_*` for tools).
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
-3. Only tool output budgets may have a fallback (`env_limit`).
+3. Only tool output budgets (`env_limit`) and the MCP time limit (`GRAPHLR_MCP_TIMEOUT`, 60 s) may have a fallback.
 4. The generator and `tools/graphelier_run.py` follow the same rule with the same error text, with a test for both.
 5. Make it findable: `env::PRESETS`, an inspector hint, the schema description, a row in `docs/reference/environment.md`.
 

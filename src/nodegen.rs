@@ -1307,7 +1307,55 @@ pub const TOOL_APPROVAL_HELPER: &str = r#"def _tool_approval(names) -> list:
 "#;
 
 /// MCP tools for an agent (`mcp.rs`). Same text in `tools/graphelier_run.py` (a `runtime` test compares them).
-pub const MCP_HELPER: &str = r##"_MCP_LISTED = {}
+pub const MCP_HELPER: &str = r##"def _mcp_url_problem(url):
+    """Why the address of an HTTP MCP server is refused, or None. The editor has the same rules with the same words
+    (`mcp::http_url_problem`)."""
+    from ipaddress import IPv6Address, ip_address
+
+    if any(c.isspace() for c in url) or "\\" in url:
+        return "the URL contains whitespace or a backslash"
+    scheme, found, rest = url.partition("://")
+    scheme = scheme.lower()
+    if not found or scheme not in ("http", "https"):
+        return "the URL must use https, or http for a loopback server"
+    authority = re.split(r"[/?#]", rest)[0]
+    if not authority or "@" in authority:
+        return "the URL needs a host and cannot contain user information"
+    if "#" in url:
+        return "the URL cannot contain a fragment"
+
+    def port(text):
+        return re.fullmatch(r"\+?0*[0-9]{1,5}", text) and 0 < int(text) <= 65535
+
+    if authority.startswith("["):
+        host, closed, tail = authority[1:].partition("]")
+        try:
+            IPv6Address(host)
+        except ValueError:
+            closed = ""
+        if not closed or "%" in host:
+            return "the URL has an invalid host"
+        if tail and not (tail.startswith(":") and port(tail[1:])):
+            return "the URL has an invalid port"
+    else:
+        host, colon, number = authority.partition(":")
+        if colon and not port(number):
+            return "the URL has an invalid port"
+    if not host or "[" in host or "]" in host or host.startswith("."):
+        return "the URL has an invalid host or port"
+    host = host.rstrip(".").lower()
+    loopback = host == "localhost" or host.endswith(".localhost")
+    try:
+        ip = ip_address(host)
+        loopback = loopback or ip.is_loopback and (ip.version == 4 or str(ip) == "::1")
+    except ValueError:
+        pass
+    if scheme == "http" and not loopback:
+        return "remote MCP URLs must use https; http is allowed only for localhost or a loopback address"
+    return None
+
+
+_MCP_LISTED = {}
 _MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
 
 
@@ -1364,32 +1412,6 @@ def _mcp_tools(name, server):
             raise ValueError(f"MCP server {name}: {k} is not set")
         return os.environ[k]
 
-    def check_http_url(url):
-        from ipaddress import ip_address
-        from urllib.parse import urlsplit
-
-        try:
-            if any(c.isspace() for c in url) or "\\" in url:
-                raise ValueError("URL contains whitespace or a backslash")
-            parts = urlsplit(url.strip())
-            scheme, host, port = parts.scheme.lower(), parts.hostname, parts.port
-        except ValueError as e:
-            raise ValueError(f"MCP server {name}: invalid HTTP URL ({e})") from None
-        if not host or parts.username is not None or parts.password is not None or "#" in url:
-            raise ValueError(f"MCP server {name}: HTTP URL needs a host and cannot include credentials or a fragment")
-        if scheme not in ("http", "https"):
-            raise ValueError(f"MCP server {name}: remote MCP URLs must use https; http is allowed only for localhost or a loopback address")
-        if port is not None and not 1 <= port <= 65535:
-            raise ValueError(f"MCP server {name}: invalid HTTP URL port")
-        host = host.rstrip(".").lower()
-        loopback = host == "localhost" or host.endswith(".localhost")
-        try:
-            loopback = loopback or ip_address(host).is_loopback
-        except ValueError:
-            pass
-        if scheme == "http" and not loopback:
-            raise ValueError(f"MCP server {name}: remote MCP URLs must use https; http is allowed only for localhost or a loopback address")
-
     def text(out):
         out = out[0] if isinstance(out, tuple) else out
         if isinstance(out, list):
@@ -1398,7 +1420,9 @@ def _mcp_tools(name, server):
 
     def connection():
         if server["transport"] == "http":
-            check_http_url(server["url"])
+            problem = _mcp_url_problem(server["url"])
+            if problem:
+                raise ValueError(f"MCP server {name}: {problem}")
             headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
             return {"transport": "streamable_http", "url": server["url"], "headers": headers}
         env = {k: need(k) for k in server.get("env", [])}

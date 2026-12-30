@@ -145,15 +145,6 @@ P87 and P93 to P98 come from a review of the screens on 30 December 2026, on mac
 * **What:** wrap the buttons to a second row when they do not fit beside the tabs.
 * **Where:** the log toolbar in `src/runlog.rs`.
 
-### P101. MCP: parts without a test, and a rule it departs from
-* **Why:** (low) nothing tests the URL rules one by one (`https` for remote servers, loopback `http`, ports, `#`) or the
-  time limit of *List tools*; a trailing `#` got through the generated helper until a text comparison caught it. The 60 s
-  default also departs from `AGENTS.md`: "Only tool output budgets may have a fallback".
-* **What:** one URL table checked against the Rust, editor and runtime versions of the rule, and a listing that times out;
-  then name the MCP limit as an exception in the rule, or drop the default.
-* **Where:** `http_url_problem` in `src/mcp.rs`, `check_http_url` in `MCP_HELPER`, `mcp_http_url_problem` in
-  `tools/graphelier_run.py`, `src/mcplist.rs`.
-
 ## 4. Documentation
 
 ### P13. Check documents against behaviour

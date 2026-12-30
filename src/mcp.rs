@@ -355,6 +355,97 @@ pub fn server_of(tool: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
+    const SPACE: &str = "the URL contains whitespace or a backslash";
+    const SCHEME: &str = "the URL must use https, or http for a loopback server";
+    const HOST: &str = "the URL needs a host and cannot contain user information";
+    const FRAGMENT: &str = "the URL cannot contain a fragment";
+    const BAD_HOST: &str = "the URL has an invalid host";
+    const PORT: &str = "the URL has an invalid port";
+    const HOST_OR_PORT: &str = "the URL has an invalid host or port";
+    const REMOTE: &str = "remote MCP URLs must use https; http is allowed only for localhost or a loopback address";
+
+    /// Every part of the address rule, one address each.
+    const URLS: &[(&str, Option<&str>)] = &[
+        ("https://example.test/mcp", None),
+        ("HTTPS://Example.Test:443/mcp?page=2", None),
+        ("https://example.test:65535", None),
+        ("https://[2001:db8::1]/mcp", None),
+        ("http://localhost:3000/mcp", None),
+        ("http://LocalHost./mcp", None),
+        ("http://api.localhost/mcp", None),
+        ("http://127.0.0.1:8000/mcp", None),
+        ("http://127.8.8.8/mcp", None),
+        ("http://[::1]:8000/mcp", None),
+        ("http://example.test/mcp", Some(REMOTE)),
+        ("http://10.0.0.1/mcp", Some(REMOTE)),
+        ("http://0.0.0.0/mcp", Some(REMOTE)),
+        ("http://[::ffff:127.0.0.1]/mcp", Some(REMOTE)),
+        ("http://localhost.example.test/mcp", Some(REMOTE)),
+        ("http://127.0.0.1.example.test/mcp", Some(REMOTE)),
+        ("example.test/mcp", Some(SCHEME)),
+        ("ftp://example.test/mcp", Some(SCHEME)),
+        ("https:example.test", Some(SCHEME)),
+        ("https://", Some(HOST)),
+        ("https:///mcp", Some(HOST)),
+        ("https://user@example.test/mcp", Some(HOST)),
+        ("http://localhost@example.test/", Some(HOST)),
+        ("https://example.test/mcp#tools", Some(FRAGMENT)),
+        ("https://example.test/mcp#", Some(FRAGMENT)),
+        ("https://example.test/a b", Some(SPACE)),
+        (" https://example.test", Some(SPACE)),
+        ("https://example.test\\@evil.test", Some(SPACE)),
+        ("https://example.test:0/", Some(PORT)),
+        ("https://example.test:65536/", Some(PORT)),
+        ("https://example.test:abc/", Some(PORT)),
+        ("https://example.test:/", Some(PORT)),
+        ("https://[::1]8000/", Some(PORT)),
+        ("https://[::1]:0/", Some(PORT)),
+        ("https://[::1/", Some(BAD_HOST)),
+        ("https://[localhost]/", Some(BAD_HOST)),
+        ("https://[fe80::1%25en0]/", Some(BAD_HOST)),
+        ("https://.example.test/", Some(HOST_OR_PORT)),
+        ("https://:443/", Some(HOST_OR_PORT)),
+        ("https://ex]ample.test/", Some(HOST_OR_PORT)),
+    ];
+
+    #[test]
+    fn each_part_of_the_address_rule_holds() {
+        for (url, expected) in URLS {
+            assert_eq!(http_url_problem(url), *expected, "{url}");
+        }
+    }
+
+    /// The rule is written twice: here for the editor, and in `nodegen::MCP_HELPER`, the same text in the runtime, for
+    /// runs. Both give the same answer in the same words, and a run refuses the address before it connects.
+    #[test]
+    fn generated_code_and_the_runtime_refuse_the_same_addresses() {
+        // the two LangChain packages are stubbed: a refused address never reaches them
+        const PY: &str = r#"
+import importlib.util, json, sys, types
+s = importlib.util.spec_from_file_location("r", sys.argv[1]); r = importlib.util.module_from_spec(s); s.loader.exec_module(r)
+for name in ["langchain_mcp_adapters", "langchain_mcp_adapters.client", "langchain_core", "langchain_core.tools"]:
+    sys.modules[name] = types.ModuleType(name)
+sys.modules["langchain_mcp_adapters.client"].MultiServerMCPClient = lambda servers: None
+sys.modules["langchain_core.tools"].StructuredTool = None
+urls = json.loads(sys.argv[2])
+def refused(url):
+    try:
+        r._mcp_tools("web", {"transport": "http", "url": url})
+    except ValueError as e:
+        return str(e)
+bad = [u for u in urls if r._mcp_url_problem(u)]
+print(json.dumps([[r._mcp_url_problem(u) or "" for u in urls], [refused(u) or "" for u in bad]]))
+"#;
+        let runtime = format!("{}/tools/graphelier_run.py", env!("CARGO_MANIFEST_DIR"));
+        let urls = crate::json::to_string(&Value::Arr(URLS.iter().map(|(url, _)| string(url)).collect()));
+        let Ok(out) = std::process::Command::new("python3").args(["-B", "-c", PY, &runtime, &urls]).output() else { return };
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let answers = crate::json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        let words = |i: usize| answers.arr()[i].arr().iter().map(|v| v.str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(words(0), URLS.iter().map(|(_, problem)| problem.unwrap_or_default().to_string()).collect::<Vec<_>>());
+        assert_eq!(words(1), URLS.iter().filter_map(|(_, problem)| problem.map(|p| format!("MCP server web: {p}"))).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_literal_secret_is_a_problem_and_is_never_written() {
         let mut s = McpServer::new("web");

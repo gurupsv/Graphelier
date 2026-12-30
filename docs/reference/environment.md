@@ -79,7 +79,7 @@ These apply to every agent. LLM routers use the same request options.
 | `GRAPHLR_CHECKPOINTS` | `0` turns Pause and Retry off. |
 | `GRAPHLR_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Graphelier, use the *Use Responses API* option. |
 | `GRAPHLR_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
-| `GRAPHLR_MCP_TIMEOUT` | MCP call and tool-listing timeout in seconds. Default: 60. Must be a positive number. |
+| `GRAPHLR_MCP_TIMEOUT` | How long an MCP server may take, in seconds, for a tool call and for *List tools*. Default: 60. Must be a number above 0. |
 
 ## File and search tools
 
