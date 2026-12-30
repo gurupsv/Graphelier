@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Export of an unedited import is a copy of your file**, byte for byte, also for Functional API files and builders that
+  cannot be edited in place. Before, wiring lines could be rewritten, or the code appended or written anew. Export also
+  no longer offers to write a Functional API import over its own file.
 - **Guardrails also cover the saved request:** in a workflow that removes personal data, the run history keeps the
   request with that data removed, and leaves out replies you typed to a paused run. The run itself is unchanged.
 - **LangSmith is off in Graphelier's runs:** `LANGSMITH_TRACING` no longer sends a run started in the app to LangSmith,

@@ -590,9 +590,10 @@ Graphelier runs use the same runner code; `GRAPHLR_RUN_MODE=codegen` runs the ge
 ## Export to Python
 
 A graph built in Graphelier: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.graphelier.py`
-beside the original, which is never changed. Only wiring statements (and routers you edited) are rewritten, new nodes
-get stubs; comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is
-appended as `graphelier_app`. An untouched import exports byte for byte.
+beside the original, which is never changed. An unedited import is an exact copy of your file (a custom workflow class is
+converted instead). After an edit, only wiring statements (and routers you edited) are rewritten, new nodes get stubs;
+comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is appended as
+`graphelier_app`.
 
 ## Importing Python
 

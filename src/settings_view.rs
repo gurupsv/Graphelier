@@ -730,7 +730,7 @@ impl App {
 
     fn code_preview(&self, ui: &mut Ui) {
         let cwd = std::env::current_dir().unwrap_or_default();
-        let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
+        let plan = export::export_plan(&self.graph, &self.workflow_name, &cwd);
         kit::hint(ui, &format!("Written to {} by Export.", plan.path.display()));
         let mut code = plan.code;
         let field = ui.add(egui::TextEdit::multiline(&mut code).font(egui::FontId::monospace(10.5)).desired_width(f32::INFINITY).desired_rows(18).interactive(true));

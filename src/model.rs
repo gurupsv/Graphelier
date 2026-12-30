@@ -783,6 +783,8 @@ pub struct Graph {
     pub base_dir: Option<std::path::PathBuf>,
     /// Set when the graph was imported from Python; lets Export patch the original source.
     pub provenance: Option<Box<Provenance>>,
+    /// The file of a Functional API import, which has no provenance (not saved, and edits never change it).
+    pub original: Option<std::sync::Arc<crate::importer::Original>>,
 }
 
 /// Everything an edit can change in a `Graph`, for undo / redo (`undo.rs`). `provenance` is left out: edits never change

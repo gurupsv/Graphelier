@@ -65,7 +65,9 @@ internals.
 
 ## Export (`src/export.rs`)
 
-`export::plan(graph, workflow_name, cwd) -> Plan { path, code, note }` decides everything:
+`export::plan(graph, workflow_name, cwd) -> Plan { path, code, note }` decides what a run executes, and
+`export::export_plan` what Export writes. They differ only where an unedited import cannot be run as its file stands
+(appended or regenerated code): Export then writes the copy.
 
 * **No provenance** (graph built in the UI): `langgraph_python` generates a full module
   (`State(TypedDict)`, router defs, stub node functions, wiring, `app = graph.compile()`) in
@@ -83,9 +85,13 @@ internals.
   constructor), `append` keeps the file as is and appends `graphelier_graph` / `graphelier_app` (only for
   module-level plain-name builders); otherwise it falls back to `langgraph_python` and says so in
   `Plan.note`.
+* **Unedited** (`export::unedited`): the code made of the graph equals the code made of the source imported afresh. So
+  an edit that does not reach the code (moving a card, the workflow's name over a patch) still gives the copy. A
+  Functional API import has no provenance; it keeps `Graph.original` for this. A converted workflow class keeps neither.
 * `EdgeKind::Dynamic` edges are skipped; `Join` edges are grouped into `add_edge([..], to)`.
 * Invariant: an untouched imported graph exports **byte-identically** (tests
-  `untouched_graph_exports_identically`, `its_own_export_round_trips`). Do not regress this.
+  `export_writes_an_unedited_import_as_a_copy`, `untouched_graph_exports_identically`, `its_own_export_round_trips`).
+  Do not regress this.
 * Known loss: comments located between the original wiring statements, and original constants
   (`CHECK`) are replaced by their string value in regenerated statements.
 

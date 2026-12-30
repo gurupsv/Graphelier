@@ -76,6 +76,14 @@ pub struct Provenance {
     pub module_level: bool,
 }
 
+/// The file of an import that has no [`Provenance`] because there is no builder to patch (the Functional API), kept so
+/// that an unedited workflow can be exported as a copy of it.
+#[derive(Debug)]
+pub struct Original {
+    pub path: Option<PathBuf>,
+    pub source: String,
+}
+
 pub struct Imported {
     pub graph: Graph,
     pub name: String,
@@ -2064,6 +2072,7 @@ fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<I
         b.warn(ln, format!("the entrypoint `{}` calls no `@task`: there is nothing to draw but Start and End", entry.func));
     }
     let mut graph = b.g;
+    graph.original = Some(std::sync::Arc::new(Original { path: path.map(Path::to_path_buf), source: src.to_string() }));
     crate::layout::auto_layout(&mut graph);
     let stem = path.and_then(|p| p.file_stem()).and_then(|s| s.to_str()).map(humanize).unwrap_or_else(|| humanize(&entry.func));
     let name = module_docstring(cx)
@@ -3046,6 +3055,37 @@ a = A()
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);
+        }
+    }
+
+    /// Export of an unedited import is the file itself: also where the patch would rewrite wiring lines, where the
+    /// builder cannot be edited, and for the Functional API, which has no builder.
+    #[test]
+    fn export_writes_an_unedited_import_as_a_copy() {
+        let compile_options = include_str!("../fixtures/compile_options.py");
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING, SUBGRAPH, FUNCTIONAL, FUNCTIONAL_HELPERS, LITERAL, SEQUENCE, SAME_NAME, TRIAGE, compile_options] {
+            let mut i = imp(src);
+            // where a card stands does not reach the code
+            i.graph.nodes[0].pos.x += 40.0;
+            let out = export::export_plan(&i.graph, "Renamed", std::path::Path::new("."));
+            assert_eq!(out.code, src, "{}", out.note);
+        }
+        // a custom workflow class is converted: that is what its import is for
+        let converted = imp(include_str!("../fixtures/workflow_object.py"));
+        let out = export::export_plan(&converted.graph, &converted.name, std::path::Path::new("."));
+        assert!(out.code.contains("StateGraph("), "{}", out.code);
+    }
+
+    #[test]
+    fn export_of_an_edited_import_is_not_a_copy() {
+        for src in [CHAINED, FUNCTIONAL, SEQUENCE] {
+            let mut i = imp(src);
+            let (start, end) = (i.graph.nodes.iter().find(|n| n.kind == Kind::Start).unwrap().id, i.graph.nodes.iter().find(|n| n.kind == Kind::End).unwrap().id);
+            let added = i.graph.add_node(Kind::Tool, egui::pos2(0.0, 0.0));
+            i.graph.node_mut(added).unwrap().ident = "added_step".into();
+            assert!(i.graph.connect(start, 0, added, 0) && i.graph.connect(added, 0, end, 0));
+            let out = export::export_plan(&i.graph, &i.name, std::path::Path::new("."));
+            assert!(out.code != src && out.code.contains("added_step"), "{}", out.code);
         }
     }
 

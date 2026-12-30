@@ -56,7 +56,7 @@ Running user code:
 Code:
 * Keep `unsafe` out. No `unwrap()` on user-derived data: the importer and exporter degrade with a warning or an `Err`,
   never panic. Unsupported input produces a warning, never a silent drop.
-* An untouched imported graph exports **byte-identically**.
+* An untouched imported graph exports **byte-identically** (a converted custom workflow class is the one exception).
 * Node ids are never reused or renumbered.
 * Changing a `Kind::label()` breaks round-tripping of previously exported files.
 * Open graphs through `App::open_graph`, never by assigning `self.graph`. A new per-workflow field goes in `Doc`,

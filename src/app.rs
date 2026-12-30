@@ -441,20 +441,29 @@ impl App {
     /// Write the generated LangGraph module.
     pub fn export_code(&mut self, now: f64) {
         let cwd = std::env::current_dir().unwrap_or_default();
-        let mut plan = crate::export::plan(&self.graph, &self.workflow_name, &cwd);
+        let mut plan = crate::export::export_plan(&self.graph, &self.workflow_name, &cwd);
         if self.graph.provenance.is_none() {
-            // A graph built here: ask where to write it once, then reuse that file.
+            // A graph built here: ask where to write it once, then reuse that file. A Functional API import is offered
+            // a place beside its file.
+            let original = self.graph.original.as_ref().and_then(|o| o.path.clone());
             let dest = match self.export_path.clone() {
                 Some(p) => p,
                 None => {
-                    let dir = self.project_path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or(cwd);
-                    let name = format!("{}.py", crate::export::slug(&self.workflow_name));
-                    let Some(p) = rfd::FileDialog::new().add_filter("Python", &["py"]).set_title("Export LangGraph code").set_directory(dir).set_file_name(name).save_file() else {
+                    let (dir, name) = match &original {
+                        Some(_) => (plan.path.parent().map(Path::to_path_buf), plan.path.file_name().map(|n| n.to_string_lossy().into_owned())),
+                        None => (self.project_path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)), None),
+                    };
+                    let name = name.unwrap_or_else(|| format!("{}.py", crate::export::slug(&self.workflow_name)));
+                    let Some(p) = rfd::FileDialog::new().add_filter("Python", &["py"]).set_title("Export LangGraph code").set_directory(dir.unwrap_or(cwd)).set_file_name(name).save_file() else {
                         return;
                     };
                     p
                 }
             };
+            if original.is_some_and(|o| same_file(&o, &dest)) {
+                self.show_toast("That is the file you imported: Export never writes over it. Choose another name.", now);
+                return;
+            }
             self.export_path = Some(dest.clone());
             plan.path = dest;
         }
@@ -1220,6 +1229,11 @@ impl App {
 
 pub fn border_line(p: &egui::Painter, a: Pos2, b: Pos2) {
     p.line_segment([a, b], Stroke::new(1.0, pal().divider));
+}
+
+/// Whether the two paths name one file on disk, however they are written.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
 }
 
 #[cfg(test)]
@@ -2919,6 +2933,30 @@ mod smoke_tests {
         }
         app.stop_run(4.0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Export from the app, after everything that opening a tab does: an unedited import is written as a copy, and a
+    /// Functional API import is never written over its own file.
+    #[test]
+    fn exporting_an_unedited_import_writes_a_copy_and_never_the_source() {
+        let dir = crate::safefs::test_dir().join("export-copy");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [("chain.py", include_str!("../fixtures/chained.py")), ("flow.py", include_str!("../fixtures/functional_api.py"))] {
+            let source = dir.join(file);
+            std::fs::write(&source, text).unwrap();
+            let mut app = App::new();
+            app.import_python_file(&source, 0.0);
+            let out = source.with_extension("graphelier.py");
+            if app.graph.provenance.is_none() {
+                app.export_path = Some(source.clone()); // as if the source were picked in the file dialog
+                app.export_code(0.0);
+                assert!(!out.exists(), "nothing is written when the source is picked");
+                app.export_path = Some(out.clone());
+            }
+            app.export_code(0.0);
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), text, "{file}");
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), text);
+        }
     }
 
     #[test]

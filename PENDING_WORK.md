@@ -102,13 +102,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   `docs/agents/` was only spot checked. Verify one area at a time and add what was verified.
 * **Where:** `docs/USER_FEATURES.md`, `docs/agents/`.
 
-### P52. "Exports byte-identically" is not true for every import
-* **Why:** `AGENTS.md` (Hard rules) and `docs/USER_FEATURES.md` say an untouched import exports byte for byte. Of the 18
-  samples in `fixtures/`, 11 do. `chained.py` and `function_builder.py` get their wiring rewritten, three get the graph
-  appended as `graphelier_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
-* **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
-* **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
-
 ### P77. The capability list was written for older LangGraph and LangChain versions
 * **Why:** `docs/LANGGRAPH_CAPABILITIES.md` was read from `langgraph` 1.2.24 and `langchain` 1.5.2. The tests on GitHub already pass with
   1.3.6 and 1.7.1 (29 December 2026), but nobody has looked at what those versions add or deprecate.
