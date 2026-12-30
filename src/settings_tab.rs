@@ -264,7 +264,7 @@ impl App {
                 }
             }
         });
-        kit::hint(ui, "Medium is the standard size. The whole interface scales with the text, so that everything stays in proportion.");
+        kit::hint(ui, "Large is the standard size; Medium and Small show more at once. The whole interface scales with the text, so that everything stays in proportion.");
         kit::separator(ui);
         self.fonts_section(ui, now);
     }

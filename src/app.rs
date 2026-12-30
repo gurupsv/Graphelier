@@ -1720,7 +1720,8 @@ mod smoke_tests {
                 _ => {}
             }
         }
-        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0)));
+        // as eframe does: the same window holds fewer points when the interface is drawn larger
+        let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 920.0) / ctx.zoom_factor()));
         let mut input = egui::RawInput { screen_rect: screen, events, ..Default::default() };
         if close {
             input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
@@ -2010,6 +2011,9 @@ mod smoke_tests {
         let (window_w, window_h) = (1100.0, 640.0);
         let ctx = egui::Context::default();
         texts_in_window(&mut app, &ctx, window_w, window_h);
+        texts_in_window(&mut app, &ctx, window_w, window_h); // a new zoom takes effect on the frame after it is set
+        // the window's size in points at the size the text is drawn
+        let (window_w, window_h) = ((window_w / ctx.zoom_factor()).floor(), (window_h / ctx.zoom_factor()).floor());
         let texts = texts_in_window(&mut app, &ctx, window_w, window_h);
         // app_ui squeezes both panels so that the canvas keeps CANVAS_MIN_W: the same arithmetic gives its edges here
         let scale = (window_w - CANVAS_MIN_W) / (420.0 + 640.0);

@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Bigger text:** *Large* is now the standard text size. Choose *Medium* in Settings > Appearance for the size
+  Graphelier had before; a *Medium* chosen earlier was not saved as such, so choose it again.
 - **Fields are easier to see:** text fields, drop-downs and check boxes have a darker outline in every tint.
 - **Run tab in a narrow window:** the log's buttons move to a row of their own instead of covering the tabs.
 - **Failures say so:** a failed tool step in the Run viewer reads *failed*, and a failed pass in its flow graph carries

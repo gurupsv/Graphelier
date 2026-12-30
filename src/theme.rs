@@ -348,8 +348,9 @@ pub struct Look {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextSize {
     Small,
-    #[default]
     Medium,
+    /// The standard size: most painted text is 11 or 12 points, which this draws at 12.6 to 13.8, about what macOS uses.
+    #[default]
     Large,
 }
 
@@ -391,7 +392,8 @@ impl TextSize {
 /// still zooms until another size is picked.
 pub fn apply_size(ctx: &Context, size: TextSize) {
     let key = egui::Id::unique("graphelier_text_size");
-    if ctx.data(|d| d.get_temp::<TextSize>(key)).unwrap_or_default() != size {
+    // Compared with what was applied, not with the default: egui starts unzoomed, so the standard size is applied too.
+    if ctx.data(|d| d.get_temp::<TextSize>(key)) != Some(size) {
         ctx.set_zoom_factor(size.zoom());
         ctx.data_mut(|d| d.insert_temp(key, size));
     }

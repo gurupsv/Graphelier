@@ -200,7 +200,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, tint: Tint::Violet, fonts: FontChoice::default(), text_weight: TextWeight::Standard, crisp_text: false, text_size: TextSize::Medium, panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false, update_auto: true, update_checked: 0, update_latest: String::new() }
+        Config { defs: vec![], profiles: vec![Profile::blank(DEFAULT_ID, "Default")], active: DEFAULT_ID.into(), interpreters: vec![], defaults: NewWorkflow::default(), tool_folders: vec![], projects: vec![], mcp_servers: vec![], share_file: String::new(), last_open_dir: String::new(), loop_stop: None, appearance: Appearance::Auto, tint: Tint::Violet, fonts: FontChoice::default(), text_weight: TextWeight::Standard, crisp_text: false, text_size: TextSize::default(), panels: Panels::default(), snap: true, from_v1: false, old_folder_told: false, update_auto: true, update_checked: 0, update_latest: String::new() }
     }
 }
 
@@ -848,7 +848,7 @@ impl Config {
         if self.crisp_text {
             items.push(("crisp_text", Value::Bool(true)));
         }
-        if self.text_size != TextSize::Medium {
+        if self.text_size != TextSize::default() {
             items.push(("text_size", string(self.text_size.key())));
         }
         if self.panels != Panels::default() {
@@ -1157,14 +1157,14 @@ mod tests {
     }
 
     #[test]
-    fn the_text_size_is_saved_and_read_back_and_anything_else_means_medium() {
+    fn the_text_size_is_saved_and_read_back_and_anything_else_means_the_standard_one() {
         assert!(Config::default().to_json().get("text_size").is_none(), "the standard size is not written");
         for t in TextSize::ALL {
             let c = Config { text_size: t, ..Config::default() };
             assert_eq!(Config::from_json(&c.to_json()).text_size, t);
         }
         let odd = json::parse(r#"{"version": 2, "text_size": "huge"}"#).expect("json");
-        assert_eq!(Config::from_json(&odd).text_size, TextSize::Medium);
+        assert_eq!(Config::from_json(&odd).text_size, TextSize::Large);
     }
 
     #[test]

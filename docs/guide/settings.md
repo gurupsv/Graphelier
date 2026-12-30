@@ -79,7 +79,7 @@ here. See [Upgrading from the earlier name](upgrading.md#before-you-start-graphe
 - **Theme:** *Auto* (follows the system), *Light* or *Dark*.
 - **Tint:** the colour of the interface: *Violet* (the standard), *Cream*, *Apricot*, *Ocean*, *Rose* or *Graphite*. Each has a
   light and a dark version.
-- **Text size:** *Small*, *Medium* or *Large*. The whole interface scales.
+- **Text size:** *Small*, *Medium* or *Large* (the standard). The whole interface scales.
 - **Interface font:** *Inter* (the standard), the *System font*, or any other font of this computer.
 - **Code font:** *IBM Plex Mono* (the standard) or any installed font whose letters all have the same width.
 - **Text weight:** *Lighter*, *Standard* or *Stronger* letters.

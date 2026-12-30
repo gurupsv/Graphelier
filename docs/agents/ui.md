@@ -224,8 +224,10 @@ It counts as a dialog (`kit::field_expanded`), so the graph behind gets no keys,
 no longer drawn.
 
 **Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
-everything; painted panels need no code for it. A larger size leaves fewer points in the window:
-`ui_tests::no_screen_paints_text_over_text` covers the smallest window at each size.
+everything; painted panels need no code for it. The standard size is Large (1.15). A larger size leaves fewer points in
+the window (the 1100 × 640 minimum is 956 × 556 points at Large): `ui_tests::no_screen_paints_text_over_text` covers the
+smallest window at each size. A test that lays out the whole window and computes positions divides its size by
+`ctx.zoom_factor()`, as eframe does.
 
 **Widget text.** `theme::install` sets egui's Body and Button text to 12, the size of `ui_kit`'s fields and checkboxes, so
 menus, radio buttons and number boxes need no size of their own.

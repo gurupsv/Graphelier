@@ -879,7 +879,9 @@ fn no_screen_paints_text_over_text() {
     }
     let mut problems = vec![];
     let sizes = crate::theme::TextSize::ALL.map(|t| ((1100.0 / t.zoom()).floor(), (640.0 / t.zoom()).floor()));
-    for (w, h) in sizes.into_iter().chain([(1440.0, 920.0)]) {
+    // the window Graphelier opens with, at the standard size, and the design size
+    let opened = (1440.0 / crate::theme::TextSize::default().zoom(), 920.0 / crate::theme::TextSize::default().zoom());
+    for (w, h) in sizes.into_iter().chain([(opened.0.floor(), opened.1.floor()), (1440.0, 920.0)]) {
         for (name, set_up) in &screens {
             let mut app = demo();
             set_up(&mut app);
@@ -1295,8 +1297,8 @@ fn heavier_text_has_faces_of_its_own_once_the_fonts_are_in() {
 fn a_text_size_scales_the_interface_when_it_is_chosen() {
     use crate::theme::TextSize;
     let mut w = Window::new(App::new());
-    assert_eq!(w.ctx.zoom_factor(), 1.0);
-    for size in [TextSize::Large, TextSize::Small, TextSize::Medium] {
+    assert_eq!(w.ctx.zoom_factor(), TextSize::default().zoom(), "the standard size is applied at the start");
+    for size in [TextSize::Medium, TextSize::Small, TextSize::Large] {
         w.app.config.text_size = size;
         w.settle();
         assert_eq!(w.ctx.zoom_factor(), size.zoom());

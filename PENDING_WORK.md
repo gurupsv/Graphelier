@@ -21,7 +21,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 3. Gaps in built features
 
-P97 comes from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
 
 ### P7. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
@@ -93,13 +92,6 @@ P97 comes from a review of the screens on 30 December 2026, on macOS. Windows an
   `tools/graphelier_run.py`, `docs/RENAME_PLAN.md` (section 7.2).
 * **Done when:** the decision is written in this entry and in the user guide; the old names that are dropped are removed with
   their tests updated, and the rest are listed as still read.
-
-### P97. Painted text is smaller than the usual macOS size
-* **Why:** (low) most painted text is 11 to 12 points; macOS uses 13 (the least is 10, so nothing is under it). *Large* in
-  Settings > Appearance already gives 12.6 to 13.8.
-* **What:** decide whether the default grows. Raising each size moves the fixed positions of the painted panels; making
-  *Large* the default narrows the smallest window.
-* **Where:** the `theme::text` calls, `TextSize` in `src/theme.rs`.
 
 ## 4. Documentation
 

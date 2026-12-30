@@ -26,7 +26,7 @@ Run viewer included, and to the app icon (window, macOS Dock, the logo at the to
 *Auto* follows the system's setting and changes with it while Graphelier is open. The same page has
 *Tint*: *Violet* (the standard), *Cream* (warm paper, blue accent), *Apricot* (orange), *Ocean* (blue), *Rose* or *Graphite* (grey). It
 colours the whole interface and the Run viewer, in light and dark; the app icon stays the same. Below it is
-*Text size*: *Small*, *Medium* (the standard) or *Large*. It scales the whole interface and is remembered.
+*Text size*: *Small*, *Medium* or *Large* (the standard). It scales the whole interface and is remembered.
 
 **Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto*, *Violet* and *Medium*. *Reset all settings*
 returns to them. There is no environment variable.
