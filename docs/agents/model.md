@@ -87,7 +87,8 @@ Start at [AGENTS.md](../../AGENTS.md).
     The in-app run writes absolute subgraph paths into its temp copy (`Graph::clone_for_run` in
     `runview::write_definition`).
   * Generated: `_<IDENT>_MODULE = "<the child's generated module>"`, `_<ident>_graph()` =
-    `_subgraph_module(..).graph.compile()` (no checkpointer: it uses the run's), and the node returns
+    `_embedded_module(..).graph.compile()` (no checkpointer: it uses the run's; `cache=module._node_cache()` when it has
+    cached nodes, as LangGraph passes no cache down), and the node returns
     `_subgraph_call(graph, state, ins, outs, json.loads(<child initial input>))`. `SUBGRAPH_HELPER` has the same text in
     `graphelier_run.py`. `nodegen::subgraph_of` reads the child (cached by a fingerprint of its files, as the code preview
     asks
@@ -108,8 +109,13 @@ Start at [AGENTS.md](../../AGENTS.md).
     error_handler=_on_error(key, target))`). The runtime's `reliability_options` passes the same options.
   * Retry details are written only with `retry > 0`; `retry_on` names go through `_exceptions([..])`.
   * `_exceptions` / `_on_error` are `nodegen::RELIABILITY_HELPER`, with the same text in `graphelier_run.py`.
+  * The cache key is `key_func=_cache_key()` (`nodegen::CACHE_KEY_HELPER`, same text in `graphelier_run.py`): the input and the
+    whole workflow, which is the module's own file, or `_workflow_bytes(d)` in the runtime (with its subgraph projects, without
+    secret values). Not the node alone: a cached result holds the node's writes, and they name the next node, so a result from
+    before a change of the wiring would end the run early. Test:
+    `runner::tests::workflows_that_share_a_cache_keep_their_own_results`.
   * Any caching node makes the graph compile with `cache=_node_cache()` (`nodegen::CACHE_HELPER`, same text in
-    `graphelier_run.py`; `CACHE_URL` = memory, SQLite or Redis; the in-app runner removes it). A patched imported module gets
+    `graphelier_run.py`; `CACHE_URL` = memory, SQLite or Redis; the in-app runner removes it; `runner::tests::a_redis_cache_serves_a_later_process_and_a_missing_server_does_not_stop_a_run`). A patched imported module gets
     `cache=` added to its `compile()` (`export::compile_calls`), or the export falls back to appending when there is
     none.
   * The error handler replaces the node's edges on failure: only the target runs, and End is allowed. It counts as a way
@@ -309,6 +315,8 @@ Start at [AGENTS.md](../../AGENTS.md).
 * **Tool settings** (`NodeCfg::tool_choice`, `parallel_tool_calls`; `nodegen::TOOL_SETTINGS_HELPER`, same text in
   `graphelier_run.py`): agents with tools get `_tool_options(..)` middleware, a drawn loop's Model node `_bind_tools(..)`. A
   forced choice stops applying once the latest message is a tool result, and never overrides a structured answer's own.
+  `_tool_binding` turns the settings into `bind_tools` arguments for the model at hand: `none` is `{"type": "none"}` for Claude
+  (`runner::tests::tool_settings_become_the_requests_the_providers_expect` compares the requests of both provider packages).
   `NodeCfg::model_args` is `extra=` of `_llm_options` (else `LLM_MODEL_ARGS`); `model::option_problems` refuses secrets.
 * **Call limits** (`_call_limits(model, tools)`, `nodegen::CALL_LIMITS_HELPER`, same text in `graphelier_run.py`):
   `NodeCfg::max_model_calls` / `max_tool_calls` (0 = `LLM_MAX_MODEL_CALLS` / `LLM_MAX_TOOL_CALLS`, unset = no limit),

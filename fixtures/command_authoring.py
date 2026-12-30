@@ -443,6 +443,17 @@ def _forces_a_call(choice: str) -> bool:
     return choice not in ("", "auto", "none")
 
 
+def _tool_binding(model, choice: str, parallel) -> dict:
+    """The settings as `bind_tools` arguments. Claude's `none` is spelled out: LangChain takes the word for the name of a
+    tool, and the API refuses the parallel setting beside it."""
+    if choice == "none" and "anthropic" in str(getattr(model, "_llm_type", "")):
+        return {"tool_choice": {"type": "none"}}
+    settings = {} if parallel is None else {"parallel_tool_calls": parallel}
+    if choice:
+        settings["tool_choice"] = "any" if choice == "required" else choice
+    return settings
+
+
 def _tool_options(choice: str = "", parallel=None) -> list:
     """The tool settings (`_tool_settings`) as agent middleware. A choice that forces a call holds only until the first
     tool result, or the agent could never answer."""
@@ -453,12 +464,12 @@ def _tool_options(choice: str = "", parallel=None) -> list:
 
     @wrap_model_call
     def tool_options(request, handler):
-        changes = {}
-        if parallel is not None:
-            changes["model_settings"] = {**request.model_settings, "parallel_tool_calls": parallel}
         answered = bool(request.messages) and request.messages[-1].type == "tool"
-        if choice and request.response_format is None and not (answered and _forces_a_call(choice)):
-            changes["tool_choice"] = "any" if choice == "required" else choice
+        applies = request.response_format is None and not (answered and _forces_a_call(choice))
+        settings = _tool_binding(request.model, choice if applies else "", parallel)
+        changes = {"tool_choice": settings.pop("tool_choice")} if "tool_choice" in settings else {}
+        if settings:
+            changes["model_settings"] = {**request.model_settings, **settings}
         return handler(request.override(**changes))
 
     return [tool_options]
@@ -467,15 +478,12 @@ def _tool_options(choice: str = "", parallel=None) -> list:
 def _bind_tools(model, tools, choice: str = "", parallel=None):
     """`model.bind_tools(tools)` with the tool settings (`_tool_settings`), for the Model node of a drawn loop."""
     choice, parallel = _tool_settings(choice, parallel)
-    options = {} if parallel is None else {"parallel_tool_calls": parallel}
-    if not choice:
-        return model.bind_tools(tools, **options)
-    chosen = model.bind_tools(tools, tool_choice="any" if choice == "required" else choice, **options)
+    chosen = model.bind_tools(tools, **_tool_binding(model, choice, parallel))
     if not _forces_a_call(choice):
         return chosen
     from langchain_core.runnables import RunnableLambda
 
-    free = model.bind_tools(tools, **options)
+    free = model.bind_tools(tools, **_tool_binding(model, "", parallel))
     return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 
 

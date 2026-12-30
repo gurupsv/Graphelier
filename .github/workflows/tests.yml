@@ -77,7 +77,15 @@ jobs:
       - name: Check that the tests have what they need
         run: |
           git --version
-          python3 -c "import langgraph.checkpoint.sqlite, langgraph.cache.sqlite, langchain.agents, langchain.chat_models, langchain_mcp_adapters, mcp, yaml"
+          python3 -c "import langgraph.checkpoint.sqlite, langgraph.cache.sqlite, langchain.agents, langchain.chat_models, langchain_mcp_adapters, langchain_anthropic, langchain_openai, mcp, redis, yaml"
+
+      # The macOS runners have no Docker: there the test covers only a server that does not answer.
+      - name: Start Redis
+        if: runner.os == 'Linux'
+        run: |
+          docker run -d --name redis -p 127.0.0.1:6379:6379 redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+          timeout 30 sh -c 'until docker exec redis redis-cli ping | grep -q PONG; do sleep 1; done'
+          echo "GRELAY_TEST_REDIS_URL=redis://127.0.0.1:6379/0" >> "$GITHUB_ENV"
 
       - name: Tests
         run: cargo test --locked

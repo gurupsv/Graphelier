@@ -453,6 +453,7 @@ mod tests {
         assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::SUBGRAPH_HELPER), "tools/graphelier_run.py _subgraph_call drifted from nodegen::SUBGRAPH_HELPER");
         assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::HANDOFF_HELPER), "tools/graphelier_run.py _handoff drifted from nodegen::HANDOFF_HELPER");
         assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::SEND_EACH_HELPER), "tools/graphelier_run.py _send_each drifted from nodegen::SEND_EACH_HELPER");
+        assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::CACHE_KEY_HELPER), "tools/graphelier_run.py _cache_key drifted from nodegen::CACHE_KEY_HELPER");
         assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::CACHE_HELPER), "tools/graphelier_run.py _node_cache drifted from nodegen::CACHE_HELPER");
         assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::CHECKPOINTER_HELPER), "tools/graphelier_run.py _checkpointer drifted from nodegen::CHECKPOINTER_HELPER");
         assert!(GRAPHELIER_RUN_PY.contains(crate::nodegen::ENV_TEMPERATURE_HELPER), "tools/graphelier_run.py _env_temperature drifted from nodegen::ENV_TEMPERATURE_HELPER");

@@ -28,7 +28,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Router that asks a model | LLM classifies the input and picks a route | Decision block mode "By asking a model" | **Done** |
 | `init_chat_model("provider:model")` | One entry point for Anthropic, OpenAI, Groq, … | Model field with suggestions; any `provider:model` string | **Done** |
 | `create_agent(model, tools=…)` | Tool-calling agent loop (the successor of `create_react_agent`) | AI agent block: model, system prompt, user message, temperature, tools, history | **Done** |
-| `@tool` functions | Python the model may call | Tools list (blank / time / fetch URL, project file, shell and code-graph templates), per-agent checkboxes; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model | **Done** (no content blocks) |
+| `@tool` functions | Python the model may call | Tools list (blank / time / fetch URL, project file, shell and code-graph templates), per-agent checkboxes; per tool: parameter descriptions (`Annotated`), read-only access to the workflow state, errors returned to the model, a list of content blocks (text, images) as the result | **Done** (the run log shows only the text of such a result) |
 | Prompt templating | Insert state into prompts | `{state.key}` placeholders (resolved by a small generated helper) | **Done** |
 | `interrupt()` + `Command(resume=…)` | Human-in-the-loop: pause, wait, resume | Human input block; the Run tab shows the question and a reply box | **Done** |
 | `interrupt_before` / `interrupt_after` | Static breakpoints | "Pause before/after this node" in the inspector; Run tab Continue button | **Done** |
@@ -104,7 +104,8 @@ loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / conte
 ## 4. Known limits of the current implementation
 
 * Verified with a **mock** model. Real provider calls rely on LangChain's `init_chat_model` and
-  the user's API keys; they have not been run in this repository's tests.
+  the user's API keys. The test that makes them is opt-in (`docs/agents/running.md`); it has run against one
+  self-hosted OpenAI-compatible server, not yet against Anthropic or OpenAI.
 * The mock router always picks the first route, so tests exercise one branch per run; branch
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
 * Imported graphs: settings (checkpointer, recursion limit) are not applied, because Graphelier keeps the

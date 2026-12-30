@@ -23,7 +23,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   arrows (needs a run with several passes), and, with the Langfuse source, the page layout, the *Profile* list, the loading
   spinner and the trace link. The newer settings: a Tool node that picks the way, *What each run receives*, the router's
   several-branches and task fields, tool writes / artifact / classes, the MCP checkboxes and **List tools**, *Choose
-  file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
+  file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines.
 * **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
 
 ### P45. Search India's own trademark register for "Graphelier"
@@ -84,11 +84,14 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** authoring and writing back. The picture also misses `match` blocks and calls made through helper functions.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P46. Paths built but not run
-* **Why:** tests did not cover them.
-* **What:** the Redis node cache (`CACHE_URL=redis://`); a tool returning content blocks (a `-> list` return); tool
-  choice, parallel tool calls, provider arguments and multi-route / task routers against a real provider.
-* **Where:** `CACHE_HELPER`, `tool_def`, `ASK_ROUTE_HELPER` in `src/nodegen.rs`.
+### P46. Run the live provider test against Anthropic and OpenAI
+* **Why:** the test (tool choice, parallel tool calls, provider arguments, a tool that returns a picture, routers with several
+  branches and with tasks) has run only against one self-hosted OpenAI-compatible server (30 December 2026): 32 of 40 cases passed.
+  The other 8 are settings that server does not support: a tool chosen by name, and parallel calls off. That says nothing
+  about the providers' own services, least of all Anthropic's, which takes other requests.
+* **What:** run it for one Anthropic and one OpenAI model (command in `docs/agents/running.md`, "Tests against real services").
+  Fix what a provider refuses, or give a clear message.
+* **Where:** `real_providers_accept_what_graphelier_sends` in `src/runner.rs`.
 
 ### P55. Compare changes of a single-file workflow
 * **Why:** with unsaved changes, an outside edit of a `*.graphelier.json` offers only one side or the other; a project folder has

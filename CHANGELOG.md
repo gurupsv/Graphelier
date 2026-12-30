@@ -4,6 +4,15 @@
 
 - **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
   unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
+- **Tool choice `none` with Claude models:** the request asked Claude to call a tool named "none" instead of forbidding tool calls. It
+  now forbids them. For project folders choose *Export > Save and update runner*; export Python files again.
+- **Cached results with `CACHE_URL` (SQLite or Redis):** a workflow could get the results of another one, or its own from before an
+  edit, and could then skip nodes added since. Results now belong to one version of one workflow. Export Python files again, and
+  choose *Export > Save and update runner* for project folders. Earlier cached results are not used any more; those without an
+  expiry stay in the store until you clear it. Runs inside Graphelier were not affected.
+- **Cached nodes inside a subgraph:** an exported Python file ran them every time. It now caches them, as the runner does.
+- **Refused model calls say why:** with some OpenAI-compatible servers the run log showed only "Error code: 400". It now adds the
+  server's own explanation.
 
 ## 0.1.2 (29 December 2026)
 

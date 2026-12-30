@@ -54,7 +54,7 @@ These apply to every agent. LLM routers use the same request options.
 | Variable | What it sets |
 | --- | --- |
 | `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Graphelier. Postgres is untested. |
-| `CACHE_URL` | Where cached node results are kept: `sqlite:cache.db` (needs `langgraph-checkpoint-sqlite`) or `redis://…` (needs `redis`; untested). Unset: in memory. |
+| `CACHE_URL` | Where cached node results are kept: `sqlite:cache.db` (needs `langgraph-checkpoint-sqlite`) or `redis://…` (needs `redis`). Workflows can share one: each gets only its own results, and starts afresh after any edit. A changed environment variable, or a changed file the workflow reads, does not clear old results. A Redis server that does not answer is ignored, and nothing is cached. Unset: in memory. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on Langfuse tracing. |
 | `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |
 | `LANGFUSE_FLUSH_INTERVAL` | Read by Langfuse itself: `1` uploads faster. |

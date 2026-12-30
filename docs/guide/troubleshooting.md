@@ -33,6 +33,8 @@ is not here, search this page for a word from it.
 | --- | --- | --- |
 | A real run says a key is missing, or the model call is rejected | The key is not set in the profile you run with. | Open **State & tools > Environment** or **Settings > Profiles**, add the key under **Global** (for API keys), and check the profile under **Runs with**. |
 | A Live run fails, but Mock works | The network, the key, or the model name is wrong. | Check the key and the model name first. Run once with **Mock** to confirm the workflow itself is fine. |
+| A custom server answers `Invalid tool_choice type: 'object'` | The server cannot be told to call one tool by name (seen with an LM Studio style server). | Set *Tool choice* to `required` and give the agent only that tool. |
+| `required` or *Parallel tool calls* off has no effect on a custom server | Some OpenAI-compatible servers accept these settings without following them. A model that ignores `required` may also write a very long answer. | Ask for the tool in the prompt, and set a longest answer (`LLM_MAX_TOKENS`). |
 | Token figures show 0 for a custom server | LangChain does not ask some OpenAI-compatible servers for token usage while streaming. | Turn live text off as described in [Live text](running.md#following-a-run). |
 | A Postgres checkpoint fails | The `langgraph-checkpoint-postgres` and `psycopg[binary]` packages are missing. The message says which. | Install the packages it names. Postgres support is not tested yet. |
 | `pip install langgraph-checkpoint-sqlite` is printed | A SQLite checkpoint or cache address needs its package. | Run the command in the Python of the run. |

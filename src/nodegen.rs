@@ -739,12 +739,14 @@ pub const SUBGRAPH_HELPER: &str = r#"def _subgraph_call(graph, state, inputs, ou
     return {here: result[key] for here, key in outputs if key in result}
 "#;
 
-/// A subgraph's generated module, run from its source text kept in the parent module (so that stays one file).
-const SUBGRAPH_MODULE_HELPER: &str = r#"def _subgraph_module(name, source):
+/// A subgraph's generated module, run from its source text kept in the parent module (so that stays one file). It knows that
+/// file, which `_cache_key` reads. (Called `_subgraph_module` before it did: a file exported then keeps the old one.)
+const SUBGRAPH_MODULE_HELPER: &str = r#"def _embedded_module(name, source):
     """A subgraph's generated module, run from its source text (kept in this file so it stays standalone)."""
     import types
 
     module = types.ModuleType(f"graphelier_subgraph_{name}")
+    module.__file__ = globals().get("__file__", "")
     exec(compile(source, f"<subgraph {name}>", "exec"), module.__dict__)
     return module
 "#;
@@ -763,6 +765,8 @@ pub struct Subgraph {
     pub module: String,
     pub fields: Vec<(String, String)>,
     pub start: String,
+    /// It has nodes that cache their results.
+    pub cached: bool,
 }
 
 /// Sizes and modification times of the files of a project folder (not `.relay`, `runner`, `.git`).
@@ -842,7 +846,7 @@ pub fn subgraph_of(g: &crate::model::Graph, n: &Node) -> Result<Subgraph, String
         let keep = s.len() - 1 - usize::from(own.is_some());
         s.truncate(keep);
     });
-    let out = Subgraph { name, module, fields: child.all_state_fields(), start: child.default_input_json() };
+    let out = Subgraph { name, module, fields: child.all_state_fields(), start: child.default_input_json(), cached: crate::export::uses_cache(&child) };
     SUBGRAPH_CACHE.with(|c| c.borrow_mut().insert(canon, (print, out.clone())));
     Ok(out)
 }
@@ -878,12 +882,13 @@ pub fn subgraph_def(g: &crate::model::Graph, n: &Node, state: &str) -> String {
                 "{constant} = {source}\n\n\n\
                  @lru_cache(maxsize=None)\n\
                  def {graph}():\n    \"\"\"The workflow “{doc}” ({path}), from its generated module above.\"\"\"\n    \
-                 return _subgraph_module({ident}, {constant}).graph.compile()\n\n\n\
+                 module = _embedded_module({ident}, {constant})\n    return module.graph.compile({cache})\n\n\n\
                  {head}    return _subgraph_call({graph}(), state, [{ins}], [{outs}], json.loads({start}))\n",
                 source = py_str(&s.module),
                 doc = doc_escape(&s.name),
                 path = doc_escape(n.cfg.subgraph.trim()),
                 ident = py_str(&n.ident),
+                cache = if s.cached { "cache=module._node_cache()" } else { "" },
                 ins = pairs(&ins),
                 outs = pairs(&outs),
                 start = py_str(&s.start),
@@ -1763,10 +1768,34 @@ pub const LOOP_TOOLS_HELPER: &str = r#"def _loop_tools(tools, ask=(), max_calls=
 
     return run"#;
 
+/// `key_func=` of a cached node. Same text in `tools/graphelier_run.py`, which passes the definition (`_workflow_bytes`).
+pub const CACHE_KEY_HELPER: &str = r#"def _cache_key(workflow: bytes = b""):
+    """The key of a cached node: its input and the `workflow` (this file, when not given). LangGraph's own key has only names
+    and the input, and a cached result includes where the run goes next: with a CACHE_URL that outlives the process, a
+    workflow that was edited, or another one, would get results that are not its own."""
+    import hashlib
+
+    from langgraph.types import CachePolicy
+
+    if not workflow:
+        try:
+            with open(__file__, "rb") as f:
+                workflow = f.read()
+        except (NameError, OSError):  # not run from a file
+            workflow = __name__.encode()
+    version, of_input = hashlib.sha256(workflow).digest(), CachePolicy().key_func
+
+    def key(*args, **kwargs):
+        made = of_input(*args, **kwargs)
+        return version + (made.encode() if isinstance(made, str) else made)
+
+    return key
+"#;
+
 /// The node cache of a graph with cached nodes. Same text in `tools/graphelier_run.py`.
 pub const CACHE_HELPER: &str = r#"def _node_cache():
     """Where cached node results are kept, from CACHE_URL: in memory (unset or "memory"), sqlite:PATH (or a path ending
-    in .db) or redis://.... A durable one also serves later runs, so results of a node you changed stay until they expire."""
+    in .db) or redis://.... A durable one also serves later runs of the same workflow (`_cache_key`)."""
     url = os.environ.get("CACHE_URL", "").strip()
     if url in ("", "memory"):
         from langgraph.cache.memory import InMemoryCache
@@ -1841,6 +1870,17 @@ def _forces_a_call(choice: str) -> bool:
     return choice not in ("", "auto", "none")
 
 
+def _tool_binding(model, choice: str, parallel) -> dict:
+    """The settings as `bind_tools` arguments. Claude's `none` is spelled out: LangChain takes the word for the name of a
+    tool, and the API refuses the parallel setting beside it."""
+    if choice == "none" and "anthropic" in str(getattr(model, "_llm_type", "")):
+        return {"tool_choice": {"type": "none"}}
+    settings = {} if parallel is None else {"parallel_tool_calls": parallel}
+    if choice:
+        settings["tool_choice"] = "any" if choice == "required" else choice
+    return settings
+
+
 def _tool_options(choice: str = "", parallel=None) -> list:
     """The tool settings (`_tool_settings`) as agent middleware. A choice that forces a call holds only until the first
     tool result, or the agent could never answer."""
@@ -1851,12 +1891,12 @@ def _tool_options(choice: str = "", parallel=None) -> list:
 
     @wrap_model_call
     def tool_options(request, handler):
-        changes = {}
-        if parallel is not None:
-            changes["model_settings"] = {**request.model_settings, "parallel_tool_calls": parallel}
         answered = bool(request.messages) and request.messages[-1].type == "tool"
-        if choice and request.response_format is None and not (answered and _forces_a_call(choice)):
-            changes["tool_choice"] = "any" if choice == "required" else choice
+        applies = request.response_format is None and not (answered and _forces_a_call(choice))
+        settings = _tool_binding(request.model, choice if applies else "", parallel)
+        changes = {"tool_choice": settings.pop("tool_choice")} if "tool_choice" in settings else {}
+        if settings:
+            changes["model_settings"] = {**request.model_settings, **settings}
         return handler(request.override(**changes))
 
     return [tool_options]
@@ -1865,15 +1905,12 @@ def _tool_options(choice: str = "", parallel=None) -> list:
 def _bind_tools(model, tools, choice: str = "", parallel=None):
     """`model.bind_tools(tools)` with the tool settings (`_tool_settings`), for the Model node of a drawn loop."""
     choice, parallel = _tool_settings(choice, parallel)
-    options = {} if parallel is None else {"parallel_tool_calls": parallel}
-    if not choice:
-        return model.bind_tools(tools, **options)
-    chosen = model.bind_tools(tools, tool_choice="any" if choice == "required" else choice, **options)
+    chosen = model.bind_tools(tools, **_tool_binding(model, choice, parallel))
     if not _forces_a_call(choice):
         return chosen
     from langchain_core.runnables import RunnableLambda
 
-    free = model.bind_tools(tools, **options)
+    free = model.bind_tools(tools, **_tool_binding(model, "", parallel))
     return RunnableLambda(lambda messages: _retried(model, lambda: (free if messages and messages[-1].type == "tool" else chosen).invoke(messages)))
 "#;
 
@@ -2087,7 +2124,7 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
         out.push_str(SUBGRAPH_HELPER);
         out.push_str("\n\n");
     }
-    if code.contains("_subgraph_module(") && !existing.contains("def _subgraph_module(") {
+    if code.contains("_embedded_module(") && !existing.contains("def _embedded_module(") {
         out.push_str(SUBGRAPH_MODULE_HELPER);
         out.push_str("\n\n");
     }
@@ -2121,6 +2158,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
     }
     if code.contains("return _send_each(") && !existing.contains("def _send_each(") {
         out.push_str(SEND_EACH_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains("key_func=_cache_key(") && !existing.contains("def _cache_key(") {
+        out.push_str(CACHE_KEY_HELPER);
         out.push_str("\n\n");
     }
     if code.contains("cache=_node_cache()") && !existing.contains("def _node_cache(") {
