@@ -124,7 +124,7 @@ not take the editor down.
 | Linux | Supported by the build script; less tested than macOS |
 | Windows | Can be built, but not tested |
 | Import and export | Checked against LangGraph 1.x on the sample workflows in this repository |
-| Real model providers | Not covered by the automated tests, which use a mock model. A separate live test has run against one self-hosted OpenAI-compatible server, not yet against Anthropic or OpenAI |
+| Real model providers | A live test, run by hand, passes with Anthropic and OpenAI (one small model each). The automated tests use a mock model |
 | Postgres checkpoints, LangGraph Server | Implemented, but not tested yet |
 
 Not available yet: long-term memory, MCP servers that need an OAuth sign-in, a limit on parallel branches, and branching off

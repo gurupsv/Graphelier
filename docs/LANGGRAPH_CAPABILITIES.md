@@ -104,8 +104,8 @@ loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / conte
 ## 4. Known limits of the current implementation
 
 * Verified with a **mock** model. Real provider calls rely on LangChain's `init_chat_model` and
-  the user's API keys. The test that makes them is opt-in (`docs/agents/running.md`); it has run against one
-  self-hosted OpenAI-compatible server, not yet against Anthropic or OpenAI.
+  the user's API keys. The test that makes them is opt-in (`docs/agents/running.md`); it passes with
+  Anthropic and OpenAI (one small model each, 30 December 2026).
 * The mock router always picks the first route, so tests exercise one branch per run; branch
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
 * Imported graphs: settings (checkpointer, recursion limit) are not applied, because Graphelier keeps the

@@ -84,15 +84,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** authoring and writing back. The picture also misses `match` blocks and calls made through helper functions.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P46. Run the live provider test against Anthropic and OpenAI
-* **Why:** the test (tool choice, parallel tool calls, provider arguments, a tool that returns a picture, routers with several
-  branches and with tasks) has run only against one self-hosted OpenAI-compatible server (30 December 2026): 32 of 40 cases passed.
-  The other 8 are settings that server does not support: a tool chosen by name, and parallel calls off. That says nothing
-  about the providers' own services, least of all Anthropic's, which takes other requests.
-* **What:** run it for one Anthropic and one OpenAI model (command in `docs/agents/running.md`, "Tests against real services").
-  Fix what a provider refuses, or give a clear message.
-* **Where:** `real_providers_accept_what_graphelier_sends` in `src/runner.rs`.
-
 ### P55. Compare changes of a single-file workflow
 * **Why:** with unsaved changes, an outside edit of a `*.graphelier.json` offers only one side or the other; a project folder has
   **Review changes…**.

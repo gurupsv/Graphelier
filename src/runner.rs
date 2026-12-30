@@ -2977,6 +2977,11 @@ print(json.dumps(out))
             cases.push((format!("serial_{form}"), agent(drawn, &|c| c.parallel_tool_calls = Some(false))));
             cases.push((format!("parallel_{form}"), agent(drawn, &|c| c.parallel_tool_calls = Some(true))));
             cases.push((format!("picture_{form}"), agent(drawn, &|c| c.tools = vec!["swatch".into()])));
+            // OpenAI takes a picture from a tool only through its Responses API: its own service gets this form, others the plain one
+            cases.push((format!("picture_responses_{form}"), agent(drawn, &|c| {
+                c.tools = vec!["swatch".into()];
+                c.model_args = "{\"use_responses_api\": true}".into();
+            })));
         }
         for (name, g) in &cases {
             assert!(g.issues().is_empty(), "{name}: {:?}", g.issues());
@@ -3040,8 +3045,11 @@ def problem(name, app):
 wrong, ran = [], 0
 for model in [m.strip() for m in os.environ["GRELAY_TEST_LIVE_MODELS"].split(",") if m.strip()]:
     os.environ["LLM_MODEL"] = model  # read when a graph is built or run
+    openai = model.startswith("openai:") and "api.openai.com" in os.environ.get("OPENAI_BASE_URL", "https://api.openai.com")
     jobs = []
     for name in sys.argv[3:]:
+        if name.startswith("picture") and name.startswith("picture_responses") != openai:
+            continue
         d = graphelier_run.load_definition(os.path.join(sys.argv[1], f"rt_{name}"))
         jobs += [("module", name, import_module(f"live_{name}").app), ("runtime", name, graphelier_run.build_app(d, ignore_breakpoints=True))]
     def check(job):
@@ -3071,8 +3079,12 @@ print(json.dumps({"ran": ran, "wrong": wrong}))
         let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
         let wrong: Vec<&str> = v.get("wrong").unwrap().arr().iter().filter_map(Value::str).collect();
         let listed = models.split(',').filter(|m| !m.trim().is_empty()).count();
-        assert_eq!(v.get("ran"), Some(&Value::Num((listed * cases.len() * 2) as f64)), "every case ran for every model");
-        assert!(wrong.is_empty(), "{} of {} failed:\n{}", wrong.len(), listed * cases.len() * 2, wrong.join("\n"));
+        // as a module and in the runtime, with one of the two picture forms
+        let runs = listed * (cases.len() - 2) * 2;
+        assert_eq!(v.get("ran"), Some(&Value::Num(runs as f64)), "every case ran for every model");
+        // written past the test harness, which hides what a passing test prints: a pass must say which models it is about
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("\n{models}: {} of {runs} cases passed\n", runs - wrong.len()).as_bytes());
+        assert!(wrong.is_empty(), "{} of {runs} failed:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

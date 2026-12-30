@@ -48,7 +48,8 @@ Tests against real services. The first two are skipped, and pass, when their var
 * `GRELAY_TEST_LIVE_MODELS=provider:model,provider:model`: real model calls, **which cost money** (20 small workflows, each as a
   module and in the runtime, per model). The models must read images. Keys come from the shell (`ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`), never from a file here. Never run it in CI. A self-hosted server may fail the `named` and `serial` cases because it
-  does not support those settings (LM Studio style servers do not). The command, with the keys exported:
+  does not support those settings (LM Studio style servers do not). OpenAI's own service gets the picture cases through its
+  Responses API, as its chat API refuses pictures from tools. The command, with the keys exported:
   `GRELAY_TEST_LIVE_MODELS=anthropic:claude-haiku-5-5,openai:gpt-4o-mini cargo test real_providers_accept -- --ignored`
 
 `--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
