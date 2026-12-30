@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Failures say so:** a failed tool step in the Run viewer reads *failed*, and a failed pass in its flow graph carries
+  a mark, not only the colour red. The hovered red button of the dark theme is easier to read.
 - **Wide fonts fit:** with Verdana or Georgia, the narrowest inspector no longer cuts off the agent's settings.
 - **MCP servers:** a remote server now needs `https://`; plain `http://` is for `localhost` and loopback addresses only.
   Calls and *List tools* stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` sets another limit. A Python file exported

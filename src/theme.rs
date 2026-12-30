@@ -135,7 +135,7 @@ pub static DARK: Colors = Colors {
     danger_soft: rgb(0x3a1e1f),
     danger_border: rgb(0x6e3330),
     danger_fill: rgb(0xc2392f),
-    danger_hover: rgb(0xd4483d),
+    danger_hover: rgb(0xd0453a),
     tile_green: rgb(0x17352b),
     glyph_green: rgb(0x4cc596),
     tile_amber: rgb(0x3a2d12),
@@ -678,9 +678,7 @@ mod tests {
                 }
                 check("Run viewer line", viewer.line, viewer.card, 3.0);
                 for (what, bg) in [("accent_fill", c.accent_fill), ("accent_hover", c.accent_hover), ("danger_fill", c.danger_fill), ("danger_hover", c.danger_hover)] {
-                    // Known: the hovered red button of dark Violet is at 4.38:1, a shade from before the other tints.
-                    let least = if (tint, dark, what) == (Tint::Violet, true, "danger_hover") { 4.3 } else { 4.5 };
-                    check(what, ON_ACCENT, bg, least);
+                    check(what, ON_ACCENT, bg, 4.5);
                 }
             }
         }

@@ -391,9 +391,14 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
         if k + 1 == n {
             p.circle_filled(pos[k], radius, col.gamma_multiply(0.25));
         }
-        p.circle_stroke(pos[k], radius, Stroke::new(1.5, if ps.result == PassResult::Failed { pal.bad } else { col }));
+        let failed = ps.result == PassResult::Failed;
+        p.circle_stroke(pos[k], radius, Stroke::new(1.5, if failed { pal.bad } else { col }));
         if radius >= 8.0 {
             text(p, pos[k], Align2::CENTER_CENTER, &ps.n.to_string(), 11.0, W::Semi, false, pal.text);
+        }
+        if failed {
+            // a mark beside the colour, which alone is lost to some readers
+            text(p, pos[k] + vec2(radius, -radius), Align2::CENTER_CENTER, "!", 12.0, W::Bold, false, pal.bad);
         }
     }
 }

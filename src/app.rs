@@ -2392,7 +2392,7 @@ mod smoke_tests {
         draw(&mut app, vec![egui::Event::Text("needle".into())]);
         assert_eq!(app.rundash.act.query, "needle");
         let t = draw(&mut app, vec![]);
-        assert!(t.iter().any(|x| x.starts_with("run_shell")) && !t.iter().any(|x| x == "Fixing it"), "{t:?}");
+        assert!(t.iter().any(|x| x.starts_with("failed · run_shell")) && !t.iter().any(|x| x == "Fixing it"), "{t:?}");
         draw(&mut app, vec![press(Key::Escape)]);
         draw(&mut app, vec![]);
         assert!(app.rundash.act.open);

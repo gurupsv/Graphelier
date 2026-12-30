@@ -656,9 +656,10 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
                     }
                 }
             }
-            spoken = format!("{}: {}", s.kind.tag(), s.title);
+            let title = row_title(s);
+            spoken = format!("{}: {title}", s.kind.tag());
             let x = left + 88.0;
-            text(p, pos2(x, cy), Align2::LEFT_CENTER, &fit(p, &s.title, 12.5, false, end - x), 12.5, W::Regular, false, if s.failed { pal.bad } else { pal.text });
+            text(p, pos2(x, cy), Align2::LEFT_CENTER, &fit(p, &title, 12.5, false, end - x), 12.5, W::Regular, false, if s.failed { pal.bad } else { pal.text });
         }
     }
     crate::app::describe(&resp, egui::Role::Button, &spoken, Some(selected));
@@ -901,5 +902,32 @@ fn block(ui: &mut Ui, pal: &Palette, id: (Key, usize), label: &str, content: &st
     });
     if cut && ui.link(RichText::new(format!("Show all ({} characters)", tokens(content.chars().count() as u64))).size(11.5)).clicked() {
         st.full.insert(id);
+    }
+}
+
+/// What a step's row says. A failed step says so in words: red alone is lost to some readers. An error step has its
+/// "error" tag already.
+fn row_title(s: &Step) -> String {
+    if s.failed && s.kind != StepKind::Error {
+        format!("failed · {}", s.title)
+    } else {
+        s.title.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_step_says_so_in_words() {
+        let mut tool = Step::new(StepKind::Tool, None, "worker", 0, 0.0);
+        tool.title = "run_shell".into();
+        assert_eq!(row_title(&tool), "run_shell");
+        tool.failed = true;
+        assert_eq!(row_title(&tool), "failed · run_shell");
+        let mut error = Step::new(StepKind::Error, None, "worker", 0, 0.0);
+        (error.failed, error.title) = (true, "Error: no such file".into());
+        assert_eq!(row_title(&error), "Error: no such file");
     }
 }

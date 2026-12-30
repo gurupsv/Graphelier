@@ -77,13 +77,6 @@ P87, P97 and P98 come from a review of the screens on 30 December 2026, on macOS
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
 
-### P82. Tints: a weak hover shade, and runs not looked at
-* **Why:** white text on the hovered red button in dark Violet has a contrast of 4.38:1; the aim is 4.5:1. In dark Apricot the error
-  red and the accent orange are close for people with red-green colour blindness.
-* **What:** darken `danger_hover` in `DARK` and drop the exception in the test. Look at a failed run, in the Run tab and the Run
-  viewer, in dark Apricot and dark Rose: every error should also show an icon or a word.
-* **Where:** `src/theme.rs` (`DARK`, `every_tint_is_readable_in_light_and_dark`), `src/runlog.rs`, `src/rundash/view.rs`.
-
 ### P83. Fonts on Windows and Linux
 * **Why:** the font list and the system font were only tried on macOS.
 * **What:** choose a system, an interface and a code font on Windows and Linux.
