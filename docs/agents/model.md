@@ -448,6 +448,11 @@ kinds (`runview::removes_personal_data`), the history's head has no input; the r
 one (`input`), which a replay shows as the request and a retry copies. A typed reply is saved as a placeholder. Test:
 `app::smoke_tests::a_saved_run_keeps_the_request_without_personal_data`.
 
-**History beside other writers** (`Graph::writes_history_beside` = `graphelier_run._history_beside`): trimming replaces the
-whole `messages` list (removing by id fails when two parallel nodes remove the same message), so such a node is
-generated without `_trim_history` (a Model node gets `keep = -1`), and a `keep_history` set on it is an issue.
+**History beside other writers** (`Graph::writes_history_beside` = `graphelier_run._history_beside`): replacing the whole
+`messages` list would lose what the others add, so such a node never summarises, and trims with `beside=True`: one
+`RemoveMessage` per message that falls off. Two nodes remove the same old ones, which `add_messages` refuses, so `State`
+gets the reducer `_add_messages` (`needs_tolerant_history`; `TOLERANT_MESSAGES_TYPE`, which the importer reads back as
+`MESSAGES_TYPE`). `trims_beside_by_id` (= `_trims_by_id`) rules that out for imported code (its `State` is not ours), a
+`messages` field of another type, and a subgraph writing it beside (it returns its whole list, which would bring removed
+messages back): there the node is generated without `_trim_history` (a Model node gets `keep = -1`), and a limit set on
+it is an issue.

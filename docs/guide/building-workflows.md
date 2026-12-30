@@ -181,8 +181,13 @@ once, so you can try the step offline.
   can no longer see what it sent.
 - **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. *History token
   limit* does the same by size (`LLM_HISTORY_TOKENS` when unset): about that many tokens are kept, and always the latest
-  message. It replaces the whole list, so a node that writes the history beside another one never trims, and a number set there is reported as a
-  problem.
+  message.
+  - A node that writes the history beside another one (parallel branches, or once per item) removes the old messages one
+    by one, so the others' messages stay. The history can pass the limit by what the others added, until the next node
+    trims it. The exported `State` then uses its own reducer, `_add_messages`, which accepts a message being removed
+    twice.
+  - Such a node never trims in code imported from Python, with a `messages` field of another type, or beside a subgraph
+    that writes the history. A number set there is reported as a problem.
 
 ### Guardrails
 

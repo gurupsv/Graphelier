@@ -1398,6 +1398,8 @@ def state_class(d):
             ann[k] = eval(t.strip() or "str", {"__builtins__": {n: getattr(builtins, n) for n in ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object")}}, ns)
         except Exception as e:  # noqa: BLE001
             raise DefinitionError(f"state field “{k}”: the type “{t}” can't be evaluated ({type(e).__name__}: {e})") from None
+    if _needs_tolerant_history(d):
+        ann["messages"] = ns["Annotated"][list[ns["AnyMessage"]], _add_messages]
     return TypedDict("State", ann, total=False)
 
 
@@ -1635,6 +1637,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         runner, user_prompt = agent_parts(n)
         beside = _history_beside(d, n)
+        by_id = _trims_by_id(d)
 
         def node(state):
             prompt = user_prompt(state)
@@ -1654,7 +1657,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 said = json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply
                 new = [*_guard([HumanMessage(prompt)], guards), AIMessage(said)]
                 # trimming replaces the whole list, which would lose what a node running beside this one adds
-                out["messages"] = new if beside else _trim_history(state, new, c["keep_history"], c["keep_history_tokens"])
+                out["messages"] = new if beside and not by_id else _trim_history(state, new, c["keep_history"], c["keep_history_tokens"], beside)
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
             return {**out, **written}
@@ -1667,7 +1670,8 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         spec = d.model_of(c["model"])
         bound = tools_of(c["tools"], f"model “{n.name}”")
-        keep = -1 if _history_beside(d, n) else c["keep_history"]  # nodegen: the same
+        beside = _history_beside(d, n)
+        keep = -1 if beside and not _trims_by_id(d) else c["keep_history"]  # nodegen: the same
 
         def make(name):
             model = new_chat_model(name, c["temperature"], c["reasoning"], own_options(c))
@@ -1693,7 +1697,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 system = _with_shared(system, *_shared_args(d))
             prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
-            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary(), c["keep_history_tokens"])
+            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary(), c["keep_history_tokens"], beside and keep >= 0)
 
         node.__name__ = n.ident
         return node
@@ -2103,7 +2107,7 @@ def _with_model_fallbacks(llm, make, models=()):
     return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0) -> dict:
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0, beside: bool = False) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
     `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
@@ -2134,7 +2138,7 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
             trimmed = _trim_history({}, [*history, reply], keep, keep_tokens)
             added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
         else:
-            added = _trim_history(state, added, keep, keep_tokens)
+            added = _trim_history(state, added, keep, keep_tokens, beside)
     out = {"messages": added}
     if key:
         out[key] = _text(reply.content)
@@ -2197,11 +2201,23 @@ def _loop_tools(tools, ask=(), max_calls=0, writes=()):
     return run
 
 
-def _trim_history(state, new: list, keep: int = 0, tokens: int = 0) -> list:
+def _add_messages(left, right):
+    """`add_messages` that lets a message be removed twice: agents side by side each trim the history they were given,
+    so both may drop the same old message."""
+    from langchain_core.messages import RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
+
+    if isinstance(right, list):
+        there = {m.id for m in left or []}
+        right = [m for m in right if not (isinstance(m, RemoveMessage) and m.id != REMOVE_ALL_MESSAGES and m.id not in there)]
+    return add_messages(left, right)
+
+
+def _trim_history(state, new: list, keep: int = 0, tokens: int = 0, beside: bool = False) -> list:
     """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages or about
     `tokens` tokens, the older ones are removed (the latest message always stays). Each limit comes from the node, else
-    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list, so use it on one
-    of the agents that run side by side, not several."""
+    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list; with `beside`
+    (another node writes the history in the same step) it removes single messages, so the others' are not lost."""
     from langchain_core.messages import RemoveMessage
     from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
@@ -2220,21 +2236,25 @@ def _trim_history(state, new: list, keep: int = 0, tokens: int = 0) -> list:
     if not keep and not tokens:
         return new
     messages = [*state.get("messages", []), *new]
-    kept = messages[-keep:] if keep else messages
+    start = max(0, len(messages) - keep) if keep else 0
     if tokens:
         from langchain_core.messages.utils import count_tokens_approximately
 
-        sizes = [count_tokens_approximately([m]) for m in kept]
-        start, total = 0, sum(sizes)
-        while start < len(kept) - 1 and total > tokens:
-            total -= sizes[start]
-            start += 1
-        kept = kept[start:]
-    if len(kept) == len(messages):
+        sizes = [count_tokens_approximately([m]) for m in messages[start:]]
+        dropped, total = 0, sum(sizes)
+        while dropped < len(sizes) - 1 and total > tokens:
+            total -= sizes[dropped]
+            dropped += 1
+        start += dropped
+    if not start:
         return new
-    while kept and getattr(kept[0], "type", "") == "tool":  # a tool result without its request is refused by providers
-        kept = kept[1:]
-    return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]
+    while start < len(messages) and getattr(messages[start], "type", "") == "tool":  # a tool result without its request is refused by providers
+        start += 1
+    if not beside:
+        return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *messages[start:]]
+    old = len(messages) - len(new)
+    gone = [RemoveMessage(id=m.id) for m in messages[:min(start, old)] if getattr(m, "id", None)]
+    return [*gone, *messages[max(start, old):]]
 
 
 def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
@@ -3235,6 +3255,18 @@ def _history_beside(d, n):
     return any(k == "messages" and i in (a, b) for k, a, b in _side_by_side(d))
 
 
+def _trims_by_id(d):
+    """model::Graph::trims_beside_by_id: nodes writing the history side by side may trim it by removing single messages:
+    with the standard `messages` field, and no subgraph writing it beside them."""
+    return any(k == "messages" and t == MESSAGES_TYPE for k, t in all_state_fields(d)) and not any(n.kind == "subgraph" and _history_beside(d, n) for n in d.nodes)
+
+
+def _needs_tolerant_history(d):
+    """model::Graph::needs_tolerant_history: some node that can trim writes the history beside another."""
+    trims = lambda n: n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])
+    return _trims_by_id(d) and any(trims(n) and _history_beside(d, n) for n in d.nodes)
+
+
 def parallel_write_problems(d):
     """model::Graph::parallel_write_issues: two nodes side by side that write one key without a reducer (LangGraph's
     InvalidUpdateError), and a node that trims the history while another writes it. The same messages."""
@@ -3243,7 +3275,7 @@ def parallel_write_problems(d):
     out = []
     for n in d.nodes:
         keep = n.cfg["keep_history"] or n.cfg["keep_history_tokens"]
-        if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n):
+        if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n) and not _trims_by_id(d):
             out.append(f"{n.name}: limits the history but writes it beside another node, so trimming would lose messages: set the limit on a node that runs alone")
         if n.kind == "model" and n.cfg["summarize_after"] > 0 and _history_beside(d, n):
             out.append(f"{n.name}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone")

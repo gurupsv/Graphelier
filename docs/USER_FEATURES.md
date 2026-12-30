@@ -135,10 +135,11 @@ tokens are counted approximately, and the latest message is always kept.
 
 **Settings.** Node value, else `LLM_HISTORY_MESSAGES` / `LLM_HISTORY_TOKENS`; unset keeps everything.
 
-**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). Trimming
-rewrites the whole list, so a node that runs beside another one writing the history (parallel branches, or once per
-item) never trims: a number set on it is reported as a problem, and the variables are applied by the next node that
-runs alone.
+**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). Nodes that write
+the history side by side (parallel branches, or once per item) each remove the old messages one by one, so the history
+can pass the limit by what the others added until the next node trims it. They never trim in code imported from Python,
+with a `messages` field of another type, or beside a subgraph that writes the history: a number set there is reported
+as a problem. Summarising is still not offered beside another writer.
 
 ## Ending a loop before the step limit
 

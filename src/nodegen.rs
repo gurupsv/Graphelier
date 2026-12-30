@@ -271,7 +271,7 @@ pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
                 to.push(t);
             }
         }
-        let plain = node_def_with(n, state, false, &g.mcp_servers, None, ("", ""), false, &[]);
+        let plain = node_def_with(n, state, false, &g.mcp_servers, None, ("", ""), Trim::Whole, &[]);
         return if to.is_empty() { plain } else { plain.replacen("-> dict:", &format!("-> Command[Literal[{}]]:", to.join(", ")), 1) };
     }
     if !n.commands() {
@@ -281,7 +281,7 @@ pub fn node_def_in(g: &crate::model::Graph, n: &Node, state: &str) -> String {
         let asked = g.node(n.id).filter(|o| g.is_asked(o)).map(|o| if g.is_helper(o) { Asked::Only } else { Asked::AlsoNode });
         let writes = g.tool_write_keys(n);
         let sees = sees || (n.kind == Kind::Agent && !writes.is_empty());
-        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt), g.writes_history_beside(n.id), &writes);
+        return node_def_with(n, state, sees, &g.mcp_servers, asked, (&g.settings.shared_prompt_file, &g.settings.shared_prompt), Trim::of(g, n.id), &writes);
     }
     let dest = |t: &crate::model::NodeId| g.node(*t).map(|d| if d.kind == Kind::End { "__end__".to_string() } else { d.ident.clone() });
     let per_port: Vec<Vec<String>> = (0..n.rules.len()).map(|i| g.targets(n.id, i).iter().filter_map(dest).collect()).collect();
@@ -379,7 +379,7 @@ fn llm_router_def(name: &str, state: &str, n: &Node, send: &str) -> String {
 /// The function for a non-router node.
 #[cfg(test)]
 pub fn node_def(n: &Node, state: &str) -> String {
-    node_def_with(n, state, false, &[], None, ("", ""), false, &[])
+    node_def_with(n, state, false, &[], None, ("", ""), Trim::Whole, &[])
 }
 
 /// How other agents use an agent: as a tool besides its node, or only as a tool (no node function).
@@ -414,6 +414,27 @@ fn tools_list(c: &crate::model::NodeCfg, listed: &[String], mcp: &[crate::mcp::M
 }
 
 /// The node's guardrails as an expression (empty lists when neither the node nor the environment names any).
+/// How a node trims the shared history.
+#[derive(Clone, Copy, PartialEq)]
+enum Trim {
+    /// It is the only writer: the list is replaced.
+    Whole,
+    /// It writes beside another node: only the messages that fall off are removed.
+    ById,
+    /// Beside another node where single messages cannot be removed.
+    Never,
+}
+
+impl Trim {
+    fn of(g: &Graph, id: crate::model::NodeId) -> Trim {
+        match (g.writes_history_beside(id), g.trims_beside_by_id()) {
+            (false, _) => Trim::Whole,
+            (true, true) => Trim::ById,
+            (true, false) => Trim::Never,
+        }
+    }
+}
+
 /// The argument of a node's token limit on the history; empty when unset, so the default stays the helper's own.
 fn token_limit(c: &crate::model::NodeCfg) -> String {
     match c.keep_history_tokens {
@@ -456,7 +477,7 @@ fn system_message(c: &crate::model::NodeCfg, shared: (&str, &str)) -> Option<Str
 }
 
 #[allow(clippy::too_many_arguments)]
-fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str), history_beside: bool, writes: &[String]) -> String {
+fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp::McpServer], asked: Option<Asked>, shared: (&str, &str), history: Trim, writes: &[String]) -> String {
     let c = &n.cfg;
     let asy = if n.kind == Kind::Tool && c.code_async { "async " } else { "" };
     let head = format!("{asy}def {}(state: {state}) -> dict:\n    \"\"\"{} ({})\"\"\"\n", n.ident, doc_escape(&n.name), n.kind.label());
@@ -578,7 +599,11 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 let said = if c.answer_fields.is_empty() { "reply" } else { "json.dumps(reply, ensure_ascii=False)" };
                 let said = format!("[*_guard([HumanMessage(prompt)], {guards}), AIMessage({said})]");
                 // trimming replaces the whole list, which would lose what a node running beside this one adds
-                let update = if history_beside { said } else { format!("_trim_history(state, {said}, {}{})", c.keep_history, token_limit(c)) };
+                let update = match history {
+                    Trim::Whole => format!("_trim_history(state, {said}, {}{})", c.keep_history, token_limit(c)),
+                    Trim::ById => format!("_trim_history(state, {said}, {}{}, beside=True)", c.keep_history, token_limit(c)),
+                    Trim::Never => said,
+                };
                 s.push_str(&format!("    return {{{key}: reply, \"messages\": {update}{own}}}\n"));
             } else {
                 s.push_str(&format!("    return {{{key}: reply{own}}}\n"));
@@ -598,9 +623,9 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
             let prompt = if c.prompt.trim().is_empty() { "\"\"".to_string() } else { format!("_fmt({}, state)", py_str(&c.prompt)) };
             let model = node_model_call(&model_expr(&c.model), c);
             let fallbacks: Vec<String> = c.fallback_models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).map(model_expr).collect();
-            // summarising and trimming rewrite the history: neither beside another writer
-            // (see `Graph::writes_history_beside`)
-            let (summary_fn, summary) = if history_beside {
+            // summarising rewrites the history, so never beside another writer; trimming there removes single messages
+            // (see `Graph::trims_beside_by_id`)
+            let (summary_fn, summary) = if history != Trim::Whole {
                 (String::new(), "[]".to_string())
             } else {
                 let name = format!("_{}_summary", n.ident);
@@ -613,9 +638,13 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 fallbacks.join(", "),
                 py_str(c.output_key.trim()),
                 guardrails_call(c),
-                if history_beside { -1 } else { i64::from(c.keep_history) },
+                if history == Trim::Never { -1 } else { i64::from(c.keep_history) },
                 c.max_model_calls,
-                if history_beside { String::new() } else { token_limit(c) }
+                match history {
+                    Trim::Whole => token_limit(c),
+                    Trim::ById => format!("{}, beside=True", token_limit(c)),
+                    Trim::Never => String::new(),
+                }
             )
         }
         Kind::ToolNode => {
@@ -1638,14 +1667,23 @@ pub const ENV_TEMPERATURE_HELPER: &str = r#"def _env_temperature(name: str) -> d
         raise ValueError(f"{name} must be a number, got {value!r}") from None
 "#;
 
-/// The checkpointer of a compiled graph, from `CHECKPOINT_URL` (same text in `tools/graphelier_run.py`; a `runtime` test compares
-/// them). Graphelier's own runs remove the variable first (`tools/graphelier_runner.py`): checkpoints hold raw state the scrubber has
-/// not seen, so the app never writes them to disk.
-const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: int = 0, tokens: int = 0) -> list:
+/// The reducer of `messages` where nodes side by side trim it (same text in `tools/graphelier_run.py`).
+const ADD_MESSAGES_HELPER: &str = r#"def _add_messages(left, right):
+    """`add_messages` that lets a message be removed twice: agents side by side each trim the history they were given,
+    so both may drop the same old message."""
+    from langchain_core.messages import RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES
+
+    if isinstance(right, list):
+        there = {m.id for m in left or []}
+        right = [m for m in right if not (isinstance(m, RemoveMessage) and m.id != REMOVE_ALL_MESSAGES and m.id not in there)]
+    return add_messages(left, right)"#;
+
+const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: int = 0, tokens: int = 0, beside: bool = False) -> list:
     """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages or about
     `tokens` tokens, the older ones are removed (the latest message always stays). Each limit comes from the node, else
-    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list, so use it on one
-    of the agents that run side by side, not several."""
+    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list; with `beside`
+    (another node writes the history in the same step) it removes single messages, so the others' are not lost."""
     limits = []
     for name, own in (("LLM_HISTORY_MESSAGES", keep), ("LLM_HISTORY_TOKENS", tokens)):
         value = "" if own else os.environ.get(name, "").strip()
@@ -1661,21 +1699,25 @@ const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: i
     if not keep and not tokens:
         return new
     messages = [*state.get("messages", []), *new]
-    kept = messages[-keep:] if keep else messages
+    start = max(0, len(messages) - keep) if keep else 0
     if tokens:
         from langchain_core.messages.utils import count_tokens_approximately
 
-        sizes = [count_tokens_approximately([m]) for m in kept]
-        start, total = 0, sum(sizes)
-        while start < len(kept) - 1 and total > tokens:
-            total -= sizes[start]
-            start += 1
-        kept = kept[start:]
-    if len(kept) == len(messages):
+        sizes = [count_tokens_approximately([m]) for m in messages[start:]]
+        dropped, total = 0, sum(sizes)
+        while dropped < len(sizes) - 1 and total > tokens:
+            total -= sizes[dropped]
+            dropped += 1
+        start += dropped
+    if not start:
         return new
-    while kept and getattr(kept[0], "type", "") == "tool":  # a tool result without its request is refused by providers
-        kept = kept[1:]
-    return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]"#;
+    while start < len(messages) and getattr(messages[start], "type", "") == "tool":  # a tool result without its request is refused by providers
+        start += 1
+    if not beside:
+        return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *messages[start:]]
+    old = len(messages) - len(new)
+    gone = [RemoveMessage(id=m.id) for m in messages[:min(start, old)] if getattr(m, "id", None)]
+    return [*gone, *messages[max(start, old):]]"#;
 
 pub const GUARDRAILS_HELPER: &str = r#"def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
     """Guardrails of an agent's model calls: personal data (email, credit_card, ip, mac_address, url) is redacted,
@@ -1788,7 +1830,7 @@ def _with_model_fallbacks(llm, make, models=()):
     return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0) -> dict:
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0, beside: bool = False) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
     `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
@@ -1819,7 +1861,7 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
             trimmed = _trim_history({}, [*history, reply], keep, keep_tokens)
             added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
         else:
-            added = _trim_history(state, added, keep, keep_tokens)
+            added = _trim_history(state, added, keep, keep_tokens, beside)
     out = {"messages": added}
     if key:
         out[key] = _text(reply.content)
@@ -1932,6 +1974,9 @@ pub const CACHE_HELPER: &str = r#"def _node_cache():
     raise ValueError(f"CACHE_URL must be memory, sqlite:PATH (or a path ending in .db) or redis://..., got {scheme}")
 "#;
 
+/// The checkpointer of a compiled graph, from `CHECKPOINT_URL` (same text in `tools/graphelier_run.py`; a `runtime` test
+/// compares them). Graphelier's own runs remove the variable first (`tools/graphelier_runner.py`): checkpoints hold raw
+/// state the scrubber has not seen, so the app never writes them to disk.
 pub const CHECKPOINTER_HELPER: &str = r#"def _checkpointer(needed: bool):
     """The graph's checkpointer, from CHECKPOINT_URL: memory, sqlite:PATH (or a path ending in .db) or postgresql://...
     Unset: an in-memory one when the graph needs it (human input, breakpoints, or asked for), else none."""
@@ -2200,6 +2245,10 @@ pub fn helpers_for(code: &str, existing: &str) -> String {
             out.push_str("\n\n");
         }
         out.push_str(LOOP_TOOLS_HELPER);
+        out.push_str("\n\n");
+    }
+    if code.contains(", _add_messages]") && !existing.contains("def _add_messages(") {
+        out.push_str(ADD_MESSAGES_HELPER);
         out.push_str("\n\n");
     }
     if (steps || loop_tools || code.contains("_trim_history(")) && !existing.contains("def _trim_history(") {

@@ -269,9 +269,16 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     if fields.is_empty() {
         state.push_str("    pass\n");
     }
+    let tolerant = g.needs_tolerant_history();
     for (k, t) in &fields {
         // `issues` reports such a type; the module must not run whatever it says when it is imported
-        let t = if crate::model::type_allowed(t) { t.as_str() } else { "object" };
+        let t = if tolerant && k == "messages" {
+            crate::model::TOLERANT_MESSAGES_TYPE
+        } else if crate::model::type_allowed(t) {
+            t.as_str()
+        } else {
+            "object"
+        };
         state.push_str(&format!("    {k}: {t}\n"));
     }
 

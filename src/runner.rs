@@ -1282,34 +1282,37 @@ print(json.dumps(out))
             "x = 1\nreturn x",
             "return {}",
         ];
-        let mut g = crate::model::Graph::default();
-        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
-        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
-        for name in ["left", "right"] {
-            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
-            let n = g.node_mut(id).unwrap();
-            n.name = name.into();
-            n.ident = name.into();
-            n.cfg.model = "openai:x".into();
-            n.cfg.prompt = format!("{name} {{state.input}}");
-            n.cfg.output_key = format!("{name}_out");
-            n.cfg.use_history = true;
-            n.cfg.pii_types = vec!["email".into()];
-            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
-        }
-        let code = crate::export::langgraph_python(&g, "Beside");
-        let Some(py) = python() else { return };
-        let dir = crate::safefs::test_dir().join("beside");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("beside_mod.py"), code).unwrap();
-        for (path, text) in crate::projectdir::to_files(&g, "Beside", "").unwrap() {
-            let p = dir.join("rt").join(path);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        }
-        std::fs::write(dir.join("codes.json"), json::to_string_readable(&Value::Arr(codes.iter().map(|c| Value::Str(c.to_string())).collect()))).unwrap();
-        let script = r##"
+        // agents and the Model nodes of drawn loops trim the history the same way
+        for kind in [Kind::Agent, Kind::Model] {
+            let mut g = crate::model::Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+            for name in ["left", "right"] {
+                let id = g.add_node(kind, egui::pos2(0.0, 100.0));
+                let n = g.node_mut(id).unwrap();
+                n.name = name.into();
+                n.ident = name.into();
+                n.cfg.model = "openai:x".into();
+                n.cfg.prompt = format!("{name} {{state.input}}");
+                n.cfg.output_key = format!("{name}_out");
+                n.cfg.use_history = true;
+                n.cfg.pii_types = vec!["email".into()];
+                assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+            }
+            let code = crate::export::langgraph_python(&g, "Beside");
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            let Some(py) = python() else { return };
+            let dir = crate::safefs::test_dir().join(format!("beside-{}", kind.label()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("beside_mod.py"), code).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Beside", "").unwrap() {
+                let p = dir.join("rt").join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            std::fs::write(dir.join("codes.json"), json::to_string_readable(&Value::Arr(codes.iter().map(|c| Value::Str(c.to_string())).collect()))).unwrap();
+            let script = r##"
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
@@ -1337,23 +1340,24 @@ codes = json.load(open(os.path.join(sys.argv[1], "codes.json")))
 out["keys"] = [",".join(graphelier_run.returned_keys(c)) for c in codes]
 print(json.dumps(out))
 "##;
-        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
-        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("GRAPHLR_PII_REDACT").stdin(Stdio::null()).output().unwrap();
-        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
-        for name in ["gen", "rt"] {
-            let r = v.get(name).unwrap().arr();
-            // the two given, plus a prompt and a reply from each agent: none lost to the other's trimming
-            assert_eq!(r[0], Value::Num(6.0), "{v:?}");
-            assert!(r[1] == Value::Num(0.0) && r[2] == Value::Bool(true), "the prompts in the history are redacted: {v:?}");
+            let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+            let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("GRAPHLR_PII_REDACT").stdin(Stdio::null()).output().unwrap();
+            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+            let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+            for name in ["gen", "rt"] {
+                let r = v.get(name).unwrap().arr();
+                // each agent drops the two given ones (the limit is 2) and neither loses the prompt and reply of the other
+                assert_eq!(r[0], Value::Num(4.0), "{v:?}");
+                assert!(r[1] == Value::Num(0.0) && r[2] == Value::Bool(true), "the prompts in the history are redacted: {v:?}");
+            }
+            assert_eq!(v.s("args"), "[REDACTED_EMAIL]", "{v:?}");
+            assert_eq!(v.s("log"), "from [REDACTED_EMAIL]", "{v:?}");
+            assert_eq!(v.s("plain"), "from me@corp.com", "no guardrail, nothing is removed: {v:?}");
+            let keys: Vec<&str> = v.get("keys").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
+            let rust: Vec<String> = codes.iter().map(|c| crate::model::returned_keys(c).join(",")).collect();
+            assert_eq!(keys, rust, "Python reads returned keys like Graphelier");
+            let _ = std::fs::remove_dir_all(&dir);
         }
-        assert_eq!(v.s("args"), "[REDACTED_EMAIL]", "{v:?}");
-        assert_eq!(v.s("log"), "from [REDACTED_EMAIL]", "{v:?}");
-        assert_eq!(v.s("plain"), "from me@corp.com", "no guardrail, nothing is removed: {v:?}");
-        let keys: Vec<&str> = v.get("keys").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
-        let rust: Vec<String> = codes.iter().map(|c| crate::model::returned_keys(c).join(",")).collect();
-        assert_eq!(keys, rust, "Python reads returned keys like Graphelier");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `fetch_url` reads http and https only: `file:` would put Graphelier's settings (API keys) into the conversation.

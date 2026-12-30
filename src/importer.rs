@@ -1403,7 +1403,12 @@ fn state_fields(cx: &Cx, class_name: &str) -> Vec<(String, String)> {
             if let (Some(Tok::Name(name)), Some(Tok::Op(":"))) = (b.toks.first().map(|t| &t.tok), b.toks.get(1).map(|t| &t.tok)) {
                 let rest = &b.toks[2..];
                 let end = find_top_op(rest, "=").unwrap_or(rest.len());
-                out.push((name.clone(), raw_text(cx.src, &rest[..end])));
+                let mut ty = raw_text(cx.src, &rest[..end]);
+                // Graphelier's own export: the reducer is written again where it is needed
+                if ty == crate::model::TOLERANT_MESSAGES_TYPE {
+                    ty = crate::model::MESSAGES_TYPE.into();
+                }
+                out.push((name.clone(), ty));
             }
             j += 1;
         }
@@ -2635,6 +2640,29 @@ mod tests {
     fn add_sequence_links_in_order() {
         let g = imp(SEQUENCE).graph;
         assert!(has(&g, "a", "b") && has(&g, "b", "c") && has(&g, "START", "a") && has(&g, "c", "END"));
+    }
+
+    /// An export where agents trim side by side imports back with the standard `messages` type: the reducer is
+    /// Graphelier's own and is written again where it is needed.
+    #[test]
+    fn the_tolerant_history_reducer_imports_as_the_standard_messages_type() {
+        use crate::model::{Graph, MESSAGES_TYPE};
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+        for name in ["left", "right"] {
+            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+            let n = g.node_mut(id).unwrap();
+            (n.ident, n.name) = (name.into(), name.into());
+            n.cfg.model = "openai:x".into();
+            n.cfg.output_key = format!("{name}_out");
+            n.cfg.use_history = true;
+            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+        }
+        let code = export::langgraph_python(&g, "Beside");
+        assert!(code.contains("_add_messages]"), "{code}");
+        let back = imp(&code).graph;
+        assert!(back.all_state_fields().contains(&("messages".into(), MESSAGES_TYPE.into())), "{:?}", back.state_fields);
     }
 
     #[test]

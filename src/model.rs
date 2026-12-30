@@ -871,6 +871,8 @@ pub const PII_STRATEGIES: [&str; 4] = ["redact", "mask", "hash", "block"];
 pub const REMAINING_STEPS: (&str, &str) = ("remaining_steps", "RemainingSteps");
 
 pub const MESSAGES_TYPE: &str = "Annotated[list[AnyMessage], add_messages]";
+/// `messages` in generated code where nodes side by side trim it: a reducer that lets a message be removed twice.
+pub const TOLERANT_MESSAGES_TYPE: &str = "Annotated[list[AnyMessage], _add_messages]";
 
 pub fn is_py_ident(s: &str) -> bool {
     let mut cs = s.chars();
@@ -1839,9 +1841,9 @@ impl Graph {
         }
     }
 
-    /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Trimming
-    /// replaces the whole list, so such a node never trims: it would lose the others' messages. `tools/graphelier_run.py`
-    /// `_history_beside` is the same rule.
+    /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Such a
+    /// node must not replace the list, which would lose the others' messages: it never summarises, and trims by removing
+    /// single messages where `trims_beside_by_id`. `tools/graphelier_run.py` `_history_beside` is the same rule.
     pub fn writes_history_beside(&self, id: NodeId) -> bool {
         let messages = |n: &Node| self.node_writes(n).iter().any(|k| k == "messages");
         let sent = |m: &Node| (0..m.rules.len()).any(|i| self.targets(m.id, i).contains(&id));
@@ -1850,14 +1852,31 @@ impl Graph {
         mapped || self.side_by_side().iter().any(|(k, a, b)| k == "messages" && (self.nodes[*a].id == id || self.nodes[*b].id == id))
     }
 
+    /// Whether nodes writing the history side by side may trim it by removing single messages: only where Graphelier
+    /// writes `State` (not for imported code) with the standard `messages` field, and no subgraph writes it beside
+    /// them (a subgraph returns its whole list, which would bring removed messages back).
+    pub fn trims_beside_by_id(&self) -> bool {
+        self.provenance.is_none()
+            && self.all_state_fields().iter().any(|(k, t)| k == "messages" && t == MESSAGES_TYPE)
+            && !self.nodes.iter().any(|n| n.kind == Kind::Subgraph && self.writes_history_beside(n.id))
+    }
+
+    /// Whether `State` needs `TOLERANT_MESSAGES_TYPE`: some node that can trim writes the history beside another.
+    pub fn needs_tolerant_history(&self) -> bool {
+        let trims = |n: &Node| n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history);
+        self.trims_beside_by_id() && self.nodes.iter().any(|n| trims(n) && self.writes_history_beside(n.id))
+    }
+
     /// Two nodes on different branches that write one key in the same step make LangGraph stop with `InvalidUpdateError`
-    /// unless the key has a reducer; and one that trims the message history would lose the other's messages.
+    /// unless the key has a reducer; and one that summarises the message history (or trims it where it cannot remove
+    /// single messages) would lose the other's messages.
     /// `tools/graphelier_run.py` `parallel_write_problems` has the same rules and texts.
     fn parallel_write_issues(&self, out: &mut Vec<(Place, String)>) {
         let types = self.all_state_fields();
         let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
         for n in &self.nodes {
-            if (n.cfg.keep_history > 0 || n.cfg.keep_history_tokens > 0) && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
+            let limited = n.cfg.keep_history > 0 || n.cfg.keep_history_tokens > 0;
+            if limited && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) && !self.trims_beside_by_id() {
                 out.push((Place::Node(n.id), format!("{}: limits the history but writes it beside another node, so trimming would lose messages: set the limit on a node that runs alone", n.name)));
             }
             if n.cfg.summarize_after > 0 && n.kind == Kind::Model && self.writes_history_beside(n.id) {
@@ -3148,7 +3167,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_beside_another_history_writer_never_trims() {
+    fn agents_side_by_side_trim_the_history_by_removing_single_messages() {
         let (mut g, left, right) = fan_out("total");
         for (id, key) in [(left, "a"), (right, "b")] {
             let n = g.node_mut(id).unwrap();
@@ -3156,17 +3175,35 @@ mod tests {
             n.cfg.output_key = key.into();
             n.cfg.use_history = true;
         }
-        assert!(g.writes_history_beside(left) && g.writes_history_beside(right));
+        assert!(g.writes_history_beside(left) && g.writes_history_beside(right) && g.needs_tolerant_history());
+        g.node_mut(left).unwrap().cfg.keep_history = 4;
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
         let code = crate::export::langgraph_python(&g, "Side by side");
-        assert!(!code.contains("_trim_history"), "{code}");
-        assert!(code.contains("\"messages\": [*_guard([HumanMessage(prompt)], _guardrails([], \"\", \"\")), AIMessage(reply)]"), "{code}");
+        assert!(code.contains("messages: Annotated[list[AnyMessage], _add_messages]") && code.contains("def _add_messages("), "{code}");
+        assert!(code.contains("AIMessage(reply)], 4, beside=True)") && code.contains("AIMessage(reply)], 0, beside=True)"), "{code}");
+        // alone, it replaces the list again and `State` is as before
+        g.node_mut(right).unwrap().cfg.use_history = false;
+        let alone = crate::export::langgraph_python(&g, "Alone");
+        assert!(!g.writes_history_beside(left) && !alone.contains("_add_messages") && !alone.contains("beside=True"), "{alone}");
+    }
+
+    /// Where removing single messages is not possible, the node never trims and says so.
+    #[test]
+    fn an_agent_never_trims_beside_a_messages_field_of_its_own_kind() {
+        let (mut g, left, right) = fan_out("total");
+        for (id, key) in [(left, "a"), (right, "b")] {
+            let n = g.node_mut(id).unwrap();
+            n.kind = Kind::Agent;
+            n.cfg.output_key = key.into();
+            n.cfg.use_history = true;
+        }
+        g.state_fields.push(("messages".into(), "Annotated[list, operator.add]".into()));
+        assert!(!g.trims_beside_by_id() && !g.needs_tolerant_history());
+        let code = crate::export::langgraph_python(&g, "Side by side");
+        assert!(!code.contains("_trim_history") && !code.contains("_add_messages"), "{code}");
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         g.node_mut(left).unwrap().cfg.keep_history = 4;
         assert!(has(&g, "Left: limits the history but writes it beside another node"), "{:?}", g.issues());
-        // alone, it trims again
-        g.node_mut(right).unwrap().cfg.use_history = false;
-        assert!(g.issues().is_empty() && !g.writes_history_beside(left), "{:?}", g.issues());
-        assert!(crate::export::langgraph_python(&g, "Alone").contains("_trim_history(state, "));
     }
 
     #[test]
