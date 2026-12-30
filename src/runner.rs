@@ -57,7 +57,7 @@ fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
 
 /// Write `graphelier_run.py` (the runtime, which the runner imports for the tracer and the offline model, and which
 /// builds the graph of a project) and `graphelier_runner.py`; returns the runner's path.
-fn script_path() -> Result<PathBuf, String> {
+pub fn script_path() -> Result<PathBuf, String> {
     let dir = script_dir()?;
     crate::safefs::private_dir(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     write_script(&dir, "graphelier_run.py", crate::runtime::GRAPHELIER_RUN_PY)?;

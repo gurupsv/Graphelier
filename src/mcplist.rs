@@ -47,6 +47,7 @@ pub fn key(server: &McpServer) -> String {
 }
 
 fn start(python: &str, server: &McpServer, env: &[(String, String)], scrub: Scrubber) -> Result<Listing, String> {
+    crate::runner::script_path()?; // the helper imports the runtime, which only a run would have written
     let dir = crate::runner::script_dir()?;
     let all = McpServer { tools: vec![], resources: false, prompts: false, keep_session: false, ..server.clone() };
     let mut child = Command::new(python)
@@ -125,6 +126,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "List tools" works before anything was run: it writes the scripts it needs itself.
+    #[test]
+    fn a_server_is_listed_before_the_first_run() {
+        let has = |m: &str| Command::new("python3").args(["-c", m]).output().is_ok_and(|o| o.status.success());
+        if !has("import mcp, langchain_mcp_adapters") {
+            return;
+        }
+        let server = McpServer {
+            name: "echo".into(),
+            command: "python3".into(),
+            args: vec![format!("{}/fixtures/mcp/echo_server.py", env!("CARGO_MANIFEST_DIR"))],
+            ..Default::default()
+        };
+        let mut listing = start("python3", &server, &[], Scrubber::default()).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while listing.result.is_none() && std::time::Instant::now() < end {
+            listing.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let names: Vec<String> = listing.result.take().expect("no answer").unwrap().into_iter().map(|t| t.0).collect();
+        assert_eq!(names, ["shout", "whisper"]);
+    }
 
     #[test]
     fn the_listing_reads_the_last_line_and_hides_secrets() {

@@ -59,10 +59,13 @@ impl RunSource for LocalSource {
             return Err(format!("'{id}' is not a saved run"));
         }
         let run_dir = dir.join(id);
-        let unix = history::list(dir).into_iter().find(|p| p.meta.id == id).map(|p| p.meta.unix);
+        let meta = history::list(dir).into_iter().find(|p| p.meta.id == id).map(|p| p.meta);
+        let unix = meta.as_ref().map(|m| m.unix);
+        // Workflow files in one folder share its history: a run goes by the name of the workflow it ran.
+        let workflow = meta.map(|m| m.workflow).filter(|w| !w.is_empty()).unwrap_or_else(|| self.workflow.clone());
         let text = history::read_run(&run_dir)?;
         let run = RunState::replay(&text)?;
-        Ok(report::from_run(&run, id, "local", &self.workflow, unix, 0.0))
+        Ok(report::from_run(&run, id, "local", &workflow, unix, 0.0))
     }
 }
 
@@ -86,6 +89,8 @@ mod tests {
         assert_eq!((list[0].id.as_str(), list[0].status), (id.as_str(), Status::Completed));
         let r = src.load(&id).expect("loads");
         assert_eq!((r.title.as_str(), r.status, r.passes.len()), ("Do it", Status::Completed, 1));
+        let beside = LocalSource { dir: Some(runs.clone()), workflow: "another file of the folder".into() };
+        assert_eq!(beside.load(&id).expect("loads").workflow, "wf", "a run keeps the name of its own workflow");
         assert!(src.load("../etc").is_err());
         assert!(src.load("run-1/../../x").is_err());
         assert!(LocalSource { dir: None, workflow: String::new() }.list(&Default::default()).expect("empty").is_empty());

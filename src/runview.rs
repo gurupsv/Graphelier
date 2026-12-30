@@ -959,11 +959,11 @@ impl RunState {
                     (true, 1) => r.activity.keys().next().cloned().unwrap_or_default(),
                     _ => String::new(),
                 };
-                let text = match &data {
-                    Value::Str(s) => s.clone(),
-                    other => json::to_string_readable(other),
+                // the title is one line: structured data is written without line breaks there, or it would only say `{`
+                let (text, first) = match &data {
+                    Value::Str(s) => (s.clone(), s.lines().next().unwrap_or("").trim().to_string()),
+                    other => (json::to_string_readable(other), json::to_string(other)),
                 };
-                let first = text.lines().next().unwrap_or("").trim().to_string();
                 let title = if first.chars().count() > 90 { format!("event · {}…", first.chars().take(90).collect::<String>()) } else { format!("event · {first}") };
                 r.push_in_node(&owner, LineKind::Info, title, shorten(&text, 6000), String::new(), at);
             }
@@ -2119,6 +2119,7 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert_eq!((events[0].node.as_str(), events[0].group.is_some()), ("crawl", true), "attributed to the running node");
         assert!(events[0].body.contains("\"page\": 1"), "{:?}", events[0].body);
+        assert!(events[0].title.contains("page") && events[0].title.contains("of") && !events[0].title.contains('\n'), "{:?}", events[0].title);
         assert!(events[1].body.contains("••••••") && !events[1].body.contains("hunter2"), "{:?}", events[1].body);
         assert_eq!(events[2].node, "", "no node is running: the line stays outside every node");
         let past = history::list(&base.join(".graphelier").join("runs"));

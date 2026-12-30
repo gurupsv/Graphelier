@@ -13,6 +13,13 @@
 - **Cached nodes inside a subgraph:** an exported Python file ran them every time. It now caches them, as the runner does.
 - **Refused model calls say why:** with some OpenAI-compatible servers the run log showed only "Error code: 400". It now adds the
   server's own explanation.
+- **Cut-off settings in the inspector:** a long hint could push fields, hints and buttons past the edge of the panel. *Remove* for
+  fallback models and the type menu of answer fields could not be reached at the usual width. Everything now fits, also in the
+  narrowest panel.
+- **List tools of an MCP server** failed with "couldn't start `python`" until a workflow had been run once. It now works at once.
+- **Run tab:** *Send*, *Approve* and *Reject* are no longer cut off at the bottom. Progress published with `get_stream_writer()`
+  shows its data in the line's title, not only `{`.
+- **Run viewer:** a saved run keeps the name of the workflow it ran, also when several workflow files share a folder.
 
 ## 0.1.2 (29 December 2026)
 

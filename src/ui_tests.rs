@@ -10,6 +10,10 @@ use crate::settings_tab::Page;
 struct Painted {
     text: String,
     shown: Rect,
+    /// The same, one area for each row of a text that is broken into several.
+    rows: Vec<Rect>,
+    /// How much of the line is cut off at its right end, in points.
+    cut: f32,
 }
 
 struct Window {
@@ -18,6 +22,10 @@ struct Window {
     size: egui::Vec2,
     time: f64,
     painted: Vec<Painted>,
+    /// Lines that are completely past the right edge of the area they belong to.
+    lost: Vec<String>,
+    /// Every filled or outlined box, with the area it is clipped to.
+    boxes: Vec<(Rect, Rect)>,
     copied: Option<String>,
 }
 
@@ -27,7 +35,7 @@ impl Window {
     }
 
     fn sized(app: App, w: f32, h: f32) -> Self {
-        let mut win = Self { app, ctx: egui::Context::default(), size: vec2(w, h), time: 1.0, painted: vec![], copied: None };
+        let mut win = Self { app, ctx: egui::Context::default(), size: vec2(w, h), time: 1.0, painted: vec![], lost: vec![], boxes: vec![], copied: None };
         win.settle();
         win
     }
@@ -38,21 +46,34 @@ impl Window {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(input, |ui| app.app_ui(ui));
-        fn walk(shape: &egui::Shape, clip: Rect, into: &mut Vec<Painted>) {
+        fn walk(shape: &egui::Shape, clip: Rect, into: &mut Vec<Painted>, lost: &mut Vec<String>) {
             match shape {
                 egui::Shape::Text(t) => {
-                    let shown = t.galley.rect.translate(t.pos.to_vec2()).intersect(clip);
+                    let whole = t.galley.rect.translate(t.pos.to_vec2());
+                    let shown = whole.intersect(clip);
+                    if whole.left() >= clip.right() && whole.y_range().intersects(clip.y_range()) && !t.galley.text().trim().is_empty() {
+                        lost.push(t.galley.text().to_string());
+                    }
                     if shown.width() > 0.0 && shown.height() > 0.0 && !t.galley.text().trim().is_empty() {
-                        into.push(Painted { text: t.galley.text().to_string(), shown });
+                        // in a wrapping row egui indents the first row past what stands before it: measure from the first letter
+                        let row = |r: &egui::epaint::text::PlacedRow| {
+                            let mut area = r.rect();
+                            area.min.x = r.glyphs.first().map_or(area.min.x, |g| r.pos.x + g.pos.x);
+                            area.translate(t.pos.to_vec2()).intersect(clip)
+                        };
+                        let rows = t.galley.rows.iter().map(row).filter(|r| r.is_positive()).collect();
+                        into.push(Painted { text: t.galley.text().to_string(), shown, rows, cut: whole.right() - shown.right() });
                     }
                 }
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, into)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, into, lost)),
                 _ => {}
             }
         }
         self.painted.clear();
+        self.lost.clear();
+        self.boxes = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some((r.rect, s.clip_rect)) } else { None }).collect();
         for s in &out.shapes {
-            walk(&s.shape, s.clip_rect, &mut self.painted);
+            walk(&s.shape, s.clip_rect, &mut self.painted, &mut self.lost);
         }
         for c in &out.platform_output.commands {
             if let egui::OutputCommand::CopyText(t) = c {
@@ -620,10 +641,10 @@ fn no_screen_paints_text_over_text() {
             let lines: Vec<&Painted> = win.painted.iter().filter(|p| !canvas.contains(p.shown.center())).collect();
             for (i, a) in lines.iter().enumerate() {
                 for b in &lines[i + 1..] {
-                    let both = a.shown.intersect(b.shown);
                     // heavier weights are drawn by painting the same line again a fraction of a pixel along
                     let same = a.text == b.text && (a.shown.min - b.shown.min).length() < 2.0;
-                    if !same && both.width() > 2.0 && both.height() > 3.0 {
+                    let over = a.rows.iter().flat_map(|x| b.rows.iter().map(|y| x.intersect(*y))).find(|both| both.width() > 2.0 && both.height() > 3.0);
+                    if let (false, Some(both)) = (same, over) {
                         problems.push(format!("{w}x{h} {name}: {:?} over {:?} at {:?}", a.text, b.text, both.min));
                     }
                 }
@@ -631,6 +652,57 @@ fn no_screen_paints_text_over_text() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The inspector of every block with its sections open: every line ends inside the panel. One row that is too wide
+/// used to widen the form, which cut off the fields and hints below it too.
+fn inspector_forms_fit(width: f32) {
+    let mut problems = vec![];
+    let kinds = [Kind::Agent, Kind::Model, Kind::ToolNode, Kind::Tool, Kind::Human, Kind::Subgraph, Kind::UpdateState, Kind::Conditional, Kind::Merge];
+    for kind in kinds {
+        let mut app = App::new();
+        app.graph = crate::project::from_json(&std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap()).unwrap().graph;
+        let id = app.graph.add_node(kind, pos2(96.0, 208.0));
+        let tools = app.graph.available_tools();
+        let c = &mut app.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().cfg;
+        (c.retry, c.cache, c.timeout, c.use_history, c.resume) = (1, true, 1.0, true, true);
+        if kind.takes_tools() {
+            c.tools = tools;
+        }
+        c.fallback_models = vec!["openai:mini".into()];
+        c.answer_fields = vec![("verdict".into(), "enum:approve|reject".into(), "What to do".into())];
+        (c.top_p, c.seed, c.llm_max_retries, c.max_model_calls) = (Some(1.0), Some(7), Some(2), 5);
+        app.config.panels.inspector_w = width;
+        app.sel = Sel::Node(id);
+        // tall enough to show the whole form without scrolling
+        let mut win = Window::sized(app, 1440.0, 5000.0);
+        crate::theme::install_fonts(&win.ctx);
+        win.settle();
+        // the sections that start closed; the others are open because the block above fills them in
+        for section in ["Guardrails", "System prompt", "Tools the agent may call", "Agents it may ask", "Can hand off to"] {
+            if let Some(header) = win.painted.iter().find(|p| p.text.starts_with(section) && p.shown.left() > 1440.0 - width).map(|p| p.shown.center()) {
+                win.click(header);
+            }
+        }
+        if kind == Kind::Agent {
+            for inside in ["Personal data the model", "The agent's role", "“ask first”", "Each one is a tool ask_", "Each one is a tool transfer_to_", "Remove", "At the model-call limit"] {
+                assert!(win.shows(inside), "a section is not open: {inside}");
+            }
+        }
+        problems.extend(win.lost.iter().map(|t| format!("{kind:?} at {width}: {t:?} is outside the panel")));
+        problems.extend(win.painted.iter().filter(|p| p.shown.left() > 1440.0 - width && p.cut > 0.5).map(|p| format!("{kind:?} at {width}: {:?} loses {:.0} points", p.text, p.cut)));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn inspector_forms_fit_the_usual_panel() {
+    inspector_forms_fit(crate::app::INSPECTOR_W);
+}
+
+#[test]
+fn inspector_forms_fit_the_narrowest_panel() {
+    inspector_forms_fit(*crate::config::Panels::INSPECTOR.start());
 }
 
 fn chat_window() -> Window {
@@ -769,6 +841,25 @@ fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
         let send = if send == sends { win.painted.iter().find(|p| p.text == "Send").expect("Send button").shown } else { send };
         assert!(sends.right() <= memory.left() && memory.right() <= state.left() && state.right() <= send.left(), "{split}: {sends:?} {memory:?} {state:?} {send:?}");
     }
+}
+
+/// The bar under the request box clips what is in it, so it has to be as high as its buttons.
+#[test]
+fn the_chat_buttons_are_drawn_whole() {
+    let whole = |win: &Window, label: &str| {
+        let at = win.at(label);
+        let (shape, clip) = win.boxes.iter().filter(|(b, _)| b.contains(at)).min_by(|a, b| a.0.area().total_cmp(&b.0.area())).expect("the button's box");
+        assert!(shape.height() < 40.0, "{label}: found {shape:?}, not a button");
+        assert!(clip.expand(0.1).contains_rect(*shape), "{label}: {shape:?} is cut off by {clip:?}");
+    };
+    let mut win = chat_window();
+    whole(&win, "Send");
+    win.app.run.status = crate::runview::RunStatus::Running;
+    let line = r#"{"event":"interrupt","value":["Approve the tool call?"],"next":["worker"],"calls":[{"name":"lookup","args":{}}]}"#;
+    win.app.run.apply_event(&crate::json::parse(line).unwrap(), 1.0);
+    win.settle();
+    whole(&win, "Approve");
+    whole(&win, "Reject");
 }
 
 /// egui's bundled fonts have no glyph for many symbols, which then draw as empty boxes. Every non-ASCII character the
