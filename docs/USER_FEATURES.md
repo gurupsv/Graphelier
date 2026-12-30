@@ -381,8 +381,8 @@ with the project. `requirements.txt` starts from Graphelier's default list and a
 ## Reliability and debugging (any block)
 
 Retries (first wait, backoff, longest wait, exact waits, which exceptions); cache results for the same input (in
-memory, or SQLite / Redis through `CACHE_URL` outside Graphelier's own runs; a durable cache keeps old results after a node
-is edited, until they expire); **Run last**; **Timeout (s)** (not Human input or Tool node; synchronous code is abandoned, not stopped);
+memory, or SQLite / Redis through `CACHE_URL` outside Graphelier's own runs; a durable cache is kept per workflow and
+starts afresh after an edit); **Run last**; **Timeout (s)** (not Human input or Tool node; synchronous code is abandoned, not stopped);
 **Async code** for Python steps; **On failure go to** another node, with `node: ErrorType: message` in a state key;
 pause before / after. Unset means LangGraph's defaults. These are per node, not environment variables.
 

@@ -161,6 +161,11 @@ Ctrl+Y (not while a text field has focus: it keeps its own undo), buttons next t
 
 plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)
 
+**Rows must fit the panel.** egui widens a whole form to its widest row, which then cuts off everything below it as well. A
+row that ends in a hint uses `ui.horizontal_wrapped`; a text field with something after it uses `line_before`, which leaves
+that much room (`REMOVE_W` for a *Remove* button). A row that clips and holds a `button` is at least `BUTTON_H` high.
+`ui_tests::inspector_forms_fit_*` checks every block's form at the usual and the narrowest width.
+
 **Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
 everything; painted panels need no code for it. A larger size leaves fewer points in the window:
 `ui_tests::no_screen_paints_text_over_text` covers the smallest window at each size.

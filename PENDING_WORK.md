@@ -1,7 +1,7 @@
 # Pending work
 
 **The single list of open work.** Anything found but not done goes here after review (checked that it is real and still
-open), with why, what and where. Remove an entry when it is done. Last reviewed: 29 December 2026.
+open), with why, what and where. Remove an entry when it is done. Last reviewed: 30 December 2026.
 
 `docs/agents/gaps.md` describes limits of the current behaviour.
 
@@ -14,17 +14,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** at that update, check that Graphelier restarts by itself with the same workflows open.
 * **Where:** `src/update.rs`.
 
-### P4. Try the new features in the running app
-* **Why:** they are tested headlessly only; layout and wording have not been seen.
-* **What:** Model and Tool node blocks, their inspector panels and library cards; the Guardrails section; *keeping at
-  most N messages*; the arrows and dots that used to draw as empty boxes (tested against the fonts, not seen); *Expand
-  into a loop* and the loop's own options; the Approve / Reject buttons of the chat; dragging, hiding and showing the
-  library and inspector. In the Run viewer: the timeline's *Output tokens* and *Cache hit* headings, the run flow's curves and
-  arrows (needs a run with several passes), and, with the Langfuse source, the page layout, the *Profile* list, the loading
-  spinner and the trace link. The newer settings: a Tool node that picks the way, *What each run receives*, the router's
-  several-branches and task fields, tool writes / artifact / classes, the MCP checkboxes and **List tools**, *Choose
-  file…* and double-click for subgraphs, step lines in the run log, and the dashed goto / handoff lines. Run a drawn loop with a real model and tool (no real provider call has been made by any test).
-* **Where:** `src/inspector.rs` (`model_form`, `tool_node_form`, `guardrails`), `src/library.rs`, `src/canvas.rs`, `src/rundash/`.
+### P4. Try the last two things in the running app
+* **Why:** everything else that was listed here was clicked through in the running app on macOS (30 December 2026). The Langfuse
+  source was tried only against a stand-in server on the same machine.
+* **What:** *Choose file…* of a Subgraph block (it opens the system's own file dialog); and, with real Langfuse keys, the list of
+  traces, one loaded trace and *Open in Langfuse*.
+* **Where:** `src/inspector.rs`, `src/rundash/langfuse.rs`, `tools/graphelier_obs_langfuse.py`.
 
 ### P45. Search India's own trademark register for "Graphelier"
 * **Why:** the US, EU, WIPO and other registers in TMview have no such mark (29 December 2026, `docs/RENAME_PLAN.md`). India's
@@ -84,12 +79,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** authoring and writing back. The picture also misses `match` blocks and calls made through helper functions.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P46. Paths built but not run
-* **Why:** tests did not cover them.
-* **What:** the Redis node cache (`CACHE_URL=redis://`); a tool returning content blocks (a `-> list` return); tool
-  choice, parallel tool calls, provider arguments and multi-route / task routers against a real provider.
-* **Where:** `CACHE_HELPER`, `tool_def`, `ASK_ROUTE_HELPER` in `src/nodegen.rs`.
-
 ### P55. Compare changes of a single-file workflow
 * **Why:** with unsaved changes, an outside edit of a `*.graphelier.json` offers only one side or the other; a project folder has
   **Review changes…**.
@@ -114,6 +103,17 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   (Wayland shows none without it). macOS Cmd+Tab keeps the dark launch icon: changing it needs
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
+
+### P80. Small drawing flaws seen in the running app
+* **Why:** none stops anyone, but each one hides something (seen 30 December 2026).
+* **What:**
+  1. A handoff's dashed line is nearly hidden when a solid line leaves the same port (`fixtures/command_authoring.py`, Writer to
+     Editor).
+  2. Fit to view counts the blocks only, so a line that returns around them can run out of the window
+     (`fixtures/supervisor_team.py`).
+  3. The run timeline draws the time a node waited for a person as "node ran".
+  4. In the forms, the text of menus, radio buttons and number boxes is larger (14) than the rest (12).
+* **Where:** `src/canvas.rs` (`plan_edges`, `fit_to_view`), `src/runpanes.rs`, `src/runreport.rs`, `src/theme.rs`.
 
 ## 4. Documentation
 

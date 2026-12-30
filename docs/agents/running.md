@@ -42,6 +42,16 @@ durable store, without `--thread-id`, for an unknown or finished thread); the ex
 `a_run_stopped_for_human_input_is_resumed_by_another_process` (set `GRELAY_TEST_POSTGRES_URL` to run it against a Postgres server too; its resume part needs `langgraph-checkpoint-sqlite` and
 is skipped without it).
 
+Tests against real services. The first two are skipped, and pass, when their variable is unset; the third is ignored unless asked for:
+* `GRELAY_TEST_REDIS_URL=redis://127.0.0.1:6379/0`: the Redis cache; needs the `redis` package. CI sets it on Linux.
+* `GRELAY_TEST_POSTGRES_URL`: see above.
+* `GRELAY_TEST_LIVE_MODELS=provider:model,provider:model`: real model calls, **which cost money** (20 small workflows, each as a
+  module and in the runtime, per model). The models must read images. Keys come from the shell (`ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`), never from a file here. Never run it in CI. A self-hosted server may fail the `named` and `serial` cases because it
+  does not support those settings (LM Studio style servers do not). OpenAI's own service gets the picture cases through its
+  Responses API, as its chat API refuses pictures from tools. The command, with the keys exported:
+  `GRELAY_TEST_LIVE_MODELS=anthropic:claude-haiku-5-5,openai:gpt-4o-mini cargo test real_providers_accept -- --ignored`
+
 `--dump` output is tab separated: `name`, `node <ident> <kind>`, `edge <from> <to> <static|join|dynamic|conditional>`
 (routers are flattened to `source -> destination`), `warn <message>`.
 

@@ -10,6 +10,8 @@ pub fn label(ui: &mut Ui, s: &str) {
 }
 
 pub fn hint(ui: &mut Ui, s: &str) {
+    // no-break spaces: "0 = LLM_…" beside a field moves to the next line as a whole
+    let s = &s.replace("0 = ", "0\u{a0}=\u{a0}");
     ui.label(RichText::new(s).size(11.0).color(pal().muted));
 }
 
@@ -38,8 +40,17 @@ pub fn field(ui: &mut Ui, caption: &str, value: &mut String, mono: bool) -> bool
 }
 
 pub fn line(ui: &mut Ui, value: &mut String, mono: bool) -> bool {
+    line_before(ui, value, mono, 0.0)
+}
+
+/// The width a "Remove" button takes at the end of a row.
+pub const REMOVE_W: f32 = 66.0;
+
+/// A one-line text field that leaves `room` points of the row for the widget that follows it.
+pub fn line_before(ui: &mut Ui, value: &mut String, mono: bool, room: f32) -> bool {
     let font = if mono { FontId::monospace(11.5) } else { FontId::proportional(12.0) };
-    ui.add(TextEdit::singleline(value).font(font).text_color(pal().ink).desired_width(f32::INFINITY)).changed()
+    let width = (ui.available_width() - room).max(40.0);
+    ui.add(TextEdit::singleline(value).font(font).text_color(pal().ink).desired_width(width)).changed()
 }
 
 /// Multi-line text area with a caption above it.
@@ -55,6 +66,9 @@ pub fn check(ui: &mut Ui, value: &mut bool, text: &str) -> bool {
     ui.checkbox(value, RichText::new(text).size(12.0).color(pal().ink)).changed()
 }
 
+/// The height of `button`: a row that holds one and clips must be at least this high.
+pub const BUTTON_H: f32 = 28.0;
+
 /// A flat button; `primary` fills it with the brand colour, `danger` tints the text red.
 pub fn button(ui: &mut Ui, text: &str, primary: bool, danger: bool) -> bool {
     let (fg, fill) = if primary {
@@ -68,7 +82,7 @@ pub fn button(ui: &mut Ui, text: &str, primary: bool, danger: bool) -> bool {
         .fill(fill)
         .stroke(Stroke::new(1.0, if primary { pal().accent_fill } else { pal().border }))
         .corner_radius(cr(6.0))
-        .min_size(egui::vec2(0.0, 28.0));
+        .min_size(egui::vec2(0.0, BUTTON_H));
     ui.add(b).clicked()
 }
 

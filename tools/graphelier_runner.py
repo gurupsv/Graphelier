@@ -299,7 +299,7 @@ def run_once(app, cmd, config, ctl, controls, info):
         emit(event="error", message=str(e.code) if e.code else "exited")
     except BaseException as e:  # noqa: BLE001 - report everything to the UI
         info.failed = True
-        emit(event="error", message=f"{type(e).__name__}: {e}", trace=traceback.format_exc())
+        emit(event="error", message=graphelier_run._error_text(e), trace=traceback.format_exc())
     return "ended"
 
 
@@ -384,7 +384,7 @@ def main():
         emit(event="error", message=str(e.code) if e.code else "exited")
         return 1
     except BaseException as e:  # noqa: BLE001 - report everything to the UI
-        emit(event="error", message=f"{type(e).__name__}: {e}", trace=traceback.format_exc())
+        emit(event="error", message=graphelier_run._error_text(e), trace=traceback.format_exc())
         return 1
 
 

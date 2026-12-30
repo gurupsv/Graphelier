@@ -57,7 +57,7 @@ fn write_script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
 
 /// Write `graphelier_run.py` (the runtime, which the runner imports for the tracer and the offline model, and which
 /// builds the graph of a project) and `graphelier_runner.py`; returns the runner's path.
-fn script_path() -> Result<PathBuf, String> {
+pub fn script_path() -> Result<PathBuf, String> {
     let dir = script_dir()?;
     crate::safefs::private_dir(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     write_script(&dir, "graphelier_run.py", crate::runtime::GRAPHELIER_RUN_PY)?;
@@ -2113,6 +2113,109 @@ print(json.dumps(out))
         }
     }
 
+    /// A tool may return a list of content blocks (text and an image): the model reads the blocks as they are, with the
+    /// guardrails applied to their text, and the run log shows their text. In an AI agent and a drawn loop, for a plain and
+    /// an async tool, in the exported module and in the runtime.
+    #[test]
+    fn a_tool_returning_content_blocks_reaches_the_model_unchanged() {
+        use crate::model::{Kind, ToolDef};
+        let dir = crate::safefs::test_dir().join("tool-blocks");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (drawn, is_async) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut g = crate::model::Graph::default();
+            g.tools.push(ToolDef {
+                name: "snapshot".into(),
+                description: "Take a picture.".into(),
+                returns: "list".into(),
+                code: "return [{\"type\": \"text\", \"text\": \"by ann@example.com\"}, {\"type\": \"image\", \"base64\": \"aGk=\", \"mime_type\": \"image/png\"}]".into(),
+                errors_to_model: true,
+                is_async,
+                ..Default::default()
+            });
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let agent = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+            {
+                let n = g.node_mut(agent).unwrap();
+                n.ident = "viewer".into();
+                n.name = "viewer".into();
+                n.cfg.tools = vec!["snapshot".into()];
+                n.cfg.model = "openai:gpt-4o-mini".into();
+                n.cfg.prompt = "{state.input}".into();
+                n.cfg.output_key = "reply".into();
+                n.cfg.use_history = true;
+            }
+            assert!(g.connect(start, 0, agent, 0) && g.connect(agent, 0, end, 0));
+            if drawn {
+                g.expand_agent(agent).unwrap();
+            }
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            let code = crate::export::langgraph_python(&g, "Blocks");
+            assert!(code.contains("def snapshot() -> list:"), "{code}");
+
+            std::fs::write(dir.join(format!("blocks_{drawn}_{is_async}.py")), &code).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Blocks", "").unwrap() {
+                let p = dir.join(format!("rt_{drawn}_{is_async}")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let Some(py) = python() else { return };
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+import langchain.chat_models as chat_models
+read = []
+class Scripted(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return "scripted"
+    def bind_tools(self, tools, **k):
+        return self
+    def _generate(self, messages, stop=None, run_manager=None, **kw):
+        if messages[-1].type == "human":
+            call = {"name": "snapshot", "args": {}, "id": "a", "type": "tool_call"}
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=[call]))])
+        read.append(messages[-1].content)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="seen"))])
+chat_models.init_chat_model = lambda *a, **k: Scripted()
+import graphelier_run
+from importlib import import_module
+logged = []
+graphelier_run.emit = lambda **e: logged.append(e)
+out = {}
+for case in ("false_false", "false_true", "true_false", "true_true"):  # drawn, async
+    d = graphelier_run.load_definition(os.path.join(sys.argv[1], f"rt_{case}"))
+    for name, app in (("gen", import_module(f"blocks_{case}").app), ("rt", graphelier_run.build_app(d, ignore_breakpoints=True))):
+        read.clear()
+        logged.clear()
+        end = app.invoke({"input": "look"}, {"configurable": {"thread_id": name}, "callbacks": [graphelier_run.make_tracer()]})
+        out[f"{name}_{case}"] = {"read": read[0], "reply": end["reply"], "log": [e.get("output") for e in logged if e.get("event") == "tool_end"]}
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env("LLM_PII_TYPES", "email").env_remove("CHECKPOINT_URL").stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let Value::Obj(cases) = &v else { panic!("not an object: {v:?}") };
+        assert_eq!(cases.len(), 8, "module and runtime, four cases each");
+        for (name, got) in cases {
+            let at = format!("{name} (drawn, async): {}", json::to_string(got));
+            let read = got.get("read").unwrap().arr();
+            assert_eq!(read.len(), 2, "{at}");
+            assert_eq!((read[0].s("type"), read[0].s("text")), ("text".to_string(), "by [REDACTED_EMAIL]".to_string()), "{at}");
+            assert_eq!((read[1].s("type"), read[1].s("base64"), read[1].s("mime_type")), ("image".to_string(), "aGk=".to_string(), "image/png".to_string()), "{at}");
+            assert_eq!(got.s("reply"), "seen", "{at}");
+            let log = got.get("log").unwrap().arr();
+            assert!(log.len() == 1 && log[0].str().is_some_and(|t| t.starts_with("by ") && !t.contains("aGk=")), "{at}");
+        }
+    }
+
     /// CACHE_URL picks the node cache (in memory, or a SQLite file that serves later runs), and a cached node added
     /// to an imported graph gives the source's compile() that cache.
     #[test]
@@ -2152,6 +2255,273 @@ print(json.dumps(out))
                 assert!(run.status.success(), "{}\n{code}", String::from_utf8_lossy(&run.stderr));
             }
             assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), ran, "{kind}");
+        }
+    }
+
+    /// CACHE_URL=redis://...: a second process gets the first one's result, which expires as the node says, in the exported
+    /// module and the runtime. Needs the `redis` package and a server that GRELAY_TEST_REDIS_URL names. Without a server that
+    /// answers, a run still works and nothing is cached.
+    #[test]
+    fn a_redis_cache_serves_a_later_process_and_a_missing_server_does_not_stop_a_run() {
+        use crate::model::Kind;
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let slow = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 200.0));
+        {
+            let n = g.node_mut(slow).unwrap();
+            n.ident = "slow".into();
+            n.name = "slow".into();
+            n.cfg.code = "import os\nwith open(os.environ['COUNTER'], 'a') as f:\n    f.write('x')\nreturn {'answer': {'for': state['input'], 'items': [1, 2]}}".into();
+            n.cfg.cache = true;
+            n.cfg.cache_ttl = 60;
+        }
+        g.state_fields = vec![("input".into(), "str".into()), ("answer".into(), "dict".into())];
+        assert!(g.connect(start, 0, slow, 0) && g.connect(slow, 0, end, 0));
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
+
+        let url = std::env::var("GRELAY_TEST_REDIS_URL").ok().filter(|u| !u.is_empty());
+        let Some(py) = python() else { return };
+        if !Command::new(&py).args(["-c", "import redis"]).output().unwrap().status.success() {
+            assert!(url.is_none(), "GRELAY_TEST_REDIS_URL is set, but the `redis` package is not installed");
+            eprintln!("skipped the Redis cache: the `redis` package is not installed");
+            return;
+        }
+        let dir = crate::safefs::test_dir().join("redis-cache");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("redis_mod.py"), crate::export::langgraph_python(&g, "Cached")).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Cached", "").unwrap() {
+            let p = dir.join("as_rt").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        // prints the answer and how long the entries this process added are kept
+        let script = r##"
+import json, os, sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from redis import Redis
+def stored():
+    try:
+        return set(Redis.from_url(os.environ["CACHE_URL"]).scan_iter("langgraph:cache:*"))
+    except Exception:
+        return set()
+if sys.argv[3] == "gen":
+    from redis_mod import app
+else:
+    import graphelier_run
+    app = graphelier_run.build_app(graphelier_run.load_definition(os.path.join(sys.argv[1], "as_rt")), ignore_breakpoints=True)
+before = stored()
+answer = app.invoke({"input": sys.argv[4]})["answer"]
+ttls = [Redis.from_url(os.environ["CACHE_URL"]).ttl(k) for k in stored() - before]
+print(json.dumps({"for": answer["for"], "items": answer["items"], "ttls": ttls}))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        // an input of its own per test run: the server may still hold the results of an earlier one
+        let input = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        // (server, how often the node's body runs in two processes); nothing listens on port 1
+        let servers = [(Some("redis://127.0.0.1:1/0".to_string()), 2), (url, 1)];
+        for (server, ran) in servers.iter().filter_map(|(u, n)| u.as_ref().map(|u| (u, *n))) {
+            for kind in ["gen", "rt"] {
+                let counter = dir.join(format!("{kind}-{ran}.count"));
+                for turn in 0..2 {
+                    let run = Command::new(&py)
+                        .args(["-c", script])
+                        .arg(&dir)
+                        .arg(&tools)
+                        .args([kind, &format!("{kind}-{input}")])
+                        .env("CACHE_URL", server)
+                        .env("COUNTER", &counter)
+                        .env_remove("CHECKPOINT_URL")
+                        .stdin(Stdio::null())
+                        .output()
+                        .unwrap();
+                    assert!(run.status.success(), "{kind}: {}", String::from_utf8_lossy(&run.stderr));
+                    let out = String::from_utf8_lossy(&run.stdout).trim().to_string();
+                    let v = json::parse(&out).unwrap();
+                    assert_eq!((v.s("for"), v.get("items").unwrap().arr().len()), (format!("{kind}-{input}"), 2), "a cached answer is the whole answer: {out}");
+                    let ttls: Vec<f64> = v.get("ttls").unwrap().arr().iter().filter_map(|t| if let Value::Num(n) = t { Some(*n) } else { None }).collect();
+                    let stored = usize::from(ran == 1 && turn == 0);
+                    assert!(ttls.len() == stored && ttls.iter().all(|t| *t > 0.0 && *t <= 60.0), "{kind} turn {turn}: {out}");
+                }
+                assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), ran, "{kind}");
+            }
+        }
+    }
+
+    /// Workflows that share a durable cache keep to their own results, also when file, node and input are the same: another
+    /// workflow, one whose node was edited, and one with another node behind it (LangGraph caches where the run goes next, too).
+    /// The same workflow gets its result back. In the exported module and the runtime.
+    #[test]
+    fn workflows_that_share_a_cache_keep_their_own_results() {
+        use crate::model::Kind;
+        let workflow = |answer: &str, more: bool| {
+            let mut g = crate::model::Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let slow = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+            let n = g.node_mut(slow).unwrap();
+            n.ident = "slow".into();
+            n.name = "slow".into();
+            n.cfg.code = format!("import os\nwith open(os.environ['COUNTER'], 'a') as f:\n    f.write('{answer}')\nreturn {{'answer': '{answer}'}}");
+            n.cfg.cache = true;
+            g.state_fields = ["input", "answer", "seen"].map(|k| (k.to_string(), "str".to_string())).to_vec();
+            assert!(g.connect(start, 0, slow, 0));
+            if more {
+                let last = g.add_node(Kind::Tool, egui::pos2(0.0, 200.0));
+                let n = g.node_mut(last).unwrap();
+                n.ident = "last".into();
+                n.name = "last".into();
+                n.cfg.code = "return {'seen': 'yes'}".into();
+                assert!(g.connect(slow, 0, last, 0) && g.connect(last, 0, end, 0));
+            } else {
+                assert!(g.connect(slow, 0, end, 0));
+            }
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            g
+        };
+        let Some(py) = python() else { return };
+        if !Command::new(&py).args(["-c", "import langgraph.cache.sqlite"]).output().unwrap().status.success() {
+            eprintln!("skipped: langgraph-checkpoint-sqlite is not installed");
+            return;
+        }
+        let dir = crate::safefs::test_dir().join("shared-cache");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, g) in [("one", workflow("a", false)), ("other", workflow("b", false)), ("longer", workflow("a", true))] {
+            let code = crate::export::langgraph_python(&g, "Same name");
+            // the same text comes back from an import, with nothing to warn about
+            let back = crate::importer::import_python(&code, None).unwrap();
+            assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+            assert_eq!(crate::export::patch(&back.graph, back.graph.provenance.as_deref().unwrap()).unwrap(), code);
+            for (path, text) in crate::projectdir::to_files(&g, "Same name", "").unwrap().into_iter().chain([("graph.py".to_string(), code)]) {
+                let p = dir.join(name).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import json, sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+if sys.argv[3] == "gen":
+    from graph import app
+else:
+    import graphelier_run
+    app = graphelier_run.build_app(graphelier_run.load_definition(sys.argv[1]), ignore_breakpoints=True)
+end = app.invoke({"input": "x"})
+print(json.dumps([end["answer"], end.get("seen", "")]))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        for kind in ["gen", "rt"] {
+            let counter = dir.join(format!("{kind}.count"));
+            let mut got = vec![];
+            for name in ["one", "one", "other", "longer", "one"] {
+                let run = Command::new(&py)
+                    .args(["-c", script])
+                    .arg(dir.join(name))
+                    .arg(&tools)
+                    .arg(kind)
+                    .env("CACHE_URL", format!("sqlite:{}", dir.join(format!("{kind}.db")).display()))
+                    .env("COUNTER", &counter)
+                    .env_remove("CHECKPOINT_URL")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(run.status.success(), "{kind} {name}: {}", String::from_utf8_lossy(&run.stderr));
+                got.push(String::from_utf8_lossy(&run.stdout).trim().replace([' ', '"'], ""));
+            }
+            assert_eq!(got, ["[a,]", "[a,]", "[b,]", "[a,yes]", "[a,]"], "{kind}");
+            assert_eq!(std::fs::read_to_string(&counter).unwrap(), "aba", "{kind}: the first workflow's body runs once in three runs");
+        }
+    }
+
+    /// The same for a cached node inside a subgraph. LangGraph does not pass a workflow's cache down, so the
+    /// subgraph has one of its own (the same store), in the exported module and the runtime.
+    #[test]
+    fn a_cached_node_of_a_subgraph_keeps_to_its_own_workflow() {
+        use crate::model::{Graph, Kind};
+        let Some(py) = python() else { return };
+        if !Command::new(&py).args(["-c", "import langgraph.cache.sqlite"]).output().unwrap().status.success() {
+            eprintln!("skipped: langgraph-checkpoint-sqlite is not installed");
+            return;
+        }
+        let dir = crate::safefs::test_dir().join("shared-cache-subgraph");
+        let _ = std::fs::remove_dir_all(&dir);
+        let line = |kind: Kind, ident: &str| {
+            let mut g = Graph::default();
+            let ids = [(Kind::Start, ""), (kind, ident), (Kind::End, "")].map(|(kind, ident)| {
+                let id = g.add_node(kind, egui::pos2(0.0, 0.0));
+                if !ident.is_empty() {
+                    let n = g.node_mut(id).unwrap();
+                    n.ident = ident.into();
+                    n.name = ident.into();
+                }
+                id
+            });
+            assert!(g.connect(ids[0], 0, ids[1], 0) && g.connect(ids[1], 0, ids[2], 0));
+            g.state_fields = ["input", "answer"].map(|k| (k.to_string(), "str".to_string())).to_vec();
+            (g, ids[1])
+        };
+        let write = |g: &Graph, to: &std::path::Path| {
+            for (path, text) in crate::projectdir::to_files(g, "Same name", "").unwrap() {
+                let p = to.join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        };
+        for answer in ["a", "b"] {
+            let (mut child, slow) = line(Kind::Tool, "slow");
+            let c = &mut child.node_mut(slow).unwrap().cfg;
+            c.code = format!("import os\nwith open(os.environ['COUNTER'], 'a') as f:\n    f.write('{answer}')\nreturn {{'answer': '{answer}'}}");
+            c.cache = true;
+            write(&child, &dir.join(answer).join("child"));
+            // the parent: the subgraph, then a cached node, which gives the run a cache
+            let (mut parent, inner) = line(Kind::Subgraph, "inner");
+            parent.node_mut(inner).unwrap().cfg.subgraph = "../child".into();
+            parent.base_dir = Some(dir.join(answer).join("parent"));
+            let end = parent.nodes.iter().find(|n| n.kind == Kind::End).unwrap().id;
+            let after = parent.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+            let n = parent.node_mut(after).unwrap();
+            n.ident = "after".into();
+            n.name = "after".into();
+            n.cfg.code = "return {}".into();
+            n.cfg.cache = true;
+            parent.edges.retain(|e| e.to != end);
+            assert!(parent.connect(inner, 0, after, 0) && parent.connect(after, 0, end, 0));
+            assert!(parent.issues().is_empty(), "{:?}", parent.issues());
+            write(&parent, &dir.join(answer).join("parent"));
+            std::fs::write(dir.join(answer).join("parent").join("graph.py"), crate::export::langgraph_python(&parent, "Same name")).unwrap();
+        }
+        let script = r##"
+import sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+if sys.argv[3] == "gen":
+    from graph import app
+else:
+    import graphelier_run
+    app = graphelier_run.build_app(graphelier_run.load_definition(sys.argv[1]), ignore_breakpoints=True)
+print(app.invoke({"input": "x"})["answer"])
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        for kind in ["gen", "rt"] {
+            let counter = dir.join(format!("{kind}.count"));
+            let mut got = String::new();
+            for answer in ["a", "a", "b"] {
+                let run = Command::new(&py)
+                    .args(["-c", script])
+                    .arg(dir.join(answer).join("parent"))
+                    .arg(&tools)
+                    .arg(kind)
+                    .env("CACHE_URL", format!("sqlite:{}", dir.join(format!("{kind}.db")).display()))
+                    .env("COUNTER", &counter)
+                    .env_remove("CHECKPOINT_URL")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(run.status.success(), "{kind} {answer}: {}", String::from_utf8_lossy(&run.stderr));
+                got.push_str(String::from_utf8_lossy(&run.stdout).trim());
+            }
+            assert_eq!(got, "aab", "{kind}");
+            assert_eq!(std::fs::read_to_string(&counter).unwrap(), "ab", "{kind}: the second run of the first workflow uses the cache");
         }
     }
 
@@ -2373,6 +2743,348 @@ print(json.dumps(out))
         assert_eq!(text("env"), r#"["none",true]"#);
         assert!(text("args").contains(r#""user":"env""#) && text("args").contains("presence_penalty"), "{v:?}");
         assert_eq!(text("own"), r#"{"user":"node"}"#);
+    }
+
+    /// Every tool setting as the request each provider's own LangChain package builds from it, for an agent and a drawn
+    /// loop. LangChain takes `none` for the name of a tool with Claude, which asked for a call instead of forbidding one.
+    #[test]
+    fn tool_settings_become_the_requests_the_providers_expect() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).args(["-c", "import langchain_anthropic, langchain_openai"]).output().unwrap().status.success() {
+            eprintln!("skipped: langchain-anthropic and langchain-openai are not both installed");
+            return;
+        }
+        let script = r##"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import graphelier_run
+from langchain.agents import create_agent
+from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+
+@tool
+def lookup() -> str:
+    """Look it up."""
+    return "found"
+
+sent = []
+def recorded(provider):
+    class Recorded(provider):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # what would go out, and no network
+            body = self._get_request_payload(messages, stop=stop, **kwargs)
+            sent.append([body.get("tool_choice"), body.get("parallel_tool_calls")])
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
+    return Recorded(model="any", api_key="unused")
+
+out = {}
+for name, provider in (("claude", ChatAnthropic), ("openai", ChatOpenAI)):
+    for choice, parallel in (("none", None), ("none", False), ("required", False), ("lookup", None), ("", False)):
+        model = recorded(provider)
+        sent.clear()
+        create_agent(model, tools=[lookup], middleware=graphelier_run._tool_options(choice, parallel)).invoke({"messages": [("user", "go")]})
+        graphelier_run._bind_tools(model, [lookup], choice, parallel).invoke([HumanMessage("go")])
+        assert len(sent) == 2 and sent[0] == sent[1], (name, choice, parallel, sent)
+        out[f"{name} {choice} {parallel}"] = sent[0]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py)
+            .args(["-c", script])
+            .arg(&tools)
+            .env_remove("LLM_TOOL_CHOICE")
+            .env_remove("LLM_PARALLEL_TOOL_CALLS")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        for (case, want) in [
+            ("claude none None", r#"[{"type":"none"},null]"#),
+            ("claude none False", r#"[{"type":"none"},null]"#),
+            ("claude required False", r#"[{"type":"any","disable_parallel_tool_use":true},null]"#),
+            ("claude lookup None", r#"[{"type":"tool","name":"lookup"},null]"#),
+            ("claude  False", r#"[{"type":"auto","disable_parallel_tool_use":true},null]"#),
+            ("openai none None", r#"["none",null]"#),
+            ("openai none False", r#"["none",false]"#),
+            ("openai required False", r#"["required",false]"#),
+            ("openai lookup None", r#"[{"type":"function","function":{"name":"lookup"}},null]"#),
+            ("openai  False", r#"[null,false]"#),
+        ] {
+            assert_eq!(json::to_string(v.get(case).unwrap()).replace([' ', '\n'], ""), want, "{case}");
+        }
+    }
+
+    /// A server that explains a refused request in its own way (LM Studio: `{"error": "text"}`): the client library then says
+    /// only "Error code: 400", so the run's events add the server's words, once, and leave a message that has them alone.
+    #[test]
+    fn a_refused_model_call_says_why() {
+        let Some(py) = python() else { return };
+        if !Command::new(&py).args(["-c", "import langchain_openai"]).output().unwrap().status.success() {
+            eprintln!("skipped: langchain-openai is not installed");
+            return;
+        }
+        let script = r##"
+import json, sys, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+sys.path.insert(0, sys.argv[1])
+import graphelier_run
+from langchain_openai import ChatOpenAI
+
+class Refuses(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["content-length"]))
+        why = "tool_choice must be a string"
+        body = json.dumps({"error": why if self.path.startswith("/short") else {"message": why, "type": "invalid"}}).encode()
+        self.send_response(400)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+
+server = HTTPServer(("127.0.0.1", 0), Refuses)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+logged = []
+graphelier_run.emit = lambda **e: logged.append(e)
+out = {"plain": graphelier_run._error_text(ValueError("no"))}
+for shape in ("short", "usual"):
+    logged.clear()
+    model = ChatOpenAI(model="any", api_key="unused", base_url=f"http://127.0.0.1:{server.server_port}/{shape}", max_retries=0)
+    try:
+        model.invoke("hi", {"callbacks": [graphelier_run.make_tracer()]})
+    except Exception as error:
+        out[shape] = [graphelier_run._error_text(error)] + [e["message"] for e in logged if e["event"] == "llm_error"]
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).args(["-c", script]).arg(&tools).stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert_eq!(v.s("plain"), "ValueError: no");
+        for shape in ["short", "usual"] {
+            let texts = v.get(shape).unwrap().arr();
+            assert_eq!(texts.len(), 2, "{v:?}");
+            for text in texts {
+                let text = text.str().unwrap();
+                assert!(text.contains("400") && text.matches("tool_choice must be a string").count() == 1, "{shape}: {text}");
+            }
+        }
+    }
+
+    /// The settings and message shapes a fake model takes without complaint, against real providers: tool choice, parallel
+    /// calls, provider arguments, a tool that returns a picture, and routers that pick several branches or hand out tasks, in
+    /// the exported module and the runtime. It costs money, so it runs only for the models GRELAY_TEST_LIVE_MODELS lists
+    /// (`provider:model`, separated by commas; they must read images), with each provider's key in the environment. A key alone never starts it.
+    #[test]
+    #[ignore = "calls real models, which costs money: set GRELAY_TEST_LIVE_MODELS and add `-- --ignored`"]
+    fn real_providers_accept_what_graphelier_sends() {
+        use crate::model::{Graph, Kind, NodeCfg, ToolDef};
+        let models = std::env::var("GRELAY_TEST_LIVE_MODELS").ok().filter(|m| !m.trim().is_empty()).expect("GRELAY_TEST_LIVE_MODELS lists the models to call (provider:model, separated by commas)");
+        let py = python().expect("GRELAY_TEST_LIVE_MODELS is set, but python3 has no langgraph");
+
+        let agent = |drawn: bool, set: &dyn Fn(&mut NodeCfg)| {
+            let mut g = Graph::default();
+            g.tools.push(ToolDef {
+                name: "price".into(),
+                description: "The price of one fruit.".into(),
+                params: "fruit: str".into(),
+                code: "return {\"apple\": \"41 cents\", \"pear\": \"67 cents\"}.get(fruit.lower().rstrip(\"s\"), \"unknown\")".into(),
+                ..Default::default()
+            });
+            g.tools.push(ToolDef {
+                name: "swatch".into(),
+                description: "A picture filled with one colour.".into(),
+                returns: "list".into(),
+                // a 64 x 64 red PNG
+                code: "import base64, struct, zlib\ndef chunk(kind, data):\n    return struct.pack(\">I\", len(data)) + kind + data + struct.pack(\">I\", zlib.crc32(kind + data))\npng = b\"\\x89PNG\\r\\n\\x1a\\n\" + chunk(b\"IHDR\", struct.pack(\">IIBBBBB\", 64, 64, 8, 2, 0, 0, 0)) + chunk(b\"IDAT\", zlib.compress((b\"\\0\" + b\"\\xff\\0\\0\" * 64) * 64)) + chunk(b\"IEND\", b\"\")\nreturn [{\"type\": \"text\", \"text\": \"The swatch:\"}, {\"type\": \"image\", \"base64\": base64.b64encode(png).decode(), \"mime_type\": \"image/png\"}]".into(),
+                ..Default::default()
+            });
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+            let n = g.node_mut(id).unwrap();
+            n.ident = "worker".into();
+            n.name = "worker".into();
+            n.cfg.model = "$LLM_MODEL".into();
+            n.cfg.prompt = "{state.input}".into();
+            n.cfg.output_key = "reply".into();
+            n.cfg.tools = vec!["price".into()];
+            n.cfg.use_history = drawn; // the drawn loop keeps its conversation there
+            set(&mut n.cfg);
+            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+            if drawn {
+                g.expand_agent(id).unwrap();
+            }
+            g
+        };
+        let router = |multi: bool, structured: bool, send: &str| {
+            let mut g = Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let router = g.add_node(Kind::Conditional, egui::pos2(0.0, 100.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 400.0));
+            let n = g.node_mut(router).unwrap();
+            n.ident = "triage".into();
+            n.cfg.llm_router = true;
+            n.cfg.router_multi = multi;
+            n.cfg.router_structured = structured;
+            n.cfg.router_send = send.into();
+            n.cfg.router_model = "$LLM_MODEL".into();
+            n.cfg.router_prompt = "{state.input}".into();
+            n.rules[0].name = "billing".into();
+            n.rules[0].expr = Some("charges, invoices and refunds".into());
+            n.rules[1].name = "shipping".into();
+            n.rules[1].expr = Some("parcels and deliveries".into());
+            assert!(g.connect(start, 0, router, 0));
+            for (port, ident) in ["billing", "shipping"].into_iter().enumerate() {
+                let id = g.add_node(Kind::Tool, egui::pos2(300.0 * port as f32, 200.0));
+                let n = g.node_mut(id).unwrap();
+                n.ident = ident.into();
+                n.name = ident.into();
+                n.cfg.code = format!("return {{\"done\": [\"{ident}: \" + str(state.get(\"task\", \"\"))]}}");
+                assert!(g.connect(router, port, id, 0) && g.connect(id, 0, end, 0));
+            }
+            g.state_fields = vec![("input".into(), "str".into()), ("task".into(), "str".into()), ("done".into(), "Annotated[list, operator.add]".into())];
+            g
+        };
+
+        let dir = crate::safefs::test_dir().join("live");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cases: Vec<(String, Graph)> = vec![
+            ("route_one".into(), router(false, false, "")),
+            ("route_one_structured".into(), router(false, true, "")),
+            ("route_several".into(), router(true, false, "")),
+            ("route_several_structured".into(), router(true, true, "")),
+            ("route_tasks".into(), router(false, false, "task")),
+            ("arguments".into(), agent(false, &|c| {
+                c.tools.clear();
+                c.model_args = "{\"max_tokens\": 32}".into();
+            })),
+        ];
+        for drawn in [false, true] {
+            let form = if drawn { "loop" } else { "agent" };
+            cases.push((format!("none_{form}"), agent(drawn, &|c| c.tool_choice = "none".into())));
+            cases.push((format!("none_serial_{form}"), agent(drawn, &|c| {
+                c.tool_choice = "none".into();
+                c.parallel_tool_calls = Some(false);
+            })));
+            cases.push((format!("required_{form}"), agent(drawn, &|c| c.tool_choice = "required".into())));
+            cases.push((format!("named_{form}"), agent(drawn, &|c| c.tool_choice = "price".into())));
+            cases.push((format!("serial_{form}"), agent(drawn, &|c| c.parallel_tool_calls = Some(false))));
+            cases.push((format!("parallel_{form}"), agent(drawn, &|c| c.parallel_tool_calls = Some(true))));
+            cases.push((format!("picture_{form}"), agent(drawn, &|c| c.tools = vec!["swatch".into()])));
+            // OpenAI takes a picture from a tool only through its Responses API: its own service gets this form, others the plain one
+            cases.push((format!("picture_responses_{form}"), agent(drawn, &|c| {
+                c.tools = vec!["swatch".into()];
+                c.model_args = "{\"use_responses_api\": true}".into();
+            })));
+        }
+        for (name, g) in &cases {
+            assert!(g.issues().is_empty(), "{name}: {:?}", g.issues());
+            std::fs::write(dir.join(format!("live_{name}.py")), crate::export::langgraph_python(g, "Live")).unwrap();
+            for (path, text) in crate::projectdir::to_files(g, "Live", "").unwrap() {
+                let p = dir.join(format!("rt_{name}")).join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        let script = r##"
+import json, os, sys
+from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import graphelier_run
+from langchain_core.callbacks import BaseCallbackHandler
+
+class Seen(BaseCallbackHandler):
+    def __init__(self):
+        self.calls, self.tokens = [], 0
+    def on_llm_end(self, response, **kwargs):
+        message = response.generations[0][0].message
+        self.calls.append(len(message.tool_calls))
+        self.tokens = max(self.tokens, (message.usage_metadata or {}).get("output_tokens", 0))
+
+FRUIT = "What do an apple and a pear cost? Look up each with the price tool, then answer."
+ASK = {
+    "none": "In one short sentence: what is an apple?",
+    "required": "I like apples.",  # nothing to look up: only the setting makes the model call the tool
+    "named": "I like apples.",
+    "serial": FRUIT,
+    "parallel": FRUIT,
+    "picture": "Call swatch once. Then answer with the name of the colour in the picture, one word.",
+    "arguments": "Write the numbers from one to two hundred as words.",
+    "route_one": "My parcel is late.",
+    "route": "Two separate things: my parcel is late, and you charged me twice.",
+}
+
+def problem(name, app):
+    kind = next(k for k in sorted(ASK, key=len, reverse=True) if name.startswith(k))
+    seen = Seen()
+    end = app.invoke({"input": ASK[kind]}, {"callbacks": [seen], "configurable": {"thread_id": name}, "recursion_limit": 25})
+    reply, calls = str(end.get("reply", "")).lower(), seen.calls
+    if kind == "none":
+        ok = not any(calls) and "apple" in reply
+    elif kind in ("required", "named"):
+        ok = calls[0] >= 1 and calls[-1] == 0 and reply
+    elif kind in ("serial", "parallel"):
+        ok = "41" in reply and "67" in reply and (kind == "parallel" or max(calls) == 1)
+    elif kind == "picture":
+        ok = "red" in reply
+    elif kind == "arguments":
+        ok = 0 < seen.tokens <= 32
+    else:
+        done = sorted(d.split(": ")[0] for d in end["done"])
+        ok = done == (["shipping"] if kind == "route_one" else ["billing", "shipping"])
+        ok = ok and (name != "route_tasks" or all(d.split(": ", 1)[1].strip() for d in end["done"]))
+    return "" if ok else f"calls per reply {calls}, most output tokens {seen.tokens}, reply {reply[:200]!r}, done {end.get('done')}"
+
+wrong, ran = [], 0
+for model in [m.strip() for m in os.environ["GRELAY_TEST_LIVE_MODELS"].split(",") if m.strip()]:
+    os.environ["LLM_MODEL"] = model  # read when a graph is built or run
+    openai = model.startswith("openai:") and "api.openai.com" in os.environ.get("OPENAI_BASE_URL", "https://api.openai.com")
+    jobs = []
+    for name in sys.argv[3:]:
+        if name.startswith("picture") and name.startswith("picture_responses") != openai:
+            continue
+        d = graphelier_run.load_definition(os.path.join(sys.argv[1], f"rt_{name}"))
+        jobs += [("module", name, import_module(f"live_{name}").app), ("runtime", name, graphelier_run.build_app(d, ignore_breakpoints=True))]
+    def check(job):
+        where, name, app = job
+        try:
+            said = problem(name, app)
+        except Exception as e:
+            said = graphelier_run._error_text(e)[:600]
+        return said and f"{model}, {name}, {where}: {said}"
+    with ThreadPoolExecutor(4) as pool:  # few at a time: accounts have rate limits
+        results = list(pool.map(check, jobs))
+    ran += len(results)
+    wrong += [r for r in results if r]
+print(json.dumps({"ran": ran, "wrong": wrong}))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let mut run = Command::new(&py);
+        run.args(["-c", script]).arg(&dir).arg(&tools).args(cases.iter().map(|(name, _)| name)).stdin(Stdio::null());
+        // the test's own settings only: the keys, base URLs and timeout of the shell stay
+        for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("LLM_") || k == "CHECKPOINT_URL" || k == "GRELAY_MOCK_LLM") {
+            run.env_remove(name);
+        }
+        // A cap on the answer: where a forced call is not enforced a model can ramble, and hold up the cases beside it.
+        let timeout = std::env::var("LLM_TIMEOUT").ok().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "60".into());
+        let run = run.env("LLM_TIMEOUT", timeout).env("LLM_MAX_TOKENS", "1000").env("LLM_MAX_RETRIES", "1").output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        let wrong: Vec<&str> = v.get("wrong").unwrap().arr().iter().filter_map(Value::str).collect();
+        let listed = models.split(',').filter(|m| !m.trim().is_empty()).count();
+        // as a module and in the runtime, with one of the two picture forms
+        let runs = listed * (cases.len() - 2) * 2;
+        assert_eq!(v.get("ran"), Some(&Value::Num(runs as f64)), "every case ran for every model");
+        // written past the test harness, which hides what a passing test prints: a pass must say which models it is about
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("\n{models}: {} of {runs} cases passed\n", runs - wrong.len()).as_bytes());
+        assert!(wrong.is_empty(), "{} of {runs} failed:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]
@@ -2916,7 +3628,7 @@ print(json.dumps(out))
         let module = crate::export::langgraph_python(&g, "Reliable");
         for want in [
             "retry_policy=RetryPolicy(max_attempts=3, initial_interval=0.01, backoff_factor=1.0, jitter=False, retry_on=_exceptions([\"ValueError\"])), error_handler=_on_error(\"problem\", \"recover\")",
-            "graph.add_node(\"costly\", costly, cache_policy=CachePolicy())",
+            "graph.add_node(\"costly\", costly, cache_policy=CachePolicy(key_func=_cache_key()))",
             "graph.add_node(\"recover\", recover, defer=True)",
             "cache=_node_cache()",
         ] {

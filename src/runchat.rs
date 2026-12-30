@@ -372,7 +372,7 @@ impl App {
         p.rect_filled(r, cr(8.0), pal().panel);
         p.rect_stroke(r, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
         let inner = r.shrink(8.0);
-        let bar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 26.0), inner.max);
+        let bar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - kit::BUTTON_H - 2.0), inner.max);
         let body = Rect::from_min_max(inner.min, pos2(inner.right(), bar.top() - 6.0));
 
         let paused = self.run.status == RunStatus::Waiting && (self.run.paused || self.run.prompt.starts_with("Paused before"));

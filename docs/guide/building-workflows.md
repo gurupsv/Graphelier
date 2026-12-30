@@ -154,7 +154,7 @@ once, so you can try the step offline.
   listed model in turn. Use `provider:model` or `$VARIABLE` (LangChain `ModelFallbackMiddleware`). In mock runs a model whose name contains `unavailable`
   fails, so you can try this offline.
 - **Tool choice, parallel calls and provider arguments.** A forced choice (`required` or a tool name) holds until the
-  first tool result, so the agent can still answer. Keys and tokens are refused in provider arguments.
+  first tool result, so the agent can still answer. `none` lets the agent see its tools but not call them. Keys and tokens are refused in provider arguments.
 - **Reasoning effort:** `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Providers reject levels they do not
   know (OpenAI: `none` to `xhigh`; Anthropic: `low` to `max`). A lower effort for routers and summary steps saves time.
 
@@ -285,7 +285,7 @@ through variables, because they describe the graph and not the place it runs in.
 | Setting | What it does |
 | --- | --- |
 | Retry attempts | Also the first wait, backoff, longest wait, exact waits (no jitter), and which exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default). |
-| Cache results for the same input | Kept for N seconds (0 = no expiry). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache keeps serving old results after you edit a node, until they expire. |
+| Cache results for the same input | Kept for N seconds (0 = no expiry). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache is kept per workflow, and any edit of the workflow starts it afresh. It does not notice other changes, such as another model in `LLM_MODEL` or an edited file that the node reads: old results then stay until they expire. |
 | Run last | The node waits for every other branch (`defer=True`). |
 | Timeout (s) | A slower call fails with `TimeoutError`, which retries and *On failure go to* handle like any error. Not for Human input or Tool node. |
 | Async code | For Python steps: the step is an `async def` and may `await`. `app.invoke()` keeps working on exported modules. |

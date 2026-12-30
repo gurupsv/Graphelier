@@ -395,7 +395,7 @@ fn flow(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
 
 fn cache_card(p: &Painter, pal: &Palette, r: Rect, rep: &RunReport) {
     card(p, pal, r);
-    card_title(p, pal, r, "Cache hit history", "Percentage of input served from cache for each model call.");
+    card_title(p, pal, r, "Cache hit history", "Input served from cache, per model call.");
     let plot = Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 84.0), pos2(r.right() - 24.0, r.bottom() - 24.0));
     p.rect_filled(plot, cr(10.0), pal.inset);
     if rep.calls.is_empty() {

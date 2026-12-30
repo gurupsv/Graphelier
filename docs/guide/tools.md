@@ -25,6 +25,7 @@ A tool card's **Options**:
 | Writes state keys | The body calls `_write_state("key", value)`. The value is saved after the agent or Tool node; the last write wins and lists are joined. |
 | Return errors to the model | An exception becomes the answer `error: Type: message`, so the model can try again instead of the run failing. |
 | Async body | The tool is an `async def` and can `await` an async client such as `httpx.AsyncClient`. |
+| Returns `list` | The body may return content blocks, such as `[{"type": "text", "text": "…"}, {"type": "image", "base64": "…", "mime_type": "image/png"}]`, and a model that reads images sees the picture. OpenAI needs its [Responses API](troubleshooting.md#keys-and-models) for this. |
 | Returns (content, artifact) | The model reads the first value; the message keeps the second. |
 | Classes for the parameters | Pydantic models or enums, with their imports, used as parameter types. |
 

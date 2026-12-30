@@ -79,7 +79,7 @@ fn reliability_args(g: &Graph, n: &Node) -> String {
         out.push_str(&format!(", retry_policy=RetryPolicy({})", p.join(", ")));
     }
     if c.cache {
-        out.push_str(&if c.cache_ttl > 0 { format!(", cache_policy=CachePolicy(ttl={})", c.cache_ttl) } else { ", cache_policy=CachePolicy()".into() });
+        out.push_str(&if c.cache_ttl > 0 { format!(", cache_policy=CachePolicy(key_func=_cache_key(), ttl={})", c.cache_ttl) } else { ", cache_policy=CachePolicy(key_func=_cache_key())".into() });
     }
     if c.defer {
         out.push_str(", defer=True");
@@ -544,7 +544,7 @@ pub fn patch(g: &Graph, p: &Provenance) -> Result<String, String> {
             edits.push((d.start, d.end, String::new()));
         }
     }
-    if !prep.new_defs.is_empty() || wiring_text.contains("RetryPolicy(") || !compile_args.is_empty() {
+    if !prep.new_defs.is_empty() || wiring_text.contains("RetryPolicy(") || wiring_text.contains("key_func=_cache_key(") || !compile_args.is_empty() {
         let support = nodegen::support_for(&format!("{}{wiring_text}{compile_args}", prep.new_defs), &p.source);
         edits.push((p.defs_at, p.defs_at, format!("{support}{}", prep.new_defs)));
     }
