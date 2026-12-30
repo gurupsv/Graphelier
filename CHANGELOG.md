@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Review changes for single files:** when a `.graphelier.json` file changes outside Graphelier while you have unsaved
+  changes, **Review changes…** now combines both sides, as it does for a project folder.
 - **History token limit:** *History token limit* on an agent or Model node (or `LLM_HISTORY_TOKENS`) trims
   `state.messages` by size, next to the message limit.
 - **Trimming works beside parallel agents:** agents and Model nodes that write the history side by side now trim it too.

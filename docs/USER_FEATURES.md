@@ -577,8 +577,8 @@ same Mock / Live mode). `GRAPHLR_CHECKPOINTS=0` turns Pause and Retry off. IDE o
 **Save** writes `graphelier.workflow.json`, `graphelier.layout.json`, `prompts/`, `nodes/`, `tools/` and `runner/graphelier_run.py`;
 a new folder also gets `README.md`, `.env.example` and `.gitignore` (written once). Outside edits are noticed within a
 second; with unsaved changes, **Review changes…** merges side by side, or *Reload from disk* / *Keep my changes*.
-`.graphelier.json` single files still open and save, and are watched the same way (*Reload from disk* / *Keep my changes*, no
-side-by-side merge); **Save** never writes over an edit of the file you have not seen.
+`.graphelier.json` single files still open and save, and are watched the same way, with the same **Review changes…** (the
+file is shown in parts, as a folder would hold it); **Save** never writes over an edit of the file you have not seen.
 
 ## Running outside Graphelier (CI, servers)
 

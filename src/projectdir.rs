@@ -171,27 +171,55 @@ fn needed_runtime(g: &Graph, names: &Names) -> u32 {
     if new { names.runtime.max(brand::GRAPHELIER.runtime) } else { names.runtime }
 }
 
-/// `to_files` for a folder that uses `names`.
-pub fn to_files_as(g: &Graph, name: &str, workspace: &str, names: &Names) -> Result<Files, String> {
-    if g.provenance.is_some() {
-        return Err("a graph imported from Python can't be saved as a project folder: its code stays in the .py file".into());
-    }
-    let mut files = Files::new();
-    // One unique key per node: its ident (Start / End may share one, they get a suffix).
+/// The name each node is written under, in node order: its ident (its kind when it has none), with a number added to
+/// one already taken.
+pub fn node_keys(g: &Graph) -> Vec<String> {
     let mut keys: Vec<String> = vec![];
     for n in &g.nodes {
-        let base = if n.ident.trim().is_empty() { n.kind.key().to_string() } else { n.ident.clone() };
+        let base = key_base(n);
         let mut k = base.clone();
         let mut i = 2;
         while keys.contains(&k) {
-            if !matches!(n.kind, Kind::Start | Kind::End) {
-                return Err(format!("two nodes are named “{base}”: give each node its own name"));
-            }
             k = format!("{base}_{i}");
             i += 1;
         }
         keys.push(k);
     }
+    keys
+}
+
+fn key_base(n: &Node) -> String {
+    if n.ident.trim().is_empty() {
+        n.kind.key().to_string()
+    } else {
+        n.ident.clone()
+    }
+}
+
+/// `to_files` for a folder that uses `names`.
+pub fn to_files_as(g: &Graph, name: &str, workspace: &str, names: &Names) -> Result<Files, String> {
+    if g.provenance.is_some() {
+        return Err("a graph imported from Python can't be saved as a project folder: its code stays in the .py file".into());
+    }
+    // Start / End may share a name: they are told apart by the number. Any other shared name is refused.
+    let shared = g.nodes.iter().zip(node_keys(g)).find(|(n, k)| !matches!(n.kind, Kind::Start | Kind::End) && *k != key_base(n));
+    if let Some((n, _)) = shared {
+        return Err(format!("two nodes are named “{}”: give each node its own name", key_base(n)));
+    }
+    files_of(g, name, workspace, names)
+}
+
+/// The files of a graph for a comparison only (`Folder::merge` of a single-file workflow): nodes that share a name
+/// are numbered instead of refused. The schema is left out, as it is only ever written.
+pub fn parts(g: &Graph, name: &str, workspace: &str) -> Result<Files, String> {
+    let mut files = files_of(g, name, workspace, brand::WRITE)?;
+    files.remove(brand::WRITE.schema);
+    Ok(files)
+}
+
+fn files_of(g: &Graph, name: &str, workspace: &str, names: &Names) -> Result<Files, String> {
+    let mut files = Files::new();
+    let keys = node_keys(g);
     let key_of = |id| g.nodes.iter().position(|n| n.id == id).map(|i| keys[i].clone());
 
     let mut nodes = vec![];

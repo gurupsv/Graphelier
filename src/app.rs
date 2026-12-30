@@ -1403,7 +1403,12 @@ mod smoke_tests {
         std::fs::write(&file, crate::project::to_json(&one.graph, "Renamed outside", "W")).unwrap();
         window_texts(&mut one, Tab::Graph);
         let t = window_texts(&mut one, Tab::Graph);
-        assert!(has(&t, "single.relay.json changed outside Graphelier") && has(&t, "Reload from disk") && has(&t, "Keep my changes") && !has(&t, "Review changes…"), "{t:?}");
+        assert!(has(&t, "single.relay.json changed outside Graphelier") && has(&t, "Reload from disk") && has(&t, "Keep my changes") && has(&t, "Review changes…"), "{t:?}");
+        one.open_merge(1.0);
+        window_texts(&mut one, Tab::Graph);
+        let t = window_texts(&mut one, Tab::Graph);
+        assert!(has(&t, "Choose what each change keeps") && has(&t, "The file is shown in parts, as a project folder would hold it."), "{t:?}");
+        assert!(t.iter().any(|x| x.contains("Renamed outside")), "{t:?}");
         // the side-by-side comparison: a change both sides made differently is a conflict that blocks Apply
         app.external = None;
         app.graph.settings.recursion_limit = 31;

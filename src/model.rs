@@ -1283,6 +1283,24 @@ impl Graph {
         self.nodes.push(node);
     }
 
+    /// The highest node id given out so far.
+    pub fn last_id(&self) -> NodeId {
+        self.next_id
+    }
+
+    /// Give the nodes these ids, one each in node order, with the edges following. `used` is the highest id that was
+    /// given out before: nodes added from now on get higher ones.
+    pub fn set_ids(&mut self, ids: &[NodeId], used: NodeId) {
+        let new: std::collections::HashMap<NodeId, NodeId> = self.nodes.iter().map(|n| n.id).zip(ids.iter().copied()).collect();
+        for e in &mut self.edges {
+            (e.from, e.to) = (new.get(&e.from).copied().unwrap_or(e.from), new.get(&e.to).copied().unwrap_or(e.to));
+        }
+        for (n, id) in self.nodes.iter_mut().zip(ids) {
+            n.id = *id;
+        }
+        self.next_id = ids.iter().copied().fold(used, NodeId::max);
+    }
+
     /// Add a node with an explicit name, identifier and rules (used by the importer).
     pub fn push_node(&mut self, kind: Kind, name: String, ident: String, rules: Vec<Rule>) -> NodeId {
         self.next_id += 1;

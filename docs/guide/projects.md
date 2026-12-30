@@ -56,10 +56,11 @@ changes, it asks:
 If a file cannot be loaded, for example because an edit is half finished, Graphelier says so and keeps the open version.
 **Save** then asks the same question instead of writing over the file.
 
-A workflow opened from a single `.graphelier.json` file is watched the same way, without **Review changes…**. If the file
-changed and Graphelier has not loaded it yet, **Save** does not write over it: a tab without unsaved changes reloads, any
-other asks. A tab imported from Python does not reload by itself, because that would drop its link to the source; it asks
-when you save.
+A workflow opened from a single `.graphelier.json` file is watched the same way. **Review changes…** shows it in parts, as
+a project folder would hold it, so that a prompt or a tool's code is compared line by line. If the file changed and
+Graphelier has not loaded it yet, **Save** does not write over it: a tab without unsaved changes reloads, any other asks.
+A tab imported from Python does not reload by itself, because that would drop its link to the source; it asks when you
+save, without **Review changes…**.
 
 ## Running without Graphelier
 

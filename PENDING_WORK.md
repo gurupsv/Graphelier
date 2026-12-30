@@ -45,13 +45,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **What:** authoring and writing back. The picture does not follow methods of classes or functions of other files.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P55. Compare changes of a single-file workflow
-* **Why:** with unsaved changes, an outside edit of a `*.graphelier.json` offers only one side or the other; a project folder has
-  **Review changes…**.
-* **What:** compare through `projectdir::to_files` of both versions (prompts and code are single long lines in the file
-  itself), then `from_files`. Decide what happens to names a folder does not accept (`imported_graphs_and_duplicate_names…`).
-* **Where:** `src/folder.rs` (`open_merge`, `apply_merge`).
-
 ### P37. No OpenTelemetry
 * **Why:** only Langfuse can receive traces of a run started in Graphelier. LangSmith is off there, since LangChain sends
   to it without removing secrets (`docs/LANGSMITH_DESIGN.md`); the runner and exported code trace to it unscrubbed.
