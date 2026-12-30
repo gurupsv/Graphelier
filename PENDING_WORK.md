@@ -21,7 +21,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ## 3. Gaps in built features
 
-P87, P97 and P98 come from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
+P87 and P97 come from a review of the screens on 30 December 2026, on macOS. Windows and Linux were not tried.
 
 ### P7. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
@@ -104,14 +104,8 @@ P87, P97 and P98 come from a review of the screens on 30 December 2026, on macOS
 * **Why:** (low) most painted text is 11 to 12 points; macOS uses 13 (the least is 10, so nothing is under it). *Large* in
   Settings > Appearance already gives 12.6 to 13.8.
 * **What:** decide whether the default grows. Raising each size moves the fixed positions of the painted panels; making
-  *Large* the default narrows the smallest window (see P98).
+  *Large* the default narrows the smallest window.
 * **Where:** the `theme::text` calls, `TextSize` in `src/theme.rs`.
-
-### P98. The Run tab's log buttons overlap in a narrow window
-* **Why:** (medium) at about 956 points wide (the smallest window with *Large* text) with a run loaded, *Export trace*
-  is added to the row and *Expand all* is drawn over the *Result* tab. It was so before the header changed.
-* **What:** wrap the buttons to a second row when they do not fit beside the tabs.
-* **Where:** the log toolbar in `src/runlog.rs`.
 
 ## 4. Documentation
 

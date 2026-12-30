@@ -50,8 +50,7 @@ pub fn line(ui: &mut Ui, spoken: &str, value: &mut String, mono: bool) -> bool {
 
 /// The room a "Remove" button takes at the end of a row. Measured, because the interface font can be changed.
 pub fn remove_room(ui: &Ui) -> f32 {
-    let text = ui.painter().layout_no_wrap("Remove".into(), FontId::proportional(11.0), pal().muted).size().x;
-    text + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 2.0
+    small_button_width(ui, "Remove") + ui.spacing().item_spacing.x + 2.0
 }
 
 /// A folding section. egui's header does not wrap its title by itself, and one long title widens the whole form.
@@ -238,6 +237,11 @@ pub fn button(ui: &mut Ui, text: &str, primary: bool, danger: bool) -> bool {
 pub fn small_button(ui: &mut Ui, text: &str, tip: &str) -> bool {
     let b = egui::Button::new(RichText::new(text).size(11.0).color(pal().muted)).fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(5.0));
     ui.add(b).on_hover_text(tip).clicked()
+}
+
+/// The width [`small_button`] takes with this text.
+pub fn small_button_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.into(), FontId::proportional(11.0), pal().muted).size().x + 2.0 * ui.spacing().button_padding.x
 }
 
 /// A small pill that is either on or off (filters, view tabs). Returns true when clicked.

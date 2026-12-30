@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Run tab in a narrow window:** the log's buttons move to a row of their own instead of covering the tabs.
 - **Failures say so:** a failed tool step in the Run viewer reads *failed*, and a failed pass in its flow graph carries
   a mark, not only the colour red. The hovered red button of the dark theme is easier to read.
 - **Wide fonts fit:** with Verdana or Georgia, the narrowest inspector no longer cuts off the agent's settings.

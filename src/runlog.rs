@@ -1294,8 +1294,21 @@ impl App {
             if (!self.run.past.is_empty() || self.run.baseline.is_some()) && kit::toggle_chip(ui, if self.run.baseline.is_some() { "Compare ●" } else { "Compare" }, self.run.view == RunView::Compare) {
                 self.run.view = RunView::Compare;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if matches!(self.run.view, RunView::Log | RunView::Timeline) && self.run.started.is_some() && kit::small_button(ui, "Export trace", "Save the run's structure (nodes, calls, times, tokens, errors, final state) as a JSON file to share") {
+            // The buttons sit at the right of the tabs; when they do not fit there they take a row of their own.
+            let export = matches!(self.run.view, RunView::Log | RunView::Timeline) && self.run.started.is_some();
+            let labels: &[&str] = match self.run.view {
+                RunView::Log => &["Copy log", "Collapse all", "Expand all"],
+                _ if self.run.final_state.is_some() => &["Copy"],
+                _ => &[],
+            };
+            let need: f32 = labels.iter().chain(export.then_some(&"Export trace")).map(|l| kit::small_button_width(ui, l) + ui.spacing().item_spacing.x).sum();
+            if need > ui.available_size_before_wrap().x {
+                ui.end_row();
+            }
+            // Should not even a whole row hold them, they wrap like the tabs do.
+            let layout = if need <= ui.available_size_before_wrap().x { Layout::right_to_left(Align::Center) } else { Layout::left_to_right(Align::Center).with_main_wrap(true) };
+            ui.with_layout(layout, |ui| {
+                if export && kit::small_button(ui, "Export trace", "Save the run's structure (nodes, calls, times, tokens, errors, final state) as a JSON file to share") {
                     self.export_trace(now);
                 }
                 if self.run.view == RunView::Log {
@@ -1557,6 +1570,41 @@ mod tests {
         assert!(matches_query(model, "poem 1") && matches_query(model, "gpt-x") && matches_query(model, "write a poem"), "reply, model and prompt are searched");
         assert!(matches_query(tool, "writer"), "the node name too");
         assert!(!matches_query(tool, "zebra") && matches_query(tool, ""));
+    }
+
+    /// The log's buttons sit beside the tabs, or under them in a narrow window, never on them.
+    #[test]
+    fn the_log_buttons_never_cover_the_tabs() {
+        use crate::app::App;
+        for width in [760.0_f32, 860.0, 956.0, 1100.0, 1440.0] {
+            let mut app = App::new();
+            app.config.set_default_vars(&[]);
+            app.run = busy_run();
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 640.0))), ..Default::default() };
+            let mut boxes = vec![];
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    let r = ui.max_rect();
+                    app.run_view(ui, Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 118.0), pos2(r.right() - 20.0, r.bottom() - 20.0)));
+                });
+                out.textures_delta.clear();
+                boxes = out
+                    .shapes
+                    .iter()
+                    .filter_map(|cs| match &cs.shape {
+                        Shape::Text(t) if ["Log", "Timeline", "Result", "Export trace", "Copy log", "Collapse all", "Expand all"].contains(&t.galley.text()) => Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            assert_eq!(boxes.len(), 7, "{width}: {boxes:?}");
+            for (i, (a, ra)) in boxes.iter().enumerate() {
+                for (b, rb) in &boxes[i + 1..] {
+                    assert!(!ra.intersects(*rb), "{width}: {a:?} and {b:?} overlap");
+                }
+            }
+        }
     }
 
     #[test]
