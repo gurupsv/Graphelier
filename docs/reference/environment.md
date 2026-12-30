@@ -6,8 +6,9 @@ Every variable Graphelier, its runner and its exported code read. How to set the
 **The rule:** a value set on the node wins, then the variable, then the provider's or LangGraph's own default. A field left at
 0 or unticked reads the variable. Where this page gives a default, it is Graphelier's.
 
-`GRELAY_…` variables were called `RELAY_…` before. The old names still work; when both are set in the same place, `GRELAY_…`
-wins. Python modules and tools exported before the change only know the old names: set those, or export again.
+`GRAPHLR_…` variables were called `RELAY_…` before. The old names still work; when both are set in the same place, `GRAPHLR_…`
+wins. Versions 0.1.0 to 0.1.4 used another prefix, which is not read any more: see [Upgrading](../guide/upgrading.md). A Python
+module only knows the names of the version that exported it: export it again to use the new ones.
 
 *Add variable…* in **State & tools > Environment** offers most of these as presets, such as *Fallback models*, *Summarise long
 conversations* and *Durable checkpoints*.
@@ -58,23 +59,23 @@ These apply to every agent. LLM routers use the same request options.
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on Langfuse tracing. |
 | `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |
 | `LANGFUSE_FLUSH_INTERVAL` | Read by Langfuse itself: `1` uploads faster. |
-| `GRELAY_LANGFUSE` | `0` turns Langfuse off. |
+| `GRAPHLR_LANGFUSE` | `0` turns Langfuse off. |
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing. |
 
 ## Graphelier and its runner
 
 | Variable | What it sets |
 | --- | --- |
-| `GRELAY_PROJECT_DIR` | The folder the project tools work in. Default: the workflow's folder. |
-| `GRELAY_CONFIG_DIR` | Where Graphelier keeps its settings. Default: `~/.graphelier`. |
-| `GRELAY_UPDATE_CHECK` | `0` turns the daily check for a new version off. *Check now* in Settings still works. Set it before starting Graphelier. |
-| `GRELAY_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Graphelier. |
-| `GRELAY_MOCK_LLM` | `1` makes every run use the offline mock model, as `--mock` does in the runner. Set it before starting Graphelier. |
-| `GRELAY_STREAM_TOKENS` | `0` turns live text off. Set it before starting Graphelier. |
-| `GRELAY_CHECKPOINTS` | `0` turns Pause and Retry off. |
-| `GRELAY_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Graphelier, use the *Use Responses API* option. |
-| `GRELAY_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
-| `GRELAY_MCP_TIMEOUT` | Seconds an MCP server may take. |
+| `GRAPHLR_PROJECT_DIR` | The folder the project tools work in. Default: the workflow's folder. |
+| `GRAPHLR_CONFIG_DIR` | Where Graphelier keeps its settings. Default: `~/.graphelier`. |
+| `GRAPHLR_UPDATE_CHECK` | `0` turns the daily check for a new version off. *Check now* in Settings still works. Set it before starting Graphelier. |
+| `GRAPHLR_RUN_MODE` | `codegen` runs the generated module instead of the runner. Set it before starting Graphelier. |
+| `GRAPHLR_MOCK_LLM` | `1` makes every run use the offline mock model, as `--mock` does in the runner. Set it before starting Graphelier. |
+| `GRAPHLR_STREAM_TOKENS` | `0` turns live text off. Set it before starting Graphelier. |
+| `GRAPHLR_CHECKPOINTS` | `0` turns Pause and Retry off. |
+| `GRAPHLR_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Graphelier, use the *Use Responses API* option. |
+| `GRAPHLR_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
+| `GRAPHLR_MCP_TIMEOUT` | Seconds an MCP server may take. |
 
 ## File and search tools
 
@@ -82,45 +83,45 @@ Limits of the ready-made tools. They keep one tool call from filling the model's
 
 | Variable | Default | What it limits |
 | --- | --- | --- |
-| `GRELAY_READ_ROOTS` | none | More folders `read_file` and `grep` may read |
-| `GRELAY_READ_FILE_LINES` | 300 | Lines per read |
-| `GRELAY_READ_FILE_MAX_LINES` | 400 | Most lines an agent can ask for |
-| `GRELAY_READ_FILE_CHARS` | 19000 | Characters per read |
-| `GRELAY_READ_FILE_LINE_CHARS` | 2000 | Characters per line |
-| `GRELAY_READ_FILE_MAX_BYTES` | 20000000 | File size |
-| `GRELAY_READ_FILE_RANGES` | 8 | Entries in one `ranges` call |
-| `GRELAY_LIST_DIR_ENTRIES` | 300 | Entries listed |
-| `GRELAY_LIST_DIR_CHARS` | 8000 | Characters listed |
-| `GRELAY_GREP_HITS` | 60 | Matches |
-| `GRELAY_GREP_CHARS` | 7700 | Characters of all matches |
-| `GRELAY_GREP_LINE_CHARS` | 200 | Characters per match |
-| `GRELAY_GREP_TIMEOUT` | 30 | Seconds |
-| `GRELAY_GIT_DIFF_CHARS` | 8000 | Characters per answer |
-| `GRELAY_GIT_DIFF_LINES` | 3000 | Changed lines in one file before it is left out |
-| `GRELAY_GIT_DIFF_SUMMARY_CHARS` | 1500 | Characters of the summary |
-| `GRELAY_FETCH_URL_CHARS` | 4000 | Characters fetched |
+| `GRAPHLR_READ_ROOTS` | none | More folders `read_file` and `grep` may read |
+| `GRAPHLR_READ_FILE_LINES` | 300 | Lines per read |
+| `GRAPHLR_READ_FILE_MAX_LINES` | 400 | Most lines an agent can ask for |
+| `GRAPHLR_READ_FILE_CHARS` | 19000 | Characters per read |
+| `GRAPHLR_READ_FILE_LINE_CHARS` | 2000 | Characters per line |
+| `GRAPHLR_READ_FILE_MAX_BYTES` | 20000000 | File size |
+| `GRAPHLR_READ_FILE_RANGES` | 8 | Entries in one `ranges` call |
+| `GRAPHLR_LIST_DIR_ENTRIES` | 300 | Entries listed |
+| `GRAPHLR_LIST_DIR_CHARS` | 8000 | Characters listed |
+| `GRAPHLR_GREP_HITS` | 60 | Matches |
+| `GRAPHLR_GREP_CHARS` | 7700 | Characters of all matches |
+| `GRAPHLR_GREP_LINE_CHARS` | 200 | Characters per match |
+| `GRAPHLR_GREP_TIMEOUT` | 30 | Seconds |
+| `GRAPHLR_GIT_DIFF_CHARS` | 8000 | Characters per answer |
+| `GRAPHLR_GIT_DIFF_LINES` | 3000 | Changed lines in one file before it is left out |
+| `GRAPHLR_GIT_DIFF_SUMMARY_CHARS` | 1500 | Characters of the summary |
+| `GRAPHLR_FETCH_URL_CHARS` | 4000 | Characters fetched |
 
 ## Shell and edit tools
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `GRELAY_SHELL_TIMEOUT` | 180 | Seconds a command may run |
-| `GRELAY_SHELL_MAX_TIMEOUT` | 900 | Longest time an agent can ask for |
-| `GRELAY_SHELL_TEST_TIMEOUT` | none | Longest time a run of selected tests may take (`swift test --filter …`, `pytest tests/test_a.py`, `cargo test name`), whatever the agent asks for. Whole suites and builds keep the limits above |
-| `GRELAY_SHELL_HEAD_BYTES`, `GRELAY_SHELL_TAIL_BYTES` | 16000, 48000 | How much of the start and end of a long output is kept |
-| `GRELAY_SHELL_LINE_CHARS` | 1500 | Longest line of command output; a longer one keeps its start and its end |
-| `GRELAY_SHELL_KEEP_ENV` | none | Variables the command may see |
-| `GRELAY_SHELL_DENY_EXTRA` | none | More regular expressions to refuse, comma separated |
-| `GRELAY_SHELL_POLICY` | on | `off` turns the policy off |
-| `GRELAY_SHELL_REPEAT` | 3 | Same-output runs before a "stop repeating" note; 0 = off |
-| `GRELAY_EDIT_REPEAT` | 3 | Edits in a row that change only the numbers of the same lines before `edit_file` refuses the next. A debug marker (`print("DEBUG14 …")`) written with more than one number beyond this is refused too, even when the print was removed in between; 0 = off |
-| `GRELAY_SHELL_SAME_FAILURE` | 4 | Runs, with files changed in between, that show the same failing line before `run_shell` tells the agent to trace it to its cause; 0 = off. Git repositories only |
+| `GRAPHLR_SHELL_TIMEOUT` | 180 | Seconds a command may run |
+| `GRAPHLR_SHELL_MAX_TIMEOUT` | 900 | Longest time an agent can ask for |
+| `GRAPHLR_SHELL_TEST_TIMEOUT` | none | Longest time a run of selected tests may take (`swift test --filter …`, `pytest tests/test_a.py`, `cargo test name`), whatever the agent asks for. Whole suites and builds keep the limits above |
+| `GRAPHLR_SHELL_HEAD_BYTES`, `GRAPHLR_SHELL_TAIL_BYTES` | 16000, 48000 | How much of the start and end of a long output is kept |
+| `GRAPHLR_SHELL_LINE_CHARS` | 1500 | Longest line of command output; a longer one keeps its start and its end |
+| `GRAPHLR_SHELL_KEEP_ENV` | none | Variables the command may see |
+| `GRAPHLR_SHELL_DENY_EXTRA` | none | More regular expressions to refuse, comma separated |
+| `GRAPHLR_SHELL_POLICY` | on | `off` turns the policy off |
+| `GRAPHLR_SHELL_REPEAT` | 3 | Same-output runs before a "stop repeating" note; 0 = off |
+| `GRAPHLR_EDIT_REPEAT` | 3 | Edits in a row that change only the numbers of the same lines before `edit_file` refuses the next. A debug marker (`print("DEBUG14 …")`) written with more than one number beyond this is refused too, even when the print was removed in between; 0 = off |
+| `GRAPHLR_SHELL_SAME_FAILURE` | 4 | Runs, with files changed in between, that show the same failing line before `run_shell` tells the agent to trace it to its cause; 0 = off. Git repositories only |
 
 ## Code graph tools
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `GRELAY_CODEGRAPH_MAX_FILES` | 5 | Files returned by Code explore |
-| `GRELAY_CODEGRAPH_CHARS` | per tool | Characters per answer |
-| `GRELAY_CODEGRAPH_TIMEOUT` | 60 | Seconds per query |
-| `GRELAY_CODEGRAPH_SYNC_TIMEOUT` | 120 (600 for the first index) | Seconds per index update |
+| `GRAPHLR_CODEGRAPH_MAX_FILES` | 5 | Files returned by Code explore |
+| `GRAPHLR_CODEGRAPH_CHARS` | per tool | Characters per answer |
+| `GRAPHLR_CODEGRAPH_TIMEOUT` | 60 | Seconds per query |
+| `GRAPHLR_CODEGRAPH_SYNC_TIMEOUT` | 120 (600 for the first index) | Seconds per index update |

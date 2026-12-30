@@ -2518,7 +2518,7 @@ mod smoke_tests {
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
         app.graph.node_mut(a).unwrap().cfg.prompt = "{state.input}".into();
-        app.graph.settings.default_model = "$GRELAY_UNSET_MODEL_VAR".into();
+        app.graph.settings.default_model = "$GRAPHLR_UNSET_MODEL_VAR".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.project_path = Some(dir.join("flow.relay.json"));
@@ -2601,7 +2601,7 @@ mod smoke_tests {
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
         app.graph.node_mut(a).unwrap().cfg.system_prompt = "Be brief.".into();
         app.graph.node_mut(a).unwrap().cfg.prompt = "{state.input}".into();
-        app.graph.settings.default_model = "$GRELAY_UNSET_MODEL_VAR".into();
+        app.graph.settings.default_model = "$GRAPHLR_UNSET_MODEL_VAR".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.run.python = "python3".into();
@@ -2628,7 +2628,7 @@ mod smoke_tests {
     fn a_run_with_a_project_tool_starts_commands_in_the_saved_projects_folder() {
         let Some(log) = run_with_project_tool(None) else { return };
         assert!(log.iter().any(|l| l == "where_am_i starts in /work/flows"), "{log:?}");
-        assert!(log.iter().all(|l| !l.contains("GRELAY_PROJECT_DIR")), "the variable is explained by the Project directory line, not listed twice: {log:?}");
+        assert!(log.iter().all(|l| !l.contains("GRAPHLR_PROJECT_DIR")), "the variable is explained by the Project directory line, not listed twice: {log:?}");
         assert!(log.iter().any(|l| l.ends_with(": where_am_i")), "the run says which tools each agent has: {log:?}");
     }
 
@@ -2649,14 +2649,14 @@ mod smoke_tests {
         app.open_graph(crate::docs::blank_graph(), "Bash".into(), false);
         let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
         let a = app.graph.add_node(Kind::Agent, pos2(368.0, 260.0));
-        app.graph.tools.push(crate::model::ToolDef { name: "where_am_i".into(), description: "The project folder".into(), returns: "str".into(), code: "return os.environ.get(\"GRELAY_PROJECT_DIR\", \"\")".into(), ..Default::default() });
+        app.graph.tools.push(crate::model::ToolDef { name: "where_am_i".into(), description: "The project folder".into(), returns: "str".into(), code: "return os.environ.get(\"GRAPHLR_PROJECT_DIR\", \"\")".into(), ..Default::default() });
         app.graph.node_mut(a).unwrap().cfg.tools = vec!["where_am_i".into()];
         app.graph.node_mut(a).unwrap().cfg.model = "mock:offline".into();
         app.graph.connect(s, 0, a, 0);
         app.graph.connect(a, 0, e, 0);
         app.project_path = Some(PathBuf::from("/work/flows/bash.relay.json"));
         if let Some(d) = project_dir {
-            app.graph.env.push(crate::env::EnvVar::new("GRELAY_PROJECT_DIR", d, false));
+            app.graph.env.push(crate::env::EnvVar::new("GRAPHLR_PROJECT_DIR", d, false));
         }
         app.run.python = "python3".into();
         app.run.mock = true;

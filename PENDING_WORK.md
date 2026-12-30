@@ -21,21 +21,11 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   phone, and a captcha). Ask a trademark lawyer before registering the name, selling, or marketing in France ("Graphélie").
 * **Where:** https://tmrsearch.ipindia.gov.in/tmrpublicsearch/; outside the code.
 
-### P82. Rename the CLI and environment prefix to `graphlr` / `GRAPHLR_*`
-* **Why:** the command is still `grelay` and the variables `GRELAY_*`, which carry the old name Relay; the product is Graphelier.
-  The product is not released, so the old command and variables need no compatibility (decided 30 December 2026). `graphlr` is
-  not registered on crates.io, PyPI or Homebrew (checked 30 December 2026; npm, Docker Hub, apt and GitHub not checked).
-* **What:** rename the command to `graphlr` and `GRELAY_*` to `GRAPHLR_*`, with no `grelay` or `GRELAY_*` aliases. Old Relay
-  project files keep being read (`src/brand.rs`). Check the other registries before shipping.
-* **Where:** `src/brand.rs`, `src/env.rs` (`PRESETS`), `tools/graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`),
-  `tools/graphelier_runner.py`, `tools/check_authoring.py`, `build_production.sh`, `docs/reference/environment.md`, `AGENTS.md`,
-  and the tests and docs that name `grelay` or `GRELAY_*`.
-
 ## 2. Unverified paths
 
 ### P5. Postgres checkpoints
 * **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run.
-* **What:** run the resume test with `GRELAY_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
+* **What:** run the resume test with `GRAPHLR_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
 * **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P6. LangGraph Server: `dev` and `build`
@@ -130,9 +120,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
 
 ### P65. Environment presets leave out most documented variables
-* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. 21 of the 43 `GRELAY_*` variables in
-  `docs/reference/environment.md` are not, among them `GRELAY_MOCK_LLM`, `GRELAY_CHECKPOINTS`, `GRELAY_STREAM_TOKENS`,
-  `GRELAY_RUN_MODE`, `GRELAY_OPENAI_RESPONSES` and `GRELAY_EVENT_CHARS`. They work; they just cannot be found in the app.
+* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. 21 of the 43 `GRAPHLR_*` variables in
+  `docs/reference/environment.md` are not, among them `GRAPHLR_MOCK_LLM`, `GRAPHLR_CHECKPOINTS`, `GRAPHLR_STREAM_TOKENS`,
+  `GRAPHLR_RUN_MODE`, `GRAPHLR_OPENAI_RESPONSES` and `GRAPHLR_EVENT_CHARS`. They work; they just cannot be found in the app.
 * **What:** add them to `env::PRESETS` (the settings page) or decide which are meant to stay hidden, and say so in the docs.
 * **Where:** `src/env.rs`, `docs/reference/environment.md`.
 

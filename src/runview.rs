@@ -360,7 +360,7 @@ pub enum RunView {
 }
 
 /// Set for the runner only, from the graph (not a setting of the user's).
-const PII_REDACT_VAR: &str = "GRELAY_PII_REDACT";
+const PII_REDACT_VAR: &str = "GRAPHLR_PII_REDACT";
 
 /// One tool call that waits for approval.
 #[derive(Clone, Debug)]
@@ -1603,7 +1603,7 @@ impl App {
     ///
     /// A graph built here is run by the runtime (`tools/graphelier_run.py`, the file a project folder carries for CI):
     /// the current workflow, unsaved edits included, is written as a project folder under the temp folder, with a
-    /// two-line module that builds the graph from it. Imported graphs run their own code. Setting `GRELAY_RUN_MODE=codegen`
+    /// two-line module that builds the graph from it. Imported graphs run their own code. Setting `GRAPHLR_RUN_MODE=codegen`
     /// in the environment Graphelier starts in brings back the generated module (a way out should the two ever differ).
     /// The `String` is a line for the run log about which of the two it is.
     fn write_module(&mut self, now: f64) -> Option<(PathBuf, export::Plan, String)> {
@@ -1612,8 +1612,8 @@ impl App {
         let mut how = String::new();
         if self.graph.provenance.is_none() {
             let slug = export::slug(&self.workflow_name);
-            if brand::shell("GRELAY_RUN_MODE").is_some_and(|m| m == "codegen") {
-                how = "generated Python module (GRELAY_RUN_MODE=codegen)".to_string();
+            if brand::shell("GRAPHLR_RUN_MODE").is_some_and(|m| m == "codegen") {
+                how = "generated Python module (GRAPHLR_RUN_MODE=codegen)".to_string();
             } else {
                 match run_root().and_then(|dir| self.write_definition(&dir.join(&slug))) {
                     Ok(shim) => return Some((shim, plan, self.runtime_note())),
@@ -1682,7 +1682,7 @@ impl App {
         crate::interp::resolve(&self.run.python, &self.config.interpreter_of(&self.profile_id()), &project_dir(self.project_path.as_deref(), source), &self.config.interpreters)
     }
 
-    /// `GRELAY_PROJECT_DIR` as a run of this tab sees it, with where it is set: Environment (the profile, then the
+    /// `GRAPHLR_PROJECT_DIR` as a run of this tab sees it, with where it is set: Environment (the profile, then the
     /// workflow), else the shell Graphelier was started from. `None` when it is unset or empty: the run then gets
     /// `project_dir`. The run and the State & tools tab both decide by this.
     pub fn project_dir_setting(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, &'static str)> {
@@ -1725,12 +1725,12 @@ impl App {
             }
         }
         // Saved runs keep whole prompts, replies and tool results (the runtime clips them to 600 characters otherwise).
-        if !env.iter().any(|(k, _)| brand::same_var(k, "GRELAY_EVENT_CHARS")) {
-            env.push(("GRELAY_EVENT_CHARS".to_string(), "0".to_string()));
+        if !env.iter().any(|(k, _)| brand::same_var(k, "GRAPHLR_EVENT_CHARS")) {
+            env.push(("GRAPHLR_EVENT_CHARS".to_string(), "0".to_string()));
         }
         // Names the workflow on its Langfuse traces (tag `graphelier-workflow:<name>`), which the Run viewer filters by.
-        env.retain(|(k, _)| !brand::same_var(k, "GRELAY_WORKFLOW"));
-        env.push(("GRELAY_WORKFLOW".to_string(), self.workflow_name.clone()));
+        env.retain(|(k, _)| !brand::same_var(k, "GRAPHLR_WORKFLOW"));
+        env.push(("GRAPHLR_WORKFLOW".to_string(), self.workflow_name.clone()));
         // The kinds of personal data the nodes' guardrails name, so the runner keeps them out of the log and traces
         // too (it has the module, not the definition; LLM_PII_TYPES it reads itself).
         env.retain(|(k, _)| !brand::same_var(k, PII_REDACT_VAR));
@@ -2033,7 +2033,7 @@ mod tests {
         assert_eq!(told(&app).as_deref(), Some("/work/flows"));
     }
 
-    /// `GRELAY_PROJECT_DIR` in Environment wins over the shell's; unset or empty means the default folder.
+    /// `GRAPHLR_PROJECT_DIR` in Environment wins over the shell's; unset or empty means the default folder.
     #[test]
     fn the_project_folder_comes_from_environment_then_the_shell() {
         let mut app = App::new();

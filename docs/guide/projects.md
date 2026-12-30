@@ -148,4 +148,4 @@ The server brings its own persistence.
 
 ## Command line
 
-The `grelay` commands for projects, files and settings are listed in [Command line](../reference/command-line.md).
+The `graphlr` commands for projects, files and settings are listed in [Command line](../reference/command-line.md).

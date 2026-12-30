@@ -8,7 +8,7 @@ code to read it, and never changes the original.
 Use **Open**, drop a `.py` file on the window, or name it on the command line:
 
 ```bash
-grelay path/to/graph.py
+graphlr path/to/graph.py
 ```
 
 See [Command line](../reference/command-line.md) for the other commands.

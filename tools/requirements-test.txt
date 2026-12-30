@@ -1,5 +1,5 @@
 # What the tests need besides Rust and git. A test whose package is missing passes without running, so keep this complete.
 -r requirements.txt
 langchain-mcp-adapters  # brings `mcp`: the MCP server tests
-redis                   # the Redis node cache (a server only when GRELAY_TEST_REDIS_URL names one)
+redis                   # the Redis node cache (a server only when GRAPHLR_TEST_REDIS_URL names one)
 pyyaml                  # reads the CI workflow Graphelier writes for a project

@@ -2,6 +2,22 @@
 
 ## Not released yet
 
+### The command is now `graphlr`, the variables `GRAPHLR_*`
+
+They were `grelay` and `GRELAY_*`. **The `grelay` names are no longer read, and nothing warns about them.** Change them yourself:
+
+- **Variables** in your shell, CI, `.env` files, profiles, and *State & tools > Environment*: write `GRAPHLR_X` for `GRELAY_X`. Check
+  the ones that restrict a tool first, such as `GRELAY_SHELL_DENY_EXTRA`, and `GRELAY_CONFIG_DIR`, which names your settings folder.
+- **Scripts and shortcuts** that start `grelay` or `grelay.exe` must start `graphlr`. On macOS, `Graphelier.app` keeps its name.
+- **Python files exported by 0.1.x** only know the old variables: export them again. In project folders, choose *Export > Save and
+  update runner*.
+- **Tools you wrote or edited** that read a `GRELAY_*` variable need the new name. Untouched copies of Graphelier's tools are updated
+  when you open the workflow; save it to keep that.
+
+`RELAY_*` variables and project files from before the app was called Graphelier still work.
+
+### Fixes and improvements
+
 - **Updates restart Graphelier:** when the installer is done, Graphelier starts the new version and opens the same workflows again. With
   unsaved changes or a run in progress it waits until you press *Restart now*. This works for updates made *from* this version.
 - **Tool choice `none` with Claude models:** the request asked Claude to call a tool named "none" instead of forbidding tool calls. It

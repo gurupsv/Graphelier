@@ -11,13 +11,13 @@ area** (see "Where the detail is"). `README.md` introduces the product; the user
 
 | | |
 | --- | --- |
-| Language / edition | Rust 2021 (binary crate `grelay`, no library target) |
+| Language / edition | Rust 2021 (binary crate `graphlr`, no library target) |
 | UI | `eframe` / `egui` **0.38.1**, immediate mode, almost everything drawn with the `Painter` |
 | Other dependency | `rfd` 0.18 (native file dialogs). Nothing else: the Python parser and JSON are hand written |
 | Run | `cargo run --release` or `cargo run --release -- path/to/graph.py` |
 | Test | `cargo test` (headless UI smoke tests; real Python runs when `langgraph` is installed, otherwise skipped silently) |
 | Lint | `cargo clippy --all-targets` must print **zero** warnings |
-| Headless | `grelay --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--check-tools`, `--update-tools` |
+| Headless | `graphlr --show-settings`, `--dump file.py`, `--export file.py\|dir`, `--export-project`, `--validate-project`, `--convert-project`, `--check-tools`, `--update-tools` |
 | Release builds | `./build_production.sh [macos\|linux\|windows\|all]` -> `dist/` (`docs/building.md`) |
 | CI | `.github/workflows/release.yml` builds macOS arm64 (zip and `.pkg`) and Windows x64 on a `v*` tag and publishes the release once `tests.yml` passes. `tests.yml` runs the checks below on every push to `main` and every pull request (Linux and macOS, not Windows) |
 
@@ -40,7 +40,7 @@ is real and still open), with why, what and where; remove the entry when it is d
 ## Hard rules
 
 Secrets and files:
-* **Never print `settings.json`**: it holds secrets. Use `grelay --show-settings`.
+* **Never print `settings.json`**: it holds secrets. Use `graphlr --show-settings`.
 * **Secret values never reach project files, exported Python, logs, history or toasts.** Everything from a run goes
   through `RunState::ingest` / `scrub`; a new source of text must too.
 * Never write a project, library or history file with `std::fs::write`: use `src/safefs.rs`. Read every project, library
@@ -64,7 +64,7 @@ Code:
 * Keep the app dependency-light: no Python-parsing or serialization crate without a strong reason.
 
 Configuration comes from the environment, never from hardcoded defaults. For every new knob:
-1. It has an environment variable (`LLM_*` for models and agents, `GRELAY_<TOOL>_*` for tools).
+1. It has an environment variable (`LLM_*` for models and agents, `GRAPHLR_<TOOL>_*` for tools).
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
 3. Only tool output budgets may have a fallback (`env_limit`).
 4. The generator and `tools/graphelier_run.py` follow the same rule with the same error text, with a test for both.
@@ -84,7 +84,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `graphelier_run.py` |
 | Which tools Package mode imports (`toolpkg::from_package`) | `graphelier_run.from_package` |
 | A tool template (`tooltpl/`) | append a revision to `tooltpl::SHIPPED` (never edit a line); `tooltpl/check.py` |
-| A file name, format or `GRELAY_*` lookup | go through `brand.rs`, which accepts both names; the same table in `graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
+| A file name, format or `GRAPHLR_*` lookup | go through `brand.rs`, which accepts both names; the same table in `graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
 | A runner event | `RunState::apply_event` (`runview.rs`), the docstring of `graphelier_runner.py`, a test feeding the JSON line |
 | A line or state change the run log shows | route it through an event, `note` or `intro`, or saved runs lose it |
 | Observability / tracing rules | `env::tracing` and the runner / runtime |

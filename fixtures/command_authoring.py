@@ -25,8 +25,8 @@ def _fmt(template: str, state: dict) -> str:
 
 @lru_cache(maxsize=None)
 def _shared_file(name: str) -> str:
-    """The text of the shared instructions file, which must be inside GRELAY_PROJECT_DIR (else the current folder)."""
-    root = os.path.realpath(os.environ.get("GRELAY_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    """The text of the shared instructions file, which must be inside GRAPHLR_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("GRAPHLR_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
     path = os.path.realpath(os.path.join(root, name))
     up = os.path.relpath(path, root)
     if up == ".." or up.startswith(".." + os.sep):

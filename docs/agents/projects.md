@@ -16,10 +16,10 @@ layout, schema, runner, formats). `projectdir::read_dir` finds the set from the 
 one, with a warning), `Folder::names` keeps it, and Save, merge, the runner update, CI files and `toolsync` write that set, so
 no file is renamed. `to_files` and new folders use `brand::WRITE` (the new set); `to_files_as` takes a set. A single file, a library tool and a
 share file keep the `format` they have (`brand::keep_formats`); new ones get the new format. `runtime` in the
-manifest is the set's `Names::runtime`, or at least 55 when a variable is called `GRELAY_*` or a
+manifest is the set's `Names::runtime`, or at least 55 when a variable is called `GRAPHLR_*` or a
 subgraph has the new formats: older runners know neither. The schema file is the embedded one with the names of the set.
 
-**Converting** (`src/convert.rs`; `grelay --convert-project DIR [--yes]`, Export > "Convert to the new file names…"). `plan`
+**Converting** (`src/convert.rs`; `graphlr --convert-project DIR [--yes]`, Export > "Convert to the new file names…"). `plan`
 writes nothing: it refuses links, a taken new name and both definitions at once, and proves that the converted files give the
 same Python module. `apply` plans again (changed since: refused), writes the new files with `write_new`, reads them back, and only
 then removes the old ones; a failure before that is undone. The JSON files are edited as JSON, not saved again, so unknown settings
@@ -63,7 +63,7 @@ Definition `graphelier.workflow.json` (nodes addressed by ident), `graphelier.la
 `projectdir::tests::the_schema_knows_every_kind_and_setting` fails when a node kind or `NodeCfg` setting is added
 without it). Imported graphs are refused.
 
-CLI: `grelay --export-project in.graphelier.json out_dir`, `grelay --validate-project dir`, `grelay --export dir`. Plan and
+CLI: `graphlr --export-project in.graphelier.json out_dir`, `graphlr --validate-project dir`, `graphlr --export dir`. Plan and
 decisions: `docs/EXPORT_RUNNER_PLAN.md`
 
 ### `src/folder.rs`

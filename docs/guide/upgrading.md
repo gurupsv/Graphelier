@@ -8,12 +8,15 @@ working. If you have never used Relay, skip this page. For the full list of chan
 | | Before | Now |
 | --- | --- | --- |
 | App | Relay | Graphelier |
-| Command | `relay` | `grelay` |
-| Environment variables | `RELAY_*` | `GRELAY_*` |
+| Command | `relay` | `graphlr` |
+| Environment variables | `RELAY_*` | `GRAPHLR_*` |
 | Settings folder | `~/.relay` | `~/.graphelier` |
 | Project files | `relay.workflow.json`, `runner/relay_run.py` | `graphelier.workflow.json`, `runner/graphelier_run.py` |
 | Single-file workflow | `*.relay.json` | `*.graphelier.json` |
 | Tool package | `relay-tools` | `graphelier-tools` |
+
+Versions 0.1.0 to 0.1.4 used `grelay` and `GRELAY_*` for the command and the variables. Those two names are **not** read any more:
+change them to `graphlr` and `GRAPHLR_*` wherever you set them. The [release notes](../../CHANGELOG.md) list the places to look.
 
 ## Before you start Graphelier for the first time
 
@@ -34,7 +37,7 @@ the next save. Keys that this version does not know are kept.
 
 ## What to change
 
-- **Scripts** that call `relay` must call `grelay`.
+- **Scripts** that call `relay` must call `graphlr`.
 - **The tool package.** Uninstall `relay-tools` before you install `graphelier-tools`. The new package still provides
   `relay_tools`, so exported modules that import it keep working. An existing `requirements.txt` is not changed.
 - **Projects that run outside the app** with an old copy of the shell or file tools don't know that `~/.graphelier` is
@@ -44,7 +47,7 @@ the next save. Keys that this version does not know are kept.
 
 - **Old projects** open and save with their old file names, so their CI commands still work. To give them the new names,
   see [Converting an old project](#converting-an-old-project) below.
-- **Old variables** are still read. When both names are set in the same place, `GRELAY_*` wins. Python modules exported
+- **Old variables** are still read. When both names are set in the same place, `GRAPHLR_*` wins. Python modules exported
   by Relay only know `RELAY_*`: set those variables, or export the workflow again.
 - **Run history** from before is still listed. A project that already has runs in an older `.relay` folder keeps using
   that folder.
@@ -56,7 +59,7 @@ A project made when Graphelier was called Relay keeps working with its old file 
 **Export > Convert to the new file names…**, or run:
 
 ```bash
-grelay --convert-project DIR
+graphlr --convert-project DIR
 ```
 
 The command only shows what would change. Add `--yes` to convert.

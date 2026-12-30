@@ -40,7 +40,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | Loops (edge pointing back) | Review/revise cycles | Back edges are routed around the nodes and validated | **Done** |
 | Streaming (`stream_mode="updates"`) | Per-node progress | Run tab log, node badges, Run data in the inspector | **Done** |
 | Async tools (`async def` + `@tool`) | Tools that await async clients | Tool option "Async body" | **Done** (agents call them through a synchronous entry) |
-| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `GRELAY_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
+| Token streaming (`stream_mode="messages"`) | See a model reply while it is written | "model is writing…" under the running node in the Run tab (in-app runs; `GRAPHLR_STREAM_TOKENS=0` turns it off) | **Done** (not saved in history; the runtime and generated code do not stream) |
 | Live run detail (callbacks) | See which node is running and its model and tool calls | Run tab log, animated running node on the canvas, per-node time/tokens in the badge tooltip | **Done** |
 | Tracing / observability (Langfuse) | See every node, LLM and tool call of a run | `LANGFUSE_*` variables in Environment; the runner attaches the Langfuse callback handler (Graphelier runs, the project runner, and an exported module whose workflow declares the key) | **Done** |
 | Import of existing code | Read `StateGraph` code, keep function bodies, patch only the wiring | Open `.py`; Export writes `<name>.graphelier.py` | **Done** (see [the import guide](guide/import-export.md)) |

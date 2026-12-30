@@ -2,7 +2,7 @@
 
 Status: proposal, nothing implemented. Revision 4. Revision 2 folded in the decisions made after the first draft
 (section 1) and introduced a Default profile. Revision 3: **a workflow's own value of a variable always wins over
-any profile**, and `GRELAY_PROJECT_DIR` is defined per workflow. Revision 4: **profiles no longer inherit values from
+any profile**, and `GRAPHLR_PROJECT_DIR` is defined per workflow. Revision 4: **profiles no longer inherit values from
 Default.** Default holds the shared list of variables; a variable that is new in Default is *Not set* in every other
 profile until someone gives it a value there, and a profile may have variables of its own (3.1). Written against the
 code as of this working tree (`env.rs`, `settings_view.rs`, `runlog.rs`, `runview.rs`, `runner.rs`, `project.rs`,
@@ -58,7 +58,7 @@ is started from the Dock); tools are copied into each workflow; `env::write_sett
 keys it knows, so any other key is dropped on the next save.
 
 One concrete example from this machine's settings file: it holds `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
-`LLM_MODEL`, `LANGFUSE_*`, `LLM_TIMEOUT` ... and also `GRELAY_PROJECT_DIR`, which is really a *per-project* value.
+`LLM_MODEL`, `LANGFUSE_*`, `LLM_TIMEOUT` ... and also `GRAPHLR_PROJECT_DIR`, which is really a *per-project* value.
 In a profile it would apply to every workflow. It is a *per-workflow* value: define it in the workflow's variables,
 where it wins over everything else (when a workflow does not set it, Graphelier derives it from the project folder, as
 today). The migration (6.1) points this out instead of silently carrying it.
@@ -149,7 +149,7 @@ The auto-stop-on-repeats setting stays global (it is about Graphelier's loop det
   3. the workflow's own values   (State & tools -> variables this workflow uses; empty = "not set here")
 ```
 
-The same rule for every variable, with no exceptions: **whatever a workflow defines wins**, so `GRELAY_PROJECT_DIR`,
+The same rule for every variable, with no exceptions: **whatever a workflow defines wins**, so `GRAPHLR_PROJECT_DIR`,
 a pinned base URL or a workflow-specific `LLM_MODEL` stay with the workflow whichever profile is selected. Revision 3
 had Default as a separate layer under the selected profile; with explicit values that layer would leak Default's
 values into every profile, so it is gone.
@@ -253,7 +253,7 @@ copy's name is not its library id). A workflow saved before origins existed is l
 is marked unsaved and a sticky toast says what moved ("Updated code_calls v1 → v2 … (unsaved)", clamped to the canvas and wrapped, since a list of tools can be long), staying until the user closes it because a fleeting one is too easy to miss); nothing is written until Save, so `git diff` shows the change and closing without saving
 undoes it. Never refreshed: an edited copy (it keeps its *Update* / *Show changes* buttons), a detached one, a library tool (manual *Update* only), and a copy taken at a
 higher revision than this Graphelier has. The loaders (`from_json`, `from_files`) and the command-line modes do not refresh, they only read. `toolsync.rs` does the same for saved workflows
-without a window: `grelay --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `grelay --update-tools PATH...` (untouched copies of Graphelier's templates, and of library
+without a window: `graphlr --check-tools PATH...` (exit 1 when a linked tool is out of date: a CI gate) and `graphlr --update-tools PATH...` (untouched copies of Graphelier's templates, and of library
 tools when their source is found; only the files that change are written), and `Config::projects` (workflows opened or saved here) feeds the *Workflows* section of the Tool library page with
 *Update* and *Update all*. Library tools are updated only by these explicit actions, never when a workflow opens. All four steps of this plan are built.
 
@@ -315,7 +315,7 @@ Tool library  My tools   read_file v3  (used in: dev_pipeline, support_triage)  
               [Build tool package…]   Library folders: ~/…/Graphelier/tools  [+ Add folder…]
 
 Workflow tab, State & tools:
-  Variables this workflow uses   OPENAI_API_KEY 🔒 required · LLM_MODEL (default openai:gpt-5) · GRELAY_PROJECT_DIR
+  Variables this workflow uses   OPENAI_API_KEY 🔒 required · LLM_MODEL (default openai:gpt-5) · GRAPHLR_PROJECT_DIR
                                  Production check: [profile ▾]  provided 5 · missing 0 · default only 1     [Export for CI…]
   Tools   Tool source ( Embed | Package )   read_file  from library v3 · ● v4 available  [Update…] [Detach]
 
@@ -396,7 +396,7 @@ means *same as Default* (run settings still follow Default, see 3.1). **Unknown 
 
 * `env` -> variables of the **Default** profile (secret flag and values kept); `run_mock` -> Default mode;
   `responses_api` -> Default; `loop_stop` stays global.
-* One notice (not a blocking dialog) lists variables that look **project-specific** (`GRELAY_PROJECT_DIR`): they are
+* One notice (not a blocking dialog) lists variables that look **project-specific** (`GRAPHLR_PROJECT_DIR`): they are
   carried into Default as they were, and the notice offers *Move to the workflow...* (opens the workflow's variables with
   the value prefilled) and *Remove from Default*. No precedence notice is needed: the order does not change.
 * After migration only Default exists, so there are no Not set cells to fix. The first extra profile is created Blank

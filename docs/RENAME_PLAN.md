@@ -3,6 +3,11 @@
 Status: **all phases done.** Written 2026-12-23 for another name, reviewed 2026-12-28 against commit
 `0561724`.
 
+> **Changed on 30 December 2026:** the command is `graphlr` and the variables are `GRAPHLR_*`. `grelay` and `GRELAY_*`, used by
+> versions 0.1.0 to 0.1.4, are not read. `RELAY_*` and Relay's project files still are. The rest of this file is the record of the
+> first rename and keeps the names of that time. `graphlr` was free on crates.io, PyPI, npm, Homebrew, Docker Hub, Debian and as a
+> GitHub account that day.
+
 ## 0. Names and decisions
 
 | Thing | Old | New |

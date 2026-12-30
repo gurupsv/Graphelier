@@ -64,7 +64,7 @@ mod tooltpl;
 mod ui_kit;
 mod update;
 
-/// `grelay --dump file.py` prints the imported graph without opening a window (used by the tests
+/// `graphlr --dump file.py` prints the imported graph without opening a window (used by the tests
 /// and handy for checking what the importer understood).
 fn dump(path: &std::path::Path) -> Result<(), String> {
     use model::{EdgeKind, Kind};
@@ -107,18 +107,18 @@ fn dump(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `grelay --show-settings` prints the settings file without secret values.
-/// `grelay --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
-/// `grelay --export-project in.graphelier.json out_dir` turns a single-file project into a project folder;
-/// `grelay --convert-project dir [--yes]` see `convert::run_cli`;
-/// `grelay --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
+/// `graphlr --show-settings` prints the settings file without secret values.
+/// `graphlr --check-tools PATH...` / `--update-tools PATH...` see `toolsync::run_cli`.
+/// `graphlr --export-project in.graphelier.json out_dir` turns a single-file project into a project folder;
+/// `graphlr --convert-project dir [--yes]` see `convert::run_cli`;
+/// `graphlr --validate-project dir` loads a folder and lists what is wrong with it. `None` for any other command line.
 fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
     let cmd = args.get(1)?.to_str()?;
     let path = |i: usize| args.get(i).map(std::path::PathBuf::from);
     match cmd {
         "--export-project" => {
             let (Some(input), Some(out)) = (path(2), path(3)) else {
-                eprintln!("usage: grelay --export-project file.graphelier.json out_dir");
+                eprintln!("usage: graphlr --export-project file.graphelier.json out_dir");
                 return Some(2);
             };
             Some(match export_project(&input, &out) {
@@ -141,7 +141,7 @@ fn project_cli(args: &[std::ffi::OsString]) -> Option<i32> {
         "--convert-project" => Some(convert::run_cli(&args[2..])),
         "--validate-project" => {
             let Some(p) = path(2) else {
-                eprintln!("usage: grelay --validate-project dir");
+                eprintln!("usage: graphlr --validate-project dir");
                 return Some(2);
             };
             Some(match projectdir::read_dir(&projectdir::folder_of(&p)) {
@@ -185,9 +185,9 @@ fn export_project(input: &std::path::Path, out: &std::path::Path) -> Result<Stri
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "--export") {
-        // `grelay --export file.py`: print the code Export would write (for checking round trips).
+        // `graphlr --export file.py`: print the code Export would write (for checking round trips).
         let Some(path) = args.get(2) else {
-            eprintln!("usage: grelay --export file.py");
+            eprintln!("usage: graphlr --export file.py");
             std::process::exit(2);
         };
         let path = std::path::Path::new(path);
@@ -243,7 +243,7 @@ fn main() -> eframe::Result {
     }
     if args.get(1).is_some_and(|a| a == "--dump") {
         let Some(path) = args.get(2) else {
-            eprintln!("usage: grelay --dump file.py");
+            eprintln!("usage: graphlr --dump file.py");
             std::process::exit(2);
         };
         if let Err(e) = dump(std::path::Path::new(path)) {
@@ -289,7 +289,7 @@ fn main() -> eframe::Result {
             // Also before the first frame: opening a file fits the graph to the window, in points of the chosen size.
             theme::apply_size(&cc.egui_ctx, app.config.text_size);
             let args: Vec<_> = std::env::args_os().collect();
-            // `grelay path/to/graph.py` opens that file straight away.
+            // `graphlr path/to/graph.py` opens that file straight away.
             if let Some((front, paths)) = update::reopen_args(&args) {
                 app.reopen(front, paths, 0.0);
             } else if let Some(path) = args.get(1) {

@@ -1357,7 +1357,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "grelay"
+name = "graphlr"
 version = "0.1.2"
 dependencies = [
  "eframe",

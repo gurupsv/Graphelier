@@ -33,7 +33,9 @@ use crate::project::{self, Loaded};
 pub const VERSION: u32 = 2;
 /// The runtime (`graphelier_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 59;
+pub const RUNTIME: u32 = 60;
+/// The first runtime that knows the `GRAPHLR_` names of variables.
+const GRAPHLR_RUNTIME: u32 = 60;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
 #[cfg(test)]
 pub const MANIFEST: &str = "graphelier.workflow.json";
@@ -147,8 +149,8 @@ pub fn schema(names: &Names) -> String {
     SCHEMA.replace(new.schema, names.schema).replace(new.project_format, names.project_format).replace(new.runner_module, names.runner_module)
 }
 
-/// The oldest runner this definition works with: an older one knows neither the `GRELAY_` names of variables nor a
-/// subgraph saved under the new names.
+/// The oldest runner this definition works with: an older one does not know the `GRAPHLR_` names of variables, and one
+/// from before the app's new name cannot read a subgraph saved under the new names.
 fn needed_runtime(g: &Graph, names: &Names) -> u32 {
     let new_child = |path: &str| {
         let at = crate::model::subgraph_dir(g.base_dir.as_deref(), path);
@@ -156,8 +158,10 @@ fn needed_runtime(g: &Graph, names: &Names) -> u32 {
         Names::in_dir(&dir) == Some(&brand::GRAPHELIER)
             || (at.is_file() && crate::safefs::read_text(&at).ok().and_then(|t| json::parse(&t).ok()).is_some_and(|v| v.s("format").starts_with("graphelier-")))
     };
-    let new = g.env.iter().any(|v| v.name.trim().starts_with("GRELAY_"))
-        || g.nodes.iter().any(|n| n.kind == Kind::Subgraph && !n.cfg.subgraph.trim().is_empty() && new_child(n.cfg.subgraph.trim()));
+    if g.env.iter().any(|v| v.name.trim().starts_with("GRAPHLR_")) {
+        return names.runtime.max(GRAPHLR_RUNTIME);
+    }
+    let new = g.nodes.iter().any(|n| n.kind == Kind::Subgraph && !n.cfg.subgraph.trim().is_empty() && new_child(n.cfg.subgraph.trim()));
     if new { names.runtime.max(brand::GRAPHELIER.runtime) } else { names.runtime }
 }
 
@@ -650,6 +654,16 @@ mod tests {
             assert_eq!(x.cfg, y.cfg);
         }
         assert_eq!(crate::export::langgraph_python(a, "x"), crate::export::langgraph_python(b, "x"));
+    }
+
+    #[test]
+    fn a_variable_with_the_new_prefix_asks_for_a_runner_that_knows_it() {
+        let mut g = Graph::default();
+        assert_eq!(needed_runtime(&g, brand::WRITE), brand::WRITE.runtime);
+        for (name, needs) in [("RELAY_X", brand::RELAY.runtime), ("LLM_MODEL", brand::RELAY.runtime), ("GRAPHLR_X", GRAPHLR_RUNTIME)] {
+            g.env = vec![env::EnvVar::new(name, "1", false)];
+            assert_eq!(needed_runtime(&g, &brand::RELAY), needs, "{name}");
+        }
     }
 
     #[test]

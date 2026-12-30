@@ -200,7 +200,7 @@ marker_line = re.compile(r"""^\s*(?:[\w.]*(?:print|println!|printf|log|debug|inf
 def marker_loop(target, before, after):
     """A refusal when one debug marker of a file is written with yet another number. Unlike the count of number-only edits,
     other edits do not reset it: taking the print out and putting it back renumbered is the same loop."""
-    raw = setting("GRELAY_EDIT_REPEAT").strip()
+    raw = setting("GRAPHLR_EDIT_REPEAT").strip()
     limit = int(raw) if raw.isdecimal() else 3
     seen = sys.__dict__.setdefault("_relay_edit_markers", {})
     old = set(before.split("\n"))
@@ -223,9 +223,9 @@ def marker_loop(target, before, after):
 def number_loop(target, before, after):
     """A refusal when this edit is one more in a row that changes only the numbers of the same lines, else None. That is
     the shape of a loop (a debug marker or a value bumped before every rerun): each one changes the file, so nothing else
-    sees that nothing is tried. GRELAY_EDIT_REPEAT (3) such edits are applied; 0 = off. Any other edit of the file starts
+    sees that nothing is tried. GRAPHLR_EDIT_REPEAT (3) such edits are applied; 0 = off. Any other edit of the file starts
     the count again. The counts live as long as the process."""
-    raw = setting("GRELAY_EDIT_REPEAT").strip()
+    raw = setting("GRAPHLR_EDIT_REPEAT").strip()
     limit = int(raw) if raw.isdecimal() else 3
     seen = sys.__dict__.setdefault("_relay_edit_numbers", {})
     shape = lambda s: re.sub(r"\d+", "#", s)

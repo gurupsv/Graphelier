@@ -5,7 +5,7 @@
 //! They are distilled from the tool set of a coding-agent framework by Graphelier's own author (a repository-sandboxed
 //! `build_tools`), so the MIT License covers them too. Each one is a plain `ToolDef`: a single Python function body with no imports of
 //! its own framework, so the exported workflow stays standalone and the user can edit the code in
-//! State & tools. What was kept: the sandbox (everything resolves inside `GRELAY_PROJECT_DIR`, `.git` and
+//! State & tools. What was kept: the sandbox (everything resolves inside `GRAPHLR_PROJECT_DIR`, `.git` and
 //! secrets files are refused), output caps with a hint on how to continue, "did you mean" hints for
 //! wrong paths, a diff that includes new files without touching the real index, and an editor with
 //! text, line and insert modes that catches stale line numbers, tolerates a wrong indentation, keeps
@@ -186,6 +186,18 @@ const SHIPPED: &[(&str, u32, &str)] = &[
     ("code_tests", 10, "e7af58e50803cb76"),
     ("run_shell", 20, "9a9aac15de4b628a"),
     ("git_diff", 12, "ec991fcf50da9e1a"),
+    ("list_dir", 8, "214725a29d381349"),
+    ("read_file", 11, "6f28737c46979d00"),
+    ("grep", 9, "0723718f4a282f40"),
+    ("git_diff", 13, "de5a457ee7ff9a08"),
+    ("edit_file", 12, "9dbce6668bf40843"),
+    ("write_file", 7, "2bd53004e4f7c92e"),
+    ("run_shell", 21, "c969bc578e01fccd"),
+    ("code_explore", 11, "78906e6c48aae41e"),
+    ("code_search", 11, "7f9aeb196bd9248a"),
+    ("code_node", 10, "0e08b727ade15a13"),
+    ("code_calls", 11, "3408a24b2fb273ba"),
+    ("code_tests", 11, "7728086bd05a442e"),
 ];
 
 /// A template as it is in this version of Graphelier.
@@ -330,13 +342,13 @@ pub fn template(label: &str) -> Option<ToolDef> {
         ),
         "Read file" => t(
             "read_file",
-            "Read a project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the GRELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path). To read several places in ONE call, pass `ranges` instead of start_line / end_line: up to 8 entries, each `path`, `path:start` or `path:start-end`, of one file or several (with `path` given, `start-end` alone means that file). Each comes under a `=== entry ===` heading and they share one size limit; what did not fit is listed so you can ask for it.",
+            "Read a project file with line numbers (1-indexed, inclusive). Each row is `<number>→<file text>`: everything after the first → is the exact line, indentation included; never copy the number or the arrow into an edit. Without end_line you get 300 lines from start_line, at most 400 per call (end_line=-1 means to the end of the file, still capped at one window). Read small files whole in one call. If the output hits the size limit it stops at a line boundary and tells you where to continue. Binary files and secrets files (.env, *.pem, ...) are not shown. Use it instead of cat, head, tail or sed -n in a shell: the lines are numbered, which editing needs. It also reads the folders the GRAPHLR_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path). To read several places in ONE call, pass `ranges` instead of start_line / end_line: up to 8 entries, each `path`, `path:start` or `path:start-end`, of one file or several (with `path` given, `start-end` alone means that file). Each comes under a `=== entry ===` heading and they share one size limit; what did not fit is listed so you can ask for it.",
             "path: str = \"\", start_line: int = 1, end_line: int = 0, ranges: list[str] | None = None",
             compose(&[PRELUDE, READ_ROOTS, FINDER, include_str!("tooltpl/read_file.py")]),
         ),
         "Search files (grep)" => t(
             "grep",
-            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files, secrets files and other git worktrees of the project (other branches) are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the GRELAY_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
+            "Regex search of file contents under ONE project path (Python regex syntax). Returns file:line:text for at most 60 hits: narrow the pattern, path or glob when it was cut off. `path` is a folder or a single file. `glob` filters files by name (*.py, *.{ts,tsx}) or, when it contains /, by path (src/**/*.py). Build and dependency folders (node_modules, build, target, ...), lock files, binary files, secrets files and other git worktrees of the project (other branches) are skipped. `context` adds that many surrounding lines (at most 5) around each hit, which saves a read. Use it instead of grep or rg in a shell. It also reads the folders the GRAPHLR_READ_ROOTS variable names, such as dependency sources (give an absolute or ~ path).",
             "pattern: str, path: str = \".\", glob: str = \"*\", context: int = 0",
             compose(&[PRELUDE, READ_ROOTS, WORKTREE, FINDER, include_str!("tooltpl/grep.py")]),
         ),
@@ -473,7 +485,7 @@ mod tests {
             assert!(is_py_ident(&t.name), "{}", t.name);
             assert!(!t.description.contains('\n') && !t.description.contains("\"\"\"") && !t.description.ends_with('"'), "{}: the description goes into a docstring", t.name);
             assert!(!t.params.trim().is_empty() && t.returns == "str", "{}", t.name);
-            assert!(t.code.contains("GRELAY_PROJECT_DIR"), "{}: works in the project directory like the built-in tools", t.name);
+            assert!(t.code.contains("GRAPHLR_PROJECT_DIR"), "{}: works in the project directory like the built-in tools", t.name);
             assert!(t.code.contains("def run():") && t.code.trim_end().ends_with("return f\"error: {type(e).__name__}: {e}\""), "{}: failures are returned, never raised", t.name);
             assert!(t.code.lines().all(|l| !l.starts_with('\t')), "{}: spaces only", t.name);
         }
@@ -499,10 +511,15 @@ mod tests {
         assert_eq!(g.tools.len(), 13);
         assert_eq!(g.tools[12].name, "read_file_2");
         g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into()];
-        assert!(g.agents_use_project_dir(), "a project tool needs GRELAY_PROJECT_DIR");
+        assert!(g.agents_use_project_dir(), "a project tool needs GRAPHLR_PROJECT_DIR");
         assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string()]);
         g.node_mut(agent).unwrap().cfg.tools = vec!["list_dir".into(), "edit_file".into()];
         assert_eq!(g.project_dir_tools(), vec!["list_dir".to_string(), "edit_file".into()]);
+        // a tool of the user's own, whichever name it reads
+        for (name, asks) in [("GRAPHLR_PROJECT_DIR", true), ("RELAY_PROJECT_DIR", true), ("MY_DIR", false)] {
+            g.tools[0].code = format!("return os.environ.get(\"{name}\")");
+            assert_eq!(g.project_dir_tools().contains(&"list_dir".to_string()), asks, "{name}");
+        }
         // a tool that does not look at the project directory does not ask for one
         let mut h = crate::model::Graph::default();
         let a = h.add_node(Kind::Agent, egui::pos2(0.0, 0.0));

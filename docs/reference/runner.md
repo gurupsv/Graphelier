@@ -41,5 +41,5 @@ instead of the app, see [How Graphelier and the runner fit together](../guide/ho
 
 ## Log length
 
-Runs log 600 characters of each text unless the environment variable `GRELAY_EVENT_CHARS` says otherwise (0 means
+Runs log 600 characters of each text unless the environment variable `GRAPHLR_EVENT_CHARS` says otherwise (0 means
 everything). See [Environment variables](environment.md#graphelier-and-its-runner).

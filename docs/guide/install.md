@@ -23,7 +23,7 @@ The files are on the [releases page](https://github.com/gurupsv/Graphelier/relea
 | --- | --- | --- |
 | Mac with Apple silicon | `Graphelier-<version>-macos-arm64.pkg` (0.1.1 and later) | Open it and follow the steps. It puts Graphelier into *Applications*. |
 | Mac with Apple silicon | `Graphelier-<version>-macos-arm64.zip` | Open it in Finder and drag Graphelier into *Applications*. |
-| Windows (x64) | `Graphelier-<version>-windows-x64.zip` | Unpack it and start `grelay.exe`. |
+| Windows (x64) | `Graphelier-<version>-windows-x64.zip` | Unpack it and start `graphlr.exe`. |
 
 The downloads are not signed by a registered developer yet, so your system warns you the first time. Go on only if the file came
 from the page above:
@@ -44,14 +44,14 @@ Clone or download the repository, then open a terminal in its folder. Every comm
 cargo build --release
 ```
 
-The first build takes a few minutes. The program is `target/release/grelay`. Start it with:
+The first build takes a few minutes. The program is `target/release/graphlr`. Start it with:
 
 ```bash
-target/release/grelay
+target/release/graphlr
 ```
 
 The window opens. To open a LangGraph file or a workflow folder at start-up, give its path after the command, such as
-`target/release/grelay path/to/graph.py`. See the [command line](../reference/command-line.md) for the other commands.
+`target/release/graphlr path/to/graph.py`. See the [command line](../reference/command-line.md) for the other commands.
 
 To make a packaged app for your own use, see [Building release binaries](../building.md).
 

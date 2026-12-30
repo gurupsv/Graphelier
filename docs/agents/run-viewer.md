@@ -48,7 +48,7 @@ environment, which is just the `LANGFUSE_*` and proxy variables of the workflow 
 documents the contract and reads it into `RunEntry` / `RunReport` (every field optional, wrong types skipped, counts
 capped). The viewer header has Source, a range (Last 24 hours default / week / month: `Range`, `Query::from_unix`) and
 **All traces** (`Query::workflow`, default off). Traces of a workflow carry the tag `graphelier-workflow:<name>` (`relay-workflow:<name>` before the rename; each tag is asked for in a request of its own and the answers are merged):
-`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Graphelier passes `GRELAY_WORKFLOW`
+`graphelier_run.langfuse_metadata` (runtime 29) sets `config["metadata"]["langfuse_tags"]`; Graphelier passes `GRAPHLR_WORKFLOW`
 (`runview::run_env`) so imported graphs get it too. A trace is shown under the name in its tag, never the tab's
 (`RunReport::workflow`, empty without a tag); its title comes from the input, else from the task keys of the output (a
 retried run has no input). The script maps LangGraph spans to passes (children of the root

@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-BIN=grelay
+BIN=graphlr
 APP_NAME=Graphelier
 
 # --- configuration (environment; nothing here is a hidden default of the app) -----------------
@@ -43,10 +43,10 @@ Targets (default: host, the platform this script runs on):
   macos-universal   Graphelier.app (arm64 + x86_64), zip and pkg       needs a Mac
   macos-arm64       Graphelier.app, Apple Silicon only                  needs a Mac
   macos-x64         Graphelier.app, Intel only                          needs a Mac
-  linux-x64         grelay + README, tar.gz        (glibc >= $LINUX_GLIBC when built with zig)
-  linux-arm64       grelay + README, tar.gz
-  windows-x64       grelay.exe + README, zip
-  windows-arm64     grelay.exe + README, zip
+  linux-x64         graphlr + README, tar.gz        (glibc >= $LINUX_GLIBC when built with zig)
+  linux-arm64       graphlr + README, tar.gz
+  windows-x64       graphlr.exe + README, zip
+  windows-arm64     graphlr.exe + README, zip
   macos | linux | windows   every architecture of that platform
   all               macos + linux + windows
   host              the platform and architecture you are on
@@ -269,7 +269,7 @@ bin_path() { # triple
 # --- packaging ---------------------------------------------------------------------------------
 STAGE=""
 make_stage() {
-  STAGE="$(mktemp -d "${TMPDIR:-/tmp}/grelay-dist.XXXXXX")"
+  STAGE="$(mktemp -d "${TMPDIR:-/tmp}/graphlr-dist.XXXXXX")"
 }
 cleanup() { [ -z "$STAGE" ] || rm -rf "$STAGE"; }
 trap cleanup EXIT
@@ -505,7 +505,7 @@ VERSION="$(release_version)"
 [ -n "$VERSION" ] || die "could not read the version from Cargo.toml"
 # The app compiles this in (brand::APP_VERSION), so the binary, its archive and the bundle agree.
 export GRAPHELIER_VERSION="$VERSION"
-RESULTS="$(mktemp "${TMPDIR:-/tmp}/grelay-results.XXXXXX")"
+RESULTS="$(mktemp "${TMPDIR:-/tmp}/graphlr-results.XXXXXX")"
 trap 'cleanup; rm -f "$RESULTS"' EXIT
 
 # Release binaries are stripped (see compile()); this is done through the environment rather

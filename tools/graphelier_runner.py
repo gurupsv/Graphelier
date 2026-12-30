@@ -31,7 +31,7 @@ Detail events (from a LangChain callback handler, only for work done directly in
                                whole reply, of which `reasoning_tokens` were thinking. Both only when reported;
                                `cleared`: how many old tool results context editing replaced in what was sent)
     {"event": "llm_token", "node": "ident", "text": "..."}   a piece of a reply while it is still arriving, sent in small
-                               batches; the whole answer still comes with `llm_end`. GRELAY_STREAM_TOKENS=0 turns it off
+                               batches; the whole answer still comes with `llm_end`. GRAPHLR_STREAM_TOKENS=0 turns it off
     {"event": "llm_error" | "tool_error", "node": "ident", "message": "..."}
     {"event": "tool_start", "node": "ident", "tool": "name", "input": "...", "id": "run id"}
     {"event": "tool_end", "node": "ident", "tool": "name", "ms": 12, "output": "...", "id": "run id",
@@ -41,7 +41,7 @@ Detail events (from a LangChain callback handler, only for work done directly in
     {"event": "custom", "data": ...}   what a node published with `get_stream_writer()(..)`; `node` when known
 `node` is the top-level graph node the work happened in (also for agents that run an inner graph). The `llm_*` and
 `tool_*` events of a sub-agent (an `ask_*` tool) also carry `agent` (its ident) and `via` (the `id` of the ask call).
-Text is clipped to 600 characters (the system / user prompts of `llm_start`: 20 000) unless GRELAY_EVENT_CHARS says
+Text is clipped to 600 characters (the system / user prompts of `llm_start`: 20 000) unless GRAPHLR_EVENT_CHARS says
 otherwise (0 = not clipped; Graphelier sets that for its own runs). The UI treats all of these as optional.
 
 Control commands (stdin). A line starting with the control character U+001E carries one JSON object; every other
@@ -55,15 +55,15 @@ With --step the run is held before its first step. With --serve the process stay
 and waits for `retry` commands (it ends when stdin closes).
 
 Everything the user's code prints goes to stderr, so stdout carries events only.
-With --mock (or GRELAY_MOCK_LLM=1) `init_chat_model` returns an offline fake model, so a workflow
+With --mock (or GRAPHLR_MOCK_LLM=1) `init_chat_model` returns an offline fake model, so a workflow
 can be exercised without API keys.
-With GRELAY_OPENAI_RESPONSES=1 `init_chat_model` adds `use_responses_api=True` for OpenAI and Azure OpenAI models
+With GRAPHLR_OPENAI_RESPONSES=1 `init_chat_model` adds `use_responses_api=True` for OpenAI and Azure OpenAI models
 (unless the code sets it itself), so they use the Responses API instead of Chat Completions. Models the code
 builds some other way (for example `ChatOpenAI(...)` directly) are not touched.
 
 Observability: when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are both set (and `langfuse` is
 installed) every run is traced to Langfuse through its LangChain callback handler. LANGFUSE_BASE_URL
-(or the older LANGFUSE_HOST) selects a self-hosted instance. Set GRELAY_LANGFUSE=0 to switch it off.
+(or the older LANGFUSE_HOST) selects a self-hosted instance. Set GRAPHLR_LANGFUSE=0 to switch it off.
 A server that accepts no connection within a few seconds is named and the run goes on without tracing.
 Traces are flushed before the process exits. Status lines go to stderr, never to stdout.
 """
@@ -196,7 +196,7 @@ class Control:
 
 def supports_controls(app):
     """True when checkpoints can be streamed and the graph has (or can be given) a checkpointer."""
-    if os.environ.get("GRELAY_CHECKPOINTS") == "0":
+    if os.environ.get("GRAPHLR_CHECKPOINTS") == "0":
         return False
     try:
         import typing
@@ -230,8 +230,8 @@ def run_once(app, cmd, config, ctl, controls, info):
     from langgraph.types import Command
 
     # `messages` makes models stream, so the tracer can send their replies as they arrive (`llm_token`);
-    # GRELAY_STREAM_TOKENS=0 turns it off (OpenAI-compatible servers on a custom base URL then report no token usage).
-    stream = os.environ.get("GRELAY_STREAM_TOKENS", "") != "0"
+    # GRAPHLR_STREAM_TOKENS=0 turns it off (OpenAI-compatible servers on a custom base URL then report no token usage).
+    stream = os.environ.get("GRAPHLR_STREAM_TOKENS", "") != "0"
     modes = ["updates", "values"] + (["checkpoints"] if controls else []) + (["messages"] if stream else []) + ["custom"]
     info.failed = False
     # State lookups ask for the thread's newest checkpoint; `config` may name an older one to fork from.
@@ -339,7 +339,7 @@ def main():
     args = ap.parse_args()
     ctl = Control(args.step)
     if _scrubber.pii:  # streamed text arrives in pieces, which a redactor cannot check: the answer comes once, cleaned
-        os.environ["GRELAY_STREAM_TOKENS"] = "0"
+        os.environ["GRAPHLR_STREAM_TOKENS"] = "0"
     # Checkpoints hold raw state the scrubber has not seen: Graphelier's own runs keep them in memory, never in a store.
     if os.environ.pop("CACHE_URL", "").strip() not in ("", "memory"):
         print("CACHE_URL is not used by runs started in Graphelier (cached results stay in memory); it applies to the project's own runner and the exported module", file=sys.stderr)
@@ -347,16 +347,16 @@ def main():
         print("CHECKPOINT_URL is not used by runs started in Graphelier (checkpoints stay in memory); it applies to the project's own runner and the exported module", file=sys.stderr)
 
     try:
-        if args.mock or os.environ.get("GRELAY_MOCK_LLM"):
+        if args.mock or os.environ.get("GRAPHLR_MOCK_LLM"):
             install_mock_llm()
-        elif os.environ.get("GRELAY_OPENAI_RESPONSES") == "1":
+        elif os.environ.get("GRAPHLR_OPENAI_RESPONSES") == "1":
             install_responses_api()
         graphelier_run.track_publishers()
         mod = load_module(args.module)
         name, app = find_graph(mod)
         controls = supports_controls(app)
         emit(event="start", graph=name, controls=controls)
-        if not (args.mock or os.environ.get("GRELAY_MOCK_LLM")):
+        if not (args.mock or os.environ.get("GRAPHLR_MOCK_LLM")):
             warn_unreachable_models()
         config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "graphelier"}}
         callbacks = langfuse_callbacks(_scrubber)

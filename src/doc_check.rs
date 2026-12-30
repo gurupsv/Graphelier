@@ -110,17 +110,18 @@ const IN_CODE: [&str; 26] = [
     "_relay_locks", "_relay_edit_", "_relay_shell_", "_relay_codegraph_", "relay-index-", "\"relay.\"",
 ];
 
-/// The parts of `line` that say "relay" (not "grelay") and are not one of `allowed`.
+/// Does `line` say "relay" in another way than those `allowed`? "grelay", the command and prefix before `graphlr`, never is.
 fn old_name(line: &str, allowed: &[&[&str]]) -> bool {
+    if line.to_lowercase().contains("grelay") {
+        return true;
+    }
     let mut line = line.to_string();
     let mut all: Vec<&str> = allowed.concat();
     all.sort_by_key(|a| std::cmp::Reverse(a.len()));
     for a in all {
         line = line.replace(a, " ");
     }
-    let low = line.to_lowercase();
-    let found = low.match_indices("relay").any(|(i, _)| !low[..i].ends_with('g'));
-    found
+    line.to_lowercase().contains("relay")
 }
 
 /// The app was called Relay (`docs/RENAME_PLAN.md`). A place that needs the old name goes through `brand.rs`; a new one
@@ -154,6 +155,7 @@ fn the_old_name_is_only_where_it_is_needed() {
 #[test]
 fn the_old_name_is_told_from_the_new_one() {
     let bad = |l: &str| old_name(l, &[&IN_TEXT]);
-    assert!(bad("Relay is an app") && bad("run relay --dump") && bad("set RELAY_MODEL") && bad("a grelay and a Relay"));
-    assert!(!bad("run grelay, set GRELAY_MODEL") && !bad("it was called Relay before; ~/.relay stays"));
+    assert!(bad("Relay is an app") && bad("run relay --dump") && bad("set RELAY_MODEL") && bad("a graphlr and a Relay") && bad("run grelay --dump") && bad("set GRELAY_MODEL"));
+    assert!(old_name("set GRELAY_MODEL", &[&IN_TEXT, &IN_CODE]), "allowing RELAY_ in code does not let GRELAY_ through");
+    assert!(!bad("run graphlr, set GRAPHLR_MODEL") && !bad("it was called Relay before; ~/.relay stays"));
 }

@@ -241,8 +241,8 @@ fn name_list(g: &Graph, pred: impl Fn(&Node) -> bool) -> String {
 const LANGFUSE_HELPER: &str = r#"
 
 def _langfuse_callbacks() -> list:
-    """The Langfuse handler when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set (GRELAY_LANGFUSE=0 turns it off)."""
-    if (os.environ.get("GRELAY_LANGFUSE") or os.environ.get("RELAY_LANGFUSE")) == "0":
+    """The Langfuse handler when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set (GRAPHLR_LANGFUSE=0 turns it off)."""
+    if (os.environ.get("GRAPHLR_LANGFUSE") or os.environ.get("RELAY_LANGFUSE")) == "0":
         return []
     if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
         return []
@@ -807,7 +807,7 @@ mod authoring_tests {
         assert!(py.contains("@tool\ndef bash(command: str, timeout: int = 60) -> str:"), "{py}");
         assert!(py.contains("tools=[bash]"), "{py}");
         assert!(py.contains("import os\n") && py.contains("from langchain_core.tools import tool"), "{py}");
-        assert!(py.contains("cwd=root") && py.contains("GRELAY_PROJECT_DIR"), "{py}");
+        assert!(py.contains("cwd=root") && py.contains("GRAPHLR_PROJECT_DIR"), "{py}");
         for n in g.nodes.iter_mut() {
             n.cfg.tools.clear();
         }

@@ -3,13 +3,13 @@ import re
 
 
 def setting(name):
-    """An environment variable of these tools (GRELAY_...). Its earlier name, RELAY_..., still works."""
-    return os.environ.get(name) or os.environ.get(name[1:], "")
+    """An environment variable of these tools (GRAPHLR_...). Its earlier name, RELAY_..., still works."""
+    return os.environ.get(name) or os.environ.get("RELAY_" + name.split("_", 1)[1], "")
 
 
-# Every project tool works inside one folder: GRELAY_PROJECT_DIR (Graphelier sets it to the folder of the saved
+# Every project tool works inside one folder: GRAPHLR_PROJECT_DIR (Graphelier sets it to the folder of the saved
 # workflow), else the folder the process runs in. This is a guard rail, not a security boundary.
-root = os.path.realpath(setting("GRELAY_PROJECT_DIR") or os.getcwd())
+root = os.path.realpath(setting("GRAPHLR_PROJECT_DIR") or os.getcwd())
 secret_names = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.p8", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account*.json")
 public_endings = (".example", ".sample", ".template", ".dist", ".defaults", ".pub", ".tmpl")
 skip_dirs = {".git", ".relay", ".graphelier", ".codegraph", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".idea", ".build", "DerivedData", "Pods"}
@@ -22,7 +22,7 @@ def is_settings(full):
     if "settings.json" not in os.path.basename(full).lower():
         return False
     env = os.environ.get
-    folders = [env("GRELAY_CONFIG_DIR"), env("RELAY_CONFIG_DIR")]
+    folders = [env("GRAPHLR_CONFIG_DIR"), env("RELAY_CONFIG_DIR")]
     for app in ("Graphelier", "Relay"):
         folders += [f"~/.{app.lower()}", f"~/Library/Application Support/{app}", os.path.join(env("XDG_CONFIG_HOME") or "~/.config", app.lower()), env("APPDATA") and os.path.join(env("APPDATA"), app)]
     return os.path.dirname(full).lower() in {os.path.realpath(os.path.expanduser(d)).lower() for d in folders if d}

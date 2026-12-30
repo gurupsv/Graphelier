@@ -21,8 +21,8 @@ Environment (no value is hard coded here): every variable the workflow needs com
 process that starts this runner (in CI: `env:` / secrets of the job) and is handed to the workflow (its tools and
 nodes read os.environ). That covers the variables listed in the definition's `env` table, the ones that name a
 model ($LLM_MODEL ...), the API key of each provider in use, LLM_TIMEOUT / LLM_MAX_RETRIES / LLM_REASONING_EFFORT, LANGFUSE_*,
-GRELAY_PROJECT_DIR (the folder the file tools work in; the current folder when unset), GRELAY_MOCK_LLM=1,
-GRELAY_OPENAI_RESPONSES=1, GRELAY_LANGFUSE=0. The process environment wins; a non-secret value written in the
+GRAPHLR_PROJECT_DIR (the folder the file tools work in; the current folder when unset), GRAPHLR_MOCK_LLM=1,
+GRAPHLR_OPENAI_RESPONSES=1, GRAPHLR_LANGFUSE=0. The process environment wins; a non-secret value written in the
 definition's `env` table is only a default for a variable that is not set. A listed secret that is not set, or a
 model or key that is missing, stops `run` and `validate` before anything starts (except with --mock).
 
@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 59  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 60  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -64,12 +64,12 @@ EXIT_FAILED, EXIT_BAD, EXIT_HUMAN, EXIT_TIMEOUT = 1, 2, 3, 4
 
 
 def alias_env(env):
-    """Give each `RELAY_X` / `GRELAY_X` variable of `env` its other name too, so that code which knows only one of them works.
-    The new name (GRELAY_) wins, unless it is empty and the old one is not (brand::lookup). Returns `env`."""
-    for name in [k for k in env if k.startswith(("RELAY_", "GRELAY_"))]:
+    """Give each `RELAY_X` / `GRAPHLR_X` variable of `env` its other name too, so that code which knows only one of them works.
+    The new name (GRAPHLR_) wins, unless it is empty and the old one is not (brand::lookup). Returns `env`."""
+    for name in [k for k in env if k.startswith(("RELAY_", "GRAPHLR_"))]:
         rest = name.split("_", 1)[1]
-        value = env.get("GRELAY_" + rest) or env.get("RELAY_" + rest) or ""
-        env["GRELAY_" + rest] = env["RELAY_" + rest] = value
+        value = env.get("GRAPHLR_" + rest) or env.get("RELAY_" + rest) or ""
+        env["GRAPHLR_" + rest] = env["RELAY_" + rest] = value
     return env
 
 
@@ -924,8 +924,8 @@ def _sections(state, items):
 
 @lru_cache(maxsize=None)
 def _shared_file(name: str) -> str:
-    """The text of the shared instructions file, which must be inside GRELAY_PROJECT_DIR (else the current folder)."""
-    root = os.path.realpath(os.environ.get("GRELAY_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
+    """The text of the shared instructions file, which must be inside GRAPHLR_PROJECT_DIR (else the current folder)."""
+    root = os.path.realpath(os.environ.get("GRAPHLR_PROJECT_DIR") or os.environ.get("RELAY_PROJECT_DIR") or os.getcwd())
     path = os.path.realpath(os.path.join(root, name))
     up = os.path.relpath(path, root)
     if up == ".." or up.startswith(".." + os.sep):
@@ -2506,14 +2506,14 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro, loop=None):
-        raw = (os.environ.get("GRELAY_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
+        raw = (os.environ.get("GRAPHLR_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
         try:
             seconds = float(raw) if raw else None  # unset: no timeout of our own
         except ValueError:
             seconds = 0
         if seconds is not None and not seconds > 0:
             coro.close()
-            raise ValueError(f"MCP server {name}: GRELAY_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
+            raise ValueError(f"MCP server {name}: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
         async def limited():
             clock = asyncio.get_running_loop().time
@@ -2525,7 +2525,7 @@ def _mcp_tools(name, server):
                 late = seconds is not None and clock() - started >= seconds
                 if not late and not isinstance(e, asyncio.TimeoutError):
                     raise
-                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRELAY_MCP_TIMEOUT)") from None
+                raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRAPHLR_MCP_TIMEOUT)") from None
 
         if loop is not None:  # a kept session lives on its own loop
             return asyncio.run_coroutine_threadsafe(limited(), loop).result()
@@ -3433,8 +3433,8 @@ class Scrubber:
             if (k in secret_names or any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) and len(v.strip()) >= 4:
                 vals.append(v)
         # the guardrails' kinds of personal data: the variable, the nodes of the definition, and (runs started in Graphelier,
-        # which have no definition here) GRELAY_PII_REDACT, which the app fills from the nodes
-        named = [os.environ.get(k, "") for k in ("LLM_PII_TYPES", "GRELAY_PII_REDACT")]
+        # which have no definition here) GRAPHLR_PII_REDACT, which the app fills from the nodes
+        named = [os.environ.get(k, "") for k in ("LLM_PII_TYPES", "GRAPHLR_PII_REDACT")]
         named += [t for n in (d.nodes if d is not None else []) for t in n.cfg.get("pii_types", [])]
         return cls(vals, [t.strip() for part in named for t in part.split(",") if t.strip()])
 
@@ -3521,10 +3521,10 @@ def _clip(value, limit=600):
 
 
 def _event_chars(default=600):
-    """How much of a prompt, reply, tool input or output an event carries: `GRELAY_EVENT_CHARS` (0 = all of it),
+    """How much of a prompt, reply, tool input or output an event carries: `GRAPHLR_EVENT_CHARS` (0 = all of it),
     else `default`. A value that is not a number counts as unset. Graphelier sets 0 for its own runs."""
     try:
-        return max(0, int(os.environ.get("GRELAY_EVENT_CHARS", "").strip()))
+        return max(0, int(os.environ.get("GRAPHLR_EVENT_CHARS", "").strip()))
     except ValueError:
         return default
 
@@ -4019,7 +4019,7 @@ def responses_wrapper(real):
 
 
 def install_responses_api():
-    """GRELAY_OPENAI_RESPONSES=1: OpenAI models made with init_chat_model use the Responses API."""
+    """GRAPHLR_OPENAI_RESPONSES=1: OpenAI models made with init_chat_model use the Responses API."""
     import langchain.chat_models as chat_models
 
     chat_models.init_chat_model = responses_wrapper(chat_models.init_chat_model)
@@ -4089,14 +4089,14 @@ def warn_unreachable_models():
 def langfuse_callbacks(scrub=None):
     """The Langfuse LangChain handler when it is configured, else []. Never raises. With guardrails on, `scrub` also
     cleans what is sent to Langfuse; if that cannot be set up, nothing is traced."""
-    if os.environ.get("GRELAY_LANGFUSE") == "0":
+    if os.environ.get("GRAPHLR_LANGFUSE") == "0":
         return []
     if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")):
         return []
     # Checked first: the exporter would retry for the whole run and only say that a batch of "spans" failed.
     problem = server_problem(os.environ.get("LANGFUSE_BASE_URL") or os.environ.get("LANGFUSE_HOST") or "https://cloud.langfuse.com")
     if problem:
-        print(f"Langfuse tracing is off for this run: {problem}. Check the network or LANGFUSE_BASE_URL; GRELAY_LANGFUSE=0 turns tracing off.", file=sys.stderr)
+        print(f"Langfuse tracing is off for this run: {problem}. Check the network or LANGFUSE_BASE_URL; GRAPHLR_LANGFUSE=0 turns tracing off.", file=sys.stderr)
         return []
     try:
         from langfuse.langchain import CallbackHandler
@@ -4119,8 +4119,8 @@ def langfuse_callbacks(scrub=None):
 
 def langfuse_metadata(name=None):
     """Run config metadata the Langfuse handler turns into trace tags: `graphelier` and `graphelier-workflow:<name>` (the Run
-    viewer lists a workflow's traces by that tag). `name` is the definition's; GRELAY_WORKFLOW (set by Graphelier) wins."""
-    name = os.environ.get("GRELAY_WORKFLOW") or name
+    viewer lists a workflow's traces by that tag). `name` is the definition's; GRAPHLR_WORKFLOW (set by Graphelier) wins."""
+    name = os.environ.get("GRAPHLR_WORKFLOW") or name
     return {"langfuse_tags": ["graphelier"] + ([f"graphelier-workflow:{name}"] if name else [])}
 
 
@@ -4262,7 +4262,7 @@ def cmd_run(args):
     d = load_definition(args.workflow)
     for w in d.warnings:
         print(f"warning: {w}", file=sys.stderr)
-    mock = args.mock or bool(os.environ.get("GRELAY_MOCK_LLM"))
+    mock = args.mock or bool(os.environ.get("GRAPHLR_MOCK_LLM"))
     probs = problems_of(d, check_env=not mock)
     if probs:
         print(f"{d.name}: {len(probs)} problem(s) stop the run:", file=sys.stderr)
@@ -4274,7 +4274,7 @@ def cmd_run(args):
     env = environment(d)
     applied = [k for k in env if k not in os.environ]
     os.environ.update({k: env[k] for k in applied})  # defaults written in the definition; everything else is already in the process environment
-    listed = sum(1 for k in applied if not (k.startswith("GRELAY_") and k[1:] in applied))  # one with two names counts once
+    listed = sum(1 for k in applied if not (k.startswith("GRAPHLR_") and "RELAY_" + k.split("_", 1)[1] in applied))  # one with two names counts once
     if not mock:
         for note in env_notes(d):
             print(f"warning: {note}", file=sys.stderr)
@@ -4311,7 +4311,7 @@ def cmd_run(args):
     try:
         if mock:
             install_mock_llm()
-        elif os.environ.get("GRELAY_OPENAI_RESPONSES") == "1":
+        elif os.environ.get("GRAPHLR_OPENAI_RESPONSES") == "1":
             install_responses_api()
         if not mock:
             warn_unreachable_models()
@@ -4410,7 +4410,7 @@ def show(text):
 
 def cmd_validate(args):
     d = load_definition(args.workflow)
-    mock = args.mock or bool(os.environ.get("GRELAY_MOCK_LLM"))
+    mock = args.mock or bool(os.environ.get("GRAPHLR_MOCK_LLM"))
     probs = problems_of(d, check_env=not mock)
     for w in d.warnings + ([] if mock else env_notes(d)):
         show(f"warning: {w}")

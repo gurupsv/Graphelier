@@ -278,7 +278,7 @@ impl App {
                 kit::hint(ui, "The export keeps names, non-secret values and choices, and leaves every secret value out. Share that one.");
             }
             None => {
-                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set GRELAY_CONFIG_DIR to a folder you own.");
+                kit::hint(ui, "No settings folder was found on this system, so nothing can be kept between sessions. Set GRAPHLR_CONFIG_DIR to a folder you own.");
             }
         }
         kit::separator(ui);
