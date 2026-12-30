@@ -139,7 +139,8 @@ an older name keeps using its old folder; see [Upgrading from the earlier name](
 itself in git.
 
 - **Open** shows a saved run as if it had just run.
-- **Compare** measures the run on screen against it: totals, per node and final state.
+- **Compare** measures the run on screen against it: totals, per node and final state. A node's time leaves out the time it
+  waited for your reply, so a slow answer does not read as a slower node; the total time still counts the wait.
 - **Delete** removes ticked runs from the disk for good.
 - **Timeline** draws one lane per node with its executions, calls and errors. Time spent waiting for you has its own colour. Click a
   bar to open it in the log.

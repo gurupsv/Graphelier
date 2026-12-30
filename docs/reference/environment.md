@@ -10,8 +10,12 @@ Every variable Graphelier, its runner and its exported code read. How to set the
 wins. Versions 0.1.0 to 0.1.4 used another prefix, which is not read any more: see [Upgrading](../guide/upgrading.md). A Python
 module only knows the names of the version that exported it: export it again to use the new ones.
 
-*Add variable…* in **State & tools > Environment** offers most of these as presets, such as *Fallback models*, *Summarise long
-conversations* and *Durable checkpoints*.
+*Add variable…* in **State & tools > Environment** offers these as presets, such as *Fallback models*, *Summarise long
+conversations* and *Durable checkpoints*. Every `GRAPHLR_…` variable here is offered except these, which are read when
+Graphelier starts, are set by Graphelier itself, or are switches kept out on purpose (type them by hand if you need them):
+`GRAPHLR_RUN_MODE`, `GRAPHLR_UPDATE_CHECK`, `GRAPHLR_CONFIG_DIR`, `GRAPHLR_PROJECT_DIR`, `GRAPHLR_SHELL_POLICY` (`off` turns
+off the shell guard) and `GRAPHLR_SHELL_KEEP_ENV` (variables the shell commands may see). A test keeps this list and the
+presets in step.
 
 ## Models and agents
 
@@ -54,7 +58,7 @@ These apply to every agent. LLM routers use the same request options.
 
 | Variable | What it sets |
 | --- | --- |
-| `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Graphelier. Postgres is untested. |
+| `CHECKPOINT_URL` | [Durable checkpoints](../guide/projects.md#checkpoints-that-survive-a-restart). Ignored by runs started in Graphelier. Postgres is tested (PostgreSQL 18). |
 | `CACHE_URL` | Where cached node results are kept: `sqlite:cache.db` (needs `langgraph-checkpoint-sqlite`) or `redis://…` (needs `redis`). Workflows can share one: each gets only its own results, and starts afresh after any edit. A changed environment variable, or a changed file the workflow reads, does not clear old results. A Redis server that does not answer is ignored, and nothing is cached. Unset: in memory. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on Langfuse tracing. |
 | `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |

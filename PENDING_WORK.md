@@ -5,35 +5,7 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 `docs/agents/gaps.md` describes limits of the current behaviour.
 
-## 1. Do first: protect and check what exists
-
-### P69. The restart after a real update
-* **Why:** updating 0.1.1 to 0.1.2 with the button works (29 December 2026). The automatic restart that was added afterwards was tried
-  only with a stand-in for the installer. It runs in the version you update *from*, so the first real one is the update after the
-  release that contains it.
-* **What:** at that update, check that Graphelier restarts by itself with the same workflows open.
-* **Where:** `src/update.rs`.
-
-### P45. Search India's own trademark register for "Graphelier"
-* **Why:** the US, EU, WIPO and other registers in TMview have no such mark (29 December 2026, `docs/RENAME_PLAN.md`). India's
-  copy there ends on 4 May 2026 and looks incomplete, so India is not settled. Another rename gets harder with every release.
-* **What:** search `graphelier`, `graphel` and `grafel` in classes 9 and 42 (a person has to: it needs a code sent by email or
-  phone, and a captcha). Ask a trademark lawyer before registering the name, selling, or marketing in France ("Graphélie").
-* **Where:** https://tmrsearch.ipindia.gov.in/tmrpublicsearch/; outside the code.
-
 ## 2. Unverified paths
-
-### P5. Postgres checkpoints
-* **Why:** `CHECKPOINT_URL=postgresql://…` is documented but has never run.
-* **What:** run the resume test with `GRAPHLR_TEST_POSTGRES_URL` set. Needs a Postgres server and two packages.
-* **Where:** resume test in `src/runner.rs`; `_checkpointer` in `src/nodegen.rs` and `tools/graphelier_run.py`.
-
-### P6. LangGraph Server: `dev` and `build`
-* **Why:** neither has been run. A built image may leave out `graphelier.workflow.json`, which is outside the one dependency
-  folder (`./runner`), so the server would fail to load the graph.
-* **What:** install `langgraph-cli`, run both, fix the generated `langgraph.json`. Then decide on auth, store and
-  durable checkpointer settings.
-* **Where:** `src/ci.rs`, `runner/graph.py` as written by it.
 
 ### P40. Appearance on Windows and Linux
 * **Why:** Light / Dark / Auto was checked in the running app on macOS and works (29 December 2026). Windows and Linux were not tried.
@@ -97,13 +69,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
 
-### P81. Waiting for a person counts as a node's own time
-* **Why:** the Run tab's timeline shows the wait apart, but *Compare* adds it to the node's time (a slow answer reads as a slower
-  node) and the Run viewer shows it in the pass's duration ("14s, Done").
-* **What:** take the wait out of `NodeSum::seconds` and show it apart in the Run viewer; decide the same for a run's total time.
-* **Where:** `LogGroup::waits_from` (`src/runview.rs`) has the figure; `summary` in `src/runreport.rs`, `from_run` in
-  `src/rundash/report.rs`.
-
 ### P82. Tints: a weak hover shade, and runs not looked at
 * **Why:** white text on the hovered red button in dark Violet has a contrast of 4.38:1; the aim is 4.5:1. In dark Apricot the error
   red and the accent orange are close for people with red-green colour blindness.
@@ -116,6 +81,18 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   The font list and the system font were only tried on macOS.
 * **What:** let the widest rows wrap; choose a system, an interface and a code font on Windows and Linux.
 * **Where:** `src/inspector.rs`; check with `GRAPHLR_TEST_UI_FONT=Verdana cargo test inspector_forms_fit`. `src/fonts.rs`.
+
+### P84. How long the old names are still read
+* **Why:** the rename from Relay to Graphelier (and then `graphlr`) reads the old names next to the new ones: `RELAY_*`
+  variables, `relay.workflow.json` and the other Relay file names and formats, the `~/.relay` settings folder, `relay_tools`,
+  the `.relay` history folder and the `relay` tool-origin prefix. Each one costs code and tests on every change. Nothing has
+  been released outside, so only internal workflows and tools use these names.
+* **What:** decide the version that stops reading each old name, and whether to stop sooner (for example, the
+  settings-folder move and the variables) than the rest. Until then the recommendation is to keep reading them until 1.0.
+* **Where:** `src/brand.rs`, `src/convert.rs`, `src/config.rs` (`migrate_config_dir`), `src/tooltpl/prelude.py`,
+  `tools/graphelier_run.py`, `docs/RENAME_PLAN.md` (section 7.2).
+* **Done when:** the decision is written in this entry and in the user guide; the old names that are dropped are removed with
+  their tests updated, and the rest are listed as still read.
 
 ## 4. Documentation
 
@@ -131,13 +108,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   appended as `graphelier_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
 * **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
 * **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
-
-### P65. Environment presets leave out most documented variables
-* **Why:** `AGENTS.md` (Configuration) says every knob is listed in `env::PRESETS`. 21 of the 43 `GRAPHLR_*` variables in
-  `docs/reference/environment.md` are not, among them `GRAPHLR_MOCK_LLM`, `GRAPHLR_CHECKPOINTS`, `GRAPHLR_STREAM_TOKENS`,
-  `GRAPHLR_RUN_MODE`, `GRAPHLR_OPENAI_RESPONSES` and `GRAPHLR_EVENT_CHARS`. They work; they just cannot be found in the app.
-* **What:** add them to `env::PRESETS` (the settings page) or decide which are meant to stay hidden, and say so in the docs.
-* **Where:** `src/env.rs`, `docs/reference/environment.md`.
 
 ### P77. The capability list was written for older LangGraph and LangChain versions
 * **Why:** `docs/LANGGRAPH_CAPABILITIES.md` was read from `langgraph` 1.2.24 and `langchain` 1.5.2. The tests on GitHub already pass with
@@ -169,7 +139,6 @@ Larger items, not started unless said.
 | P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
 | P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/graphelier_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
 | P62 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
-| P63 | Workflow title under the canvas buttons | With Large text, or in a small window, a long workflow title runs under *Align to grid* (seen with WeatherHelper at Large). `ui_tests::no_screen_paints_text_over_text` leaves the canvas out, so it does not notice | `src/canvas.rs`, `src/ui_tests.rs` | The title is shortened before the buttons, and the layout test covers it. |
 | P73 | Let coding agents (Claude Code, Codex) work on a workflow | Developers increasingly have an agent write the code; Flowise named this as its reason to close. Dify and Sim can be driven from such agents. An agent can already edit the project files and call `--validate-project` and the mock runner, but nothing tells it how, and its change is not shown on the canvas | A skill or guide file, perhaps a small MCP server; `schemas/`, `src/main.rs`, `src/merge.rs`, `src/folder.rs`, `src/canvas.rs` | Decide the form first (skill, MCP server or both). An agent changes a project, validates it and runs it with the mock model using only what we ship; Graphelier shows added, changed and removed blocks, to accept or reject. No secret value reaches the agent. Best done before P58, which needs the same review step. |
 | P74 | Serve a workflow as an HTTP API, a web page or an MCP server | A project runs only from the command line (`run`, `validate`, `graph`) or through LangGraph Server, which is untested (P6). Langflow and Dify publish all of these; LangConfig exports FastAPI and Streamlit | `tools/graphelier_run.py` or a separate file, `src/ci.rs`, `src/folder.rs` (Export menu), `docs/guide/projects.md` | Finish P6 first, then decide which form is still needed. A project is started with one command, takes a request and returns the answer, listens only on this computer unless told otherwise, and needs no Graphelier. |
 | P75 | Run workflow code and the shell tool in isolation | Both act with the user's own permissions; the shell tool has a policy, not a sandbox (`docs/guide/safety.md`). Dify and LangSmith offer sandboxes | `src/runner.rs`, `src/tooltpl/run_shell.py`, `BASH_CODE` in `src/model.rs`, `docs/guide/safety.md` | Decide the means first (a container, or what the system offers) and what happens on a computer without it. An opt-in run cannot read or write outside the folders it was given, shown by a test, and the safety page says what is and is not covered. |

@@ -163,7 +163,7 @@ Postgres needs `langgraph-checkpoint-postgres` and `psycopg[binary]`.
 
 **Limits.** Runs started inside Graphelier never write checkpoints to disk. The address is treated as a secret.
 
-**Verified.** SQLite: yes. Postgres: never run.
+**Verified.** SQLite: yes. Postgres: yes, against PostgreSQL 18 (the resume test passes with `GRAPHLR_TEST_POSTGRES_URL` set).
 
 ## Tracing
 
@@ -194,8 +194,9 @@ langgraph dev
 
 Needs Python 3.11 or newer (the file asks for 3.12). The server brings its own persistence.
 
-**Verified.** Neither `langgraph dev` nor `langgraph build` has been run. A built image may leave out
-`graphelier.workflow.json`; check before documenting deployment.
+**Verified.** `langgraph dev` serves the graph. `langgraph build` makes an image that loads the graph (LangGraph CLI 0.5.2).
+Starting the image needs a LangGraph license key; no authentication is configured, so keep the server to your own computer
+or add it first.
 
 ## Importing graphs with `compile()` options and builder loops
 
@@ -521,7 +522,9 @@ nodes. Replies stream while being written (`GRAPHLR_STREAM_TOKENS=0` turns it of
 model call; *Open activity* lists every step with details, filters and
 search; *Export* saves Markdown. The source can also be a Langfuse trace (long texts cut); its *Profile* list chooses
 which profile's address and keys are used (the tab's profile until you pick one; runs are not affected). Works with
-Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched.
+Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched. A pass's
+duration leaves out the time it waited for your reply; that wait is shown apart as *Waited for a reply* in its details and
+in the activity list.
 **History** (folded on the left until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git): *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `GRAPHLR_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).

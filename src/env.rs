@@ -37,9 +37,10 @@ pub fn looks_secret(name: &str) -> bool {
     crate::scrub::secret_name(name) && !name.to_lowercase().contains("public")
 }
 
-/// Ready-made groups for "Add variable".
-pub const PRESETS: [(&str, &[(&str, bool)]); 27] = [
-    ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false)]),
+/// Ready-made groups for "Add variable". Every `GRAPHLR_` variable of `docs/reference/environment.md` is either here or
+/// in `NOT_OFFERED`; a test checks that, so a new variable cannot be left out of both by accident.
+pub const PRESETS: [(&str, &[(&str, bool)]); 35] = [
+    ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false), ("GRAPHLR_OPENAI_RESPONSES", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
     ("Model timeout and retries", &[("LLM_TIMEOUT", false), ("LLM_MAX_RETRIES", false)]),
@@ -47,6 +48,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 27] = [
     ("LLM router temperature", &[("LLM_ROUTER_TEMPERATURE", false)]),
     // secret: a Postgres URL carries a password
     ("Durable checkpoints (SQLite / Postgres)", &[("CHECKPOINT_URL", true)]),
+    ("Pause and Retry (0 = off)", &[("GRAPHLR_CHECKPOINTS", false)]),
     ("Durable node cache (SQLite / Redis)", &[("CACHE_URL", true)]),
     ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false), ("LLM_CLEAR_TOOL_INPUTS", false)]),
     ("Summarise long conversations", &[("LLM_SUMMARIZE_AFTER", false), ("LLM_SUMMARIZE_KEEP", false)]),
@@ -62,11 +64,33 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 27] = [
     ("CodeGraph limits (output, timeouts)", &[("GRAPHLR_CODEGRAPH_CHARS", false), ("GRAPHLR_CODEGRAPH_MAX_FILES", false), ("GRAPHLR_CODEGRAPH_TIMEOUT", false), ("GRAPHLR_CODEGRAPH_SYNC_TIMEOUT", false)]),
     ("Time limits of run_shell (seconds; the last one is for runs of selected tests)", &[("GRAPHLR_SHELL_TIMEOUT", false), ("GRAPHLR_SHELL_MAX_TIMEOUT", false), ("GRAPHLR_SHELL_TEST_TIMEOUT", false)]),
     ("Repeat guards of edit_file and run_shell (0 = off)", &[("GRAPHLR_EDIT_REPEAT", false), ("GRAPHLR_SHELL_REPEAT", false), ("GRAPHLR_SHELL_SAME_FAILURE", false)]),
-    ("Tool output limits", &[("GRAPHLR_READ_FILE_LINE_CHARS", false), ("GRAPHLR_READ_FILE_MAX_BYTES", false), ("GRAPHLR_READ_FILE_RANGES", false), ("GRAPHLR_LIST_DIR_CHARS", false), ("GRAPHLR_GREP_HITS", false), ("GRAPHLR_GREP_LINE_CHARS", false), ("GRAPHLR_GREP_TIMEOUT", false), ("GRAPHLR_GIT_DIFF_SUMMARY_CHARS", false), ("GRAPHLR_FETCH_URL_CHARS", false), ("GRAPHLR_SHELL_LINE_CHARS", false)]),
+    ("Output kept from run_shell (bytes at the start and at the end)", &[("GRAPHLR_SHELL_HEAD_BYTES", false), ("GRAPHLR_SHELL_TAIL_BYTES", false)]),
+    ("Shell commands refused in addition (regular expressions)", &[("GRAPHLR_SHELL_DENY_EXTRA", false)]),
+    ("Tool output limits", &[("GRAPHLR_READ_FILE_LINE_CHARS", false), ("GRAPHLR_READ_FILE_MAX_BYTES", false), ("GRAPHLR_READ_FILE_RANGES", false), ("GRAPHLR_READ_FILE_LINES", false), ("GRAPHLR_READ_FILE_MAX_LINES", false), ("GRAPHLR_READ_FILE_CHARS", false), ("GRAPHLR_LIST_DIR_CHARS", false), ("GRAPHLR_LIST_DIR_ENTRIES", false), ("GRAPHLR_GREP_HITS", false), ("GRAPHLR_GREP_CHARS", false), ("GRAPHLR_GREP_LINE_CHARS", false), ("GRAPHLR_GREP_TIMEOUT", false), ("GRAPHLR_GIT_DIFF_SUMMARY_CHARS", false), ("GRAPHLR_GIT_DIFF_CHARS", false), ("GRAPHLR_GIT_DIFF_LINES", false), ("GRAPHLR_FETCH_URL_CHARS", false), ("GRAPHLR_SHELL_LINE_CHARS", false)]),
     ("MCP server timeout (seconds)", &[("GRAPHLR_MCP_TIMEOUT", false)]),
+    ("Offline mock model (no calls to a provider)", &[("GRAPHLR_MOCK_LLM", false)]),
+    ("Live text while a model answers, and the length of logged text", &[("GRAPHLR_STREAM_TOKENS", false), ("GRAPHLR_EVENT_CHARS", false)]),
     ("Groq (key)", &[("GROQ_API_KEY", true)]),
     ("Google Gemini (key)", &[("GOOGLE_API_KEY", true)]),
     ("Langfuse tracing (keys + URL)", &LANGFUSE_VARS),
+    ("Turn Langfuse tracing off", &[("GRAPHLR_LANGFUSE", false)]),
+    ("Langfuse upload interval", &[("LANGFUSE_FLUSH_INTERVAL", false)]),
+    ("LangSmith tracing (key)", &[("LANGSMITH_TRACING", false), ("LANGSMITH_API_KEY", true)]),
+];
+
+/// `GRAPHLR_` variables that the reference documents but "Add variable" does not offer, on purpose. The first four are
+/// read when Graphelier starts or set by Graphelier itself, so a run's profile cannot change them. The last two are
+/// switches that would turn a shell guard off or let commands see variables: they are typed by hand, never offered
+/// with one click. `docs/reference/environment.md` says the same. Only the test reads this list: it keeps the reference
+/// and the presets in step, so the list needs no code of its own.
+#[cfg(test)]
+pub const NOT_OFFERED: [&str; 6] = [
+    "GRAPHLR_RUN_MODE",
+    "GRAPHLR_UPDATE_CHECK",
+    "GRAPHLR_CONFIG_DIR",
+    "GRAPHLR_PROJECT_DIR",
+    "GRAPHLR_SHELL_POLICY",
+    "GRAPHLR_SHELL_KEEP_ENV",
 ];
 
 /// What Langfuse needs. The public key is an identifier, not a secret; the host is only for
@@ -299,6 +323,33 @@ mod tests {
     fn name_problems_are_reported() {
         let p = problems(&[EnvVar::new("A", "", false), EnvVar::new("A", "", false), EnvVar::new("1x", "", false)], "Workflow");
         assert_eq!(p.len(), 2, "{p:?}");
+    }
+
+    /// The `GRAPHLR_` names a Markdown file puts between backticks.
+    fn graphlr_names_in(markdown: &str) -> Vec<&str> {
+        let mut names: Vec<&str> = markdown
+            .split('`')
+            .enumerate()
+            .filter(|(i, _)| i % 2 == 1)
+            .map(|(_, s)| s)
+            .filter(|s| s.starts_with("GRAPHLR_") && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    #[test]
+    fn every_graphlr_variable_in_the_reference_is_offered_or_listed_as_not_offered() {
+        let reference = include_str!("../docs/reference/environment.md");
+        let offered: Vec<&str> = PRESETS.iter().flat_map(|(_, names)| names.iter().map(|(name, _)| *name)).collect();
+        let documented = graphlr_names_in(reference);
+        let missing: Vec<&&str> = documented.iter().filter(|n| !offered.contains(n) && !NOT_OFFERED.contains(n)).collect();
+        assert!(missing.is_empty(), "documented but neither offered by Add variable nor listed in NOT_OFFERED: {missing:?}");
+        let unknown: Vec<&&str> = offered.iter().filter(|n| n.starts_with("GRAPHLR_") && !documented.contains(n)).collect();
+        assert!(unknown.is_empty(), "offered by Add variable but not in docs/reference/environment.md: {unknown:?}");
+        let stale: Vec<&&str> = NOT_OFFERED.iter().filter(|n| !documented.contains(n)).collect();
+        assert!(stale.is_empty(), "listed in NOT_OFFERED but not documented: {stale:?}");
     }
 
     #[test]

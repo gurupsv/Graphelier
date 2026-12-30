@@ -20,6 +20,13 @@ pub struct Bar {
     pub state: GroupState,
 }
 
+impl Bar {
+    /// Seconds of this execution spent waiting for a person (a reply ends the pass, so the wait runs to `end`).
+    pub fn waited(&self) -> f64 {
+        self.waits_from.map_or(0.0, |from| (self.end - from).max(0.0))
+    }
+}
+
 /// A model call, a tool call or an error inside a node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallMark {
@@ -87,7 +94,10 @@ impl RunState {
 pub struct NodeSum {
     pub ident: String,
     pub runs: u32,
+    /// Time the node ran, without the time it waited for a person (a slow answer is not a slower node).
     pub seconds: f64,
+    /// The time it waited for a person, kept apart from `seconds`.
+    pub waited: f64,
     pub llm: u32,
     pub tools: u32,
     pub tokens_in: u64,
@@ -129,10 +139,12 @@ impl RunState {
             .iter()
             .map(|lane| {
                 let st = self.node_stats.get(&lane.ident).cloned().unwrap_or_default();
+                let waited: f64 = lane.bars.iter().map(Bar::waited).sum();
                 NodeSum {
                     ident: lane.ident.clone(),
                     runs: lane.bars.len() as u32,
-                    seconds: lane.bars.iter().map(|b| b.end - b.start).sum(),
+                    seconds: lane.bars.iter().map(|b| b.end - b.start).sum::<f64>() - waited,
+                    waited,
                     llm: st.llm_calls,
                     tools: st.tool_calls,
                     tokens_in: st.tokens_in,
@@ -835,6 +847,9 @@ mod tests {
         let first = bar(&back, 0);
         assert_eq!((first.state, first.start, first.waits_from, first.end), (GroupState::Done, 1.0, Some(3.0), 9.0));
         assert_eq!(bar(&back, 1).waits_from, None, "the pass after the reply only ran");
+        // the node's time leaves out the six seconds it waited (2 s before the question, 0.5 s after the reply)
+        let node = &back.summary("waiting", 10.0).nodes[0];
+        assert_eq!((node.seconds, node.waited), (2.5, 6.0));
     }
 
     #[test]

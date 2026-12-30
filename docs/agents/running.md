@@ -280,7 +280,9 @@ tool input, `[exit code N]` outcome
 ### `src/runreport.rs`
 
 pure functions of `RunState`: `timeline` (lanes, bars with the wait for a person from `LogGroup::waits_from`, call marks), `summary` / `compare_totals` / `compare_nodes` /
-`compare_state`, `trace_json`
+`compare_state`, `trace_json`. The wait is taken out of node time (`Bar::waited` → `NodeSum::seconds`, `NodeSum::waited`) and
+out of a pass's duration in `rundash/report.rs` (`Pass::secs`, `Pass::waited`), so a slow reply does not read as slow work. The run's
+total (`Summary::seconds`, `RunReport::seconds`) keeps the wait: it is the time the run took, and the Duration row says so.
 
 ### `src/runpanes.rs`
 

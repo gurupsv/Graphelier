@@ -598,7 +598,7 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
             let ps = &rep.passes[i];
             let open = st.narrowed() || st.is_open(rep, i);
             chevron(p, pos2(rect.left() + 14.0, cy), open, pal.muted);
-            let time = if ps.result == PassResult::Running { live.and_then(|l| l.elapsed).map_or(ps.secs, |e| (e - ps.start).max(0.0)) } else { ps.secs };
+            let time = if ps.result == PassResult::Running { live.and_then(|l| l.elapsed).map_or(ps.secs, |e| (e - ps.start - ps.waited).max(0.0)) } else { ps.secs };
             let t = text(p, pos2(right, cy), Align2::RIGHT_CENTER, &dur(time), 12.0, W::Medium, false, pal.text);
             let mut note = vec![];
             if ps.iteration > 1 {
@@ -683,6 +683,9 @@ fn pass_detail(rep: &RunReport, i: usize) -> Detail<'_> {
     let mine: Vec<&Step> = rep.steps.iter().filter(|s| s.pass == Some(i)).collect();
     let time = |k: StepKind| mine.iter().filter(|s| s.kind == k).filter_map(|s| s.secs).sum::<f64>();
     let mut figures = vec![("Took", dur(ps.secs))];
+    if ps.waited >= 0.5 {
+        figures.push(("Waited for a reply", dur(ps.waited)));
+    }
     if !mine.is_empty() {
         figures.push(("Model time", short(time(StepKind::Model))));
         figures.push(("Tool time", short(time(StepKind::Tool))));

@@ -121,8 +121,8 @@ secrets, a manual `run` job whose input goes through the `WORKFLOW_INPUT` enviro
 a `run:` line, secrets / variables from `needs(g)`; only a Python-name state key reaches the `run:` line, the folder
 path is YAML-quoted and refused when it holds `${{` (`safe_rel`), and actions are pinned to a commit SHA: update the SHA
 and its version comment together), `workflow_path` (repository root = nearest `.git`, else the folder),
-`langgraph_files` (`langgraph.json` + `runner/graph.py`, which builds the graph from the definition and drops the
-in-memory checkpointer). `Extras { ci, langgraph }`. All of them are written **only when missing**
+`langgraph_files` (`langgraph.json` with the project folder as its dependency, `runner/graph.py`, which builds the graph
+from the definition and drops the in-memory checkpointer, and `.dockerignore`, which keeps `.env` and saved runs out of the image). `Extras { ci, langgraph }`. All of them are written **only when missing**
 (`folder::write_missing`), never owned, never deleted
 
 ### `src/json.rs`

@@ -61,7 +61,10 @@ pub struct Pass {
     pub result: PassResult,
     /// Seconds after the run started.
     pub start: f64,
+    /// Seconds the pass ran, without the time it waited for a person (shown apart as `waited`).
     pub secs: f64,
+    /// Seconds it waited for a person; zero when the source does not say.
+    pub waited: f64,
     pub tools: Option<u32>,
     pub input: Option<u64>,
     pub cached: Option<u64>,
@@ -312,6 +315,11 @@ pub fn from_run(run: &RunState, id: &str, source: &str, workflow: &str, started_
         let pass = r.passes.len();
         groups.push(gi);
         let end = g.end.unwrap_or(run_end).max(g.start);
+        // from the question to the end of the pass: the reply ends the pass, so the wait runs to its end
+        let waited = g.waits_from.map_or(0.0, |from| end - from.clamp(g.start, end));
+        let active = end - g.start - waited;
+        // a wait under half a second is not worth a mention
+        let wait_note = if waited >= 0.5 { format!(", after waiting {} for a reply", dur(waited)) } else { String::new() };
         r.passes.push(Pass {
             n: r.passes.len() + 1,
             agent: label(&g.node),
@@ -323,7 +331,8 @@ pub fn from_run(run: &RunState, id: &str, source: &str, workflow: &str, started_
                 GroupState::Stopped => PassResult::Stopped,
             },
             start: g.start,
-            secs: end - g.start,
+            secs: active,
+            waited,
             tools: Some(g.tools),
             input: Some(g.tokens_in),
             cached: Some(cached[gi]),
@@ -340,10 +349,10 @@ pub fn from_run(run: &RunState, id: &str, source: &str, workflow: &str, started_
             n => format!("{n} tool calls"),
         };
         match g.state {
-            GroupState::Done => r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass finished in {} with {tools}.", dur(end - g.start)), pass: Some(pass) }),
+            GroupState::Done => r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass finished in {} with {tools}{wait_note}.", dur(active)), pass: Some(pass) }),
             GroupState::Failed => {
                 let why = run.node_err.get(&g.node).map(|e| format!(": {}", one_line(e, 140))).unwrap_or_default();
-                r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass failed after {}{why}", dur(end - g.start)), pass: Some(pass) });
+                r.activity.push(Activity { t: end, agent: name.clone(), text: format!("The pass failed after {}{wait_note}{why}", dur(active)), pass: Some(pass) });
             }
             GroupState::Waiting => r.activity.push(Activity { t: g.start, agent: name.clone(), text: "The pass is waiting for input.".to_string(), pass: Some(pass) }),
             GroupState::Running => r.activity.push(Activity { t: g.start, agent: name.clone(), text: "The pass started.".to_string(), pass: Some(pass) }),
@@ -437,11 +446,34 @@ mod tests {
         let p = &r.passes[0];
         assert_eq!((p.agent.as_str(), p.result, p.tools, p.input, p.cached, p.output), ("Dev agent", PassResult::Done, Some(1), Some(1000), Some(900), Some(20)));
         assert_eq!(r.calls, vec![CallSample { input: 1000, cached: 900 }]);
+        assert_eq!((p.secs, p.waited), (2.5, 0.0), "no wait: the pass runs from 0.5 s to its node_end at 3 s");
+        assert!(r.activity.iter().all(|a| !a.text.contains("waiting")), "no wait, nothing about one");
         assert_eq!(r.model.as_deref(), Some("m-1"));
         assert_eq!(r.tokens.map(|t| (t.input, t.cached, t.output)), Some((1000, 900, 20)));
         assert_eq!((r.model_calls, r.tool_calls), (Some(1), Some(1)));
         assert!((r.cache_pct().unwrap_or(0.0) - 90.0).abs() < 0.01);
         assert!(r.activity.iter().any(|a| a.agent == "Dev agent" && a.text.contains("1 tool call")), "{:?}", r.activity);
         assert!(!r.live);
+    }
+
+    #[test]
+    fn a_pass_shows_the_time_it_waited_for_a_reply_apart_from_its_own_time() {
+        let text = [
+            r#"{"k":"head","v":1,"workflow":"wf","mock":true,"unix":1000,"input":"{}"}"#,
+            r#"{"k":"ev","t":1.0,"e":{"event":"node_start","node":"approve"}}"#,
+            r#"{"k":"ev","t":3.0,"e":{"event":"interrupt","value":["Approve?"],"next":["approve"]}}"#,
+            r#"{"k":"reply","t":9.0}"#,
+            r#"{"k":"ev","t":9.5,"e":{"event":"node_start","node":"approve"}}"#,
+            r#"{"k":"ev","t":10.0,"e":{"event":"node_end","node":"approve","ms":500}}"#,
+            r#"{"k":"ev","t":10.0,"e":{"event":"done","state":{}}}"#,
+        ]
+        .join("\n");
+        let run = RunState::replay(&text).expect("replays");
+        let r = from_run(&run, "run-1000", "local", "wf", Some(1000), 0.0);
+        // the first pass ran from 1 s to the reply at 9 s: 2 s of its own, 6 s waiting; the second pass is 0.5 s
+        let first = &r.passes[0];
+        assert_eq!((first.secs, first.waited), (2.0, 6.0));
+        assert_eq!(r.passes[1].waited, 0.0);
+        assert!(r.activity.iter().any(|a| a.text == "The pass finished in 2s with no tool calls, after waiting 6s for a reply."), "{:?}", r.activity);
     }
 }

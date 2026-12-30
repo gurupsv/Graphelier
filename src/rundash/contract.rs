@@ -169,6 +169,7 @@ pub fn report(v: &Value, id: &str, source: &str, workflow: &str) -> Result<RunRe
             result: result_of(&text(p, "result").unwrap_or_default()),
             start: secs(p, "start").unwrap_or(0.0),
             secs: secs(p, "secs").unwrap_or(0.0),
+            waited: 0.0, // this source does not say how long a pass waited for a person
             tools: count(p, "tools").map(|n| n as u32),
             input: count(p, "input"),
             cached: count(p, "cached"),

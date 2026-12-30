@@ -35,6 +35,9 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   have no room for it, and a line through a gap too narrow for the half grid is searched again off it.
 * *Align to grid* is `layout::align` (all nodes, or the selection when it has two or more). Cards joined by a nearly
   straight line are rounded as one, or rounding would push them 16 px apart.
+* The workflow name in the canvas corner is cut short with an ellipsis before the buttons on its right
+  (`canvas_overlays`, `shorten`); their widths are worked out there before they are placed. The name is measured in bold,
+  as it is drawn. Test: `ui_tests::canvas_name_is_cut_short_before_the_buttons`.
 * With two or more nodes selected, the *Auto-layout* button is *Arrange selection* (`arrange_selected`): no refit and
   no direction offer.
 * Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px and cut

@@ -27,7 +27,8 @@ that day.
 
 Trademark registers, checked 2026-12-29 (a name search, not legal advice):
 * USPTO: no mark "graphelier", live or dead. TMview (EUIPO, WIPO, US, UK, India and other national offices): none that contains
-  "graphelier", "grafelier" or "graphatelier". Its Indian data ends on 2026-05-04 and looks incomplete (P45).
+  "graphelier", "grafelier" or "graphatelier". Its Indian data ends on 2026-05-04 and looks incomplete, so the Indian register was also searched by hand on
+  2026-12-30 (the user's own search): no "graphelier" mark there either.
 * Closest: **Graphélie**, France, no. 5187248, class 42, registered, filed 2025-10-07: logo, graphic and website design, and
   advice about graphics software. No software product. It counts in France only. "Graphélies" (France, 2009) has expired.
 * GRAPHEL, US class 9, registered: electrodes and electrical wire. GRAPHELEC SENSE EXCELLENSE, India class 9, registered: goods not

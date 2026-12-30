@@ -980,7 +980,16 @@ impl App {
         let tb = Rect::from_min_size(r.min + vec2(left, 20.0), vec2(260.0, 50.0));
         p.rect_filled(tb, 0.0, pal().canvas);
         text_tracked(p, pos2(tb.left(), tb.top() + 7.5), "WORKFLOW / 01", 10.0, W::Medium, true, 1.15, pal().primary);
-        text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &self.workflow_name, 25.0, W::Bold, false, pal().ink);
+        // The buttons on the right sit at the same height. The name is cut short before them, so that a long one
+        // never runs under them; the room is worked out from their widths here, as they are placed below.
+        let part = self.selection().len() > 1;
+        let narrow = r.width() < 680.0;
+        let (arrange_w, align_w) = (if part { 116.0 } else { 92.0 }, if narrow { 48.0 } else { 92.0 });
+        let buttons_left = r.right() - 19.0 - 115.0 - 8.0 - arrange_w - 8.0 - align_w;
+        // measured in the weight the name is drawn in (semibold is narrower than bold)
+        let name_width = |s: &str| p.layout_no_wrap(s.to_string(), egui::FontId::new(25.0, family(p.ctx(), W::Bold, false)), egui::Color32::WHITE).size().x;
+        let name = shorten(&self.workflow_name, buttons_left - 16.0 - tb.left(), &name_width);
+        text(p, pos2(tb.left(), tb.top() + 20.0 + 15.0), Align2::LEFT_CENTER, &name, 25.0, W::Bold, false, pal().ink);
 
         // Direction of flow (click to switch) and auto-layout
         let lr = self.graph.settings.left_to_right;
@@ -996,9 +1005,7 @@ impl App {
             self.auto_arrange(now);
         }
         // with two or more blocks selected it arranges those only
-        let part = self.selection().len() > 1;
-        let width = if part { 116.0 } else { 92.0 };
-        let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - width, pill.top()), vec2(width, 27.0));
+        let arrange = Rect::from_min_size(pos2(pill.left() - 8.0 - arrange_w, pill.top()), vec2(arrange_w, 27.0));
         let resp = button(ui, arrange, "auto_layout");
         p.rect_filled(arrange, cr(6.0), if resp.hovered() { pal().surface } else { pal().panel });
         p.rect_stroke(arrange, cr(6.0), Stroke::new(1.0, pal().node_border), StrokeKind::Inside);
@@ -1016,8 +1023,8 @@ impl App {
             }
         }
         // greyed out when there is nothing to move; a short name where the canvas is narrow
-        let (label, width) = if r.width() < 680.0 { ("Align", 48.0) } else { ("Align to grid", 92.0) };
-        let align = Rect::from_min_size(pos2(arrange.left() - 8.0 - width, pill.top()), vec2(width, 27.0));
+        let label = if narrow { "Align" } else { "Align to grid" };
+        let align = Rect::from_min_size(pos2(arrange.left() - 8.0 - align_w, pill.top()), vec2(align_w, 27.0));
         let off = !crate::layout::aligned(&self.graph, &self.to_align());
         let resp = button(ui, align, "align_to_grid");
         p.rect_filled(align, cr(6.0), if off && resp.hovered() { pal().surface } else { pal().panel });

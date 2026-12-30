@@ -96,7 +96,7 @@ Set `CHECKPOINT_URL` to finish a stopped run later, from another process.
 | `postgresql://...` | `pip install langgraph-checkpoint-postgres "psycopg[binary]"` |
 | `memory`, or unset | Nothing. Checkpoints stay in memory. |
 
-A Postgres address holds a password, so mark the variable secret. **Postgres support has not been tested yet.**
+A Postgres address holds a password, so mark the variable secret. Tested against PostgreSQL 18 with `langgraph-checkpoint-postgres` 3.3.1 and `psycopg` 3.3.11: the resume test passes against it (see [Developing](../agents/running.md)).
 
 The run prints its thread id, a new one each time unless you pass `--thread-id`. To continue:
 
@@ -128,11 +128,22 @@ An existing file is never overwritten.
 
 ## Serving with LangGraph Server
 
-> [!CAUTION]
-> This path has not been tested yet, neither `langgraph dev` nor `langgraph build`. A built image may also leave out
-> `graphelier.workflow.json`, which sits outside `runner/`.
+*Export > Add langgraph.json* adds the file LangGraph's own server reads, with a `.dockerignore`. It needs Python 3.11 or
+newer. `langgraph dev` and `langgraph build` (LangGraph CLI 0.5.2, Docker) were both run on a generated project: the built
+image loads the graph.
 
-*Export > Add langgraph.json* adds the file LangGraph's own server reads. It needs Python 3.11 or newer.
+> [!IMPORTANT]
+> **Starting a built image needs a LangGraph license**: a `LANGSMITH_API_KEY` for an account with LangGraph Cloud access,
+> or `LANGGRAPH_CLOUD_LICENSE_KEY`. Without one the image stops at start-up. `langgraph dev` needs no key.
+>
+> **No authentication is set up.** Anyone who can reach the server can run the graph. Keep it on your own computer, or add
+> authentication (LangGraph's `auth` setting) before you expose it.
+>
+> **Persistence belongs to the server.** It keeps threads and checkpoints itself, so `CHECKPOINT_URL` does not apply there.
+
+The image is built from the whole project folder, except what `.dockerignore` names: `.env`, `.env.*`, saved runs
+(`.graphelier/`, `.relay/`) and `.github/`. Projects made before this change have the old `langgraph.json`, which a build
+cannot load: delete that file and use **Export > Add langgraph.json** again.
 
 ```bash
 pip install -U "langgraph-cli[inmem]"

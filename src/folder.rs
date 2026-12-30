@@ -1501,7 +1501,7 @@ mod tests {
         let yml = root.canonicalize().unwrap().join(".github/workflows/flow.yml");
         let text = std::fs::read_to_string(&yml).unwrap();
         assert!(text.contains("working-directory: \"flow\"") && text.contains("graphelier.workflow.json --mock"), "{text}");
-        assert!(dir.join("langgraph.json").is_file() && dir.join("runner/graph.py").is_file());
+        assert!(dir.join("langgraph.json").is_file() && dir.join("runner/graph.py").is_file() && dir.join(".dockerignore").is_file());
         // asking again keeps what is there
         std::fs::write(&yml, "# edited\n").unwrap();
         app.add_ci(1.0);

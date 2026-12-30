@@ -321,10 +321,18 @@ The definition contains code that is executed (tool bodies, Tool-node code, rout
     )
 }
 
-/// `langgraph.json` and the small module it points at, so `langgraph dev` can serve the graph of the definition.
+/// `langgraph.json`, the small module it points at and a `.dockerignore`, so `langgraph dev` and `langgraph build` can
+/// serve the graph of the definition.
+///
+/// The dependency is the whole project folder, not only `runner/`: the module reads the definition file and the files
+/// it refers to (prompts, tool descriptions) from the folder, and a build copies only what the dependency names. The
+/// ignore file keeps secrets and saved runs out of that copy.
 pub fn langgraph_files(slug: &str, names: &Names) -> Files {
     let (manifest, module) = (names.manifest, names.runner_module);
-    let json = format!("{{\n  \"dependencies\": [\"./runner\"],\n  \"graphs\": {{\n    \"{slug}\": \"./runner/graph.py:graph\"\n  }},\n  \"env\": \".env\",\n  \"python_version\": \"3.12\"\n}}\n");
+    let json = format!("{{\n  \"dependencies\": [\".\"],\n  \"graphs\": {{\n    \"{slug}\": \"./runner/graph.py:graph\"\n  }},\n  \"env\": \".env\",\n  \"python_version\": \"3.12\"\n}}\n");
+    // `.env` holds the values of the variables; `.graphelier/` and `.relay/` hold saved runs, which can show what a
+    // workflow was given. The server gets its variables from the environment, not from these files.
+    let ignore = ".env\n.env.*\n.graphelier/\n.relay/\n.github/\n";
     let graph = format!(
         "\"\"\"LangGraph entry point: the graph of {manifest}, for `langgraph dev` and LangGraph Platform.\n\n\
 The server brings its own persistence, so the in-memory checkpointer the runner adds is removed.\n\"\"\"\n\
@@ -336,7 +344,7 @@ import {module}  # noqa: E402\n\n\
 graph = {module}.build_app({module}.load_definition(HERE.parent / \"{manifest}\"), ignore_breakpoints=False)\n\
 graph.checkpointer = None\n"
     );
-    Files::from([("langgraph.json".to_string(), json), ("runner/graph.py".to_string(), graph)])
+    Files::from([("langgraph.json".to_string(), json), ("runner/graph.py".to_string(), graph), (".dockerignore".to_string(), ignore.to_string())])
 }
 
 #[cfg(test)]
@@ -449,6 +457,10 @@ mod tests {
         let v = crate::json::parse(&f["langgraph.json"]).unwrap();
         assert_eq!(v.s("python_version"), "3.12"); // the server needs 3.11 or newer; the CI workflow uses 3.12
         assert!(f["runner/graph.py"].contains("graphelier.workflow.json") && f["runner/graph.py"].contains("checkpointer = None"));
+        // the build copies the dependency: the project folder, so the definition is in the image beside the module
+        assert!(f["langgraph.json"].contains("\"dependencies\": [\".\"]"), "{}", f["langgraph.json"]);
+        let ignored: Vec<&str> = f[".dockerignore"].lines().collect();
+        assert!(ignored.contains(&".env") && ignored.contains(&".graphelier/"), "{ignored:?}");
     }
 
     #[test]

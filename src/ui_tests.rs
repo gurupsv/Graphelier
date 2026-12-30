@@ -660,6 +660,38 @@ fn no_screen_paints_text_over_text() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The workflow name at the top of the canvas is cut short before the buttons beside it, at every width: a long name
+/// used to run under *Align to grid*. Only the canvas is exempt from the text-over-text check above, so this
+/// test looks at the name and the buttons directly.
+#[test]
+fn canvas_name_is_cut_short_before_the_buttons() {
+    let buttons = ["Align to grid", "Align", "Auto-layout", "Arrange selection", "Left to right", "Top to bottom"];
+    let mut problems = vec![];
+    for name in ["Dev pipeline", "A fairly long workflow name that goes on and on past the title block"] {
+        for w in [640.0, 700.0, 900.0, 1100.0, 1440.0] {
+            let mut app = App::new();
+            app.graph = crate::project::from_json(&std::fs::read_to_string("fixtures/authoring_demo.relay.json").unwrap()).unwrap().graph;
+            app.workflow_name = name.into();
+            let win = Window::sized(app, w, 920.0);
+            let shown = win.painted.iter().find(|p| p.text == name || (p.text.ends_with('…') && name.starts_with(p.text.trim_end_matches('…'))));
+            let Some(title) = shown else {
+                problems.push(format!("{w}: no name painted for {name:?}"));
+                continue;
+            };
+            if title.text != name && !title.text.ends_with('…') {
+                problems.push(format!("{w}: {:?} is cut without an ellipsis", title.text));
+            }
+            for other in win.painted.iter().filter(|p| buttons.contains(&p.text.as_str())) {
+                let both = title.rows.iter().flat_map(|x| other.rows.iter().map(|y| x.intersect(*y))).find(|both| both.width() > 2.0 && both.height() > 3.0);
+                if let Some(both) = both {
+                    problems.push(format!("{w}: {:?} runs under {:?} at {:?}", title.text, other.text, both.min));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 /// The inspector of every block with its sections open: every line ends inside the panel. One row that is too wide
 /// used to widen the form, which cut off the fields and hints below it too.
 fn inspector_forms_fit(width: f32) {
