@@ -272,7 +272,14 @@ problems (unconnected outputs, unreachable nodes, bad or duplicate names, missin
 others fade. *Auto-layout* keeps a router's branches in the order of its ports and puts an agent reached only by a
 handoff below the agent that hands off.
 
-**Zoomed out.** Below 60% a block shows its icon and name only, in text that stays readable.
+**Direction.** Every line ends in an arrowhead at the block it goes to, also handoff lines. An *asks* line ends in a
+dot at the agent that is asked.
+
+**Long names.** A name or function name too long for its card ends in an ellipsis; point at the block to read it in
+full.
+
+**Zoomed out.** Below 60% a block shows its icon and name only, in text that stays readable. A name that does not fit
+beside the icon takes its room, and a bar in the icon's colour stands at the card's edge.
 
 **Auto-layout.** Keeps room for edges that skip levels or loop back, and arranges the blocks so that lines cross and
 turn as little as it can find. It moves every block, so blocks you placed by hand are rearranged.

@@ -54,14 +54,17 @@ all joined sources finish*.
 **Moving around.** Drag the background, scroll, or use the Pan tool to pan. Zoom with Ctrl+scroll, pinch or the zoom
 box. There is a fit-to-view button and a minimap you can click or drag. Blocks you drag, add or paste land with
 their middle on a 16 px grid; click **Snap on** in the status bar to switch that off. Zoomed out below
-60%, blocks show just their icon and a readable name.
+60%, blocks show a readable name and their icon, or a bar in the icon's colour where both do not fit. Point at a block
+whose name ends in an ellipsis to read it in full.
 
 **Selecting several blocks.** Use Shift/Cmd+click, or Shift+drag on the background. You can move, delete, copy, cut,
 paste (also into another tab) and duplicate them together. `Ctrl/Cmd+F` finds a block by name.
 
-**Reading the lines.** Lines go round the blocks in their way. Point at a block, or select it, to highlight its lines
-and fade the others. A line that returns four or more steps is shown as a **back to X** tag; point at it to see the line.
-Dashed lines are decided at run time (*goto* and *hand off*).
+**Reading the lines.** An arrowhead shows where each line goes. Lines go round the blocks in their way. Point at a
+block, or select it, to highlight its lines and fade the others. A line that returns four or more steps is shown as a
+**back to X** tag; point at it to see the line. Dashed lines are decided at run time: a *goto*, or a handoff, labelled
+**hands off**. A line with short dashes ending in a dot, with no arrowhead, goes to an agent that may be asked; the
+answer comes back to the agent that asked.
 
 **Automatic layout**
 

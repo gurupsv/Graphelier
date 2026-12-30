@@ -1065,3 +1065,29 @@ fn a_font_is_found_by_name_and_used() {
     let first = w.ctx.fonts(|f| f.definitions().families[&egui::FontFamily::Monospace][0].clone());
     assert_eq!(first, "chosen-code-0");
 }
+
+#[test]
+fn a_card_that_cuts_its_name_says_it_in_full_when_pointed_at() {
+    let long = "Summarise the research findings for the reviewer";
+    let mut app = App::new();
+    let a = app.graph.add_node(Kind::Agent, pos2(96.0, 208.0));
+    let b = app.graph.add_node(Kind::Agent, pos2(400.0, 208.0));
+    app.graph.node_mut(a).unwrap().name = long.into();
+    app.graph.node_mut(b).unwrap().name = "Short".into();
+    let mut w = Window::new(app);
+    w.app.zoom = 1.0;
+    w.settle();
+    let on_canvas = |w: &Window, id| w.painted.iter().any(|p| p.shown.center().distance(w.node(id)) < 110.0 && p.text.ends_with('…'));
+    assert!(on_canvas(&w, a), "the long name ends in an ellipsis");
+    assert!(!on_canvas(&w, b));
+    assert!(!w.painted.iter().any(|p| p.text == long));
+    // a tooltip waits for the pointer to rest
+    w.send(Event::PointerMoved(w.node(a)));
+    w.settle();
+    w.settle();
+    assert!(w.painted.iter().any(|p| p.text == long), "the full name shows");
+    w.send(Event::PointerMoved(w.node(b)));
+    w.settle();
+    w.settle();
+    assert!(!w.painted.iter().any(|p| p.text == long));
+}

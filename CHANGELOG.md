@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Arrowheads** on the canvas show which way each line goes.
+- **Long names** on a card end in an ellipsis instead of being cut mid-letter; point at the block to read them. Zoomed
+  out, a name that does not fit takes the icon's room.
 - **Retry from here** in a workflow that asks a person: the reply was lost. The run went back to the retried block and asked the same
   question again. It now goes on from the reply, also after a breakpoint.
 

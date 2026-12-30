@@ -40,8 +40,15 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   as it is drawn. Test: `ui_tests::canvas_name_is_cut_short_before_the_buttons`.
 * With two or more nodes selected, the *Auto-layout* button is *Arrange selection* (`arrange_selected`): no refit and
   no direction offer.
-* Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px and cut
-  with an ellipsis. Run badges and ports stay. Fit-to-view leaves 160 px of height and 64 px of width for the overlays.
+* Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px. A name
+  that does not fit beside the tile takes its room, with a stripe in the tile's colour instead (`simple_mark`). Run
+  badges and ports stay. Fit-to-view leaves 160 px of height and 64 px of width for the overlays.
+* A name or code name too long for its card ends in an ellipsis (`shorten`); `draw_node` returns whether it cut one, and
+  the card then has a tooltip with both in full (not over the run badge, which has its own).
+* Arrowheads: `plan_edges` gives each edge a `head` (`port_arrow`), which points into the input port and stops at its
+  ring; a far return draws it only with its line. A handoff line runs behind its target to reach the far side when
+  the target is above or below, so its arrowhead stands where the line first meets the card (`entry`). "asks" lines end
+  in a dot.
 * After the *Auto-layout* button (not the direction button) `direction_offer` lays the graph out the other way, puts it
   back, and suggests turning when it would fit `WORTH_TURNING` (1.15×) larger. The offer goes when a card moves. Fit
   zoom is capped at 100% and 25%, so graphs that hit a cap both ways get no offer.
@@ -49,7 +56,7 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   source) is drawn as a "back to X" tag beside its port (`place_tag`). The line shows while its tag or one of its blocks
   is pointed at or selected; clicking the tag selects the edge. The router still routes it.
 * `canvas::plan_edges` routes every edge first, then `place_label` puts each label on its own line, clear of cards,
-  other labels and other lines where a spot exists. Labels are painted after the cards. A hovered block (else the one
+  other labels, arrowheads and other lines where a spot exists. Labels are painted after the cards. A hovered block (else the one
   selected block) has its lines drawn on top and the rest faded (`Graph::has_lines` skips a block with none).
 * The inspector rules section is drawn in a clipped child `Ui` and scrolled by `App::insp_scroll`.
   `MAX_RULES` (inspector.rs) is 8.

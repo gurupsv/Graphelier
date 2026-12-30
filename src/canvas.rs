@@ -1,7 +1,7 @@
 //! The workflow canvas: grid, edges, nodes, ports, floating controls and minimap.
 
 use egui::{
-    pos2, vec2, Align2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Shadow, Shape, Stroke,
+    pos2, vec2, Align2, Color32, CursorIcon, Painter, Pos2, Rect, RichText, Sense, Shadow, Shape, Stroke,
     StrokeKind, Ui, Vec2,
 };
 
@@ -138,6 +138,41 @@ fn rounded(pts: &[Pos2], r: f32) -> Vec<Pos2> {
     out
 }
 
+/// The radius of a port's ring on screen.
+fn port_radius(z: f32) -> f32 {
+    4.0 * z.max(0.6)
+}
+
+/// The arrowhead of a line that arrives from `from` with its point at `tip`: the point, then the two back corners.
+fn arrowhead(from: Pos2, tip: Pos2, z: f32) -> [Pos2; 3] {
+    // a floor, so that the direction can still be read when zoomed out
+    let length = (8.0 * z).max(6.0);
+    let along = (tip - from).normalized();
+    let back = tip - along * length;
+    let half = along.rot90() * (length / 2.0);
+    [tip, back + half, back - half]
+}
+
+/// The arrowhead of an edge drawn as `pts`, which ends in the middle of its input port: it points along the last
+/// stretch and stops at the port's ring.
+fn port_arrow(pts: &[Pos2], z: f32) -> Option<[Pos2; 3]> {
+    let end = *pts.last()?;
+    let from = *pts.iter().rev().find(|p| (**p - end).length() > 0.1)?;
+    let along = (end - from).normalized();
+    // the ring is stroked around its radius, so half of the stroke lies outside it
+    let tip = end - along * (port_radius(z) + 0.75 * z.max(0.6));
+    Some(arrowhead(tip - along, tip, z))
+}
+
+/// Where the straight line from `from` to `to`, a point on the edge of `card`, first reaches that card. A handoff to a
+/// card above or below runs behind it to get to its side, so its arrowhead belongs where the line goes in.
+fn entry(from: Pos2, to: Pos2, card: Rect) -> Pos2 {
+    let step = to - from;
+    let reached = |start: f32, step: f32, low: f32, high: f32| if step == 0.0 { 0.0 } else { ((low - start) / step).min((high - start) / step) };
+    let at = reached(from.x, step.x, card.left(), card.right()).max(reached(from.y, step.y, card.top(), card.bottom()));
+    from + step * at.clamp(0.0, 1.0)
+}
+
 fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let len2 = ab.length_sq();
@@ -183,7 +218,7 @@ fn far_returns(g: &Graph) -> Vec<bool> {
 
 /// Where to centre a "back to X" tag: just past the port its line leaves (`port`), to one side or a little further
 /// when that covers a card or another label, and least over other lines.
-fn place_tag(port: Pos2, size: Vec2, lr: bool, cards: &[Rect], taken: &[Rect], others: &[&[Pos2]]) -> Pos2 {
+fn place_tag(port: Pos2, size: Vec2, lr: bool, cards: &[Rect], taken: &[Rect], others: &[&[Pos2]], heads: &[Rect]) -> Pos2 {
     let mut best = (u32::MAX, port);
     for further in 0..4 {
         for side in [0.0, 1.0, -1.0] {
@@ -196,6 +231,7 @@ fn place_tag(port: Pos2, size: Vec2, lr: bool, cards: &[Rect], taken: &[Rect], o
             let lines = others.iter().filter(|o| o.windows(2).any(|l| segment_meets(l[0], l[1], r))).count();
             let cost = 1000 * cards.iter().filter(|k| k.intersects(r)).count() as u32
                 + 100 * taken.iter().filter(|k| k.intersects(r)).count() as u32
+                + 10 * heads.iter().filter(|k| k.intersects(r)).count() as u32
                 + lines as u32;
             if cost < best.0 {
                 best = (cost, c);
@@ -213,6 +249,8 @@ struct DrawnEdge {
     dashed: bool,
     /// A far return: its label is the "back to X" tag, and the line shows only when asked for.
     back: bool,
+    /// The arrowhead at the target's input port. A far return shows it only with its line.
+    head: Option<[Pos2; 3]>,
 }
 
 /// `line` (right angles only) moved sideways by `by`, to its left or, with a negative `by`, to its right.
@@ -265,7 +303,7 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
     let solid: Vec<Vec<Pos2>> = g.edges.iter().zip(lines.iter()).zip(&far).filter(|((e, _), back)| !is_dashed(e) && !**back).map(|((_, line), _)| corners_of(line)).collect();
     for ((e, line), back) in g.edges.iter().zip(lines.iter()).zip(far) {
         if line.is_empty() {
-            drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false, back: false });
+            drawn.push(DrawnEdge { pts: vec![], label: None, cond: false, dashed: false, back: false, head: None });
             names.push(None);
             continue;
         }
@@ -288,11 +326,14 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
             name = Some(name.map_or(tag.clone(), |branch| format!("{branch}: {tag}")));
         }
         names.push(name);
-        drawn.push(DrawnEdge { pts, label: None, cond, dashed, back });
+        let head = port_arrow(&pts, z);
+        drawn.push(DrawnEdge { pts, label: None, cond, dashed, back, head });
     }
     // Labels are placed once every line is known, so each can sit on a stretch of its own line.
     let cards: Vec<Rect> = g.nodes.iter().map(|n| Rect::from_min_size(to_screen(n.pos), n.kind.size() * z)).collect();
     let mut taken: Vec<Rect> = vec![];
+    // labels stand back from the arrowheads that show
+    let heads: Vec<Rect> = drawn.iter().filter(|d| !d.back).filter_map(|d| d.head).map(|h| Rect::from_points(&h)).collect();
     // tags first: they have one place to be, branch names have their whole line
     let mut order: Vec<(usize, String)> = names.into_iter().enumerate().filter_map(|(i, n)| n.map(|n| (i, n))).collect();
     order.sort_by_key(|&(i, _)| !drawn[i].back);
@@ -300,8 +341,8 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
         let size = vec2(label_width(&name), 22.0 * z);
         let others: Vec<&[Pos2]> = drawn.iter().enumerate().filter(|(j, d)| *j != i && !d.back).map(|(_, d)| d.pts.as_slice()).collect();
         let centre = match drawn[i].pts.first() {
-            Some(&port) if drawn[i].back => place_tag(port, size, g.settings.left_to_right, &cards, &taken, &others),
-            _ => place_label(&drawn[i].pts, size, &cards, &taken, &others, z),
+            Some(&port) if drawn[i].back => place_tag(port, size, g.settings.left_to_right, &cards, &taken, &others, &heads),
+            _ => place_label(&drawn[i].pts, size, &cards, &taken, &others, &heads, z),
         };
         let rect = Rect::from_center_size(centre, size);
         taken.push(rect);
@@ -311,8 +352,8 @@ fn plan_edges(g: &Graph, routes: &mut route::Cache, origin: Pos2, z: f32, label_
 }
 
 /// Where to centre a label of `size` on the line `pts`: the spot nearest the line's end that covers no card, no other
-/// label and no other line, or else the spot that covers least (in that order of importance).
-fn place_label(pts: &[Pos2], size: Vec2, cards: &[Rect], taken: &[Rect], others: &[&[Pos2]], z: f32) -> Pos2 {
+/// label, no arrowhead and no other line, or else the spot that covers least (in that order of importance).
+fn place_label(pts: &[Pos2], size: Vec2, cards: &[Rect], taken: &[Rect], others: &[&[Pos2]], heads: &[Rect], z: f32) -> Pos2 {
     let mut best = (u32::MAX, pts.last().copied().unwrap_or(Pos2::ZERO));
     let step = (4.0 * z).max(1.0);
     // distance walked back from the end of the line
@@ -326,6 +367,7 @@ fn place_label(pts: &[Pos2], size: Vec2, cards: &[Rect], taken: &[Rect], others:
             let covered = |other: &&[Pos2]| other.windows(2).any(|l| segment_meets(l[0], l[1], r));
             let cost = 1000 * cards.iter().filter(|k| k.intersects(r)).count() as u32
                 + 100 * taken.iter().filter(|k| k.intersects(r)).count() as u32
+                + 10 * heads.iter().filter(|k| k.intersects(r)).count() as u32
                 + others.iter().filter(|o| covered(o)).count() as u32;
             if cost < best.0 {
                 best = (cost, c);
@@ -352,26 +394,57 @@ fn branch_label(router: &Node, port: usize, name: &str) -> String {
 }
 
 fn draw_port(p: &Painter, c: Pos2, z: f32, color: Color32, hot: bool) {
-    let r = 4.0 * z.max(0.6);
+    let r = port_radius(z);
     if hot {
         p.circle_filled(c, r + 4.0, pal().primary_soft);
     }
     p.circle(c, r, pal().panel, Stroke::new(1.5 * z.max(0.6), color));
 }
 
-/// The inside of a card when zoomed out: the icon (when there is room) and the name alone, larger than the zoom
-/// would make it.
-fn draw_simple_face(p: &Painter, n: &Node, rect: Rect) {
-    let size = SIMPLE_TEXT.min(rect.height() * 0.7);
-    let mut x = rect.left() + 4.0;
-    if rect.width() >= 70.0 {
-        let side = (rect.height() * 0.6).min(24.0);
-        let tile = Rect::from_min_size(pos2(x + 2.0, rect.center().y - side / 2.0), vec2(side, side));
-        draw_tile(p, n.kind, tile, side * 0.22, side * 0.6);
-        x = tile.right() + 5.0;
+/// What stands left of the name on a zoomed-out card.
+#[derive(Debug, PartialEq)]
+enum Mark {
+    Icon,
+    /// A bar in the icon's colour, where the icon would leave the name too little room.
+    Stripe,
+    /// The card is too narrow for either.
+    Bare,
+}
+
+/// The mark of the zoomed-out card `rect` whose name is `name_width` wide, and where that name starts.
+fn simple_mark(rect: Rect, name_width: f32) -> (Mark, f32) {
+    if rect.width() < 70.0 {
+        return (Mark::Bare, rect.left() + 4.0);
     }
-    let name = shorten(&n.name, rect.right() - 4.0 - x, &|s| measure(p, s, size, false));
+    let after_icon = rect.left() + 6.0 + (rect.height() * 0.6).min(24.0) + 5.0;
+    if name_width <= rect.right() - 4.0 - after_icon {
+        (Mark::Icon, after_icon)
+    } else {
+        (Mark::Stripe, rect.left() + 10.0)
+    }
+}
+
+/// The inside of a card when zoomed out: the name, larger than the zoom would make it, and the icon when both fit.
+/// Returns whether the name had to be cut.
+fn draw_simple_face(p: &Painter, n: &Node, rect: Rect) -> bool {
+    let size = SIMPLE_TEXT.min(rect.height() * 0.7);
+    let width_of = |s: &str| measure(p, s, size, false);
+    let (mark, x) = simple_mark(rect, width_of(&n.name));
+    match mark {
+        Mark::Icon => {
+            let side = (rect.height() * 0.6).min(24.0);
+            let tile = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - side / 2.0), vec2(side, side));
+            draw_tile(p, n.kind, tile, side * 0.22, side * 0.6);
+        }
+        Mark::Stripe => {
+            let stripe = Rect::from_min_size(rect.min + vec2(3.0, 4.0), vec2(3.0, rect.height() - 8.0));
+            p.rect_filled(stripe, cr(1.5), n.kind.colors().1);
+        }
+        Mark::Bare => {}
+    }
+    let name = shorten(&n.name, rect.right() - 4.0 - x, &width_of);
     text(p, pos2(x, rect.center().y), Align2::LEFT_CENTER, &name, size, W::Semi, false, pal().ink);
+    name != n.name
 }
 
 /// `name`, cut short with an ellipsis until `width_of` says it fits in `room`.
@@ -389,8 +462,9 @@ fn shorten(name: &str, room: f32, width_of: &dyn Fn(&str) -> f32) -> String {
     String::new()
 }
 
+/// Draws one card. Returns whether its name or code name had to be cut.
 #[allow(clippy::too_many_arguments)]
-fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered: bool, run: Option<NodeRun>, now: f64, activity: Option<&str>) {
+fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered: bool, run: Option<NodeRun>, now: f64, activity: Option<&str>) -> bool {
     let rr = cr(10.0 * z);
     p.add(
         Shadow {
@@ -423,22 +497,22 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
     p.rect_stroke(rect, rr, stroke, StrokeKind::Inside);
 
     let cy = rect.center().y;
-    if z < SIMPLE_BELOW {
-        draw_simple_face(p, n, rect);
+    let cut = if z < SIMPLE_BELOW {
+        draw_simple_face(p, n, rect)
     } else {
         let h = rect.height() / z;
         let tile = Rect::from_min_size(rect.min + vec2(13.0, (h - 32.0) / 2.0) * z, vec2(32.0, 32.0) * z);
         draw_tile(p, n.kind, tile, 7.0 * z, 18.0 * z);
 
         let y_top = cy - 17.25 * z;
-        let clip = Rect::from_min_max(
-            pos2(rect.left() + 50.0 * z, rect.top()),
-            pos2(rect.right() - 10.0 * z, rect.bottom()),
-        );
-        let tp = p.with_clip_rect(clip.intersect(p.clip_rect()));
-        text(&tp, pos2(rect.left() + 55.0 * z, y_top + 9.0 * z), Align2::LEFT_CENTER, &n.name, 13.0 * z, W::Semi, false, pal().ink);
-        text(&tp, pos2(rect.left() + 55.0 * z, y_top + 26.75 * z), Align2::LEFT_CENTER, &n.ident, 10.5 * z, W::Medium, true, pal().muted);
-    }
+        let x = rect.left() + 55.0 * z;
+        let room = rect.right() - 10.0 * z - x;
+        let name = shorten(&n.name, room, &|s| measure(p, s, 13.0 * z, false));
+        let ident = shorten(&n.ident, room, &|s| measure(p, s, 10.5 * z, true));
+        text(p, pos2(x, y_top + 9.0 * z), Align2::LEFT_CENTER, &name, 13.0 * z, W::Semi, false, pal().ink);
+        text(p, pos2(x, y_top + 26.75 * z), Align2::LEFT_CENTER, &ident, 10.5 * z, W::Medium, true, pal().muted);
+        name != n.name || ident != n.ident
+    };
     if let Some(st) = run {
         let (col, ring) = match st {
             NodeRun::Running => (pal().primary, pal().primary_soft),
@@ -472,6 +546,7 @@ fn draw_node(p: &Painter, n: &Node, rect: Rect, z: f32, selected: bool, hovered:
     if (selected || hovered) && n.kind == Kind::Conditional && z > 0.5 {
         icons::paint(p, Icon::Dots, pos2(rect.right() - 13.0 * z - 8.0 * z, cy), 16.0 * z, pal().muted);
     }
+    cut
 }
 
 impl App {
@@ -609,11 +684,14 @@ impl App {
                 Some((_, tag)) if de.back && !lit && !selected => vec![de.pts[0], tag.clamp(de.pts[0])],
                 _ => de.pts.clone(),
             };
-            let shapes = if de.dashed {
+            let mut shapes = if de.dashed {
                 Shape::dashed_line(&pts, stroke, 6.0 * z.max(0.7), 4.0 * z.max(0.7))
             } else {
                 vec![Shape::line(pts, stroke)]
             };
+            if let Some(head) = de.head.filter(|_| !de.back || lit || selected) {
+                shapes.push(Shape::convex_polygon(head.to_vec(), col, Stroke::NONE));
+            }
             if lit {
                 on_top.extend(shapes);
             } else {
@@ -642,10 +720,16 @@ impl App {
                 let lit = focus.is_some_and(|f| a.id == f || b.id == f);
                 let faded = tracing && !lit;
                 let col = fade(pal().selected, faded);
-                let (width, dash, dot) = if asks { (1.2, 2.0, 3.0) } else { (1.5, 6.0, 3.5) };
+                let (width, dash) = if asks { (1.2, 2.0) } else { (1.5, 6.0) };
                 let stroke = Stroke::new(width * z.max(0.7), col);
                 let mut shapes = Shape::dashed_line(&[from, to], stroke, dash * z.max(0.7), 4.0 * z.max(0.7));
-                shapes.push(Shape::circle_filled(to, dot * z.max(0.7), col));
+                let tip = entry(from, to, Rect::from_min_size(to_screen(b.pos), sb * z));
+                let head = arrowhead(from, tip, z);
+                if asks {
+                    shapes.push(Shape::circle_filled(to, 3.0 * z.max(0.7), col));
+                } else {
+                    shapes.push(Shape::convex_polygon(head.to_vec(), col, Stroke::NONE));
+                }
                 if lit {
                     on_top.extend(shapes);
                 } else {
@@ -653,7 +737,13 @@ impl App {
                 }
                 if !asks {
                     let size = vec2(measure(&p, "hands off", 10.5 * z, true) + 14.0 * z, 22.0 * z);
-                    labels.push(("hands off".into(), Rect::from_center_size(from + (to - from) * 0.5, size), faded));
+                    // half way along, and above the arrowhead where the line is too short for both
+                    let mut label = Rect::from_center_size(from + (to - from) * 0.5, size);
+                    let head = Rect::from_points(&head);
+                    if label.intersects(head) {
+                        label = label.translate(vec2(0.0, head.top() - 1.0 - label.bottom()));
+                    }
+                    labels.push(("hands off".into(), label, faded));
                 }
             }
         }
@@ -714,10 +804,19 @@ impl App {
             }
             let node_run = self.run.node_run.get(&n.ident).copied();
             let activity = if node_run == Some(NodeRun::Running) { self.run.activity_label(&n.ident, now) } else { None };
-            draw_node(&p, n, rect, z, selected, resp.hovered(), node_run, now, activity.as_deref());
+            let cut = draw_node(&p, n, rect, z, selected, resp.hovered(), node_run, now, activity.as_deref());
+            // where the run-status dot is; pointing at it has its own tooltip
+            let badge = Rect::from_center_size(pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z), vec2(16.0, 16.0) * z.max(1.0));
+            // A card that cut its name short says it in full when pointed at.
+            if cut && connecting.is_none() && !(node_run.is_some() && resp.hover_pos().is_some_and(|q| badge.contains(q))) {
+                resp.clone().on_hover_ui(|ui| {
+                    ui.set_max_width(340.0);
+                    ui.label(RichText::new(&n.name).size(12.0).semi(ui).color(pal().ink));
+                    ui.label(RichText::new(&n.ident).size(11.0).monospace().color(pal().muted));
+                });
+            }
             if let Some(st) = node_run {
                 // Hovering the run-status dot explains it and shows what the node produced.
-                let badge = Rect::from_center_size(pos2(rect.right() - 9.0 * z, rect.top() + 9.0 * z), vec2(16.0, 16.0) * z.max(1.0));
                 let tip = ui.interact(badge.intersect(hit), ui.scope_id().with(("badge", *id)), Sense::hover());
                 if tip.hovered() && connecting.is_none() {
                     ui.ctx().set_cursor_icon(CursorIcon::Help);
@@ -1311,28 +1410,83 @@ mod tests {
     fn a_label_moves_back_past_cards_labels_and_other_lines() {
         let line = [pos2(100.0, 0.0), pos2(100.0, 400.0)];
         let size = vec2(60.0, 22.0);
-        assert_eq!(place_label(&line, size, &[], &[], &[], 1.0), pos2(100.0, 385.0));
+        assert_eq!(place_label(&line, size, &[], &[], &[], &[], 1.0), pos2(100.0, 385.0));
         let card = Rect::from_min_max(pos2(0.0, 300.0), pos2(200.0, 400.0));
-        let at = place_label(&line, size, &[card], &[], &[], 1.0);
+        let at = place_label(&line, size, &[card], &[], &[], &[], 1.0);
         assert!(!card.intersects(Rect::from_center_size(at, size)) && at.y > 270.0, "{at:?}");
         let taken = Rect::from_center_size(pos2(100.0, 385.0), size);
-        let at = place_label(&line, size, &[], &[taken], &[], 1.0);
+        let at = place_label(&line, size, &[], &[taken], &[], &[], 1.0);
         assert!(!taken.intersects(Rect::from_center_size(at, size)), "{at:?}");
         let crossing = [pos2(0.0, 380.0), pos2(300.0, 380.0)];
-        let at = place_label(&line, size, &[], &[], &[&crossing], 1.0);
+        let at = place_label(&line, size, &[], &[], &[&crossing], &[], 1.0);
         assert!(!segment_meets(crossing[0], crossing[1], Rect::from_center_size(at, size)), "{at:?}");
+        let head = Rect::from_points(&port_arrow(&line, 1.0).unwrap());
+        let at = place_label(&line, size, &[], &[], &[], &[head], 1.0);
+        assert!(!head.intersects(Rect::from_center_size(at, size)), "{at:?}");
     }
 
     #[test]
-    fn labels_of_laid_out_workflows_cover_no_card_and_no_label() {
+    fn an_arrowhead_points_into_its_port_and_stops_at_the_ring() {
+        for (from, port, along) in [(pos2(0.0, 0.0), pos2(0.0, 100.0), vec2(0.0, 1.0)), (pos2(0.0, 0.0), pos2(100.0, 0.0), vec2(1.0, 0.0))] {
+            for z in [0.25, 1.0, 2.0] {
+                // the line's last point is repeated, as a rounded corner can leave it
+                let [tip, a, b] = port_arrow(&[from, port, port], z).unwrap();
+                let back = a + (b - a) * 0.5;
+                assert!(((tip - back).normalized() - along).length() < 1e-3, "at {z}");
+                assert!((port - tip).length() > port_radius(z), "outside the ring at {z}");
+                assert!((tip - back).length() >= 6.0, "readable at {z}");
+            }
+        }
+        assert!(port_arrow(&[pos2(1.0, 1.0)], 1.0).is_none());
+    }
+
+    #[test]
+    fn every_edge_of_a_laid_out_workflow_ends_in_an_arrow_along_the_flow() {
+        for (name, g) in laid_out() {
+            let along = if g.settings.left_to_right { vec2(1.0, 0.0) } else { vec2(0.0, 1.0) };
+            let drawn = plan_edges(&g, &mut Default::default(), Pos2::ZERO, 1.0, &|s| s.len() as f32 * 6.3 + 14.0);
+            for (e, d) in g.edges.iter().zip(&drawn).filter(|(_, d)| !d.pts.is_empty()) {
+                let [tip, a, b] = d.head.expect("an arrowhead");
+                assert!(((tip - (a + (b - a) * 0.5)).normalized() - along).length() < 1e-3, "{name}: {e:?} at {tip:?}");
+                // a dashed line may run beside a solid one, a few points off the port
+                let port = g.in_port(e.to, e.to_port).unwrap();
+                assert!((port - tip).length() < if d.dashed { 12.0 } else { 6.0 }, "{name}: {e:?} at {tip:?}, port {port:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_handoff_arrowhead_stands_where_its_line_goes_into_the_card() {
+        let card = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 80.0));
+        // from the side: the point on the edge it ends at
+        assert_eq!(entry(pos2(0.0, 140.0), pos2(100.0, 140.0), card), pos2(100.0, 140.0));
+        // from a card above, to the far side: it goes in at the top and runs behind the card to its end
+        assert_eq!(entry(pos2(300.0, 40.0), pos2(100.0, 160.0), card), pos2(200.0, 100.0));
+    }
+
+    #[test]
+    fn the_icon_gives_its_room_to_a_name_that_does_not_fit_beside_it() {
+        let card = Rect::from_min_size(Pos2::ZERO, vec2(72.0, 24.0));
+        assert_eq!(simple_mark(card, 30.0).0, Mark::Icon);
+        let (mark, x) = simple_mark(card, 55.0);
+        assert_eq!(mark, Mark::Stripe);
+        assert!(card.right() - 4.0 - x >= 55.0, "the name now fits");
+        assert_eq!(simple_mark(Rect::from_min_size(Pos2::ZERO, vec2(50.0, 14.0)), 55.0), (Mark::Bare, 4.0));
+    }
+
+    #[test]
+    fn labels_of_laid_out_workflows_cover_no_card_no_label_and_no_arrowhead() {
         for src in [include_str!("../fixtures/literal_router.py"), include_str!("../fixtures/react_agent.py"), include_str!("../fixtures/map_reduce.py"), include_str!("../fixtures/workflow_object.py")] {
             for lr in [false, true] {
                 let mut g = crate::importer::import_python(src, None).unwrap().graph;
                 g.settings.left_to_right = lr;
                 crate::layout::auto_layout(&mut g);
                 let cards: Vec<Rect> = g.nodes.iter().map(|n| Rect::from_min_size(n.pos, n.kind.size())).collect();
-                let labels: Vec<(String, Rect)> = plan_edges(&g, &mut Default::default(), Pos2::ZERO, 1.0, &|s| s.len() as f32 * 6.3 + 14.0).into_iter().filter_map(|d| d.label).collect();
+                let drawn = plan_edges(&g, &mut Default::default(), Pos2::ZERO, 1.0, &|s| s.len() as f32 * 6.3 + 14.0);
+                let heads: Vec<Rect> = drawn.iter().filter(|d| !d.back).filter_map(|d| d.head).map(|h| Rect::from_points(&h)).collect();
+                let labels: Vec<(String, Rect)> = drawn.into_iter().filter_map(|d| d.label).collect();
                 for (i, (name, r)) in labels.iter().enumerate() {
+                    assert!(heads.iter().all(|h| !h.intersects(*r)), "{name} is on an arrowhead (lr {lr})");
                     assert!(cards.iter().all(|c| !c.intersects(*r)), "{name} is on a card (lr {lr})");
                     assert!(labels[..i].iter().all(|o| !o.1.intersects(*r)), "{name} is on a label (lr {lr})");
                 }
