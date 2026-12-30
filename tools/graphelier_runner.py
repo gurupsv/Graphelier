@@ -289,6 +289,8 @@ def run_once(app, cmd, config, ctl, controls, info):
             if kind == "eof":
                 emit(event="error", message="the run was stopped while waiting for input")
                 return "eof"
+            # The run has moved on since `config`: naming a retried checkpoint again would go back to it and drop the reply.
+            config = latest
             if pending == "interrupt":
                 cmd = Command(resume=approval_answer(asked[0], reply) if len(asked) == 1 and is_approval(asked[0]) else reply)
             else:

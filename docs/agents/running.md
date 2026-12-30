@@ -200,7 +200,8 @@ steps: at each new checkpoint with a `next` it emits `checkpoint` and, when held
 `resume`. `--step` starts held, `--serve` keeps the process alive after `done` / `error` and waits for `retry` (the app
 always passes `--serve`; the Rust tests that use `Handle::spawn` do not, so the process exits). A retry re-imports the
 module (`load_module`), gives the new graph the old checkpointer, emits `restart{state}` and streams `None` from the
-checkpoint's config (a fork; `get_state` always asks for the thread's newest checkpoint, not the forked one). Rust side:
+checkpoint's config (a fork; `get_state` and every stream after a reply use the thread's newest checkpoint, not the forked
+one, or the reply would be lost). Rust side:
 a `paused` event sets `RunState::paused` with status `Waiting` (so the band, reply box and status are the breakpoint
 ones), `pause_now` / `go_on` send the commands and write notes (`note` + `resume`, so saved runs replay them),
 `LogGroup::checkpoint` is the checkpoint announced for the node before its `node_start`, `RunState::retry_ok` (refreshed

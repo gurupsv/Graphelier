@@ -4737,6 +4737,66 @@ app = g.compile()
         assert!(h.alive());
     }
 
+    /// The runner kept naming the retried checkpoint, so every reply went back to it: the steps after it ran again and the
+    /// same question came back, without end.
+    #[test]
+    fn a_retried_run_goes_on_from_a_reply_and_from_a_breakpoint() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("graphelier_runner_retry_reply");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("m.py");
+        let code = r#"
+import operator
+from typing import Annotated, TypedDict
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+
+
+class State(TypedDict):
+    trail: Annotated[list, operator.add]
+
+
+g = StateGraph(State)
+g.add_node("write", lambda s: {"trail": ["write"]})
+g.add_node("ask", lambda s: {"trail": ["ask " + interrupt("publish?")]})
+g.add_node("sign", lambda s: {"trail": ["sign " + interrupt("name?")]})
+g.add_node("finish", lambda s: {"trail": ["finish"]})
+g.add_edge(START, "write")
+g.add_edge("write", "ask")
+g.add_edge("ask", "sign")
+g.add_edge("sign", "finish")
+g.add_edge("finish", END)
+app = g.compile(checkpointer=InMemorySaver(), interrupt_before=["finish"])
+"#;
+        std::fs::write(&module, code).unwrap();
+        let mut h = Handle::spawn_with(&py, &module, "{\"trail\": []}", 25, true, &[], &["--serve"]).unwrap();
+        // answers both questions, passes the breakpoint and returns the final trail with the nodes that ran
+        let finish = |h: &mut Handle, ask: &str, sign: &str, log: &mut Vec<Value>| {
+            for (question, reply) in [("publish?", ask), ("name?", sign), ("", "")] {
+                let asked = until(h, "interrupt", log); // LangGraph announces the breakpoint as an interrupt without a question
+                let text: Vec<&str> = asked.get("value").unwrap().arr().iter().filter_map(|v| v.str()).collect();
+                assert_eq!(text.concat(), question);
+                h.reply(reply);
+            }
+            let done = until(h, "done", log);
+            let trail: Vec<String> = done.get("state").and_then(|s| s.get("trail")).unwrap().arr().iter().filter_map(|v| v.str().map(str::to_string)).collect();
+            let ran: Vec<String> = log.iter().filter(|e| e.s("event") == "update").map(|e| e.s("node")).collect();
+            (trail, ran)
+        };
+        let mut log = vec![];
+        let (trail, _) = finish(&mut h, "no", "ann", &mut log);
+        assert_eq!(trail, ["write", "ask no", "sign ann", "finish"]);
+
+        let cp = log.iter().find(|e| e.s("event") == "checkpoint" && e.get("next").is_some_and(|n| n.arr().iter().any(|v| v.str() == Some("write")))).map(|e| e.s("id")).expect("a checkpoint before write");
+        log.clear();
+        h.control(&ctl(vec![("cmd", json::string("retry")), ("checkpoint", json::string(&cp)), ("step", Value::Bool(false))]));
+        let (trail, ran) = finish(&mut h, "yes", "bob", &mut log);
+        assert_eq!(trail, ["write", "ask yes", "sign bob", "finish"], "the new answers count");
+        assert_eq!(ran, ["write", "ask", "sign", "finish"], "every step ran once");
+    }
+
     #[test]
     fn a_reply_cannot_pose_as_a_control_command() {
         let line = "x\u{1e}y";

@@ -1,5 +1,10 @@
 # Release notes
 
+## Not released yet
+
+- **Retry from here** in a workflow that asks a person: the reply was lost. The run went back to the retried block and asked the same
+  question again. It now goes on from the reply, also after a breakpoint.
+
 ## 0.1.5 (30 December 2026)
 
 ### The command is now `graphlr`, the variables `GRAPHLR_*`
