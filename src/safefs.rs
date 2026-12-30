@@ -137,12 +137,17 @@ pub fn runtime_dir() -> std::io::Result<PathBuf> {
     #[cfg(test)]
     let base = test_dir();
     let dir = base.join(format!("graphelier-{}", unique()));
-    let mut b = std::fs::DirBuilder::new(); // not recursive: an existing path is an error, never adopted
+    // not recursive: an existing path is an error, never adopted. `mode` exists only on unix, so the builder
+    // is configured per platform; a `mut` shared by both would be unused (a warning) on Windows.
     #[cfg(unix)]
-    {
+    let b = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut b = std::fs::DirBuilder::new();
         b.mode(0o700);
-    }
+        b
+    };
+    #[cfg(not(unix))]
+    let b = std::fs::DirBuilder::new();
     b.create(&dir)?;
     let id = identity(&dir).ok_or_else(|| std::io::Error::other(format!("{} is not a private folder", dir.display())))?;
     *slot = Some((dir.clone(), id));
