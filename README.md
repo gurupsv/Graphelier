@@ -62,37 +62,51 @@ memory across conversations, or a mature product with a large community. Graphel
 
 ## Quick start
 
-**You need**
+**You need** Python 3.11 or newer, to run workflows.
 
-- [Rust](https://rustup.rs) 1.96 or newer, to build Graphelier
-- Python 3.11 or newer, to run workflows
+**1. Get Graphelier.** On a Mac with Apple silicon, download `Graphelier-<version>-macos-arm64.pkg` from the
+[latest release](https://github.com/gurupsv/Graphelier/releases/latest) and open it. It puts Graphelier into *Applications*.
 
-**1. Install the Python packages.** Replace `langchain-anthropic` with the package of the provider you use.
+The installer is not signed by a registered developer yet, so macOS warns you the first time. If you downloaded it from the page
+above, close the warning, go to *System Settings > Privacy & Security*, scroll down and click **Open Anyway**.
+
+On another system, or to use the newest code, [build it from source](#build-from-source). There is also a Windows download, which
+has not been tested.
+
+**2. Install the Python packages.** In Graphelier, open **Settings > Python** and press **Create environment and use it**. This
+includes the Anthropic and OpenAI packages.
+
+To use your own Python instead, install the packages in it. Replace `langchain-anthropic` with the package of the provider you use.
 
 ```bash
 pip install langgraph langchain langchain-anthropic
 ```
 
-**2. Start Graphelier** from the root of this repository. The first build takes a few minutes.
+**3. Run an example.** Click **Open** and choose **WeatherHelper**. Leave the switch on **Mock**, then press **Run workflow**
+(`Ctrl/Cmd+Enter`). The **Run** tab shows each step as it happens. If WeatherHelper is not listed and you have the
+source, use **Folder…** and pick `workflows/WeatherHelper`.
+
+**4. Use a real model.** Open **State & tools > Environment** and add your provider's key, such as `ANTHROPIC_API_KEY`, under
+*Global*. Then switch to **Live** and run again.
+
+To open your own LangGraph file instead, click **Open** and choose **File…**, or drop the file on the window.
+
+Next: [build your first workflow](docs/guide/first-workflow.md). The [install page](docs/guide/install.md) covers the steps above in more detail.
+
+### Build from source
+
+You need [Rust](https://rustup.rs) 1.96 or newer. Clone this repository and run this in its folder. The first build takes a few
+minutes.
 
 ```bash
 cargo run --release
 ```
 
-**3. Run an example.** Click **Open** and choose **WeatherHelper**. Leave the switch on **Mock**, then press **Run workflow**
-(`Ctrl/Cmd+Enter`). The **Run** tab shows each step as it happens. If WeatherHelper is not listed, use **Folder…** and pick
-`workflows/WeatherHelper`.
-
-**4. Use a real model.** Open **State & tools > Environment** and add your provider's key, such as `ANTHROPIC_API_KEY`, under
-*Global*. Then switch to **Live** and run again.
-
-To open your own LangGraph file instead:
+Then go on with step 2 above. To open a LangGraph file at start-up, give its path:
 
 ```bash
 cargo run --release -- path/to/graph.py
 ```
-
-Next: [build your first workflow](docs/guide/first-workflow.md). The [install page](docs/guide/install.md) covers the steps above in more detail.
 
 ## How it works
 

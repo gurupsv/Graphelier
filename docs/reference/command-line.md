@@ -18,4 +18,4 @@ The `graphlr` command opens Graphelier, and runs the import, export and check to
 The runner in a project folder has its own commands: see [Runner: commands and options](runner.md).
 
 If `graphlr` is not installed yet, build Graphelier from the source folder first. The
-[Quick start in the README](../../README.md#quick-start) shows how.
+[README](../../README.md#build-from-source) shows how.
