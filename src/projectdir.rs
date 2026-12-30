@@ -33,7 +33,7 @@ use crate::project::{self, Loaded};
 pub const VERSION: u32 = 2;
 /// The runtime (`graphelier_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 60;
+pub const RUNTIME: u32 = 61;
 /// The first runtime that knows the `GRAPHLR_` names of variables.
 const GRAPHLR_RUNTIME: u32 = 60;
 /// The names a new folder gets (`brand::WRITE`), for the tests.

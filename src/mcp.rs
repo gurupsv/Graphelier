@@ -12,6 +12,7 @@
 use crate::json::{obj, string, Value};
 use crate::model::is_py_ident;
 use crate::nodegen::py_str;
+use std::net::IpAddr;
 
 /// The prefix of an agent's tool entry that enables a server: `mcp:github`.
 pub const PREFIX: &str = "mcp:";
@@ -23,7 +24,7 @@ pub const TRANSPORTS: &[&str] = &["stdio", "http"];
 pub struct McpServer {
     /// What agents use (`mcp:<name>`); a Python name.
     pub name: String,
-    /// `stdio` (Graphelier starts `command args`) or `http` (streamable HTTP at `url`).
+    /// `stdio` (Graphelier starts `command args`) or `http` (streamable HTTP; HTTPS remote, loopback HTTP for development).
     pub transport: String,
     pub command: String,
     pub args: Vec<String>,
@@ -76,6 +77,11 @@ impl McpServer {
                 Secret::Header(h) => format!("MCP server “{n}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{}}})", upper_snake(&h)),
                 Secret::Url => format!("MCP server “{n}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)"),
             });
+        }
+        if self.transport == "http" && !self.url.trim().is_empty() {
+            if let Some(problem) = http_url_problem(&self.url) {
+                out.push(format!("MCP server “{n}”: {problem}"));
+            }
         }
         out
     }
@@ -188,6 +194,60 @@ impl McpServer {
             prompts: v.b("prompts"),
         }
     }
+}
+
+/// MCP credentials may travel over HTTP only to a loopback development server. Remote endpoints must use HTTPS.
+fn http_url_problem(url: &str) -> Option<&'static str> {
+    if url.chars().any(char::is_whitespace) || url.contains('\\') {
+        return Some("the URL contains whitespace or a backslash");
+    }
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once("://") else { return Some("the URL must use https, or http for a loopback server") };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Some("the URL must use https, or http for a loopback server");
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Some("the URL needs a host and cannot contain user information");
+    }
+    if url.contains('#') {
+        return Some("the URL cannot contain a fragment");
+    }
+    let host = if authority.starts_with('[') {
+        let Some(end) = authority.find(']') else { return Some("the URL has an invalid host") };
+        if authority[1..end].parse::<std::net::Ipv6Addr>().is_err() {
+            return Some("the URL has an invalid host");
+        }
+        let tail = &authority[end + 1..];
+        if !tail.is_empty() {
+            let Some(port) = tail.strip_prefix(':') else { return Some("the URL has an invalid port") };
+            if port.parse::<u16>().ok().filter(|p| *p > 0).is_none() {
+                return Some("the URL has an invalid port");
+            }
+        }
+        &authority[1..end]
+    } else {
+        if let Some((host, port)) = authority.split_once(':') {
+            if port.parse::<u16>().ok().filter(|p| *p > 0).is_none() {
+                return Some("the URL has an invalid port");
+            }
+            host
+        } else {
+            authority
+        }
+    };
+    if host.is_empty() || host.contains('[') || host.contains(']') || host.starts_with('.') {
+        return Some("the URL has an invalid host or port");
+    }
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if scheme == "http" && !loopback {
+        return Some("remote MCP URLs must use https; http is allowed only for localhost or a loopback address");
+    }
+    None
 }
 
 /// Where a literal secret was found.
@@ -308,7 +368,7 @@ mod tests {
             ("X-Api-Key".into(), "$KEY".into()),
         ];
         let problems = s.problems();
-        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert_eq!(problems.len(), 5, "{problems:?}");
         assert!(problems[0].contains("Authorization") && problems[0].contains("${AUTHORIZATION}"), "{problems:?}");
         let mut g = crate::model::Graph::default();
         g.mcp_servers = vec![s.clone()];

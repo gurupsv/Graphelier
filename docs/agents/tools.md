@@ -29,8 +29,10 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   unless the other anchor tells. A file in a `secrets/`, `.secrets/` or `.env/` folder is a secrets file unless it is
   source code. `run_shell` judges `cp` / `mv` / `install` / `touch` ... in command position only, and redirects by their
   target; it remembers its last six commands, so two that take turns are a loop too. CodeGraph tools sync only when the
-  names, sizes or times of the project's files changed since the last sync of the process.  MCP calls have no timeout unless `GRAPHLR_MCP_TIMEOUT` is set (helper text in `nodegen.rs` and
-  `graphelier_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
+  names, sizes or times of the project's files changed since the last sync of the process. MCP calls and MCP tool listing
+  time out after 60 seconds by default; `GRAPHLR_MCP_TIMEOUT` overrides this with a positive number of seconds. Remote MCP
+  HTTP URLs require HTTPS; plain HTTP is accepted only for localhost or a loopback IP. The generated helper and
+  `graphelier_run.py` must stay in step; an already exported module keeps its old helper. On Windows the locks hold within one process only
   and process trees are ended with `taskkill` (not tried on Windows).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
   `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from the author's own coding-agent framework's

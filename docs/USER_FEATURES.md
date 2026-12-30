@@ -447,8 +447,10 @@ source code. Search files leaves out other git worktrees inside the project (ano
 
 ## MCP servers
 
-State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). An agent
-enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. `GRAPHLR_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, no limit. Secrets stay
+State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). Remote
+HTTP servers need HTTPS; plain HTTP is allowed for localhost and loopback IPs. An agent enables a server and gets all its
+tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. MCP calls and tool listing time out after 60
+seconds by default; set `GRAPHLR_MCP_TIMEOUT` to a positive number of seconds to change this. Secrets stay
 out of the project: name the variables a command gets; write `$VAR` in an HTTP header.
 
 Per server: *Keep one session for the run* (servers that keep state), *Let agents read its resources*, *Let agents use

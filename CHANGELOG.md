@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **MCP servers:** a remote server now needs `https://`; plain `http://` is for `localhost` and loopback addresses only.
+  Calls and *List tools* stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` sets another limit. A Python file exported
+  earlier keeps the old behaviour until you export it again.
 - **Arrowheads** on the canvas show which way each line goes.
 - **Long names** on a card end in an ellipsis instead of being cut mid-letter; point at the block to read them. Zoomed
   out, a name that does not fit takes the icon's room.

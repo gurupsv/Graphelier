@@ -96,7 +96,7 @@
     },
     "mcp_servers": {
       "type": "array",
-      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. GRAPHLR_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
+      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. Remote MCP HTTP URLs require HTTPS; plain HTTP is allowed only for localhost or a loopback address. MCP calls and tool listing time out after 60 seconds by default; GRAPHLR_MCP_TIMEOUT sets a positive timeout in seconds.",
       "items": {
         "type": "object",
         "required": ["name", "transport"],
@@ -107,7 +107,7 @@
           "command": { "type": "string", "description": "stdio: the program to start." },
           "args": { "type": "array", "items": { "type": "string" } },
           "env": { "type": "array", "items": { "type": "string" }, "description": "stdio: names of environment variables passed on to the server." },
-          "url": { "type": "string", "description": "http: the streamable HTTP endpoint." },
+          "url": { "type": "string", "description": "http: the streamable HTTP endpoint. Remote servers require HTTPS; plain HTTP is only for localhost or loopback IP addresses." },
           "headers": {
             "type": "array",
             "items": {
