@@ -2123,9 +2123,24 @@ pub fn imports_for(code: &str, existing: &str) -> BTreeSet<(bool, String)> {
     lines
 }
 
+/// The limit a run takes from the environment when the workflow sets none; the same text as in `graphelier_run.py`.
+pub const MAX_CONCURRENCY_HELPER: &str = r#"def _max_concurrency():
+    """Most tasks of a run at the same time, from GRAPHLR_MAX_CONCURRENCY; None means no limit."""
+    raw = os.environ.get("GRAPHLR_MAX_CONCURRENCY", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"GRAPHLR_MAX_CONCURRENCY must be a whole number above 0, not {raw!r}")
+    return int(raw)
+"#;
+
 /// Helper functions (`_fmt`, `_text`) that `code` calls and `existing` does not define.
 pub fn helpers_for(code: &str, existing: &str) -> String {
     let mut out = String::new();
+    if code.contains("_max_concurrency()") && !existing.contains("def _max_concurrency(") {
+        out.push_str(MAX_CONCURRENCY_HELPER);
+        out.push_str("\n\n");
+    }
     if code.contains("_fmt(") && !existing.contains("def _fmt(") {
         out.push_str(FMT_HELPER);
         out.push_str("\n\n");

@@ -57,7 +57,7 @@ Status key: **Done** = authorable in the UI, exported, and exercised by tests ag
 | MCP servers as tools | Tools from external servers | MCP servers (stdio / streamable HTTP) in State & tools, enabled per agent; `langchain-mcp-adapters` | **Done** (resources and prompts as tools; no sampling, no OAuth flow) |
 | Multi-agent patterns (supervisor, hand-off, swarm) | Several agents coordinating | Hand-offs on the agent; a supervisor can be wired as LLM router → agents → back; no templates | **Partial** |
 | Agent as a tool (sub-agents) | An agent calls another agent and gets only its result | "Agents it may ask" on the agent: `ask_<agent>(task)` tools | **Done** (no approval inside a sub-agent) |
-| `max_concurrency` | Cap how many parallel branches run at once | Workflow setting | **Not yet** |
+| `max_concurrency` | Cap how many parallel branches run at once | *Parallel limit* on the Workflow page, or `GRAPHLR_MAX_CONCURRENCY` | **Done** (not for Functional API workflows, which would deadlock under it) |
 | Time travel, edit-and-resume from a checkpoint | Debug and fork runs | Saved run history (view, compare); retry from a node while an in-app run's process is alive | **Partial** (no forking or editing state from a saved run) |
 | Tracing (LangSmith), deployment (LangGraph Server) | Operations | Project folders can include `langgraph.json` for `langgraph dev` and a GitHub Actions workflow; tracing is Langfuse (see above) | **Partial** (LangSmith only outside the app, through its own `LANGSMITH_*` variables; no OpenTelemetry) |
 
@@ -99,7 +99,7 @@ Not LangGraph concepts, but part of what a workflow gets. Details: `docs/USER_FE
 ## 3. Suggested next steps (in order of value)
 
 Open work is listed in [PENDING_WORK.md](../PENDING_WORK.md). By value: project templates (supervisor, RAG, reflection
-loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / context schemas; time travel over saved runs.
+loop); long-term memory (`BaseStore`), input / output / context schemas; time travel over saved runs.
 
 ## 4. Known limits of the current implementation
 

@@ -231,6 +231,11 @@ Start at [AGENTS.md](../../AGENTS.md).
   `NodeCfg::for_kind`. `Graph.tools: Vec<ToolDef>`, `Graph.settings` (checkpointer, recursion limit,
   description). `Kind::Human` is the `interrupt()` node; its label is part of the docstring marker, same
   rule as above.
+* `Settings.max_concurrency` (0 = unset, then `GRAPHLR_MAX_CONCURRENCY`, then none) is LangGraph's `max_concurrency`.
+  In a sync run it is the size of a thread pool, so anything that waits on a worker for other work of the same pool
+  deadlocks: `custom` / `messages` streaming holds one worker (`graphelier_run._stream_modes` drops them at a limit
+  of 1), and a Functional API entrypoint waits for its tasks (`graphelier_runner.run_limit` passes no limit). The
+  generated `_max_concurrency` helper is the same text in `nodegen.rs` and `graphelier_run.py`.
 * Idents of nodes made in Graphelier are editable and follow the display name (`slug_ident`) until the user
   edits them; idents of imported nodes (`Graph::is_imported`) are read-only and their cfg is ignored by
   export (their code stays in the source).

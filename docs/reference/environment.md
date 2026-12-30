@@ -79,6 +79,7 @@ These apply to every agent. LLM routers use the same request options.
 | `GRAPHLR_CHECKPOINTS` | `0` turns Pause and Retry off. |
 | `GRAPHLR_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Graphelier, use the *Use Responses API* option. |
 | `GRAPHLR_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
+| `GRAPHLR_MAX_CONCURRENCY` | Most tasks of a run at the same time, such as parallel branches or fan-out copies. The workflow's *Parallel limit* wins. Unset: no limit. A whole number above 0. See [building workflows](../guide/building-workflows.md#parallel-limit). |
 | `GRAPHLR_MCP_TIMEOUT` | How long an MCP server may take, in seconds, for a tool call and for *List tools*. Default: 60. Must be a number above 0. |
 
 ## File and search tools

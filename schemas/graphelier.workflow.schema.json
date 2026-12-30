@@ -19,6 +19,7 @@
       "properties": {
         "checkpointer": { "type": "boolean", "description": "Compile with an in-memory checkpointer (needed for human input and pauses)." },
         "recursion_limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most steps a run may take; guards loops." },
+        "max_concurrency": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most tasks of a run at the same time. Absent: GRAPHLR_MAX_CONCURRENCY, and no limit without it." },
         "description": { "$ref": "#/$defs/text" },
         "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the graphelier_tools package instead of being written into the code. Default (absent): embed." },
         "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },

@@ -322,6 +322,21 @@ Each field has a type and, where needed, a reducer that says how repeated writes
 appends to, dicts that merge, or numbers that add up. Any `Annotated[type, reducer]` works. Nodes that run in parallel
 and write the same key need a reducer; validation names those that lack one.
 
+### Parallel limit
+
+*Parallel limit* on the *Workflow* page caps how many tasks of a run work at the same time: parallel branches and the
+copies a fan-out starts. It is LangGraph's `max_concurrency`. Use it to stay under a provider's rate limit. Unset means
+`GRAPHLR_MAX_CONCURRENCY`, and no limit without that. Runs, the project's own runner and exported code all use it.
+
+LangGraph counts some waiting against the limit, so:
+
+- A limit of 1 turns off live text and the events your nodes publish, in runs started in Graphelier and with the
+  project's runner.
+- A run may work on one task less than the limit until the first output arrives.
+- A Functional API workflow runs without the limit: its tasks wait for each other and would never finish.
+- If code of your own calls `@task` functions inside a node and waits for them, give the limit room for the waiting
+  nodes too, or the run stops moving.
+
 ## Models and providers
 
 Any model field accepts `provider:model`, `$NAME`, or `$NAME|fallback`.

@@ -138,6 +138,15 @@ impl App {
             }
             kit::hint(ui, "Maximum steps per run: stops runaway loops (LangGraph's default is 25).");
         });
+        ui.horizontal(|ui| {
+            kit::label(ui, "Parallel limit");
+            let mut n = s.max_concurrency;
+            if ui.add(kit::unset_number(&mut n, "no limit", "").range(0..=crate::model::MAX_RECURSION_LIMIT)).changed() {
+                s.max_concurrency = n;
+                changed = true;
+            }
+            kit::hint(ui, "Most tasks at the same time, such as fan-out copies. Unset: GRAPHLR_MAX_CONCURRENCY, else no limit.");
+        });
         if self.graph.provenance.is_some() {
             kit::hint(ui, "This graph was opened from Python: these settings apply to nodes and graphs built in Graphelier; the original compile() call is kept as is.");
         }

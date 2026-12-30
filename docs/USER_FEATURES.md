@@ -438,8 +438,11 @@ pause before / after. Unset means LangGraph's defaults. These are per node, not 
 A list at the left chooses the page: *State schema* (where the tab opens), *Tools*, *MCP servers*, *Workflow*, *Shared
 instructions*, *Variables*, *Observability*, *Generated Python*.
 **State:** fields with types and reducers (chat messages, append lists, merging dicts, adding numbers). Nodes running in
-parallel that write one key need a reducer. **Checkpointer** and **recursion limit** are set here; the tab previews the
-generated Python.
+parallel that write one key need a reducer. **Checkpointer**, **recursion limit** and **parallel limit** are set here;
+the tab previews the generated Python.
+**Parallel limit** caps how many branches or fan-out copies work at the same time, for example to stay under a provider's
+rate limit (`GRAPHLR_MAX_CONCURRENCY` when the workflow sets none). A limit of 1 turns off live text in runs; a Functional
+API workflow ignores the limit.
 **Tools:** `@tool` functions with one row per parameter (name, type, default). Options: parameter descriptions; *reads
 the workflow state*; *writes state keys* (`_write_state("key", value)` in the body); *returns (content, artifact)*;
 classes (Pydantic, enums) for the parameters; *return errors to the model*; *async body*.

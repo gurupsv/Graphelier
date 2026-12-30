@@ -1854,9 +1854,13 @@ impl App {
             spawn_env.push((crate::runner::RESPONSES_API_VAR.to_string(), "1".to_string()));
         }
         r.personal_data = removes_personal_data(&spawn_env, brand::shell);
+        let limit = self.graph.settings.max_concurrency.to_string();
         let mut extra = vec!["--serve"];
         if r.step_mode {
             extra.push("--step");
+        }
+        if self.graph.settings.max_concurrency > 0 {
+            extra.extend(["--max-concurrency", limit.as_str()]);
         }
         match Handle::spawn_with(&python.path, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env, &extra) {
             Ok(h) => {

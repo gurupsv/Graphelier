@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Parallel limit:** the Workflow page (or `GRAPHLR_MAX_CONCURRENCY`) caps how many branches and fan-out copies work at
+  the same time. A limit of 1 turns off live text in runs, and Functional API workflows run without the limit. A project
+  that sets a limit needs this version's runner.
 - **Export of an unedited import is a copy of your file**, byte for byte, also for Functional API files and builders that
   cannot be edited in place. Before, wiring lines could be rewritten, or the code appended or written anew. Export also
   no longer offers to write a Functional API import over its own file.

@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 63  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 64  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -163,7 +163,7 @@ CFG_DEFAULTS = {
     "pause_after": False,
     "notes": "",
 }
-SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed", "shared_prompt_file": "", "shared_prompt": ""}
+SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "max_concurrency": 0, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed", "shared_prompt_file": "", "shared_prompt": ""}
 REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")  # model.rs REASONING_LEVELS
 TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
 KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph", "model", "tool_node")
@@ -321,6 +321,7 @@ def load_definition(arg):
     s = v.get("settings") or {}
     d.settings["checkpointer"] = s.get("checkpointer") is True
     d.settings["recursion_limit"] = max(1, min(10000, int(s.get("recursion_limit", SETTINGS_DEFAULTS["recursion_limit"]) or 1)))
+    d.settings["max_concurrency"] = max(0, min(10000, int(s.get("max_concurrency") or 0)))
     d.settings["description"] = text(s.get("description"), "settings.description")
     if isinstance(s.get("shared_prompt_file"), str):
         d.settings["shared_prompt_file"] = s["shared_prompt_file"]
@@ -3489,6 +3490,27 @@ def env_notes(d):
 PII_TYPES = ("email", "credit_card", "ip", "mac_address", "url")  # model::PII_TYPES
 
 
+def _max_concurrency():
+    """Most tasks of a run at the same time, from GRAPHLR_MAX_CONCURRENCY; None means no limit."""
+    raw = os.environ.get("GRAPHLR_MAX_CONCURRENCY", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"GRAPHLR_MAX_CONCURRENCY must be a whole number above 0, not {raw!r}")
+    return int(raw)
+
+
+def _stream_modes(limit, modes):
+    """The modes a sync `stream()` can ask for when at most `limit` tasks may run at once. LangGraph waits for `custom`
+    and `messages` output on one of those workers, so with a limit of 1 the run would never move."""
+    if limit != 1:
+        return modes
+    left = [m for m in modes if m not in ("custom", "messages")]
+    if left != modes:
+        print("A parallel limit of 1 turns off live text and the events nodes publish: LangGraph cannot stream them with one worker.", file=sys.stderr, flush=True)
+    return left
+
+
 def _pii_redactors(types):
     """One function per known kind in `types` that replaces what it finds, with LangChain's own detectors. Unknown
     kinds are left to the guardrail, which refuses them; without LangChain there are no guardrails to mirror."""
@@ -4425,7 +4447,7 @@ def cmd_run(args):
         thread = args.thread_id or (uuid.uuid4().hex if durable else "graphelier")
         if durable:
             rep.say(f"thread id: {thread}", always=True)
-        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": thread}}
+        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "max_concurrency": d.settings["max_concurrency"] or _max_concurrency(), "configurable": {"thread_id": thread}}
         callbacks = langfuse_callbacks(rep.scrub)
         try:
             callbacks.append(make_tracer())
@@ -4439,11 +4461,12 @@ def cmd_run(args):
         cmd, last = state_in, state_in
         if args.resume:
             cmd, last = resume_command(app, config, thread)
+        modes = _stream_modes(config["max_concurrency"], ["updates", "values", "custom"])
         while True:
             found = []
             if cmd is RESUME_ASK:  # resuming a run that stopped at a question: answer it first
                 found, cmd = [None], None
-            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=["updates", "values", "custom"])):
+            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=modes)):
                 if mode == "values":
                     last = chunk
                     continue

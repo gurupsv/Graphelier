@@ -324,9 +324,14 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
         ("", "", "")
     };
     let tail = format!(
-        "{helper}\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n{attach}    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n{flush}",
+        "{helper}\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"max_concurrency\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n{attach}    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n{flush}",
         py_str(&initial),
-        g.settings.recursion_limit.max(1)
+        g.settings.recursion_limit.max(1),
+        // the workflow's setting, then the variable, then nothing (LangGraph sets no limit)
+        match g.settings.max_concurrency {
+            0 => "_max_concurrency()".to_string(),
+            n => n.to_string(),
+        }
     );
 
     let body = format!("{state}\n\n{defs}{wiring}{tail}");

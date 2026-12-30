@@ -655,6 +655,9 @@ pub struct Settings {
     /// Maximum supersteps per run (LangGraph's `recursion_limit`); guards loops. Between 1 and
     /// `MAX_RECURSION_LIMIT`, the range `tools/graphelier_run.py` accepts.
     pub recursion_limit: u32,
+    /// Most tasks (parallel branches, fan-out copies) a run works on at the same time (LangGraph's `max_concurrency`).
+    /// 0 = not set here: `GRAPHLR_MAX_CONCURRENCY`, and no limit without it. At most `MAX_RECURSION_LIMIT`.
+    pub max_concurrency: u32,
     /// Free-form description, written to the module docstring.
     pub description: String,
     /// Model for agents and LLM routers that don't set their own (see `DEFAULT_MODEL_SPEC`).
@@ -688,6 +691,7 @@ impl Default for Settings {
         Self {
             checkpointer: false,
             recursion_limit: 25,
+            max_concurrency: 0,
             description: String::new(),
             default_model: DEFAULT_MODEL_SPEC.into(),
             package_tools: false,
