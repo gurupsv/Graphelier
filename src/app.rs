@@ -2845,6 +2845,82 @@ mod smoke_tests {
         assert!(manifest.is_file(), "the definition of the run is written as a project: {}", manifest.display());
     }
 
+    /// With personal-data guardrails, the request typed in the Run tab is saved only as the runner gives it back,
+    /// without that data, and the run itself gets it as typed. A reply to a paused run is not saved at all.
+    #[test]
+    fn a_saved_run_keeps_the_request_without_personal_data() {
+        use crate::runview::{RunState, RunStatus};
+        use std::time::{Duration, Instant};
+        let python_ok = std::process::Command::new("python3").args(["-c", "import langgraph, langchain"]).output().is_ok_and(|o| o.status.success());
+        if !python_ok {
+            return;
+        }
+        let dir = crate::safefs::test_dir().join("pii-history");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.config.set_default_vars(&[]);
+        app.open_graph(crate::docs::blank_graph(), "Private request".into(), false);
+        app.project_path = Some(dir.join("private.graphelier.json"));
+        let (s, e) = (app.graph.nodes[0].id, app.graph.nodes[1].id);
+        let a = app.graph.add_node(Kind::Agent, pos2(368.0, 200.0));
+        {
+            let n = app.graph.node_mut(a).unwrap();
+            n.cfg.model = "openai:x".into();
+            n.cfg.prompt = "{state.input}".into();
+            n.cfg.pii_types = vec!["email".into()];
+        }
+        let h = app.graph.add_node(Kind::Human, pos2(368.0, 380.0));
+        app.graph.connect(s, 0, a, 0);
+        app.graph.connect(a, 0, h, 0);
+        app.graph.connect(h, 0, e, 0);
+        app.run.python = "python3".into();
+        app.run.mock = true;
+        app.run.input = r#"{"input": "write to jo@example.com"}"#.into();
+        app.run.input_auto = false;
+        assert!(app.start_run(0.0), "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        let wait = |app: &mut App, status: RunStatus| {
+            let t = Instant::now();
+            while app.run.status != status && t.elapsed() < Duration::from_secs(60) {
+                app.run.poll(1.0);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(app.run.status, status, "{:?}", app.run.lines.iter().map(|l| l.body.clone()).collect::<Vec<_>>());
+        };
+        wait(&mut app, RunStatus::Waiting);
+        app.run.reply = "send it to sam@example.com".into();
+        app.answer_run(2.0);
+        wait(&mut app, RunStatus::Finished);
+        assert!(app.run.run_input.contains("jo@example.com"), "the screen keeps what was typed: {}", app.run.run_input);
+        assert!(app.run.lines.iter().any(|l| l.title == "You replied" && l.body.contains("sam@example.com")));
+
+        app.run.past_stale = true;
+        app.refresh_past();
+        let saved = crate::history::read_run(&app.run.past[0].dir).unwrap();
+        assert!(!saved.contains("@example.com"), "{saved}");
+        let again = RunState::replay(&saved).unwrap();
+        assert!(again.run_input.contains("write to [REDACTED_EMAIL]"), "{}", again.run_input);
+        assert!(again.lines.iter().any(|l| l.title == "You replied" && l.body.contains("not saved")));
+
+        // A retry is a saved run of its own: it has the cleaned request of the run it came from.
+        let t = Instant::now();
+        while !app.run.retry_ok && t.elapsed() < Duration::from_secs(60) {
+            app.run.poll(1.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let gi = app.run.groups.iter().position(|g| !g.intro && g.checkpoint.is_some()).expect("a step to retry from");
+        assert!(app.retry_from(gi, 3.0));
+        wait(&mut app, RunStatus::Waiting);
+        app.run.past_stale = true;
+        app.refresh_past();
+        assert_eq!(app.run.past.len(), 2);
+        for past in &app.run.past {
+            let saved = crate::history::read_run(&past.dir).unwrap();
+            assert!(!saved.contains("@example.com") && saved.contains("write to [REDACTED_EMAIL]"), "{saved}");
+        }
+        app.stop_run(4.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn exporting_python_does_not_mark_the_workflow_as_saved() {
         let dir = crate::safefs::test_dir().join("export-unsaved");

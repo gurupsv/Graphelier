@@ -436,6 +436,11 @@ events, summary and result, and `langfuse_callbacks` passes it as the Langfuse `
 (`runview.rs`; internal, not a user setting). The runner then turns token streaming off: a redactor cannot check
 pieces. Test: `runner::tests::guarded_state_and_log_parallel_history_and_returned_keys`.
 
+The request typed in the Run tab would reach the history from the app, which has no detectors. So when the runner gets
+kinds (`runview::removes_personal_data`), the history's head has no input; the runner's `start` event carries the cleaned
+one (`input`), which a replay shows as the request and a retry copies. A typed reply is saved as a placeholder. Test:
+`app::smoke_tests::a_saved_run_keeps_the_request_without_personal_data`.
+
 **History beside other writers** (`Graph::writes_history_beside` = `graphelier_run._history_beside`): trimming replaces the
 whole `messages` list (removing by id fails when two parallel nodes remove the same message), so such a node is
 generated without `_trim_history` (a Model node gets `keep = -1`), and a `keep_history` set on it is an issue.

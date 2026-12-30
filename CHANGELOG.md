@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Guardrails also cover the saved request:** in a workflow that removes personal data, the run history keeps the
+  request with that data removed, and leaves out replies you typed to a paused run. The run itself is unchanged.
 - **LangSmith is off in Graphelier's runs:** `LANGSMITH_TRACING` no longer sends a run started in the app to LangSmith,
   because prompts and tool data would arrive without secrets removed. The project's own runner and exported code are
   unchanged.

@@ -5,6 +5,8 @@
 Events (one JSON object per line):
     {"event": "start", "graph": "app", "controls": true}   `controls`: Pause, Step and Retry work (needs a LangGraph with
                                                            checkpoint streaming; a checkpointer is added when the graph has none)
+                                                           `input`: the request with personal data removed, only when
+                                                           guardrails name some (the history keeps this copy)
     {"event": "update", "node": "ident", "update": {...}}
     {"event": "interrupt", "value": ...}        waits for ONE line on stdin: the reply (JSON or text); an approval of
                                tool calls also has `calls`: [{"name", "args"}], answered with {"decisions": [..]}
@@ -379,7 +381,9 @@ def main():
         mod = load_module(args.module)
         name, app = find_graph(mod)
         controls = supports_controls(app)
-        emit(event="start", graph=name, controls=controls)
+        # With personal data to remove, the app keeps no copy of the request as typed: the history gets this one.
+        asked = {"input": json.loads(args.input)} if _scrubber.pii else {}
+        emit(event="start", graph=name, controls=controls, **asked)
         if not (args.mock or os.environ.get("GRAPHLR_MOCK_LLM")):
             warn_unreachable_models()
         config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "graphelier"}}

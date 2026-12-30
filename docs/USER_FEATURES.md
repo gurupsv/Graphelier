@@ -117,9 +117,10 @@ answer fields, and the prompts and replies the node adds to the message history.
 text then appears once it is complete, not as it is written. LLM routers follow the variables (they have no inspector
 section of their own).
 
-**Limits.** State keys keep the text a run was given, so tools and code nodes still see it, and what you type in the
-Run tab is saved as typed. LangSmith traces and what your own code prints are not cleaned. No other middleware can be
-added.
+**Limits.** State keys keep the text a run was given, so tools and code nodes still see it. A saved run keeps what you
+type in the Run tab with that data removed, and leaves out your replies to a paused run; on screen both stay as you
+typed them. LangSmith traces from the project's runner or exported code, and what your own code prints, are not
+cleaned. No other middleware can be added.
 
 **Verified.** Tested on real LangGraph in the exported code and the runner. The inspector controls have not been
 checked in the running app, and Langfuse redaction has not been checked against a Langfuse server.

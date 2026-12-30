@@ -24,9 +24,9 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P7. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
-* **What:** state keys a run was given (and the request typed in the Run tab, saved as typed), LangSmith traces, text the
-  user's own code prints, and routers with no setting of their own. Decide whether to redact input on entry. No way to
-  add your own middleware.
+* **What:** state keys a run was given, LangSmith traces of the runner and exported code, text the user's own code
+  prints, and routers with no setting of their own. The model and the state get the input as typed (only the history
+  and the log are cleaned). No way to add your own middleware.
 * **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/graphelier_run.py`, `src/runview.rs`, `src/scrub.rs`.
 
 ### P8. Trim history by token count

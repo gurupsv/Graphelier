@@ -192,7 +192,8 @@ Guardrails keep personal data from the model and can stop a run.
 - A regular expression can stop the run.
 - Tool-call arguments, structured answers and the history the node writes are covered too. LLM routers follow the
   variables.
-- The chosen kinds are also redacted from run logs, saved runs, CI output and Langfuse traces. Live text is then off.
+- The chosen kinds are also redacted from run logs, saved runs (your request too; replies to a paused run are left
+  out), CI output and Langfuse traces. Live text is then off.
 
 State keys keep what a run was given, so tools and Python steps still see it.
 

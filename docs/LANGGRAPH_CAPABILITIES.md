@@ -110,7 +110,7 @@ loop); `max_concurrency`, long-term memory (`BaseStore`), input / output / conte
   logic for rule routers is covered by generated-code tests and by the real run of the demo project.
 * Imported graphs: settings (checkpointer, recursion limit) are not applied, because Graphelier keeps the
   original `compile()` call; new nodes added to an imported graph are generated with their imports.
-* Guardrails do not cover state keys, LangSmith traces or what the user's own code prints.
+* Guardrails do not cover state keys, LangSmith traces (outside the app) or what the user's own code prints.
 * A drawn agent loop (Model / Tool node) has fewer options than an AI agent.
 * Undo / redo covers the graph only and is not saved with the project; saving an imported graph as
   `.graphelier.json` stores the structure only.
