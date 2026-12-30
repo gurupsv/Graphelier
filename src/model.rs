@@ -234,6 +234,9 @@ pub struct NodeCfg {
     /// Messages the shared `messages` history holds after this agent; older ones are removed. 0 =
     /// `LLM_HISTORY_MESSAGES`, else all of them. Only with `use_history`.
     pub keep_history: u32,
+    /// The same limit counted in tokens (approximately; the latest message always stays). 0 = `LLM_HISTORY_TOKENS`,
+    /// else no token limit.
+    pub keep_history_tokens: u32,
     /// Models tried in turn when a model call fails (`provider:model`, `$VAR`, `$VAR|fallback`). Empty = `LLM_FALLBACK_MODELS`.
     pub fallback_models: Vec<String>,
     /// Personal data the agent's model must not see or say (`PII_TYPES`); empty = `LLM_PII_TYPES`.
@@ -448,6 +451,7 @@ impl Default for NodeCfg {
             summarize_after: 0,
             summarize_keep: 0,
             keep_history: 0,
+            keep_history_tokens: 0,
             fallback_models: vec![],
             pii_types: vec![],
             pii_strategy: String::new(),
@@ -1853,8 +1857,8 @@ impl Graph {
         let types = self.all_state_fields();
         let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
         for n in &self.nodes {
-            if n.cfg.keep_history > 0 && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
-                out.push((Place::Node(n.id), format!("{}: keeps at most {} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone", n.name, n.cfg.keep_history)));
+            if (n.cfg.keep_history > 0 || n.cfg.keep_history_tokens > 0) && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
+                out.push((Place::Node(n.id), format!("{}: limits the history but writes it beside another node, so trimming would lose messages: set the limit on a node that runs alone", n.name)));
             }
             if n.cfg.summarize_after > 0 && n.kind == Kind::Model && self.writes_history_beside(n.id) {
                 out.push((Place::Node(n.id), format!("{}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone", n.name)));
@@ -3158,7 +3162,7 @@ mod tests {
         assert!(code.contains("\"messages\": [*_guard([HumanMessage(prompt)], _guardrails([], \"\", \"\")), AIMessage(reply)]"), "{code}");
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         g.node_mut(left).unwrap().cfg.keep_history = 4;
-        assert!(has(&g, "Left: keeps at most 4 messages but writes the history beside another node"), "{:?}", g.issues());
+        assert!(has(&g, "Left: limits the history but writes it beside another node"), "{:?}", g.issues());
         // alone, it trims again
         g.node_mut(right).unwrap().cfg.use_history = false;
         assert!(g.issues().is_empty() && !g.writes_history_beside(left), "{:?}", g.issues());

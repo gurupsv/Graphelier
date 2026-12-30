@@ -419,8 +419,10 @@ since the last user message. `Graph::expand_agent` turns an AI agent into the lo
 
 ## History trimming and remaining steps
 
-`use_history` agents return `_trim_history(state, new, keep_history)` for `messages` (`nodegen::TRIM_HISTORY_HELPER`,
-same function in `graphelier_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once the list passes the limit. A state
+`use_history` agents return `_trim_history(state, new, keep_history, keep_history_tokens)` for `messages`
+(`nodegen::TRIM_HISTORY_HELPER`, same function in `graphelier_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once
+the list passes a limit (`count_tokens_approximately` for tokens; the latest message stays). The token argument is
+written only when the node sets it. A state
 read of `remaining_steps` gets the type `RemainingSteps` (`model::REMAINING_STEPS`); it is left out of the default
 input and writing it is an issue.
 

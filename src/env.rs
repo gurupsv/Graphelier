@@ -52,7 +52,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 36] = [
     ("Durable node cache (SQLite / Redis)", &[("CACHE_URL", true)]),
     ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false), ("LLM_CLEAR_TOOL_INPUTS", false)]),
     ("Summarise long conversations", &[("LLM_SUMMARIZE_AFTER", false), ("LLM_SUMMARIZE_KEEP", false)]),
-    ("Trim the shared message history", &[("LLM_HISTORY_MESSAGES", false)]),
+    ("Trim the shared message history", &[("LLM_HISTORY_MESSAGES", false), ("LLM_HISTORY_TOKENS", false)]),
     ("Guardrails (personal data, blocked text)", &[("LLM_PII_TYPES", false), ("LLM_PII_STRATEGY", false), ("LLM_BLOCK_PATTERN", false)]),
     ("Fallback models", &[("LLM_FALLBACK_MODELS", false)]),
     ("Shared instructions file for agents", &[("LLM_SHARED_PROMPT_FILE", false)]),

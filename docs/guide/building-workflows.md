@@ -179,8 +179,9 @@ once, so you can try the step offline.
   Off by default. A setting in the environment (see the [reference](../reference/environment.md#limits-and-long-conversations))
   also empties the arguments of those calls: requests get smaller, but the model
   can no longer see what it sent.
-- **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. It replaces the
-  whole list, so a node that writes the history beside another one never trims, and a number set there is reported as a
+- **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. *History token
+  limit* does the same by size (`LLM_HISTORY_TOKENS` when unset): about that many tokens are kept, and always the latest
+  message. It replaces the whole list, so a node that writes the history beside another one never trims, and a number set there is reported as a
   problem.
 
 ### Guardrails

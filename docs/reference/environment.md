@@ -42,6 +42,7 @@ These apply to every agent. LLM routers use the same request options.
 | `LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS` | Model and tool calls per agent run. |
 | `LLM_MAX_LOOKUPS` | Model calls in a row that only read or search (Graphelier's file and code graph tools) before the agent is told to test an idea or answer. Unset: off. It never stops the agent. |
 | `LLM_HISTORY_MESSAGES` | Most messages kept in `state.messages`. |
+| `LLM_HISTORY_TOKENS` | About how many tokens of `state.messages` are kept, counted approximately. Older messages go first; the latest one always stays. |
 | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` | Summarise past this many tokens, keeping the last messages. |
 | `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` | Tool results to keep, and the token limit after which older ones are cleared. |
 | `LLM_CLEAR_TOOL_INPUTS` | `1` also empties the arguments of cleared calls. |

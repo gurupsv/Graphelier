@@ -729,6 +729,16 @@ for name, app in (("gen", loop_mod.app), ("rt", graphelier_run.build_app(d, igno
         os.environ["LLM_HISTORY_MESSAGES"] = keep
         final = app.invoke({}, {"recursion_limit": 12, "configurable": {"thread_id": name + keep}})
         out.append(f"{name}{keep}:{len(final['messages'])}")
+    os.environ["LLM_HISTORY_MESSAGES"] = ""
+    # a token limit: one token keeps only the latest message; a large one keeps everything
+    for tokens in ("1", "100000", "-2"):
+        os.environ["LLM_HISTORY_TOKENS"] = tokens
+        try:
+            final = app.invoke({}, {"recursion_limit": 12, "configurable": {"thread_id": name + "t" + tokens}})
+            out.append(f"{name}t{tokens}:{len(final['messages'])}")
+        except ValueError as e:
+            out.append(str(e).replace(" ", "_"))
+    os.environ["LLM_HISTORY_TOKENS"] = ""
 print(" ".join(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -736,7 +746,13 @@ print(" ".join(out))
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         // the gate is an edge, not a step: 9 agent turns fit before fewer than 4 of 12 steps remain (2 messages each)
         let out = String::from_utf8_lossy(&run.stdout).trim().to_string();
-        assert_eq!(out, "gen:18 gen3:3 rt:18 rt3:3");
+        let bad = "LLM_HISTORY_TOKENS_must_not_be_negative,_got_'-2'";
+        assert_eq!(out, format!("gen:18 gen3:3 gent1:1 gent100000:18 {bad} rt:18 rt3:3 rtt1:1 rtt100000:18 {bad}"));
+
+        // the node's own limit is written into the call
+        g.node_mut(chat).unwrap().cfg.keep_history_tokens = 700;
+        let set = crate::export::langgraph_python(&g, "Loop");
+        assert!(set.contains("_trim_history(state, ") && set.contains(", 0, 700)"), "{set}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

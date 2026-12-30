@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **History token limit:** *History token limit* on an agent or Model node (or `LLM_HISTORY_TOKENS`) trims
+  `state.messages` by size, next to the message limit.
 - **Parallel limit:** the Workflow page (or `GRAPHLR_MAX_CONCURRENCY`) caps how many branches and fan-out copies work at
   the same time. A limit of 1 turns off live text in runs, and Functional API workflows run without the limit. A project
   that sets a limit needs this version's runner.

@@ -110,6 +110,7 @@ CFG_DEFAULTS = {
     "summarize_after": 0,
     "summarize_keep": 0,
     "keep_history": 0,
+    "keep_history_tokens": 0,
     "code": "",
     "updates": [],
     "llm_router": False,
@@ -401,7 +402,7 @@ def load_definition(arg):
                     cfg[k] = x
                 else:
                     d.warnings.append(f"node “{ident}”: reasoning effort “{x}” is not one of {', '.join(REASONING_LEVELS)}; the environment's is used")
-            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "keep_history", "max_model_calls", "max_tool_calls", "max_tokens"):
+            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "keep_history", "keep_history_tokens", "max_model_calls", "max_tool_calls", "max_tokens"):
                 lo, hi = {
                     "keep_tool_results": (0, 200),
                     "clear_after": (0, 1000000),
@@ -409,6 +410,7 @@ def load_definition(arg):
                     "summarize_after": (0, 10000000),
                     "summarize_keep": (0, 10000),
                     "keep_history": (0, 10000),
+                    "keep_history_tokens": (0, 10000000),
                     "max_model_calls": (0, 100000),
                     "max_tool_calls": (0, 100000),
                     "max_tokens": (0, 10000000),
@@ -1652,7 +1654,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 said = json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply
                 new = [*_guard([HumanMessage(prompt)], guards), AIMessage(said)]
                 # trimming replaces the whole list, which would lose what a node running beside this one adds
-                out["messages"] = new if beside else _trim_history(state, new, c["keep_history"])
+                out["messages"] = new if beside else _trim_history(state, new, c["keep_history"], c["keep_history_tokens"])
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
             return {**out, **written}
@@ -1691,7 +1693,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 system = _with_shared(system, *_shared_args(d))
             prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
-            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary())
+            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary(), c["keep_history_tokens"])
 
         node.__name__ = n.ident
         return node
@@ -2101,7 +2103,7 @@ def _with_model_fallbacks(llm, make, models=()):
     return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
     `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
@@ -2129,10 +2131,10 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         return {"messages": added}
     if keep >= 0:
         if cleared:
-            trimmed = _trim_history({}, [*history, reply], keep)
+            trimmed = _trim_history({}, [*history, reply], keep, keep_tokens)
             added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
         else:
-            added = _trim_history(state, added, keep)
+            added = _trim_history(state, added, keep, keep_tokens)
     out = {"messages": added}
     if key:
         out[key] = _text(reply.content)
@@ -2195,27 +2197,41 @@ def _loop_tools(tools, ask=(), max_calls=0, writes=()):
     return run
 
 
-def _trim_history(state, new: list, keep: int = 0) -> list:
-    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages, the older
-    ones are removed. `keep` comes from the node, else LLM_HISTORY_MESSAGES; neither = keep everything. It replaces
-    the whole list, so use it on one of the agents that run side by side, not several."""
+def _trim_history(state, new: list, keep: int = 0, tokens: int = 0) -> list:
+    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages or about
+    `tokens` tokens, the older ones are removed (the latest message always stays). Each limit comes from the node, else
+    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list, so use it on one
+    of the agents that run side by side, not several."""
     from langchain_core.messages import RemoveMessage
     from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-    if not keep:
-        value = os.environ.get("LLM_HISTORY_MESSAGES", "").strip()
-        if not value:
-            return new
-        try:
-            keep = int(value)
-        except ValueError:
-            raise ValueError(f"LLM_HISTORY_MESSAGES must be a whole number, got {value!r}") from None
-        if keep < 0:
-            raise ValueError(f"LLM_HISTORY_MESSAGES must not be negative, got {value!r}")
-    messages = [*state.get("messages", []), *new]
-    if not keep or len(messages) <= keep:
+    limits = []
+    for name, own in (("LLM_HISTORY_MESSAGES", keep), ("LLM_HISTORY_TOKENS", tokens)):
+        value = "" if own else os.environ.get(name, "").strip()
+        if value:
+            try:
+                own = int(value)
+            except ValueError:
+                raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+            if own < 0:
+                raise ValueError(f"{name} must not be negative, got {value!r}")
+        limits.append(own)
+    keep, tokens = limits
+    if not keep and not tokens:
         return new
-    kept = messages[-keep:]
+    messages = [*state.get("messages", []), *new]
+    kept = messages[-keep:] if keep else messages
+    if tokens:
+        from langchain_core.messages.utils import count_tokens_approximately
+
+        sizes = [count_tokens_approximately([m]) for m in kept]
+        start, total = 0, sum(sizes)
+        while start < len(kept) - 1 and total > tokens:
+            total -= sizes[start]
+            start += 1
+        kept = kept[start:]
+    if len(kept) == len(messages):
+        return new
     while kept and getattr(kept[0], "type", "") == "tool":  # a tool result without its request is refused by providers
         kept = kept[1:]
     return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]
@@ -3226,9 +3242,9 @@ def parallel_write_problems(d):
     reduced = lambda k: any(f == k and has_reducer(t) for f, t in types)  # noqa: E731
     out = []
     for n in d.nodes:
-        keep = n.cfg["keep_history"]
+        keep = n.cfg["keep_history"] or n.cfg["keep_history_tokens"]
         if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n):
-            out.append(f"{n.name}: keeps at most {keep} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone")
+            out.append(f"{n.name}: limits the history but writes it beside another node, so trimming would lose messages: set the limit on a node that runs alone")
         if n.kind == "model" and n.cfg["summarize_after"] > 0 and _history_beside(d, n):
             out.append(f"{n.name}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone")
     for k, a, b in _side_by_side(d):

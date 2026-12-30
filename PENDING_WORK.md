@@ -29,10 +29,10 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   and the log are cleaned). No way to add your own middleware.
 * **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/graphelier_run.py`, `src/runview.rs`, `src/scrub.rs`.
 
-### P8. Trim history by token count
-* **Why:** only a message count is offered. Also, a node beside another history writer never trims; trimming there
-  would need a reducer that accepts removing an already removed message.
-* **What:** a token limit for `_trim_history`.
+### P8. Trim history beside other writers
+* **Why:** a node beside another history writer never trims; trimming there would need a reducer that accepts removing
+  an already removed message.
+* **What:** that reducer, and trimming by removing messages one by one.
 * **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`.
 
 ### P30. MCP: no OAuth, no sampling

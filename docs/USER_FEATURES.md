@@ -130,14 +130,15 @@ checked in the running app, and Langfuse redaction has not been checked against 
 **What it is for.** Stop `state.messages` from growing without end.
 
 **How to use.** On an AI agent turn on *Keep conversation history* and set *keeping at most N messages*. On a Model
-block set *History keeps at most*.
+block set *History keeps at most*. On either, *History token limit* caps the size in tokens instead, or as well; the
+tokens are counted approximately, and the latest message is always kept.
 
-**Settings.** Node value, else `LLM_HISTORY_MESSAGES`; unset keeps everything.
+**Settings.** Node value, else `LLM_HISTORY_MESSAGES` / `LLM_HISTORY_TOKENS`; unset keeps everything.
 
 **Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). Trimming
 rewrites the whole list, so a node that runs beside another one writing the history (parallel branches, or once per
-item) never trims: a number set on it is reported as a problem, and `LLM_HISTORY_MESSAGES` is applied by the next
-node that runs alone. Trimming by token count is not offered.
+item) never trims: a number set on it is reported as a problem, and the variables are applied by the next node that
+runs alone.
 
 ## Ending a loop before the step limit
 

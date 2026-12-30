@@ -414,6 +414,14 @@ fn tools_list(c: &crate::model::NodeCfg, listed: &[String], mcp: &[crate::mcp::M
 }
 
 /// The node's guardrails as an expression (empty lists when neither the node nor the environment names any).
+/// The argument of a node's token limit on the history; empty when unset, so the default stays the helper's own.
+fn token_limit(c: &crate::model::NodeCfg) -> String {
+    match c.keep_history_tokens {
+        0 => String::new(),
+        n => format!(", {n}"),
+    }
+}
+
 fn guardrails_call(c: &crate::model::NodeCfg) -> String {
     let types = c.pii_types.iter().map(|t| py_str(t.trim())).collect::<Vec<_>>().join(", ");
     format!("_guardrails([{types}], {}, {})", py_str(c.pii_strategy.trim()), py_str(&c.block_pattern))
@@ -570,7 +578,7 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 let said = if c.answer_fields.is_empty() { "reply" } else { "json.dumps(reply, ensure_ascii=False)" };
                 let said = format!("[*_guard([HumanMessage(prompt)], {guards}), AIMessage({said})]");
                 // trimming replaces the whole list, which would lose what a node running beside this one adds
-                let update = if history_beside { said } else { format!("_trim_history(state, {said}, {})", c.keep_history) };
+                let update = if history_beside { said } else { format!("_trim_history(state, {said}, {}{})", c.keep_history, token_limit(c)) };
                 s.push_str(&format!("    return {{{key}: reply, \"messages\": {update}{own}}}\n"));
             } else {
                 s.push_str(&format!("    return {{{key}: reply{own}}}\n"));
@@ -599,14 +607,15 @@ fn node_def_with(n: &Node, state: &str, tools_see_state: bool, mcp: &[crate::mcp
                 (format!("@lru_cache(maxsize=None)\ndef {name}():\n    return _summarization(lambda: {model}, {}, {})\n\n\n", c.summarize_after, c.summarize_keep), format!("{name}()"))
             };
             format!(
-                "@lru_cache(maxsize=None)\ndef {runner}():\n    return _with_model_fallbacks({}, lambda name: {}, [{}])\n\n\n{summary_fn}{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {}, {}, {summary})\n",
+                "@lru_cache(maxsize=None)\ndef {runner}():\n    return _with_model_fallbacks({}, lambda name: {}, [{}])\n\n\n{summary_fn}{head}    return _model_step(state, {runner}(), {system}, {prompt}, {}, {}, {}, {}, {summary}{})\n",
                 bound(model.clone()),
                 bound(node_model_call("name", c)),
                 fallbacks.join(", "),
                 py_str(c.output_key.trim()),
                 guardrails_call(c),
                 if history_beside { -1 } else { i64::from(c.keep_history) },
-                c.max_model_calls
+                c.max_model_calls,
+                if history_beside { String::new() } else { token_limit(c) }
             )
         }
         Kind::ToolNode => {
@@ -1632,24 +1641,38 @@ pub const ENV_TEMPERATURE_HELPER: &str = r#"def _env_temperature(name: str) -> d
 /// The checkpointer of a compiled graph, from `CHECKPOINT_URL` (same text in `tools/graphelier_run.py`; a `runtime` test compares
 /// them). Graphelier's own runs remove the variable first (`tools/graphelier_runner.py`): checkpoints hold raw state the scrubber has
 /// not seen, so the app never writes them to disk.
-const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: int = 0) -> list:
-    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages, the older
-    ones are removed. `keep` comes from the node, else LLM_HISTORY_MESSAGES; neither = keep everything. It replaces
-    the whole list, so use it on one of the agents that run side by side, not several."""
-    if not keep:
-        value = os.environ.get("LLM_HISTORY_MESSAGES", "").strip()
-        if not value:
-            return new
-        try:
-            keep = int(value)
-        except ValueError:
-            raise ValueError(f"LLM_HISTORY_MESSAGES must be a whole number, got {value!r}") from None
-        if keep < 0:
-            raise ValueError(f"LLM_HISTORY_MESSAGES must not be negative, got {value!r}")
-    messages = [*state.get("messages", []), *new]
-    if not keep or len(messages) <= keep:
+const TRIM_HISTORY_HELPER: &str = r#"def _trim_history(state, new: list, keep: int = 0, tokens: int = 0) -> list:
+    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages or about
+    `tokens` tokens, the older ones are removed (the latest message always stays). Each limit comes from the node, else
+    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list, so use it on one
+    of the agents that run side by side, not several."""
+    limits = []
+    for name, own in (("LLM_HISTORY_MESSAGES", keep), ("LLM_HISTORY_TOKENS", tokens)):
+        value = "" if own else os.environ.get(name, "").strip()
+        if value:
+            try:
+                own = int(value)
+            except ValueError:
+                raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+            if own < 0:
+                raise ValueError(f"{name} must not be negative, got {value!r}")
+        limits.append(own)
+    keep, tokens = limits
+    if not keep and not tokens:
         return new
-    kept = messages[-keep:]
+    messages = [*state.get("messages", []), *new]
+    kept = messages[-keep:] if keep else messages
+    if tokens:
+        from langchain_core.messages.utils import count_tokens_approximately
+
+        sizes = [count_tokens_approximately([m]) for m in kept]
+        start, total = 0, sum(sizes)
+        while start < len(kept) - 1 and total > tokens:
+            total -= sizes[start]
+            start += 1
+        kept = kept[start:]
+    if len(kept) == len(messages):
+        return new
     while kept and getattr(kept[0], "type", "") == "tool":  # a tool result without its request is refused by providers
         kept = kept[1:]
     return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]"#;
@@ -1765,7 +1788,7 @@ def _with_model_fallbacks(llm, make, models=()):
     return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
     `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
@@ -1793,10 +1816,10 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         return {"messages": added}
     if keep >= 0:
         if cleared:
-            trimmed = _trim_history({}, [*history, reply], keep)
+            trimmed = _trim_history({}, [*history, reply], keep, keep_tokens)
             added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
         else:
-            added = _trim_history(state, added, keep)
+            added = _trim_history(state, added, keep, keep_tokens)
     out = {"messages": added}
     if key:
         out[key] = _text(reply.content)

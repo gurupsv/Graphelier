@@ -36,8 +36,8 @@ pub const VERSION: u32 = 2;
 pub const RUNTIME: u32 = 64;
 /// The first runtime that knows the `GRAPHLR_` names of variables.
 const GRAPHLR_RUNTIME: u32 = 60;
-/// The first runtime that holds a run to the workflow's `max_concurrency`.
-const PARALLEL_LIMIT_RUNTIME: u32 = 64;
+/// The first runtime that holds a run to the workflow's `max_concurrency` and a history to its token limit.
+const LIMITS_RUNTIME: u32 = 64;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
 #[cfg(test)]
 pub const MANIFEST: &str = "graphelier.workflow.json";
@@ -152,7 +152,7 @@ pub fn schema(names: &Names) -> String {
 }
 
 /// The oldest runner this definition works with: an older one does not know the `GRAPHLR_` names of variables, would
-/// run without the workflow's parallel limit, and one from before the app's new name cannot read a subgraph saved
+/// run without the workflow's parallel limit or a node's history token limit, and one from before the app's new name cannot read a subgraph saved
 /// under the new names.
 fn needed_runtime(g: &Graph, names: &Names) -> u32 {
     let new_child = |path: &str| {
@@ -161,8 +161,8 @@ fn needed_runtime(g: &Graph, names: &Names) -> u32 {
         Names::in_dir(&dir) == Some(&brand::GRAPHELIER)
             || (at.is_file() && crate::safefs::read_text(&at).ok().and_then(|t| json::parse(&t).ok()).is_some_and(|v| v.s("format").starts_with("graphelier-")))
     };
-    if g.settings.max_concurrency > 0 {
-        return names.runtime.max(PARALLEL_LIMIT_RUNTIME);
+    if g.settings.max_concurrency > 0 || g.nodes.iter().any(|n| n.cfg.keep_history_tokens > 0) {
+        return names.runtime.max(LIMITS_RUNTIME);
     }
     if g.env.iter().any(|v| v.name.trim().starts_with("GRAPHLR_")) {
         return names.runtime.max(GRAPHLR_RUNTIME);
@@ -633,6 +633,7 @@ mod tests {
             c.use_history = true;
             c.context_keys = vec!["priority".into()];
             c.keep_tool_results = 6;
+            c.keep_history_tokens = 900;
             c.retry = 3;
             c.pause_before = true;
             c.notes = "ends with a line break\n".into();
@@ -669,7 +670,7 @@ mod tests {
         let mut g = Graph::default();
         assert_eq!(needed_runtime(&g, brand::WRITE), brand::WRITE.runtime);
         g.settings.max_concurrency = 2;
-        assert_eq!(needed_runtime(&g, brand::WRITE), PARALLEL_LIMIT_RUNTIME, "an older runner would ignore the limit");
+        assert_eq!(needed_runtime(&g, brand::WRITE), LIMITS_RUNTIME, "an older runner would ignore the limit");
         g.settings.max_concurrency = 0;
         for (name, needs) in [("RELAY_X", brand::RELAY.runtime), ("LLM_MODEL", brand::RELAY.runtime), ("GRAPHLR_X", GRAPHLR_RUNTIME)] {
             g.env = vec![env::EnvVar::new(name, "1", false)];

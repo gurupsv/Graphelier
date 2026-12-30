@@ -50,6 +50,7 @@ pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
         ("summarize_after", num(c.summarize_after)),
         ("summarize_keep", num(c.summarize_keep)),
         ("keep_history", num(c.keep_history)),
+        ("keep_history_tokens", num(c.keep_history_tokens)),
         ("pii_types", Value::Arr(c.pii_types.iter().map(|m| string(m)).collect())),
         ("pii_strategy", string(&c.pii_strategy)),
         ("block_pattern", string(&c.block_pattern)),
@@ -129,6 +130,7 @@ pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
         summarize_after: v.f("summarize_after", 0.0).clamp(0.0, 10_000_000.0) as u32,
         summarize_keep: v.f("summarize_keep", 0.0).clamp(0.0, 10_000.0) as u32,
         keep_history: v.f("keep_history", 0.0).clamp(0.0, 10_000.0) as u32,
+        keep_history_tokens: v.f("keep_history_tokens", 0.0).clamp(0.0, 10_000_000.0) as u32,
         pii_types: v.get("pii_types").map_or(&[][..], Value::arr).iter().filter_map(|m| m.str().map(str::to_string)).collect(),
         pii_strategy: v.s("pii_strategy").to_string(),
         block_pattern: v.s("block_pattern").to_string(),
@@ -428,6 +430,7 @@ mod tests {
             c.use_history = true;
             c.context_keys = vec!["priority".into(), "summary".into()];
             c.keep_tool_results = 6;
+            c.keep_history_tokens = 900;
             c.clear_after = 30_000;
             c.retry = 3;
             c.pause_before = true;

@@ -506,6 +506,7 @@ impl App {
             changed |= ui.add(kit::unset_number(&mut c.keep_history, "Default", " messages").range(0..=10_000).speed(0.2)).changed();
             kit::source_hint(ui, c.keep_history > 0, "LLM_HISTORY_MESSAGES", "all");
         });
+        changed |= Self::history_tokens(ui, &mut c.keep_history_tokens);
         ui.horizontal_wrapped(|ui| {
             kit::label(ui, "Summarise after");
             changed |= ui.add(kit::unset_number(&mut c.summarize_after, "Default", " tokens").range(0..=10_000_000).speed(100.0)).changed();
@@ -659,6 +660,7 @@ impl App {
                 }
                 kit::source_hint(ui, c.keep_history > 0, "LLM_HISTORY_MESSAGES", "all");
             });
+            changed |= Self::history_tokens(ui, &mut c.keep_history_tokens);
         }
         changed |= kit::check(ui, &mut c.resume, "Continue its own conversation when a loop comes back");
         if c.resume {
@@ -915,6 +917,17 @@ impl App {
             kit::hint(ui, "Checked on every message of the model call. The workflow state and logs keep the original text.");
         });
         changed
+    }
+
+    /// The token limit on the shared history, next to its message limit.
+    fn history_tokens(ui: &mut Ui, limit: &mut u32) -> bool {
+        ui.horizontal_wrapped(|ui| {
+            kit::label(ui, "History token limit");
+            let changed = ui.add(kit::unset_number(limit, "Default", " tokens").range(0..=10_000_000).speed(100.0)).changed();
+            kit::source_hint(ui, *limit > 0, "LLM_HISTORY_TOKENS", "none");
+            changed
+        })
+        .inner
     }
 
     /// Models tried in turn when the agent's model call fails (`NodeCfg::fallback_models`); none = `LLM_FALLBACK_MODELS`.
