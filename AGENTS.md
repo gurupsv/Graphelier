@@ -174,6 +174,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `appicon.rs` | app icon that follows the appearance: window, Dock, top bar (images from `assets/icon/make.py`) |
 | `icons.rs` | painted icons |
 | `ui_kit.rs` | form widgets |
+| `highlight.rs` | colours for the Python shown in text fields |
 | `select.rs` | multi-selection, copy / paste / duplicate, find node |
 | `ui_tests.rs` | tests that click, drag and type in the whole window; layout checks |
 | `doc_check.rs` | tests that keep this file and `docs/agents/` true and the old app name out of new text |
@@ -203,7 +204,7 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
 * Settings and tools: `settings_tab`, `profiles`, `toolpage`, `toolparams` -> `config`, `toollib`, `tooltpl`,
   `toolpkg`, `toolsync`.
 * Drawing: `canvas` -> `route` -> `model` (node ids only).
-* UI: `main` -> `app` -> the panels -> `model`, `theme`, `icons`, `ui_kit`.
+* UI: `main` -> `app` -> the panels -> `model`, `theme`, `icons`, `ui_kit`; `ui_kit`, `markdown` -> `highlight` -> `pysrc`, `theme`.
 
 `build_production.sh` is bash 3.2 compatible, cross builds with `cargo-zigbuild` / `cargo-xwin`, and strips through
 `CARGO_PROFILE_RELEASE_STRIP` (not `Cargo.toml`); macOS apps are stripped with `strip -x` and signed in `package_app`.

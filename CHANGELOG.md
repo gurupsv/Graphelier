@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+### Changes
+
+- **Python is coloured:** in a node's Python step and its *Expand* window, tool bodies (in a workflow and in the tool
+  library), the classes for parameters, the *Generated Python* preview and the `python` code blocks of an answer in the
+  chat.
+
 ## 0.1.6 (31 December 2026)
 
 ### Before you upgrade

@@ -20,6 +20,7 @@ mod export;
 mod folder;
 mod fontpage;
 mod fonts;
+mod highlight;
 mod history;
 mod icons;
 mod importer;

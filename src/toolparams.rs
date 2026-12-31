@@ -325,7 +325,7 @@ pub fn options_ui(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, t: 
         if t.artifact {
             kit::hint(ui, "The model reads the first value; the second stays on the tool message for code to use.");
         }
-        changed |= kit::area(ui, "Classes for the parameters (Python, with their imports)", &mut t.models, 3, true);
+        changed |= kit::code_area(ui, "Classes for the parameters (Python, with their imports)", &mut t.models, 3);
         changed |= kit::check(ui, &mut t.reads_state, "Reads the workflow state");
         if t.reads_state {
             kit::hint(ui, "The body gets `state`: a copy of the workflow state as it was when the agent was called, e.g. state.get(\"ticket_id\"). Changing it changes nothing; return what the model should know.");

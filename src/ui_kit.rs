@@ -3,6 +3,7 @@
 
 use egui::{Align, Color32, Context, FontId, Id, Layout, Response, RichText, Stroke, TextEdit, Ui};
 
+use crate::highlight;
 use crate::theme::*;
 
 /// A caption. Give it to a field with `labelled_by`, so that a screen reader says what the field is for.
@@ -74,19 +75,52 @@ fn one_line(ui: &mut Ui, value: &mut String, mono: bool, room: f32) -> Response 
 /// Multi-line text area with a caption above it.
 pub fn area(ui: &mut Ui, caption: &str, value: &mut String, rows: usize, mono: bool) -> bool {
     let caption = label(ui, caption);
-    many_lines(ui, value, rows, mono).labelled_by(caption.id).changed()
+    many_lines(ui, value, rows, Text::plain(mono)).labelled_by(caption.id).changed()
+}
+
+/// [`area`] for Python: monospace, with syntax colours.
+pub fn code_area(ui: &mut Ui, caption: &str, value: &mut String, rows: usize) -> bool {
+    let caption = label(ui, caption);
+    many_lines(ui, value, rows, Text::Python).labelled_by(caption.id).changed()
 }
 
 /// [`area`] without a visible caption; `spoken` is what a screen reader calls it.
 pub fn bare_area(ui: &mut Ui, spoken: &str, value: &mut String, rows: usize, mono: bool) -> bool {
-    let field = many_lines(ui, value, rows, mono);
+    let field = many_lines(ui, value, rows, Text::plain(mono));
     name(&field, spoken);
     field.changed()
 }
 
-fn many_lines(ui: &mut Ui, value: &mut String, rows: usize, mono: bool) -> Response {
-    let font = if mono { FontId::monospace(11.5) } else { FontId::proportional(12.0) };
-    ui.add(TextEdit::multiline(value).font(font).text_color(pal().ink).desired_rows(rows).desired_width(f32::INFINITY).lock_focus(true))
+/// What a text box holds. A monospace box is not always code (lists are edited in one), so Python is asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum Text {
+    Prose,
+    Mono,
+    Python,
+}
+
+impl Text {
+    fn plain(mono: bool) -> Self {
+        if mono {
+            Text::Mono
+        } else {
+            Text::Prose
+        }
+    }
+}
+
+fn many_lines(ui: &mut Ui, value: &mut String, rows: usize, text: Text) -> Response {
+    let font = if text == Text::Prose { FontId::proportional(12.0) } else { FontId::monospace(11.5) };
+    text_box(ui, value, rows, font, text == Text::Python)
+}
+
+fn text_box(ui: &mut Ui, value: &mut String, rows: usize, font: FontId, python: bool) -> Response {
+    let mut colours = highlight::layouter(font.clone());
+    let mut field = TextEdit::multiline(value).font(font).text_color(pal().ink).desired_rows(rows).desired_width(f32::INFINITY).lock_focus(true);
+    if python {
+        field = field.layouter(&mut colours);
+    }
+    ui.add(field)
 }
 
 /// Which prompt or code field is open large. `pass` is when it was last drawn: a field that is gone (another tab or node
@@ -116,6 +150,15 @@ pub fn field_expanded(ctx: &Context) -> bool {
 /// [`area`] for a prompt or code, which does not read well in a narrow panel: "Expand" opens the same text large.
 /// `captioned` is false when something above already says what the field is; `caption` still names it.
 pub fn long_area(ui: &mut Ui, caption: &str, captioned: bool, value: &mut String, rows: usize, mono: bool) -> bool {
+    long_text(ui, caption, captioned, value, rows, Text::plain(mono))
+}
+
+/// [`long_area`] for Python whose caption is said above it.
+pub fn long_code_area(ui: &mut Ui, caption: &str, value: &mut String, rows: usize) -> bool {
+    long_text(ui, caption, false, value, rows, Text::Python)
+}
+
+fn long_text(ui: &mut Ui, caption: &str, captioned: bool, value: &mut String, rows: usize, text: Text) -> bool {
     let id = ui.make_persistent_id(("expand", caption));
     let mut heading = None;
     ui.horizontal(|ui| {
@@ -133,17 +176,17 @@ pub fn long_area(ui: &mut Ui, caption: &str, captioned: bool, value: &mut String
             }
         });
     });
-    let mut field = many_lines(ui, value, rows, mono);
+    let mut field = many_lines(ui, value, rows, text);
     match heading {
         Some(heading) => field = field.labelled_by(heading.id),
         None => name(&field, caption),
     }
     let inline = field.changed();
-    expanded_window(ui.ctx(), id, caption, value, mono) || inline
+    expanded_window(ui.ctx(), id, caption, value, text) || inline
 }
 
 /// The large window of [`long_area`]. The text is the field's own, so what is typed is already there on closing.
-fn expanded_window(ctx: &Context, id: Id, title: &str, value: &mut String, mono: bool) -> bool {
+fn expanded_window(ctx: &Context, id: Id, title: &str, value: &mut String, text: Text) -> bool {
     let Some(state) = expanded(ctx).filter(|e| e.field == id) else { return false };
     let drawn = Expanded { pass: ctx.cumulative_pass_nr(), fresh: false, ..state };
     ctx.data_mut(|d| d.insert_temp(expanded_key(), drawn));
@@ -155,9 +198,9 @@ fn expanded_window(ctx: &Context, id: Id, title: &str, value: &mut String, mono:
         ui.label(RichText::new(title).size(16.0).strong().semi(ui).color(pal().ink));
         ui.add_space(8.0);
         egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
-            let font = if mono { FontId::monospace(13.0) } else { FontId::proportional(14.0) };
+            let font = if text == Text::Prose { FontId::proportional(14.0) } else { FontId::monospace(13.0) };
             let row = ui.fonts_mut(|f| f.row_height(&font));
-            let field = ui.add(TextEdit::multiline(value).font(font).text_color(pal().ink).desired_rows((height / row) as usize).desired_width(f32::INFINITY).lock_focus(true));
+            let field = text_box(ui, value, (height / row) as usize, font, text == Text::Python);
             name(&field, title);
             if state.fresh {
                 field.request_focus();

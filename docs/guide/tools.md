@@ -16,6 +16,8 @@ How to give agents tools: your own Python functions, Graphelier's ready-made too
 Tools are `@tool` Python functions on **State & tools > Tools**. Each parameter has an editable row: name, type and
 default. A parameter without a default is required. Tools fold to one line; *Collapse all* and *Expand all* fold the list.
 
+The Python you edit, in a tool body or a node's Python step, is coloured, and so is the generated Python preview.
+
 A tool card's **Options**:
 
 | Option | What it does |
