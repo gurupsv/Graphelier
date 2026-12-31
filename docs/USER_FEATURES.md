@@ -28,7 +28,7 @@ Run viewer included, and to the app icon (window, macOS Dock, the logo at the to
 colours the whole interface and the Run viewer, in light and dark; the app icon stays the same. Below it is
 *Text size*: *Small*, *Medium* or *Large* (the standard). It scales the whole interface and is remembered.
 
-**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto*, *Violet* and *Medium*. *Reset all settings*
+**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto*, *Violet* and *Large*. *Reset all settings*
 returns to them. There is no environment variable.
 
 **Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this

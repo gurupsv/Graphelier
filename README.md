@@ -142,8 +142,8 @@ not take the editor down.
 | Postgres checkpoints | Tested against PostgreSQL 18 |
 | LangGraph Server | `langgraph dev` and `langgraph build` tested; a built image needs a LangGraph license to start |
 
-Not available yet: long-term memory, MCP servers that need an OAuth sign-in, a limit on parallel branches, and branching off
-from a saved run. Icons are temporary.
+Not available yet: long-term memory, MCP servers that need an OAuth sign-in, and branching off from a saved run. Icons are
+temporary.
 
 Graphelier was called Relay before. If you used it under that name, read the [release notes](CHANGELOG.md) before you
 update. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).

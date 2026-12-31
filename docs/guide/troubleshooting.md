@@ -44,7 +44,7 @@ is not here, search this page for a word from it.
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| **Files in the project folder changed outside Graphelier** | Another program, or you in an editor, changed a file while the workflow was open. | Choose **Review changes…**, **Reload from disk** or **Keep my changes**. See [Editing files outside Graphelier](projects.md#editing-files-outside-graphelier). |
+| **… changed outside Graphelier** | Another program, or you in an editor, changed the project folder or the `.graphelier.json` file while the workflow was open. | Choose **Review changes…** (not offered for a tab imported from Python), **Reload from disk** or **Keep my changes**. See [Editing files outside Graphelier](projects.md#editing-files-outside-graphelier). |
 | **Save** asks a question and does not write | A file on disk changed, or could not be read. Graphelier will not write over it without asking. | Answer the question. Compare the versions with **Review changes…** first. |
 | **Convert to the new file names** is missing from the menu | The project already has the new names, or it was not opened as a folder. | Nothing to do. See [Converting an old project](projects.md#converting-an-old-project). |
 | A project's CI job uses old names | The project was made under the old name. | Convert it, then change the CI file yourself. |
@@ -70,9 +70,10 @@ LangChain, the provider package and any tool package it names. A project folder 
 Check it with the mock model first.
 
 **What happens to my original LangGraph file?**
-Nothing. Graphelier writes the exported code to a new file, named `<name>.graphelier.py`, next to the original. Export
-patches your source instead of regenerating it. Not every file comes back byte for byte: some wiring is rewritten, and
-the graphs are equal. Anything Graphelier cannot map is listed in the **Import notes** card on the canvas.
+Nothing. Graphelier writes the exported code to a new file, named `<name>.graphelier.py`, next to the original. If you
+edited nothing that reaches the code, that file is an exact copy. Where you did edit, Export patches your source instead
+of regenerating it: see [Exporting an imported graph](import-export.md#exporting-an-imported-graph). Anything Graphelier
+cannot map is listed in the **Import notes** card on the canvas.
 
 **Why does an old project show a runtime message?**
 If the message says to update the runner, the runner in the project is from an older version. Choose **Export > Save and update runner**. The workflow itself is not
