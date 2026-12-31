@@ -488,9 +488,23 @@ impl App {
                     }
                 }
                 ui.push_id(("turn", i), |ui| {
+                    // A run that was started with a bare state has no request to reuse.
+                    let request = Some(t.request.as_str()).filter(|r| !r.trim().is_empty() && !r.starts_with('{'));
+                    let ended = matches!(t.end, TurnEnd::Finished(..) | TurnEnd::Failed(_) | TurnEnd::Stopped);
+                    // what was typed, where it is still known: the transcript only has the scrubbed text
+                    let typed = request.map(|r| sent.as_deref().filter(|_| *current).unwrap_or(r));
                     match &t.retried {
                         Some(node) => status(ui, &format!("Retried from {node}")),
                         None => bubble(ui, &t.request, true),
+                    }
+                    if let Some(typed) = typed.filter(|_| !*current || ended) {
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if kit::small_button(ui, "Edit request", "Put this request back in the box") {
+                                    act = Some(Act::Edit(typed.to_string()));
+                                }
+                            });
+                        });
                     }
                     if !t.nodes.is_empty() {
                         let skip = t.nodes.len().saturating_sub(12);
@@ -527,29 +541,19 @@ impl App {
                             }
                         }
                     }
-                    // A run that was started with a bare state has no request to reuse.
-                    let request = Some(t.request.as_str()).filter(|r| !r.trim().is_empty() && !r.starts_with('{'));
-                    let ended = matches!(t.end, TurnEnd::Finished(..) | TurnEnd::Failed(_) | TurnEnd::Stopped);
-                    if (*current && ended) || (!*current && request.is_some()) {
+                    if *current && ended {
                         ui.horizontal_wrapped(|ui| {
-                            if *current {
-                                if kit::small_button(ui, "Show log", "Open the log of this run") {
-                                    act = Some(Act::Log);
-                                }
-                                if matches!(t.end, TurnEnd::Finished(..)) && kit::small_button(ui, "Full state", "Every node's result and the whole final state") {
-                                    act = Some(Act::State);
-                                }
+                            if kit::small_button(ui, "Show log", "Open the log of this run") {
+                                act = Some(Act::Log);
                             }
-                            if *current && saved_run && kit::small_button(ui, "Continue", "Carry on this conversation: the next message is sent with it") {
+                            if matches!(t.end, TurnEnd::Finished(..)) && kit::small_button(ui, "Full state", "Every node's result and the whole final state") {
+                                act = Some(Act::State);
+                            }
+                            if saved_run && kit::small_button(ui, "Continue", "Carry on this conversation: the next message is sent with it") {
                                 act = Some(Act::Continue);
                             }
-                            let Some(request) = request else { return };
-                            // what was typed, where it is still known: the transcript only has the scrubbed text
-                            let typed = sent.as_deref().filter(|_| *current).unwrap_or(request);
-                            if kit::small_button(ui, "Edit request", "Put this request back in the box") {
-                                act = Some(Act::Edit(typed.to_string()));
-                            }
-                            if *current && !saved_run && kit::small_button(ui, "Send again", "Start a new run with the same request") {
+                            let Some(typed) = typed else { return };
+                            if !saved_run && kit::small_button(ui, "Send again", "Start a new run with the same request") {
                                 act = Some(Act::Again(typed.to_string()));
                             }
                         });

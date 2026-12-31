@@ -1491,6 +1491,23 @@ fn your_messages_sit_at_the_right_and_questions_at_the_left() {
 }
 
 #[test]
+fn edit_request_is_under_your_message_on_the_right() {
+    let mut win = chat_window();
+    let end = crate::runreport::TurnEnd::Stopped;
+    win.app.run.chat.push(crate::runreport::ChatTurn { request: "an earlier one".into(), retried: None, nodes: vec!["writer".into()], asks: vec![], end, remembered: 0, live: vec![] });
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    win.app.run.run_input = crate::runreport::with_request("{}", &key, "the last one").unwrap();
+    finish_with(&mut win, "the answer");
+    for request in ["an earlier one", "the last one"] {
+        let (bubble, _) = box_of(&win, request);
+        let under = win.painted.iter().filter(|p| p.text == "Edit request").map(|p| p.shown).filter(|r| r.top() >= bubble.bottom()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("Edit request under it");
+        assert!(under.top() - bubble.bottom() < 16.0 && (bubble.right() - under.right()).abs() < 16.0, "{request}: {under:?} by {bubble:?}");
+    }
+    let last = win.at("Send again").y;
+    assert!(win.painted.iter().filter(|p| p.text == "Edit request").all(|p| p.shown.center().y < last), "not in the row of the answer's buttons");
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;

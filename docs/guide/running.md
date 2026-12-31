@@ -62,8 +62,8 @@ state* or pressing it again brings them back. A paused run brings them back too 
 The button reads *Set up chat* when no key can take a message yet; the menu then says to add one on the *State &
 tools* tab. *{ } State* shows the whole input as JSON.
 
-**Reuse a request.** *Edit request*, under a run, puts its text back in the box; *Send again*, under the last run,
-starts it once more. In the empty box, the Up arrow brings back what you sent earlier and Down goes forward again. A
+**Reuse a request.** *Edit request*, under your message, puts its text back in the box; *Send again*, under the last
+answer, starts it once more. In the empty box, the Up arrow brings back what you sent earlier and Down goes forward again. A
 failed run shows the first line of its error, with *Show details* for the rest and *Copy error*.
 
 Each message is a new run. `messages` is read by agents that keep conversation history and by Model blocks. A text key is

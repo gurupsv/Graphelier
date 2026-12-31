@@ -545,7 +545,7 @@ the *Answer* card (automatic: the last text a node wrote, else the last AI messa
 message is sent with it if earlier answers are sent (*Chat settings*). Nothing extra is stored for this; only what the
 run was sent with can be rebuilt. A continued run offers *Send again*, not *Run again*.
 
-**Again.** *Edit request* puts an earlier request back in the box, *Send again* repeats the last one, and the Up and
+**Again.** *Edit request*, under a message, puts it back in the box, *Send again* repeats the last one, and the Up and
 Down arrows walk through what was sent (from an empty box). A failed run shows its first error line, *Show details* and
 *Copy error*.
 
