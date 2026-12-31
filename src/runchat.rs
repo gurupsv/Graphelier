@@ -17,6 +17,8 @@ const KEEP_TURNS: usize = 50;
 /// Characters of a long final output drawn until *Show all* is pressed.
 const SHOWN: usize = 6000;
 const HEAD_H: f32 = 28.0;
+/// What the empty box says.
+pub(crate) const BOX_HINT: &str = "Describe what you want done. Shift+Enter adds a line.";
 const COMPOSER_H: f32 = 112.0;
 
 /// What a click in an answer card asked for.
@@ -254,7 +256,11 @@ impl App {
     /// Start a run with the typed request.
     pub fn chat_send(&mut self, now: f64) {
         let request = self.run.draft.trim().to_string();
-        if request.is_empty() || self.run.active() {
+        if request.is_empty() {
+            return;
+        }
+        if self.run.active() {
+            self.show_toast("A run is going: stop it or wait for it to finish, then send.", now);
             return;
         }
         let Some(key) = runreport::input_key(&self.graph) else {
@@ -601,7 +607,7 @@ impl App {
             } else if paused {
                 "Paused: use Step or Continue under the log"
             } else {
-                "Describe what you want done"
+                BOX_HINT
             };
             let id = Id::unique("run_chat_box");
             let enter = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
@@ -669,7 +675,13 @@ impl App {
             } else if active {
                 stop = kit::button(ui, "Stop", false, true);
             } else if !self.run.input_open {
-                send |= kit::button(ui, "Send", true, false);
+                let ready = !self.run.draft.trim().is_empty();
+                ui.add_enabled_ui(ready, |ui| send |= kit::button(ui, "Send", ready, false));
+                // what pressing it costs, where there is room to say so
+                let (says, tip) = if self.run.mock { ("Mock model", "No model is called. Change this under Run options.") } else { ("Real models", "Sending calls the real models, which can cost money. Change this under Run options.") };
+                if ui.available_width() >= 80.0 {
+                    ui.add(egui::Label::new(RichText::new(says).size(11.0).color(pal().muted)).truncate()).on_hover_text(tip);
+                }
             }
         });
         let settings = &mut self.graph.settings;

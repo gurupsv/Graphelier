@@ -528,7 +528,8 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 
 **What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown.
 
-**How to use.** Type, then **Send** or Enter (Shift+Enter: new line). *{ } State* edits the whole input as JSON. *Copy*, at
+**How to use.** Type, then **Send** or Enter (Shift+Enter: new line); *Real models* or *Mock model* beside it says what
+sending calls. *{ } State* edits the whole input as JSON. *Copy*, at
 the top of the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
 stay in History). Human-input questions are answered in the same box. Drag the grip beside the chat to widen it, or press *Focus chat*
 to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run).

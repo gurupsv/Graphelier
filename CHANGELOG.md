@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Chat: clearer Send:** the button waits for text, says whether real models or the mock are called, the box mentions
+  Shift+Enter, and pressing Enter during a run explains why nothing was sent.
 - **Chat: continue a saved conversation:** open a run from History and press **Continue** to carry it on.
 - **Chat: history says what was asked:** each saved run shows the first line of its request.
 - **Chat: reuse a request:** **Edit request** and **Send again** under a run, the Up arrow in the empty box, and the whole

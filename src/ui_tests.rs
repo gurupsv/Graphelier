@@ -1086,7 +1086,7 @@ fn approvals_are_answered_with_buttons() {
 fn a_request_typed_into_the_chat_starts_a_run_with_it() {
     let mut win = chat_window();
     win.app.graph.env.push(crate::env::EnvVar::new("API_TOKEN", "hunter2-hunter2", true));
-    let at = win.at("Describe what you want done");
+    let at = win.at(crate::runchat::BOX_HINT);
     win.click(at);
     win.send(Event::Text("add a flag with hunter2-hunter2".into()));
     let send = win.at("Send");
@@ -1232,7 +1232,7 @@ fn an_earlier_request_can_be_edited_recalled_or_sent_again() {
     }
     win.settle();
     // Up in the empty box walks back, Down returns
-    let at = win.at("Describe what you want done");
+    let at = win.at(crate::runchat::BOX_HINT);
     win.click(at);
     for (key, shows) in [(Key::ArrowUp, "second thing"), (Key::ArrowUp, "first thing"), (Key::ArrowUp, "first thing"), (Key::ArrowDown, "second thing"), (Key::ArrowDown, "")] {
         win.key(key, Modifiers::NONE);
@@ -1311,6 +1311,29 @@ fn a_saved_run_can_be_continued_with_its_conversation() {
     for said in ["the first reply", "the second reply", "and the third"] {
         assert!(win.app.run.input.contains(said), "{said}: {}", win.app.run.input);
     }
+}
+
+#[test]
+fn send_says_when_it_can_be_used_and_what_it_calls() {
+    let mut win = chat_window();
+    win.app.run.mock = false;
+    win.settle();
+    assert!(win.shows("Real models") && !win.shows("Mock model"));
+    // an empty box: the button does nothing
+    let send = win.at("Send");
+    win.click(send);
+    assert!(!win.app.run.active() && win.app.run.status == crate::runview::RunStatus::Idle);
+    win.app.run.mock = true;
+    win.settle();
+    assert!(win.shows("Mock model") && !win.shows("Real models"));
+    // Enter while a run is going says why nothing happens
+    win.app.run.status = crate::runview::RunStatus::Running;
+    win.app.run.started = Some(0.0);
+    win.app.run.draft = "next".into();
+    win.app.chat_send(win.time);
+    win.settle();
+    assert!(win.shows("A run is going"));
+    assert_eq!(win.app.run.draft, "next", "what was typed stays");
 }
 
 #[test]
