@@ -81,6 +81,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Done when:** the decision is written in this entry and in the user guide; the old names that are dropped are removed with
   their tests updated, and the rest are listed as still read.
 
+### P34. Continue: a "User: " line in a request is shown with the answer above it
+* **Why:** history kept in a text key marks a turn only with a line that starts "User: ". A request holding such a line
+  after the first exchange is split in the rebuilt transcript. What is sent again is the same text.
+* **What:** a form that cannot be mistaken, without changing what a model reads more than needed.
+* **Where:** `with_history` and `history_of` in `src/runreport.rs`.
+
 ## 3. Documentation
 
 ### P12. Check documents against behaviour

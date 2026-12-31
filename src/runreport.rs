@@ -495,6 +495,10 @@ pub fn exchanges<'a>(turns: impl Iterator<Item = &'a ChatTurn>) -> Vec<(String, 
 
 /// The exchanges a run was sent with, read back from its input (what `with_history` put into `key`). Anything in the
 /// key that is not such a history gives nothing.
+///
+/// The text form marks a turn only with a line that starts "User: ", which a request or an answer may hold too. Such
+/// a line is kept, so that what is sent again is the same text, but after the first exchange it lands in the answer
+/// above it.
 pub fn history_of(input: &str, key: &str) -> Vec<(String, String)> {
     let Ok(Some(value)) = json::parse(input).map(|v| v.get(key).cloned()) else { return vec![] };
     let mut out: Vec<(String, String)> = vec![];
@@ -511,15 +515,20 @@ pub fn history_of(input: &str, key: &str) -> Vec<(String, String)> {
         }
         Value::Str(text) => {
             let Some(text) = text.strip_prefix("User: ") else { return out };
+            // what stands before the first answer can only belong to the first request
+            let mut opening = String::new();
             for part in text.split("\n\nUser: ") {
                 match (part.split_once("\nAssistant: "), out.last_mut()) {
-                    (Some((q, a)), _) => out.push((q.to_string(), a.to_string())),
+                    (Some((q, a)), _) => out.push((std::mem::take(&mut opening) + q, a.to_string())),
                     // those words stood inside an answer
                     (None, Some(last)) => {
                         last.1.push_str("\n\nUser: ");
                         last.1.push_str(part);
                     }
-                    (None, None) => {}
+                    (None, None) => {
+                        opening.push_str(part);
+                        opening.push_str("\n\nUser: ");
+                    }
                 }
             }
         }
@@ -739,6 +748,14 @@ mod tests {
             let written = super::with_history("{\"messages\": [{\"role\": \"user\", \"content\": \"now\"}]}", key, &past, key == "messages").unwrap();
             assert_eq!(super::history_of(&written, key), past, "{key}");
         }
+        // a line that starts "User: " inside a request loses nothing: whole in the first one, and in a later one the
+        // text that is sent again is still the same
+        let first = vec![("Explain this log:\n\nUser: bob failed".to_string(), "it failed".to_string())];
+        let written = super::with_history("{}", "history", &first, false).unwrap();
+        assert_eq!(super::history_of(&written, "history"), first);
+        let later = [past[1].clone(), first[0].clone()];
+        let written = super::with_history("{}", "history", &later, false).unwrap();
+        assert_eq!(super::with_history("{}", "history", &super::history_of(&written, "history"), false).unwrap(), written);
         assert!(super::history_of("{\"history\": \"notes\"}", "history").is_empty());
         assert!(super::history_of("not json", "history").is_empty());
     }
