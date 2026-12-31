@@ -412,7 +412,10 @@ impl App {
         let mut act = None;
         let mut clear = false;
         let saved_run = self.run.viewing.is_some();
-        let sent = self.run.sent.as_ref().map(|(_, text)| text.clone()).filter(|_| !saved_run);
+        // The last request as typed, while it is the one the run on screen shows (scrubbed). A run started from an
+        // edited state shows another text, and that is the one to reuse.
+        let shown = live.as_ref().map(|t| t.request.as_str());
+        let sent = self.run.sent.as_ref().filter(|(_, text)| !saved_run && shown == Some(self.run.scrub.clean(text).as_str())).map(|(_, text)| text.clone());
         // Clear stays put above the transcript: it also ends what the chat remembers. Until the next run it can be undone.
         let mut body = area;
         let mut undo = false;

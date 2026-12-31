@@ -310,7 +310,7 @@ is `ChatTurn::live`, from `RunState::streaming` (scrubbed). The transcript stick
 to once (`RunState::chat_followed`) and a finished answer is jumped to from its start once (`answer_shown`); *Continue* and *Undo clear* reset both (`scroll_chat_again`), since they put turns above the one on screen. A saved run on screen is shown alone, until *Continue* (`continue_saved`) makes
 it this session's run and rebuilds the transcript from its input (`runreport::history_of`, the reverse of
 `with_history`); `RunState::continued` then keeps *Run again* away, which would run the app's input, not that one. The requests as typed are kept in memory only (`RunState::sent`, `typed`, `recall`) for *Send again* and
-the arrow keys; the transcript and the history file hold the scrubbed text. `markdown.rs` is a dependency-free reader and painter: links are never opened,
+the arrow keys (`sent` stands in for the transcript's text only while its scrubbed form is what is shown); the transcript and the history file hold the scrubbed text. `markdown.rs` is a dependency-free reader and painter: links are never opened,
 images never loaded.
 
 ### `src/history.rs`

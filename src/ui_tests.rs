@@ -1377,6 +1377,32 @@ fn continue_and_undo_clear_show_the_latest_answer_not_the_oldest() {
 }
 
 #[test]
+fn a_request_is_reused_as_the_run_on_screen_shows_it() {
+    let mut win = chat_window();
+    win.app.graph.env.push(crate::env::EnvVar::new("API_TOKEN", "hunter2-hunter2", true));
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let last_edit = |win: &Window| win.painted.iter().filter(|p| p.text == "Edit request").map(|p| p.shown.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect("Edit request");
+    win.app.run.draft = "use hunter2-hunter2 here".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    // what was typed, not the scrubbed text of the transcript
+    let at = last_edit(&win);
+    win.click(at);
+    assert_eq!(win.app.run.draft, "use hunter2-hunter2 here");
+    // the state is edited and run: that request is the one shown, and the one to reuse
+    win.app.run.draft.clear();
+    win.app.run.input = format!("{{\"{key}\": \"edited in the state\"}}");
+    win.app.run.input_auto = false;
+    assert!(win.app.start_run(win.time));
+    win.app.stop_run(win.time);
+    win.settle();
+    let at = last_edit(&win);
+    win.click(at);
+    assert_eq!(win.app.run.draft, "edited in the state");
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;
