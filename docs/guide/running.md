@@ -49,7 +49,7 @@ typed in the box.
 
 *History* (earlier runs) and *Run options* sit above the chat, one open at a time. Drag the grip between the chat and
 the log to resize them. *Focus chat* gives the chat the whole tab, without the log and the figures; *Show log*, *Full
-state* or pressing it again brings them back, and so does a paused run.
+state* or pressing it again brings them back. A paused run brings them back too and ends *Focus chat*.
 
 *Chat settings*, under the box, holds three choices, saved with the workflow:
 

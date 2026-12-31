@@ -1141,9 +1141,12 @@ impl App {
         let x = r.left() + 24.0;
         self.refresh_input();
 
-        // A paused run is stepped from under the log, so the log comes back for it.
-        let at_breakpoint = self.run.status == RunStatus::Waiting && (self.run.paused || self.run.prompt.starts_with("Paused before"));
-        let focus = self.run.chat_focus && !at_breakpoint;
+        // A paused run is stepped from under the log, so the log comes back for it, and stays: hiding it again while
+        // each step runs would make the tab flicker.
+        if self.run.status == RunStatus::Waiting && (self.run.paused || self.run.prompt.starts_with("Paused before")) {
+            self.run.chat_focus = false;
+        }
+        let focus = self.run.chat_focus;
 
         // ---- panes ----------------------------------------------------------------------------
         // No headline here: the Total run time tile and the dot on the Run tab say how the run is going.

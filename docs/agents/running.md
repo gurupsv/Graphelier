@@ -298,8 +298,8 @@ Run tab panes of phase 3: `timeline_view`, `compare_view`, `App::history_list` (
 
 The left pane: History and Run options (folded, one open at a time, `RunState::history_open` / `options_open`), the
 transcript and the composer. It takes `CHAT_SHARE` of the tab until its divider is dragged (`RunState::split`).
-*Focus chat* (`chat_focus`) hides the figures and the right pane, except while a run is paused; whatever opens a view of
-the right pane clears it. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
+*Focus chat* (`chat_focus`) hides the figures and the right pane; a paused run clears it, and so does whatever opens a
+view of the right pane. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
 and `graphelier_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
 `answer_cache`; `Settings::chat_input` / `chat_output` override both choices, set in the *Chat settings* menu
 (`chat_settings`) together with `chat_memory`. A finished run becomes a `ChatTurn`

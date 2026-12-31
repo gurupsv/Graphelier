@@ -1203,6 +1203,11 @@ fn focus_chat_gives_the_chat_the_whole_tab_until_the_log_is_asked_for() {
     win.app.run.paused = true;
     win.settle();
     assert!(win.shows("Collapse all"));
+    // and it stays while the step that follows runs
+    win.app.run.status = crate::runview::RunStatus::Running;
+    win.app.run.paused = false;
+    win.settle();
+    assert!(!win.app.run.chat_focus && win.shows("Collapse all"), "no flicker while stepping");
 }
 
 #[test]

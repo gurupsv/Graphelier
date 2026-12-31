@@ -532,7 +532,7 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 sending calls. *{ } State* edits the whole input as JSON. *Copy*, at
 the top of the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
 stay in History). Human-input questions are answered in the same box. Drag the grip beside the chat to widen it, or press *Focus chat*
-to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run).
+to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run, which ends *Focus chat*).
 
 **Settings.** One *Chat settings* menu under the box, saved with the workflow. *My message goes into:* the state key
 (automatic: a text key no node writes, else `messages`). *Send earlier answers with it:* no, as a conversation in
