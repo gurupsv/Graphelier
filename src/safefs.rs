@@ -38,7 +38,8 @@ fn create_new(path: &Path, mode: Option<u32>) -> std::io::Result<std::fs::File> 
     o.open(path)
 }
 
-/// Write `content` to `path` through a random temporary file in the same folder and a rename.
+/// Write `content` to `path` through a random temporary file in the same folder and a rename. The content is on the disk
+/// before the rename: otherwise a power cut can leave the new name with nothing in it, and the old file gone.
 /// `mode`: permissions of a new file (unix); `None` keeps the mode of the file it replaces, else the default.
 pub fn write_atomic(path: &Path, content: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
@@ -53,7 +54,7 @@ pub fn write_atomic(path: &Path, content: &[u8], mode: Option<u32>) -> std::io::
     let result = (|| {
         let mut f = create_new(&tmp, keep)?;
         f.write_all(content)?;
-        f.flush()?;
+        to_disk(&f)?;
         drop(f);
         #[cfg(unix)]
         if let Some(m) = keep {
@@ -66,6 +67,16 @@ pub fn write_atomic(path: &Path, content: &[u8], mode: Option<u32>) -> std::io::
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// Waits until a file's content is on the disk. Some network and FUSE drives cannot do that, which is no reason not to save;
+/// a disk that is full or broken is.
+fn to_disk(f: &std::fs::File) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    match f.sync_all() {
+        Err(e) if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) || cfg!(unix) && e.raw_os_error() == Some(5) => Err(e), // 5: EIO
+        _ => Ok(()),
+    }
 }
 
 /// Create `path` with `content` only when nothing is there (a link counts as something), mode as for `write_atomic`.

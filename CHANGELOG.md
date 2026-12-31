@@ -29,6 +29,8 @@
 - The input of a run is no longer on the command line of its Python process, where other users of the computer could read it,
   and a very long one (a long conversation) no longer keeps a run from starting.
 - Starting a run in *Package* mode no longer replaces the tool package under a run that is still using it.
+- A failed save into a new folder no longer changes where the workflow's subgraphs are looked for, combining outside edits
+  keeps empty files, and a power cut during a save no longer leaves an empty file in place of the old one.
 - **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
   tab and quitting the app.
 - **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank

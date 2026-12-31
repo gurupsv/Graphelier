@@ -97,7 +97,7 @@ watcher, as the file holds the graph only and the link to the source would be lo
 
 ### `src/safefs.rs`
 
-safe writes for everything saved next to files Graphelier does not control: `write_atomic` (random temp name, `create_new`,
+safe writes for everything saved next to files Graphelier does not control: `write_atomic` (random temp name, `create_new`, content on the disk before the rename,
 rename; replaces a link instead of writing through it), `write_new`, `private_dir` / `private_dir_no_link` /
 `create_private` (0700 / 0600: settings, run history), `runtime_dir` (the one place for temp files Python runs:
 `graphelier-<random>` under the temp folder, created 0700 by this process, re-checked at every use, removed on close; **never
