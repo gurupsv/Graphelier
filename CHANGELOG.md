@@ -2,22 +2,25 @@
 
 ## Not released yet
 
+- **Chat: your messages on the right:** what you send sits against the right edge, with **Edit request** under it.
+  Answers are plain text across the width, with **Copy** and the other buttons underneath, and the line between runs is
+  gone. The scroll bar no longer covers the right edge of the chat side.
 - **Chat: undo Clear:** **Undo clear** brings the transcript and what it remembered back, until the next run.
 - **Chat: larger text:** requests, answers and the box you type in are 13 pt, with the details around them a step up too.
 - **Chat: clearer Send:** the button waits for text, says whether real models or the mock are called, the box mentions
   Shift+Enter, and pressing Enter during a run explains why nothing was sent.
 - **Chat: continue a saved conversation:** open a run from History and press **Continue** to carry it on.
 - **Chat: history says what was asked:** each saved run shows the first line of its request.
-- **Chat: reuse a request:** **Edit request** and **Send again** under a run, the Up arrow in the empty box, and the whole
+- **Chat: reuse a request:** **Edit request** under a message, **Send again** under the last answer, the Up arrow in the empty box, and the whole
   error of a failed run behind **Show details** with **Copy error**.
 - **Chat: one settings menu:** *Sends as*, *Memory* and *Shows* are now **Chat settings**, worded in plain language, and
-  the result card is titled **Answer** instead of the state key.
+  the result is titled **Answer** instead of the state key.
 - **Chat: more room:** the chat column is wider and grows with the window, the divider has a grip you can see, *History*
   and *Run options* share one row, and **Focus chat** gives the chat the whole Run tab.
 - **Chat: long answers can be read whole:** an answer over 6,000 characters now ends at a whole line with **Show all**,
-  and *Copy* sits at the top of the answer.
+  and *Copy* sits under the answer.
 - **Chat: read an answer from the top:** when a run finishes, or you open a saved one, the chat shows the start of the
-  answer instead of its last lines. While the answer is being written it still follows the newest text.
+  answer instead of its last lines, with your message above it when that is short. While the answer is being written it still follows the newest text.
 - **Review changes for single files:** when a `.graphelier.json` file changes outside Graphelier while you have unsaved
   changes, **Review changes…** now combines both sides, as it does for a project folder.
 - **History token limit:** *History token limit* on an agent or Model node (or `LLM_HISTORY_TOKENS`) trims
