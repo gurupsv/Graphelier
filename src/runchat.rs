@@ -49,37 +49,48 @@ fn preview(text: &str) -> &str {
     }
 }
 
-/// A card with one final output under `title`. `figures` is the run's time and tokens ("" to leave them out).
-pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), title: &str, a: &Answer, figures: &str) {
+/// The name of an output, with the run's time and tokens ("" to leave them out); its state key on hover.
+fn answer_title(ui: &mut Ui, title: &str, a: &Answer, figures: &str, color: egui::Color32) {
+    let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
+    let named = ui.add(egui::Label::new(RichText::new(format!("{title}{extra}")).size(META).color(color)).truncate());
+    if !a.key.is_empty() {
+        named.on_hover_text(format!("From the state key {}", a.key));
+    }
+}
+
+/// An output as Markdown; a very long one up to a point, with *Show all* under it.
+fn answer_body(ui: &mut Ui, a: &Answer) {
+    let short = preview(&a.text);
+    let open_id = ui.scope_id().with("whole");
+    let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    crate::markdown::show(ui, if open { &a.text } else { short });
+    if short.len() < a.text.len() {
+        let more = a.text[short.len()..].chars().count();
+        let (label, tip) = if open { ("Show less".to_string(), "Show only the start of this output") } else { (format!("Show all ({more} more characters)"), "Show the whole output here") };
+        if kit::small_button(ui, &label, tip) {
+            ui.data_mut(|d| d.insert_temp(open_id, !open));
+        }
+    }
+}
+
+fn copy_answer(ui: &mut Ui, a: &Answer) {
+    if kit::small_button(ui, "Copy", "Copy the whole text of this output") {
+        ui.ctx().copy_text(a.text.clone());
+    }
+}
+
+/// A card with one final output under `title`, for views other than the chat.
+pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), title: &str, a: &Answer) {
     egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().primary)).corner_radius(cr(8.0)).inner_margin(egui::Margin::same(9)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.push_id(id, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if kit::small_button(ui, "Copy", "Copy the whole text of this output") {
-                        ui.ctx().copy_text(a.text.clone());
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
-                        let named = egui::Label::new(RichText::new(format!("{title}{extra}")).size(META).color(pal().primary)).truncate();
-                        let named = ui.add(named);
-                        if !a.key.is_empty() {
-                            named.on_hover_text(format!("From the state key {}", a.key));
-                        }
-                    });
+                    copy_answer(ui, a);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| answer_title(ui, title, a, "", pal().primary));
                 });
             });
-            let short = preview(&a.text);
-            let open_id = ui.scope_id().with("whole");
-            let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-            crate::markdown::show(ui, if open { &a.text } else { short });
-            if short.len() < a.text.len() {
-                let more = a.text[short.len()..].chars().count();
-                let (label, tip) = if open { ("Show less".to_string(), "Show only the start of this output") } else { (format!("Show all ({more} more characters)"), "Show the whole output here") };
-                if kit::small_button(ui, &label, tip) {
-                    ui.data_mut(|d| d.insert_temp(open_id, !open));
-                }
-            }
+            answer_body(ui, a);
         });
     });
 }
@@ -155,13 +166,11 @@ fn status(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).size(META).color(pal().muted)).wrap());
 }
 
-/// The reply of a node while it is still being written.
-fn live_card(ui: &mut Ui, id: (&str, usize, usize), node: &str, text: &str) {
-    egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(8.0)).inner_margin(egui::Margin::same(9)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(format!("Answering · {node}")).size(META).color(pal().muted)).truncate());
-        ui.push_id(id, |ui| crate::markdown::show(ui, text));
-    });
+/// The reply of a node while it is still being written, drawn as the answer it will become.
+fn live_answer(ui: &mut Ui, id: (&str, usize, usize), node: &str, text: &str) {
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(RichText::new(format!("Answering · {node}")).size(META).color(pal().muted)).truncate());
+    ui.push_id(id, |ui| crate::markdown::show(ui, text));
 }
 
 /// A bubble: what you sent (filled, against the right edge) or a question of the run (outlined, on the left).
@@ -488,6 +497,8 @@ impl App {
                     }
                 }
                 ui.push_id(("turn", i), |ui| {
+                    // the last answer's *Copy* shares the row of the run's buttons
+                    let mut last_answer = None;
                     // A run that was started with a bare state has no request to reuse.
                     let request = Some(t.request.as_str()).filter(|r| !r.trim().is_empty() && !r.starts_with('{'));
                     let ended = matches!(t.end, TurnEnd::Finished(..) | TurnEnd::Failed(_) | TurnEnd::Stopped);
@@ -521,7 +532,7 @@ impl App {
                         TurnEnd::Running(what) => {
                             status(ui, what);
                             for (n, (node, text)) in t.live.iter().enumerate() {
-                                live_card(ui, ("live", i, n), node, text);
+                                live_answer(ui, ("live", i, n), node, text);
                             }
                         }
                         TurnEnd::Waiting => status(ui, "Waiting for your answer"),
@@ -537,12 +548,28 @@ impl App {
                                     ui.scroll_to_cursor_animation(Some(Align::TOP), ScrollAnimation::none());
                                 }
                                 let title = if answers.len() == 1 { "Answer".to_string() } else { format!("Answer · {}", a.key) };
-                                answer_card(ui, ("chat", i, n), &title, a, if n == 0 { figures } else { "" });
+                                // plain text across the width: only what you sent is in a box
+                                ui.add_space(4.0);
+                                ui.push_id(("chat", i, n), |ui| {
+                                    answer_title(ui, &title, a, if n == 0 { figures } else { "" }, pal().muted);
+                                    answer_body(ui, a);
+                                    if n + 1 < answers.len() {
+                                        copy_answer(ui, a);
+                                    }
+                                });
+                                last_answer = Some(a);
                             }
                         }
                     }
-                    if *current && ended {
+                    let buttons = *current && ended;
+                    if buttons || last_answer.is_some() {
                         ui.horizontal_wrapped(|ui| {
+                            if let Some(a) = last_answer {
+                                copy_answer(ui, a);
+                            }
+                            if !buttons {
+                                return;
+                            }
                             if kit::small_button(ui, "Show log", "Open the log of this run") {
                                 act = Some(Act::Log);
                             }

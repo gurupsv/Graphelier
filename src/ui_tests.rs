@@ -1164,18 +1164,18 @@ fn a_finished_answer_is_shown_from_its_start_and_stays_where_it_is_scrolled_to()
 }
 
 #[test]
-fn a_very_long_answer_can_be_shown_whole_and_copied_from_its_top() {
+fn a_very_long_answer_can_be_shown_whole_and_copied() {
     let mut win = chat_window();
     let answer = format!("first line of the answer\n\n{}the very end", "a sentence of the answer\n\n".repeat(300));
     finish_with(&mut win, &answer);
     let at = win.at("first line of the answer");
-    let copy = win.at("Copy");
-    assert!(copy.y < at.y, "Copy is at the top of the card");
-    win.click(copy);
-    assert_eq!(win.copied.as_deref(), Some(answer.as_str()));
     win.wheel(at, -100_000.0, 1);
     win.settle();
     assert!(!win.shows("the very end"));
+    // under the shown part: the whole source, not only what is shown
+    let copy = win.at("Copy");
+    win.click(copy);
+    assert_eq!(win.copied.as_deref(), Some(answer.as_str()));
     let more = win.painted.iter().find(|p| p.text.starts_with("Show all (")).expect("Show all").shown.center();
     win.click(more);
     let below = win.painted.iter().filter(|p| p.text == "a sentence of the answer").map(|p| p.shown.center()).next().expect("the view stays where it was");
@@ -1214,7 +1214,7 @@ fn focus_chat_gives_the_chat_the_whole_tab_until_the_log_is_asked_for() {
 fn chat_settings_are_chosen_in_one_menu_and_the_answer_is_labelled_plainly() {
     let mut win = chat_window();
     finish_with(&mut win, "the answer");
-    assert!(win.shows("Answer · ") && !win.shows("Final output"), "the card is called Answer");
+    assert!(win.shows("Answer · ") && !win.shows("Final output"), "it is called Answer");
     assert!(!win.shows("Sends as") && !win.shows("Memory:") && !win.shows("Shows:"));
     let settings = win.at("Chat settings");
     win.click(settings);
@@ -1505,6 +1505,28 @@ fn edit_request_is_under_your_message_on_the_right() {
     }
     let last = win.at("Send again").y;
     assert!(win.painted.iter().filter(|p| p.text == "Edit request").all(|p| p.shown.center().y < last), "not in the row of the answer's buttons");
+}
+
+#[test]
+fn an_answer_is_plain_text_with_its_buttons_under_it() {
+    let mut win = chat_window();
+    let end = crate::runreport::TurnEnd::Finished(vec![crate::runreport::Answer { key: "out".into(), text: "an earlier answer".into() }], String::new());
+    win.app.run.chat.push(crate::runreport::ChatTurn { request: "first".into(), retried: None, nodes: vec![], asks: vec![], end, remembered: 0, live: vec![] });
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    win.app.run.run_input = crate::runreport::with_request("{}", &key, "second").unwrap();
+    finish_with(&mut win, "the last answer");
+    let copies: Vec<Pos2> = win.painted.iter().filter(|p| p.text == "Copy").map(|p| p.shown.center()).collect();
+    for text in ["an earlier answer", "the last answer"] {
+        let at = win.painted.iter().find(|p| p.text == text).unwrap().shown;
+        // no card around it: the only boxes that hold it are whole panes
+        let (around, _) = box_of(&win, text);
+        assert!(around.height() > 200.0, "{text} is in no box of its own: {around:?}");
+        assert!(copies.iter().any(|c| c.y > at.bottom() && c.y - at.bottom() < 30.0), "Copy under {text}: {copies:?}");
+    }
+    let copy = win.painted.iter().filter(|p| p.text == "Copy").map(|p| p.shown.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    assert!((win.at("Send again").y - copy.y).abs() < 2.0 && (win.at("Show log").y - copy.y).abs() < 2.0, "one row of buttons");
+    win.click(copy);
+    assert_eq!(win.copied.as_deref(), Some("the last answer"));
 }
 
 #[test]

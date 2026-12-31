@@ -44,7 +44,7 @@ The left side of the Run tab is a chat. Type what you want done and press *Send*
 *Mock model* says what sending calls. While a run is going, what you type stays in the box. Your
 messages sit on the right; the answers, and the questions of a workflow, on the left. The answer appears as formatted Markdown. While it is written the chat follows the newest text; when the run
 finishes, or you open a saved run, the chat shows the answer from its start (also after *Continue* and *Undo clear*). Links show their address and are not opened; images are not loaded. A very long
-answer is shown up to a point, with *Show all* below it. *Copy*, at the top of the answer, gives the whole source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
+answer is shown up to a point, with *Show all* below it. *Copy*, under the answer, gives the whole source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
 typed in the box.
 
 *History* (earlier runs) and *Run options* sit above the chat, one open at a time. Drag the grip between the chat and
@@ -57,7 +57,7 @@ state* or pressing it again brings them back. A paused run brings them back too 
 | --- | --- | --- |
 | *My message goes into* | The state key your text fills. | A text key no node writes, else `messages`. |
 | *Send earlier answers with it* | Whether, and in which key, earlier requests and answers go along. | Yes only when the message goes into `messages`. |
-| *Show as the answer* | The state key shown in the *Answer* card. | The last text a node wrote, else the last AI message. |
+| *Show as the answer* | The state key shown as the *Answer*. | The last text a node wrote, else the last AI message. |
 
 The button reads *Set up chat* when no key can take a message yet; the menu then says to add one on the *State &
 tools* tab. *{ } State* shows the whole input as JSON.

@@ -530,8 +530,8 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 Your messages sit on the right; answers and the workflow's questions on the left.
 
 **How to use.** Type, then **Send** or Enter (Shift+Enter: new line); *Real models* or *Mock model* beside it says what
-sending calls. *{ } State* edits the whole input as JSON. *Copy*, at
-the top of the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
+sending calls. *{ } State* edits the whole input as JSON. *Copy*, under
+the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
 stay in History). Human-input questions are answered in the same box. Drag the grip beside the chat to widen it, or press *Focus chat*
 to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run, which ends *Focus chat*).
 
@@ -539,7 +539,7 @@ to give it the whole tab (the log returns with *Show log*, *Full state*, a secon
 (automatic: a text key no node writes, else `messages`). *Send earlier answers with it:* no, as a conversation in
 `messages` (read by agents that keep conversation history and by Model blocks) or as text in a key a prompt names, such
 as `{state.history}`; automatic: yes only when the message goes into `messages`. *Show as the answer:* the key shown in
-the *Answer* card (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages (*Undo clear* brings them back until the next run).
+the *Answer* (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages (*Undo clear* brings them back until the next run).
 
 **Continue.** A saved run opened from History has *Continue*: its conversation is rebuilt in the chat, and the next
 message is sent with it if earlier answers are sent (*Chat settings*). Nothing extra is stored for this; only what the
