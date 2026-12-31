@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Chat: continue a saved conversation:** open a run from History and press **Continue** to carry it on.
 - **Chat: history says what was asked:** each saved run shows the first line of its request.
 - **Chat: reuse a request:** **Edit request** and **Send again** under a run, the Up arrow in the empty box, and the whole
   error of a failed run behind **Show details** with **Copy error**.

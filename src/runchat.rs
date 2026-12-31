@@ -27,6 +27,8 @@ enum Act {
     Edit(String),
     /// Send the last request once more.
     Again(String),
+    /// Carry on the conversation of the saved run on screen.
+    Continue,
 }
 
 /// The part of a long output shown first: whole lines when one ends in its second half, so that Markdown is not cut
@@ -52,7 +54,10 @@ pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), title: &str, a: &Answe
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
                         let named = egui::Label::new(RichText::new(format!("{title}{extra}")).size(10.5).color(pal().primary)).truncate();
-                        ui.add(named).on_hover_text(format!("From the state key {}", a.key));
+                        let named = ui.add(named);
+                        if !a.key.is_empty() {
+                            named.on_hover_text(format!("From the state key {}", a.key));
+                        }
                     });
                 });
             });
@@ -217,6 +222,33 @@ impl App {
         let answers = self.answers();
         let live = self.run.chat_turn(&self.graph, &answers).filter(|_| self.run.viewing.is_none());
         runreport::exchanges(self.run.chat.iter().chain(live.iter()))
+    }
+
+    /// *Continue* on a saved run: it becomes the run on screen of this session, and the transcript is rebuilt from
+    /// the earlier exchanges in its input, so that the next message is sent with all of them.
+    pub fn continue_saved(&mut self, now: f64) {
+        if self.run.viewing.is_none() || self.run.active() {
+            return;
+        }
+        let memory = runreport::memory_key(&self.graph);
+        let past = runreport::history_of(&self.run.run_input, memory.as_deref().unwrap_or("messages"));
+        self.run.chat = past
+            .into_iter()
+            .enumerate()
+            .map(|(i, (request, text))| {
+                let end = TurnEnd::Finished(vec![Answer { key: String::new(), text }], String::new());
+                ChatTurn { request, retried: None, nodes: vec![], asks: vec![], end, remembered: i, live: vec![] }
+            })
+            .collect();
+        self.run.memory_used = self.run.chat.len();
+        self.run.viewing = None;
+        self.run.retried_from = None; // its input has the request: show it, and remember it
+        self.run.sent = None;
+        self.run.sent_memory = None;
+        self.run.turn_hidden = false;
+        if memory.is_none() {
+            self.show_toast("The conversation is shown but not sent along. To send it, choose Send earlier answers with it in Chat settings.", now);
+        }
     }
 
     /// Start a run with the typed request.
@@ -400,6 +432,9 @@ impl App {
                                     act = Some(Act::State);
                                 }
                             }
+                            if *current && saved_run && kit::small_button(ui, "Continue", "Carry on this conversation: the next message is sent with it") {
+                                act = Some(Act::Continue);
+                            }
                             let Some(request) = request else { return };
                             // what was typed, where it is still known: the transcript only has the scrubbed text
                             let typed = sent.as_deref().filter(|_| *current).unwrap_or(request);
@@ -440,6 +475,11 @@ impl App {
                 if !half_typed.is_empty() {
                     self.run.draft = half_typed;
                 }
+            }
+            Some(Act::Continue) => {
+                let now = ui.input(|i| i.time);
+                self.continue_saved(now);
+                ui.memory_mut(|m| m.request_focus(Id::unique("run_chat_box")));
             }
             None => {}
         }

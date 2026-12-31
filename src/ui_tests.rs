@@ -1284,6 +1284,36 @@ fn a_saved_run_says_what_was_asked() {
 }
 
 #[test]
+fn a_saved_run_can_be_continued_with_its_conversation() {
+    let mut win = chat_window();
+    win.app.graph.settings.chat_memory = "messages".into();
+    win.app.graph.state_fields.push(("messages".into(), "list".into()));
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let earlier = vec![("the first question".to_string(), "the first reply".to_string())];
+    let input = crate::runreport::with_request("{}", &key, "the second question").unwrap();
+    let input = crate::runreport::with_history(&input, "messages", &earlier, key == "messages").unwrap();
+    // as a saved run that was opened
+    finish_with(&mut win, "the second reply");
+    win.app.run.run_input = input;
+    win.app.run.viewing = Some(("run-1".into(), "2 h ago · Mock".into()));
+    win.settle();
+    assert!(!win.shows("the first question"), "a saved run is shown alone");
+    let go_on = win.at("Continue");
+    win.click(go_on);
+    assert!(win.app.run.viewing.is_none());
+    win.settle();
+    for said in ["the first question", "the first reply", "the second question", "the second reply"] {
+        assert!(win.shows(said), "{said}");
+    }
+    win.app.run.draft = "and the third".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    for said in ["the first reply", "the second reply", "and the third"] {
+        assert!(win.app.run.input.contains(said), "{said}: {}", win.app.run.input);
+    }
+}
+
+#[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
     assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));

@@ -539,6 +539,10 @@ to give it the whole tab (the log returns with *Show log*, *Full state*, a secon
 as `{state.history}`; automatic: yes only when the message goes into `messages`. *Show as the answer:* the key shown in
 the *Answer* card (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages.
 
+**Continue.** A saved run opened from History has *Continue*: its conversation is rebuilt in the chat, and the next
+message is sent with it if earlier answers are sent (*Chat settings*). Nothing extra is stored for this; only what the
+run was sent with can be rebuilt.
+
 **Again.** *Edit request* puts an earlier request back in the box, *Send again* repeats the last one, and the Up and
 Down arrows walk through what was sent (from an empty box). A failed run shows its first error line, *Show details* and
 *Copy error*.
