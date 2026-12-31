@@ -5,71 +5,71 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 `docs/agents/gaps.md` describes limits of the current behaviour.
 
-## 2. Unverified paths
+## 1. Unverified paths
 
-### P40. Appearance on Windows and Linux
+### P1. Appearance on Windows and Linux
 * **Why:** Light / Dark / Auto was checked in the running app on macOS and works (29 December 2026). Windows and Linux were not tried.
 * **What:** with *Auto* chosen, switch the system appearance while Graphelier runs, also after having forced Light or Dark;
   look at the window title bar, menus and tooltips.
 * **Where:** `theme::apply` in `src/theme.rs`.
 
-### P99. Screen reader and keyboard: not tried with a screen reader
+### P2. Screen reader and keyboard: not tried with a screen reader
 * **Why:** controls now have names and a focus ring, checked by tests on `egui`'s accessibility tree. Nobody has used
   Graphelier with VoiceOver or a Windows screen reader, and nodes and lines cannot be moved or joined from the keyboard.
 * **What:** walk the main screens with VoiceOver; decide how far the canvas should work from the keyboard.
 * **Where:** `describe` and `focus_ring` in `src/app.rs`, `src/canvas.rs`.
 
-## 3. Gaps in built features
+## 2. Gaps in built features
 
 
-### P7. Guardrails: what is still not covered
+### P3. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
 * **What:** state keys a run was given, LangSmith traces of the runner and exported code, text the user's own code
   prints, and routers with no setting of their own. The model and the state get the input as typed (only the history
   and the log are cleaned). No way to add your own middleware.
 * **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/graphelier_run.py`, `src/runview.rs`, `src/scrub.rs`.
 
-### P30. MCP: no OAuth, no sampling
+### P4. MCP: no OAuth, no sampling
 * **Why:** servers that need a sign-in flow, or that ask the client's model for text, do not work.
 * **What:** OAuth for http servers, sampling.
 * **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
-### P34. Hand-written `Send` / `Command` in imported code
+### P5. Hand-written `Send` / `Command` in imported code
 * **Why:** it imports as dashed, display-only edges and cannot be edited in Graphelier (graphs built in Graphelier can use a Tool
   node that picks the way).
 * **What:** editing an imported function's body, or reading such code back into settings.
 * **Where:** `src/importer.rs`, `src/export.rs`, `src/inspector.rs`.
 
-### P35. Functional API is import-only
+### P6. Functional API is import-only
 * **Why:** such workflows are a read-only picture.
 * **What:** authoring and writing back. The picture does not follow methods of classes or functions of other files.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P37. No OpenTelemetry
+### P7. No OpenTelemetry
 * **Why:** only Langfuse can receive traces of a run started in Graphelier. LangSmith is off there, since LangChain sends
   to it without removing secrets (`docs/LANGSMITH_DESIGN.md`); the runner and exported code trace to it unscrubbed.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.
 * **Where:** `env::tracing`, `tools/graphelier_runner.py`, `tools/graphelier_run.py`, `src/export.rs`.
 
-### P43. Agent tools: what the scan fixes did not try
+### P8. Agent tools: what the scan fixes did not try
 * **Why:** the Windows branches (folder lock, `taskkill`) have never run. The Windows program compiles on GitHub, but nobody
   has started it.
 * **What:** run `check.py`'s tools on Windows.
 * **Where:** `src/tooltpl/lock.py`, `run_shell.py`, `BASH_CODE` in `src/model.rs`.
 
-### P47. App icon outside the running window
+### P9. App icon outside the running window
 * **Why:** the icon follows the appearance only in the window, the Dock and the top bar.
 * **What:** embed an icon in the Windows `.exe` (needs a resource step); ship a `.desktop` file and icon for Linux
   (Wayland shows none without it). macOS Cmd+Tab keeps the dark launch icon: changing it needs
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
 
-### P83. Fonts on Windows and Linux
+### P10. Fonts on Windows and Linux
 * **Why:** the font list and the system font were only tried on macOS.
 * **What:** choose a system, an interface and a code font on Windows and Linux.
 * **Where:** `src/fonts.rs`, `src/fontpage.rs`.
 
-### P84. How long the old names are still read
+### P11. How long the old names are still read
 * **Why:** the app was called Relay before, and the old names are still read next to the new ones: `RELAY_…` variables,
   `relay.workflow.json` and the other old file names and formats, the `~/.relay` settings folder, `relay_tools`,
   the `.relay` history folder and the old tool-origin prefix. Each one costs code and tests on every change. Nothing has
@@ -81,22 +81,22 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 * **Done when:** the decision is written in this entry and in the user guide; the old names that are dropped are removed with
   their tests updated, and the rest are listed as still read.
 
-## 4. Documentation
+## 3. Documentation
 
-### P13. Check documents against behaviour
+### P12. Check documents against behaviour
 * **Why:** the user guides were rewritten and checked against the code on 28 December 2026; two sources behind them were not.
 * **What:** Part 2 of `docs/USER_FEATURES.md` was condensed from the README without trying the features again;
   `docs/agents/` was only spot checked. Verify one area at a time and add what was verified.
 * **Where:** `docs/USER_FEATURES.md`, `docs/agents/`.
 
-### P77. The capability list was written for older LangGraph and LangChain versions
+### P13. The capability list was written for older LangGraph and LangChain versions
 * **Why:** `docs/LANGGRAPH_CAPABILITIES.md` was read from `langgraph` 1.2.24 and `langchain` 1.5.2. The tests on GitHub already pass with
   1.3.6 and 1.7.1 (29 December 2026), but nobody has looked at what those versions add or deprecate.
 * **What:** go through the release notes since then, update the list, and add what is worth building here. Update the
   "Tested with" line in `tools/requirements.txt`.
 * **Where:** `docs/LANGGRAPH_CAPABILITIES.md`, `tools/requirements.txt`.
 
-## 5. Feature backlog
+## 4. Feature backlog
 
 Larger items, not started unless said.
 
@@ -107,21 +107,21 @@ Larger items, not started unless said.
 | P16 | Multiple interrupts, editing state before resume | One `interrupt()` per node, no review or edit | `src/inspector.rs`, `src/nodegen.rs`, `src/runview.rs` | Two concurrent interrupts are resumed by id or order, in the app and the runtime. |
 | P17 | Fork a saved run from an earlier step | Retry works only while the run's process lives | `src/history.rs`, `src/runview.rs`, `src/runpanes.rs` | A saved run is reopened, forked from an earlier step with edited state, and finishes. Saved checkpoints hold raw state, so the no-checkpoints-on-disk rule must be settled first. |
 | P18 | Import `match` / dict-lookup / helper routers, f-strings, comprehensions | They become opaque rules or are skipped | `src/importer.rs` | Each pattern has a fixture and test, `check_langgraph.py` passes, untouched imports stay byte-identical. |
-| P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
-| P49 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
-| P23 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |
-| P56 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/graphelier_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
-| P57 | Downloads that open without a warning | A tag builds macOS (Apple silicon, with a `.pkg` installer) and Windows; v0.1.2 is the latest release. The README does not mention the downloads and asks for Rust and a source build. The macOS app and its installer are not notarised and the Windows program is not signed, so all get a warning on opening. Needs an Apple Developer ID. Other platforms: P72 | `release.yml`, `build_production.sh` (`package_app`), `docs/building.md`, `README.md` | A notarised macOS app can be downloaded from the release page and opened without Rust or a warning, and the README says how. |
-| P72 | Builds for Intel Macs, Linux and Windows | **Decided 29 December 2026: later, once most features are built and validated.** Releases have no Intel Mac or Linux file. The Windows x64 zip is published, but nobody has started the program (P43), it has no installer, and it is built as a console program. The in-app update installs only on macOS | `release.yml` (matrix), `build_production.sh` (has the targets `macos-universal`, `macos-x64`, `linux-*`, `windows-*`), `src/update.rs` (`installers`, `can_install`), `docs/guide/install.md` | A release has files for Intel Macs, Linux and Windows, and each has been started on a real computer of its kind. An Intel Mac updates itself (the updater already accepts `macos-universal.pkg` and `macos-x64.pkg`). Decided for Linux and Windows: an update in the app, or the release page as now. |
-| P58 | AI help to create or change a workflow from a description | Every block is placed and filled in by hand; LangSmith Studio and LangConfig draft agents from a description | New module, `src/projectdir.rs`, `schemas/`, `src/app.rs` | A description gives a proposed graph that passes validation and is shown as a change to accept or reject, with undo; model settings come from `LLM_*`; no secret value is sent. |
-| P59 | VS Code integration | Graphelier is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Graphelier from the editor. |
-| P60 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
-| P61 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P20 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/graphelier_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
-| P62 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
-| P73 | Let coding agents (Claude Code, Codex) work on a workflow | Developers increasingly have an agent write the code; Flowise named this as its reason to close. Dify and Sim can be driven from such agents. An agent can already edit the project files and call `--validate-project` and the mock runner, but nothing tells it how, and its change is not shown on the canvas | A skill or guide file, perhaps a small MCP server; `schemas/`, `src/main.rs`, `src/merge.rs`, `src/folder.rs`, `src/canvas.rs` | Decide the form first (skill, MCP server or both). An agent changes a project, validates it and runs it with the mock model using only what we ship; Graphelier shows added, changed and removed blocks, to accept or reject. No secret value reaches the agent. Best done before P58, which needs the same review step. |
-| P74 | Serve a workflow as an HTTP API, a web page or an MCP server | A project runs only from the command line (`run`, `validate`, `graph`) or through LangGraph Server, which is untested (P6). Langflow and Dify publish all of these; LangConfig exports FastAPI and Streamlit | `tools/graphelier_run.py` or a separate file, `src/ci.rs`, `src/folder.rs` (Export menu), `docs/guide/projects.md` | Finish P6 first, then decide which form is still needed. A project is started with one command, takes a request and returns the answer, listens only on this computer unless told otherwise, and needs no Graphelier. |
-| P75 | Run workflow code and the shell tool in isolation | Both act with the user's own permissions; the shell tool has a policy, not a sandbox (`docs/guide/safety.md`). Dify and LangSmith offer sandboxes | `src/runner.rs`, `src/tooltpl/run_shell.py`, `BASH_CODE` in `src/model.rs`, `docs/guide/safety.md` | Decide the means first (a container, or what the system offers) and what happens on a computer without it. An opt-in run cannot read or write outside the folders it was given, shown by a test, and the safety page says what is and is not covered. |
-| P76 | Deep Agents (`create_deep_agent`) | LangChain promotes it for long, multi-step work, and LangConfig supports it. There is no block for it. A file with only a deep agent does not open; one used as a node opens as an *AI agent* block (both tried 29 December 2026) | `src/importer.rs`, `src/model.rs`, `src/nodegen.rs`, `tools/graphelier_run.py`, schema | Decide first: import only, or a block of its own. At least, a file with only a deep agent opens with a clear message or picture, and one used as a node is named as such and exports unchanged, with a fixture and test. |
+| P19 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
+| P20 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
+| P21 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |
+| P22 | Evaluations: run a workflow against a file of test cases and score each answer | Runs can be compared only two at a time and by eye, so a prompt or model change cannot be checked over many inputs. LangSmith Studio and Langflow have this | `tools/graphelier_run.py` (new command), `src/runreport.rs`, `src/runpanes.rs`, `src/ci.rs`, project files | A case file in the project runs in the app and in CI, mock or live, with simple checks (equals, contains, a Python check); the result is a pass count that can be compared with an earlier one, and a failed case fails the CI job. |
+| P23 | Downloads that open without a warning | A tag builds macOS (Apple silicon, with a `.pkg` installer) and Windows; v0.1.2 is the latest release. The README does not mention the downloads and asks for Rust and a source build. The macOS app and its installer are not notarised and the Windows program is not signed, so all get a warning on opening. Needs an Apple Developer ID. Other platforms: P24 | `release.yml`, `build_production.sh` (`package_app`), `docs/building.md`, `README.md` | A notarised macOS app can be downloaded from the release page and opened without Rust or a warning, and the README says how. |
+| P24 | Builds for Intel Macs, Linux and Windows | **Decided 29 December 2026: later, once most features are built and validated.** Releases have no Intel Mac or Linux file. The Windows x64 zip is published, but nobody has started the program (P8), it has no installer, and it is built as a console program. The in-app update installs only on macOS | `release.yml` (matrix), `build_production.sh` (has the targets `macos-universal`, `macos-x64`, `linux-*`, `windows-*`), `src/update.rs` (`installers`, `can_install`), `docs/guide/install.md` | A release has files for Intel Macs, Linux and Windows, and each has been started on a real computer of its kind. An Intel Mac updates itself (the updater already accepts `macos-universal.pkg` and `macos-x64.pkg`). Decided for Linux and Windows: an update in the app, or the release page as now. |
+| P25 | AI help to create or change a workflow from a description | Every block is placed and filled in by hand; LangSmith Studio and LangConfig draft agents from a description | New module, `src/projectdir.rs`, `schemas/`, `src/app.rs` | A description gives a proposed graph that passes validation and is shown as a change to accept or reject, with undo; model settings come from `LLM_*`; no secret value is sent. |
+| P26 | VS Code integration | Graphelier is a separate window, while the LangGraph debuggers (GraphLoupe, VizLang) work beside the code | `src/inspector.rs`, `src/importer.rs` (source lines), `src/main.rs`; a small extension in its own folder | Decide the scope first. Smallest useful step: open a node's source at its line in the user's editor, and open the current `.py` in Graphelier from the editor. |
+| P27 | Image and file input | Prompts are text only (`HumanMessage(prompt)`), and the chat has no attachments | `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`, `src/runchat.rs`, `src/history.rs` | A file picked in the chat reaches a model that accepts it, in the app, the runtime and the exported module; saved runs keep a reference, not the content. |
+| P28 | Document search (RAG) without writing it by hand | There is no ready-made retrieval tool; the RAG template of P19 would need one | `src/tooltpl/`, `src/tooltpl.rs`, `tools/graphelier_run.py` | A tool template searches a folder of documents, the embedding model comes from the environment, and an agent answers from it. |
+| P29 | Decide: cost estimate of a run | Tokens are shown but no money, on purpose: prices change too often to keep right (`docs/agents/running.md`). LangConfig shows costs | `src/runlog.rs` (`kpis`), `src/env.rs`, `docs/reference/environment.md` | Decided. If yes, the user gives the prices through the environment, nothing is built in, and without them no cost is shown. |
+| P30 | Let coding agents (Claude Code, Codex) work on a workflow | Developers increasingly have an agent write the code; Flowise named this as its reason to close. Dify and Sim can be driven from such agents. An agent can already edit the project files and call `--validate-project` and the mock runner, but nothing tells it how, and its change is not shown on the canvas | A skill or guide file, perhaps a small MCP server; `schemas/`, `src/main.rs`, `src/merge.rs`, `src/folder.rs`, `src/canvas.rs` | Decide the form first (skill, MCP server or both). An agent changes a project, validates it and runs it with the mock model using only what we ship; Graphelier shows added, changed and removed blocks, to accept or reject. No secret value reaches the agent. Best done before P25, which needs the same review step. |
+| P31 | Serve a workflow as an HTTP API, a web page or an MCP server | A project runs only from the command line (`run`, `validate`, `graph`) or through LangGraph Server, which is untested (its old task, closed in bfe2bbd as P6, is no longer open). Langflow and Dify publish all of these; LangConfig exports FastAPI and Streamlit | `tools/graphelier_run.py` or a separate file, `src/ci.rs`, `src/folder.rs` (Export menu), `docs/guide/projects.md` | Finish the LangGraph Server check first, then decide which form is still needed. A project is started with one command, takes a request and returns the answer, listens only on this computer unless told otherwise, and needs no Graphelier. |
+| P32 | Run workflow code and the shell tool in isolation | Both act with the user's own permissions; the shell tool has a policy, not a sandbox (`docs/guide/safety.md`). Dify and LangSmith offer sandboxes | `src/runner.rs`, `src/tooltpl/run_shell.py`, `BASH_CODE` in `src/model.rs`, `docs/guide/safety.md` | Decide the means first (a container, or what the system offers) and what happens on a computer without it. An opt-in run cannot read or write outside the folders it was given, shown by a test, and the safety page says what is and is not covered. |
+| P33 | Deep Agents (`create_deep_agent`) | LangChain promotes it for long, multi-step work, and LangConfig supports it. There is no block for it. A file with only a deep agent does not open; one used as a node opens as an *AI agent* block (both tried 29 December 2026) | `src/importer.rs`, `src/model.rs`, `src/nodegen.rs`, `tools/graphelier_run.py`, schema | Decide first: import only, or a block of its own. At least, a file with only a deep agent opens with a clear message or picture, and one used as a node is named as such and exports unchanged, with a fixture and test. |
 
 ## Accepted limits (not pending)
 
