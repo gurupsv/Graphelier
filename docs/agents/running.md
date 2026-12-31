@@ -307,7 +307,8 @@ and `graphelier_run.py` know nothing of it. The answer is `runreport::final_outp
 Memory between messages is the chat's too: `runreport::memory_key` /
 `exchanges` / `with_history`, kept as `RunState::sent_memory` and laid over the input by `refresh_input`. The live reply
 is `ChatTurn::live`, from `RunState::streaming` (scrubbed). The transcript sticks to its end, but each run is scrolled
-to once (`RunState::chat_followed`) and a finished answer is jumped to from its start once (`answer_shown`). A saved run on screen is shown alone. `markdown.rs` is a dependency-free reader and painter: links are never opened,
+to once (`RunState::chat_followed`) and a finished answer is jumped to from its start once (`answer_shown`). A saved run on screen is shown alone. The requests as typed are kept in memory only (`RunState::sent`, `typed`, `recall`) for *Send again* and
+the arrow keys; the transcript and the history file hold the scrubbed text. `markdown.rs` is a dependency-free reader and painter: links are never opened,
 images never loaded.
 
 ### `src/history.rs`

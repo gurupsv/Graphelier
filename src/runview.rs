@@ -460,6 +460,10 @@ pub struct RunState {
     pub draft: String,
     /// The last request the chat sent (key, text): laid over the defaults while the input follows the schema.
     pub sent: Option<(String, String)>,
+    /// The requests sent from the chat, as typed, newest last (memory only: Up in the empty box brings them back),
+    /// and the one the box shows.
+    pub typed: Vec<String>,
+    pub recall: Option<usize>,
     /// The earlier exchanges that went with it: the state key and (request, answer) pairs.
     pub sent_memory: Option<(String, Vec<(String, String)>)>,
     /// How many of them the run on screen was given.
@@ -585,6 +589,8 @@ impl RunState {
             chat: vec![],
             draft: String::new(),
             sent: None,
+            typed: vec![],
+            recall: None,
             sent_memory: None,
             memory_used: 0,
             history_open: false,
@@ -1579,6 +1585,7 @@ impl RunState {
         self.chat = std::mem::take(&mut old.chat);
         self.draft = std::mem::take(&mut old.draft);
         self.sent = old.sent.take();
+        self.typed = std::mem::take(&mut old.typed);
         self.sent_memory = old.sent_memory.take();
         self.history_open = old.history_open;
         self.options_open = old.options_open;

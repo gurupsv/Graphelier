@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Chat: reuse a request:** **Edit request** and **Send again** under a run, the Up arrow in the empty box, and the whole
+  error of a failed run behind **Show details** with **Copy error**.
 - **Chat: one settings menu:** *Sends as*, *Memory* and *Shows* are now **Chat settings**, worded in plain language, and
   the result card is titled **Answer** instead of the state key.
 - **Chat: more room:** the chat column is wider and grows with the window, the divider has a grip you can see, *History*

@@ -1223,6 +1223,53 @@ fn chat_settings_are_chosen_in_one_menu_and_the_answer_is_labelled_plainly() {
 }
 
 #[test]
+fn an_earlier_request_can_be_edited_recalled_or_sent_again() {
+    let mut win = chat_window();
+    for request in ["first thing", "second thing"] {
+        win.app.run.draft = request.into();
+        win.app.chat_send(win.time);
+        win.app.stop_run(win.time);
+    }
+    win.settle();
+    // Up in the empty box walks back, Down returns
+    let at = win.at("Describe what you want done");
+    win.click(at);
+    for (key, shows) in [(Key::ArrowUp, "second thing"), (Key::ArrowUp, "first thing"), (Key::ArrowUp, "first thing"), (Key::ArrowDown, "second thing"), (Key::ArrowDown, "")] {
+        win.key(key, Modifiers::NONE);
+        assert_eq!(win.app.run.draft, shows);
+    }
+    // the older turn's button fills the box
+    let edit = win.painted.iter().filter(|p| p.text == "Edit request").map(|p| p.shown.center()).min_by(|a, b| a.y.total_cmp(&b.y)).expect("Edit request");
+    win.click(edit);
+    assert_eq!(win.app.run.draft, "first thing");
+    // the last one can be sent once more, and what is half typed stays
+    win.app.run.draft = "half typed".into();
+    win.settle();
+    let again = win.at("Send again");
+    win.click(again);
+    win.app.stop_run(win.time);
+    assert_eq!(win.app.run.sent.as_ref().map(|s| s.1.as_str()), Some("second thing"));
+    assert_eq!(win.app.run.draft, "half typed");
+}
+
+#[test]
+fn a_failed_run_shows_the_whole_error_on_request() {
+    let mut win = chat_window();
+    let r = &mut win.app.run;
+    r.status = crate::runview::RunStatus::Failed;
+    r.started = Some(0.0);
+    r.apply_event(&crate::json::parse(r#"{"event":"error","message":"ValueError: first line\nsecond line of the trace"}"#).unwrap(), 1.0);
+    win.settle();
+    assert!(win.shows("Failed: ValueError: first line"), "the first line");
+    let details = win.at("Show details");
+    win.click(details);
+    assert!(win.shows("second line of the trace"));
+    let copy = win.at("Copy error");
+    win.click(copy);
+    assert!(win.copied.as_deref().is_some_and(|t| t.contains("second line of the trace")));
+}
+
+#[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
     assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));

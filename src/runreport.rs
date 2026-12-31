@@ -675,7 +675,8 @@ impl RunState {
             }
             RunStatus::Failed if self.stopped => TurnEnd::Stopped,
             RunStatus::Failed => {
-                let error = self.lines.iter().rev().find(|l| l.kind == LineKind::Error).map(|l| l.body.lines().next().unwrap_or(&l.title).to_string());
+                // all of it: the chat shows the first line and opens the rest
+                let error = self.lines.iter().rev().find(|l| l.kind == LineKind::Error).map(|l| if l.body.trim().is_empty() { l.title.clone() } else { l.body.trim_end().to_string() });
                 TurnEnd::Failed(error.unwrap_or_else(|| "The run failed.".to_string()))
             }
             _ => {

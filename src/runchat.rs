@@ -23,6 +23,10 @@ const COMPOSER_H: f32 = 112.0;
 enum Act {
     Log,
     State,
+    /// Put an earlier request back in the box.
+    Edit(String),
+    /// Send the last request once more.
+    Again(String),
 }
 
 /// The part of a long output shown first: whole lines when one ends in its second half, so that Markdown is not cut
@@ -79,6 +83,25 @@ struct Picks {
     input: Option<String>,
     memory: Option<String>,
     output: Option<String>,
+}
+
+/// Why a run failed: its first line, the rest on request, and all of it to copy.
+fn failure(ui: &mut Ui, id: usize, error: &str) {
+    let first = error.lines().next().unwrap_or_default();
+    ui.add(egui::Label::new(RichText::new(format!("Failed: {first}")).size(12.0).color(pal().danger)).wrap());
+    let open_id = ui.scope_id().with(("error", id));
+    let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    if open {
+        ui.add(egui::Label::new(RichText::new(preview(error)).monospace().size(11.0).color(pal().ink)).wrap());
+    }
+    ui.horizontal_wrapped(|ui| {
+        if error.trim_end().contains('\n') && kit::small_button(ui, if open { "Hide details" } else { "Show details" }, "The whole error message") {
+            ui.data_mut(|d| d.insert_temp(open_id, !open));
+        }
+        if kit::small_button(ui, "Copy error", "Copy the whole error message") {
+            ui.ctx().copy_text(error.to_string());
+        }
+    });
 }
 
 /// The reply of a node while it is still being written.
@@ -219,9 +242,13 @@ impl App {
                 return;
             }
         };
-        let before = (std::mem::replace(&mut self.run.input, with), self.run.sent.replace((key, request)), std::mem::replace(&mut self.run.sent_memory, memory));
+        let before = (std::mem::replace(&mut self.run.input, with), self.run.sent.replace((key, request.clone())), std::mem::replace(&mut self.run.sent_memory, memory));
         if self.start_run(now) {
             self.run.draft.clear();
+            self.run.typed.retain(|t| *t != request);
+            self.run.typed.push(request);
+            self.run.typed.drain(..self.run.typed.len().saturating_sub(KEEP_TURNS));
+            self.run.recall = None;
         } else if self.run.status != RunStatus::Failed {
             (self.run.input, self.run.sent, self.run.sent_memory) = before;
         }
@@ -290,6 +317,8 @@ impl App {
         let past: &[ChatTurn] = if self.run.viewing.is_some() { &[] } else { &self.run.chat };
         let mut act = None;
         let mut clear = false;
+        let saved_run = self.run.viewing.is_some();
+        let sent = self.run.sent.as_ref().map(|(_, text)| text.clone()).filter(|_| !saved_run);
         // Clear stays put above the transcript: it also ends what the chat remembers.
         let mut body = area;
         if self.run.viewing.is_none() && (!past.is_empty() || live.is_some()) {
@@ -344,9 +373,7 @@ impl App {
                         TurnEnd::Waiting => kit::hint(ui, "Waiting for your answer"),
                         TurnEnd::Paused => kit::hint(ui, "Paused"),
                         TurnEnd::Stopped => kit::hint(ui, "Stopped"),
-                        TurnEnd::Failed(e) => {
-                            ui.add(egui::Label::new(RichText::new(format!("Failed: {e}")).size(12.0).color(pal().danger)).wrap());
-                        }
+                        TurnEnd::Failed(e) => failure(ui, i, e),
                         TurnEnd::Finished(answers, figures) => {
                             if answers.is_empty() {
                                 kit::hint(ui, &format!("Finished · {figures}. No text output; see the full state."));
@@ -360,13 +387,27 @@ impl App {
                             }
                         }
                     }
-                    if *current && matches!(t.end, TurnEnd::Finished(..) | TurnEnd::Failed(_) | TurnEnd::Stopped) {
+                    // A run that was started with a bare state has no request to reuse.
+                    let request = Some(t.request.as_str()).filter(|r| !r.trim().is_empty() && !r.starts_with('{'));
+                    let ended = matches!(t.end, TurnEnd::Finished(..) | TurnEnd::Failed(_) | TurnEnd::Stopped);
+                    if (*current && ended) || (!*current && request.is_some()) {
                         ui.horizontal_wrapped(|ui| {
-                            if kit::small_button(ui, "Show log", "Open the log of this run") {
-                                act = Some(Act::Log);
+                            if *current {
+                                if kit::small_button(ui, "Show log", "Open the log of this run") {
+                                    act = Some(Act::Log);
+                                }
+                                if matches!(t.end, TurnEnd::Finished(..)) && kit::small_button(ui, "Full state", "Every node's result and the whole final state") {
+                                    act = Some(Act::State);
+                                }
                             }
-                            if matches!(t.end, TurnEnd::Finished(..)) && kit::small_button(ui, "Full state", "Every node's result and the whole final state") {
-                                act = Some(Act::State);
+                            let Some(request) = request else { return };
+                            // what was typed, where it is still known: the transcript only has the scrubbed text
+                            let typed = sent.as_deref().filter(|_| *current).unwrap_or(request);
+                            if kit::small_button(ui, "Edit request", "Put this request back in the box") {
+                                act = Some(Act::Edit(typed.to_string()));
+                            }
+                            if *current && !saved_run && kit::small_button(ui, "Send again", "Start a new run with the same request") {
+                                act = Some(Act::Again(typed.to_string()));
                             }
                         });
                     }
@@ -380,22 +421,59 @@ impl App {
             self.run.chat_followed = true;
             self.run.answer_shown |= answered;
         }
-        if let Some(a) = act {
-            self.run.view = match a {
-                Act::Log => RunView::Log,
-                Act::State => RunView::Result,
-            };
-            self.run.chat_focus = false; // what was asked for is beside the chat
+        match act {
+            Some(a @ (Act::Log | Act::State)) => {
+                self.run.view = if matches!(a, Act::Log) { RunView::Log } else { RunView::Result };
+                self.run.chat_focus = false; // what was asked for is beside the chat
+            }
+            Some(Act::Edit(request)) => {
+                self.run.draft = request;
+                self.run.recall = None;
+                self.run.input_open = false;
+                ui.memory_mut(|m| m.request_focus(Id::unique("run_chat_box")));
+            }
+            Some(Act::Again(request)) => {
+                // what is half typed in the box stays there
+                let half_typed = std::mem::replace(&mut self.run.draft, request);
+                let now = ui.input(|i| i.time);
+                self.chat_send(now);
+                if !half_typed.is_empty() {
+                    self.run.draft = half_typed;
+                }
+            }
+            None => {}
         }
         if clear {
             self.run.chat.clear();
             self.run.sent_memory = None;
             self.run.memory_used = 0;
+            self.run.typed.clear();
+            self.run.recall = None;
             if !self.run.active() {
                 self.run.turn_hidden = true;
                 self.refresh_input();
             }
         }
+    }
+
+    /// Up in an empty box brings back earlier requests, Down the later ones. Text that was typed or changed is left
+    /// alone, so the arrows move the cursor in it as usual.
+    fn recall_keys(&mut self, ui: &Ui) {
+        let run = &mut self.run;
+        let shown = run.recall.filter(|i| run.typed.get(*i) == Some(&run.draft));
+        if shown.is_none() && !run.draft.is_empty() {
+            return;
+        }
+        let pressed = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let next = if pressed(Key::ArrowUp) {
+            shown.map_or(run.typed.len().checked_sub(1), |i| Some(i.saturating_sub(1)))
+        } else if shown.is_some() && pressed(Key::ArrowDown) {
+            shown.map(|i| i + 1).filter(|i| *i < run.typed.len())
+        } else {
+            return;
+        };
+        run.draft = next.map(|i| run.typed[i].clone()).unwrap_or_default();
+        run.recall = next;
     }
 
     /// *Chat settings*: which state key the message goes into, what is kept of earlier ones, and what is shown.
@@ -487,6 +565,9 @@ impl App {
             };
             let id = Id::unique("run_chat_box");
             let enter = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
+            if !asked && ui.memory(|m| m.has_focus(id)) {
+                self.recall_keys(ui);
+            }
             let calls = &mut self.run.calls;
             let text = if asked { &mut self.run.reply } else { &mut self.run.draft };
             scrolled(ui, body, "run_box", false, |ui| {

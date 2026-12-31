@@ -539,6 +539,10 @@ to give it the whole tab (the log returns with *Show log*, *Full state*, a secon
 as `{state.history}`; automatic: yes only when the message goes into `messages`. *Show as the answer:* the key shown in
 the *Answer* card (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages.
 
+**Again.** *Edit request* puts an earlier request back in the box, *Send again* repeats the last one, and the Up and
+Down arrows walk through what was sent (from an empty box). A failed run shows its first error line, *Show details* and
+*Copy error*.
+
 While a run goes, the answering node's reply appears in the chat as it is written; a finished answer is shown from its
 start.
 
