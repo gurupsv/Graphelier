@@ -291,6 +291,7 @@ impl App {
             .collect();
         self.run.memory_used = self.run.chat.len();
         self.run.viewing = None;
+        self.run.continued = true;
         self.run.retried_from = None; // its input has the request: show it, and remember it
         self.run.sent = None;
         self.run.sent_memory = None;

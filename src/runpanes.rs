@@ -466,7 +466,8 @@ impl App {
                 retry = kit::small_button(&mut child, &format!("Retry from {n}"), "Run again from the state saved just before this node. Edits to the workflow count; the steps before it are not repeated.");
                 btn_w += 24.0 + 7.0 * (n.chars().count() as f32 + 11.0);
             }
-            if self.run.viewing.is_none() {
+            // a saved run, also a continued one, did not run with the input the app has
+            if self.run.viewing.is_none() && !self.run.continued {
                 again = kit::small_button(&mut child, "Run again", "Start the workflow again with the same input");
                 btn_w += 78.0;
             }

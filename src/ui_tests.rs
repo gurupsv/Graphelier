@@ -1323,6 +1323,34 @@ fn a_saved_run_can_be_continued_with_its_conversation() {
 }
 
 #[test]
+fn a_continued_run_does_not_offer_to_run_again_with_another_input() {
+    let mut win = chat_window();
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let r = &mut win.app.run;
+    r.status = crate::runview::RunStatus::Failed;
+    r.started = Some(0.0);
+    r.apply_event(&crate::json::parse(r#"{"event":"error","message":"boom"}"#).unwrap(), 1.0);
+    r.run_input = format!("{{\"{key}\": \"the saved question\"}}");
+    r.viewing = Some(("run-1".into(), "2 h ago · Mock".into()));
+    win.settle();
+    assert!(!win.shows("Run again"), "a saved run");
+    let go_on = win.at("Continue");
+    win.click(go_on);
+    assert!(!win.shows("Run again"), "its input is not the app's");
+    // the request itself can be sent once more
+    let again = win.at("Send again");
+    win.click(again);
+    win.app.stop_run(win.time);
+    assert!(win.app.run.run_input.contains("the saved question"), "{}", win.app.run.run_input);
+    // a run of this session offers it again
+    win.app.run.status = crate::runview::RunStatus::Failed;
+    win.app.run.stopped = false;
+    win.app.run.apply_event(&crate::json::parse(r#"{"event":"error","message":"boom"}"#).unwrap(), 2.0);
+    win.settle();
+    assert!(win.shows("Run again"));
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;

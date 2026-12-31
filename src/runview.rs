@@ -480,6 +480,9 @@ pub struct RunState {
     saved_input: String,
     /// The node this run was retried from.
     pub retried_from: Option<String>,
+    /// A saved run that *Continue* made the one on screen: it ran with its own input, not the app's, so *Run again*
+    /// is not offered for it.
+    pub continued: bool,
     /// "Clear" took this run out of the transcript.
     pub turn_hidden: bool,
     /// What *Clear* emptied, until the next run: *Undo clear* puts it back.
@@ -601,6 +604,7 @@ impl RunState {
             personal_data: false,
             saved_input: String::new(),
             retried_from: None,
+            continued: false,
             turn_hidden: false,
             cleared: None,
             chat_followed: false,
@@ -681,6 +685,7 @@ impl RunState {
         self.personal_data = false;
         self.saved_input.clear();
         self.retried_from = None;
+        self.continued = false;
         self.turn_hidden = false;
         self.cleared = None;
         self.chat_followed = false;

@@ -154,7 +154,8 @@ itself in git. Each run in *History* shows the first line of what was asked.
 
 - **Open** shows a saved run as if it had just run. *Continue*, in the banner above and under the answer, carries on that conversation: the
   earlier messages are rebuilt from the run and your next one is sent with them (when *Send earlier answers with it* is
-  on). It replaces the transcript on screen.
+  on). It replaces the transcript on screen. A continued run has no *Run again*, because it ran with its own input: use *Send
+  again* in the chat.
 - **Compare** measures the run on screen against it: totals, per node and final state. A node's time leaves out the time it
   waited for your reply, so a slow answer does not read as a slower node; the total time still counts the wait.
 - **Delete** removes ticked runs from the disk for good.
