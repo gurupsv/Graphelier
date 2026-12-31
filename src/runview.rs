@@ -482,6 +482,8 @@ pub struct RunState {
     pub retried_from: Option<String>,
     /// "Clear" took this run out of the transcript.
     pub turn_hidden: bool,
+    /// What *Clear* emptied, until the next run: *Undo clear* puts it back.
+    pub cleared: Option<Box<crate::runchat::Cleared>>,
     /// The chat has scrolled down to this run, and from then on follows its text.
     pub chat_followed: bool,
     /// The chat has jumped to the start of this run's answer (once: the reader scrolls from there).
@@ -600,6 +602,7 @@ impl RunState {
             saved_input: String::new(),
             retried_from: None,
             turn_hidden: false,
+            cleared: None,
             chat_followed: false,
             answer_shown: false,
             answer_cache: None,
@@ -679,6 +682,7 @@ impl RunState {
         self.saved_input.clear();
         self.retried_from = None;
         self.turn_hidden = false;
+        self.cleared = None;
         self.chat_followed = false;
         self.answer_shown = false;
         self.memory_used = 0;

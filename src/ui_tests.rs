@@ -1376,6 +1376,20 @@ fn a_second_message_is_sent_with_the_first_answer_until_cleared() {
     let clear = win.at("Clear");
     win.click(clear);
     assert!(!win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
+    assert!(!win.shows("the first answer"));
+    let undo = win.at("Undo clear");
+    win.click(undo);
+    assert!(win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
+    win.settle();
+    assert!(win.shows("New run, sent with 1 earlier answer") && !win.shows("Undo clear"));
+    // the next run ends the chance to undo
+    let clear = win.at("Clear");
+    win.click(clear);
+    win.app.run.draft = "third".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    assert!(!win.shows("Undo clear") && !win.shows("the first answer"));
 }
 
 #[test]

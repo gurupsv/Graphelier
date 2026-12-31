@@ -81,6 +81,15 @@ pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), title: &str, a: &Answe
     });
 }
 
+/// What *Clear* takes away.
+pub struct Cleared {
+    chat: Vec<ChatTurn>,
+    sent_memory: Option<(String, Vec<(String, String)>)>,
+    memory_used: usize,
+    turn_hidden: bool,
+    typed: Vec<String>,
+}
+
 /// A heading inside the chat settings menu.
 fn menu_heading(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
@@ -234,6 +243,36 @@ impl App {
         runreport::exchanges(self.run.chat.iter().chain(live.iter()))
     }
 
+    /// Empty the transcript and forget what was said; `undo_clear` brings it back until the next run.
+    fn clear_chat(&mut self) {
+        let run = &mut self.run;
+        run.cleared = Some(Box::new(Cleared {
+            chat: std::mem::take(&mut run.chat),
+            sent_memory: run.sent_memory.take(),
+            memory_used: std::mem::take(&mut run.memory_used),
+            turn_hidden: run.turn_hidden,
+            typed: std::mem::take(&mut run.typed),
+        }));
+        run.recall = None;
+        if !run.active() {
+            run.turn_hidden = true;
+            self.refresh_input();
+        }
+    }
+
+    fn undo_clear(&mut self) {
+        let Some(was) = self.run.cleared.take() else { return };
+        let was = *was;
+        self.run.chat = was.chat;
+        self.run.sent_memory = was.sent_memory;
+        self.run.memory_used = was.memory_used;
+        self.run.turn_hidden = was.turn_hidden;
+        self.run.typed = was.typed;
+        if !self.run.active() {
+            self.refresh_input();
+        }
+    }
+
     /// *Continue* on a saved run: it becomes the run on screen of this session, and the transcript is rebuilt from
     /// the earlier exchanges in its input, so that the next message is sent with all of them.
     pub fn continue_saved(&mut self, now: f64) {
@@ -365,12 +404,19 @@ impl App {
         let mut clear = false;
         let saved_run = self.run.viewing.is_some();
         let sent = self.run.sent.as_ref().map(|(_, text)| text.clone()).filter(|_| !saved_run);
-        // Clear stays put above the transcript: it also ends what the chat remembers.
+        // Clear stays put above the transcript: it also ends what the chat remembers. Until the next run it can be undone.
         let mut body = area;
-        if self.run.viewing.is_none() && (!past.is_empty() || live.is_some()) {
+        let mut undo = false;
+        let clearable = self.run.viewing.is_none() && (!past.is_empty() || live.is_some());
+        let undoable = self.run.viewing.is_none() && self.run.cleared.is_some();
+        if clearable || undoable {
             let row = Rect::from_min_max(area.min, pos2(area.right(), area.top() + 24.0));
             let mut top = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
-            clear = kit::small_button(&mut top, "Clear", "Empty this transcript; the next message starts afresh. Saved runs stay in History.");
+            if undoable {
+                undo = kit::small_button(&mut top, "Undo clear", "Bring back the transcript and what the chat remembered");
+            } else {
+                clear = kit::small_button(&mut top, "Clear", "Empty this transcript; the next message starts afresh. Saved runs stay in History.");
+            }
             body.min.y = row.bottom() + 2.0;
         }
         // A new run is scrolled to once and followed while it writes; a finished answer is shown from its start.
@@ -498,15 +544,10 @@ impl App {
             None => {}
         }
         if clear {
-            self.run.chat.clear();
-            self.run.sent_memory = None;
-            self.run.memory_used = 0;
-            self.run.typed.clear();
-            self.run.recall = None;
-            if !self.run.active() {
-                self.run.turn_hidden = true;
-                self.refresh_input();
-            }
+            self.clear_chat();
+        }
+        if undo {
+            self.undo_clear();
         }
     }
 

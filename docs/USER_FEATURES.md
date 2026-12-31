@@ -538,7 +538,7 @@ to give it the whole tab (the log returns with *Show log*, *Full state*, a secon
 (automatic: a text key no node writes, else `messages`). *Send earlier answers with it:* no, as a conversation in
 `messages` (read by agents that keep conversation history and by Model blocks) or as text in a key a prompt names, such
 as `{state.history}`; automatic: yes only when the message goes into `messages`. *Show as the answer:* the key shown in
-the *Answer* card (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages.
+the *Answer* card (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages (*Undo clear* brings them back until the next run).
 
 **Continue.** A saved run opened from History has *Continue*: its conversation is rebuilt in the chat, and the next
 message is sent with it if earlier answers are sent (*Chat settings*). Nothing extra is stored for this; only what the

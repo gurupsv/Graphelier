@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Chat: undo Clear:** **Undo clear** brings the transcript and what it remembered back, until the next run.
 - **Chat: larger text:** requests, answers and the box you type in are 13 pt, with the details around them a step up too.
 - **Chat: clearer Send:** the button waits for text, says whether real models or the mock are called, the box mentions
   Shift+Enter, and pressing Enter during a run explains why nothing was sent.

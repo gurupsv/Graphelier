@@ -66,7 +66,8 @@ starts it once more. In the empty box, the Up arrow brings back what you sent ea
 failed run shows the first line of its error, with *Show details* for the rest and *Copy error*.
 
 Each message is a new run. `messages` is read by agents that keep conversation history and by Model blocks. A text key is
-read only by a prompt that names it, such as `{state.history}`. *Clear* forgets what was said.
+read only by a prompt that names it, such as `{state.history}`. *Clear* forgets what was said; *Undo clear* brings it back until
+the next run.
 
 Questions from a Human input block, and tool approvals, are answered in the same box.
 
