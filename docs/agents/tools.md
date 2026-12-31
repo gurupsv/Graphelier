@@ -199,7 +199,7 @@ the new hash to `SHIPPED`; never edit or delete an old line**
 
 the **tool library** (phase 4): `LibTool { id, revision, updated, requires, def }`, one `<name>.json` per tool (`format:
 graphelier-tool`) in `<settings folder>/tools` and the folders in `Config::tool_folders` (an earlier folder wins; saves go to
-the first; no folder = memory only, as in tests), `hash(def)` (FNV-1a of description, params, returns, body, trailing
+the first, and `delete` removes only there; no folder = memory only, as in tests), `hash(def)` (FNV-1a of description, params, returns, body, trailing
 blanks ignored), `state(copy, lib)` = `UpToDate` / `NewerInLibrary(n)` / `EditedHere` / `BothChanged(n)` / `NotFound`
 from three things (the copy now, `ToolDef::origin.hash`, the library now), `diff` (line LCS). A workflow's tool is a
 **snapshot** with `origin { library, version, hash }` (saved in the project file, schema updated, ignored by the
@@ -238,8 +238,8 @@ the "Saved in N workflows" line of a library tool
 
 the library as the Python package `graphelier_tools` (phase 5): `files(tools)` (pyproject.toml, README,
 `graphelier_tools/__init__.py` with `__version__` = `0.<sum of revisions>.0` and `VERSIONS`, one module per tool; tools whose
-id is not a Python name are left out), `write` (replaces the `graphelier_tools` folder and `relay_tools`, which re-exports it for modules exported under the old name), `run_dir()` (folder in
-`safefs::runtime_dir`, rebuilt for every local run and put in front of `PYTHONPATH` by `runview::run_env`). **Package
+id is not a Python name are left out), `write` (replaces the `graphelier_tools` folder and `relay_tools`, which re-exports it for modules exported under the old name), `run_dir(root, files)` (one folder per
+content in `safefs::runtime_dir`, never changed once it is there, as a run may be using it; put in front of `PYTHONPATH` by `runview::run_env`). **Package
 mode** = `Settings::package_tools` (saved as `"tool_source": "package"`): `from_package(g, t)` is true for a tool with
 an `origin` whose name is still its library id; those are imported (`from graphelier_tools import x` in
 `export::langgraph_python`, `package_tool` in `tools/graphelier_run.py`) instead of written / built from the snapshot,

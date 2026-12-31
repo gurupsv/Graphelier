@@ -419,13 +419,17 @@ def turn_off_langsmith():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("module")
-    ap.add_argument("--input", default="{}")
+    ap.add_argument("--input", default="{}", help="the input as JSON, or - to read it from the first line of stdin")
     ap.add_argument("--recursion-limit", type=int, default=25)
     ap.add_argument("--max-concurrency", type=int, default=0)  # the workflow's setting; 0 = none
     ap.add_argument("--mock", action="store_true")
     ap.add_argument("--step", action="store_true", help="hold the run before every step")
     ap.add_argument("--serve", action="store_true", help="stay alive after the run and wait for `retry` commands")
     args = ap.parse_args()
+    if hasattr(sys.stdin, "reconfigure"):  # the app writes UTF-8 whatever the system's encoding is
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    if args.input == "-":  # the first line of stdin: a command line can be read by every user of the computer
+        args.input = sys.stdin.readline().strip() or "{}"
     ctl = Control(args.step, args.serve)
     if _scrubber.pii:  # streamed text arrives in pieces, which a redactor cannot check: the answer comes once, cleaned
         os.environ["GRAPHLR_STREAM_TOKENS"] = "0"

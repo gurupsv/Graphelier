@@ -26,6 +26,9 @@
   as `\u00e9` are read as Python reads them.
 - **Deleting a library tool only deletes your own copy.** It also deleted the file from every added library folder,
   including one a team shares.
+- The input of a run is no longer on the command line of its Python process, where other users of the computer could read it,
+  and a very long one (a long conversation) no longer keeps a run from starting.
+- Starting a run in *Package* mode no longer replaces the tool package under a run that is still using it.
 - **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
   tab and quitting the app.
 - **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank

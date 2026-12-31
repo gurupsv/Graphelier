@@ -29,7 +29,9 @@ const STOP_TIME: Duration = Duration::from_secs(3);
 pub struct Handle {
     /// `None` once the run was stopped.
     child: Option<Child>,
-    stdin: Option<ChildStdin>,
+    /// Lines for the runner's stdin, written by a thread: a full pipe must not hold up the window. Dropping it closes
+    /// stdin once everything is written.
+    stdin: Option<Sender<String>>,
     /// `None` is what each reader thread sends when its pipe closes.
     rx: Receiver<Option<Msg>>,
     eofs: usize,
@@ -85,6 +87,18 @@ fn forward(pipe: impl Read, tx: &Sender<Option<Msg>>, message: impl Fn(String) -
     let _ = tx.send(None);
 }
 
+fn write_lines(mut stdin: ChildStdin) -> Sender<String> {
+    let (tx, rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        for line in rx {
+            if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+                return;
+            }
+        }
+    });
+    tx
+}
+
 impl Handle {
     /// `env` is added to (and overrides) the environment of the Python process.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -101,7 +115,7 @@ impl Handle {
         cmd.arg(&script)
             .arg(module)
             .arg("--input")
-            .arg(input)
+            .arg("-") // through stdin: every user of the computer can read a command line, and its length is limited
             .arg("--recursion-limit")
             .arg(recursion_limit.to_string())
             .current_dir(dir)
@@ -129,8 +143,10 @@ impl Handle {
             let tx = tx.clone();
             thread::spawn(move || forward(err, &tx, Msg::Log));
         }
-        let stdin = child.stdin.take();
-        Ok(Handle { child: Some(child), stdin, rx, eofs: 0, exited: false, killed: false })
+        let stdin = child.stdin.take().map(write_lines);
+        let mut handle = Handle { child: Some(child), stdin, rx, eofs: 0, exited: false, killed: false };
+        handle.reply(input); // JSON: a line break in it only separates
+        Ok(handle)
     }
 
     /// Everything that arrived since the last call. Ends with `Msg::Exit` once the process is gone.
@@ -159,18 +175,17 @@ impl Handle {
 
     /// Send a reply (one line) to a waiting `interrupt` / breakpoint.
     pub fn reply(&mut self, text: &str) {
-        if let Some(s) = self.stdin.as_mut() {
-            let line = text.replace(['\r', '\n', CTL], " ");
-            let _ = writeln!(s, "{line}");
-            let _ = s.flush();
-        }
+        self.send(text.replace(['\r', '\n', CTL], " "));
     }
 
     /// Send a control command (`pause`, `resume`, `retry`): one JSON object.
     pub fn control(&mut self, command: &Value) {
-        if let Some(s) = self.stdin.as_mut() {
-            let _ = writeln!(s, "{CTL}{}", json::to_string(command));
-            let _ = s.flush();
+        self.send(format!("{CTL}{}", json::to_string(command)));
+    }
+
+    fn send(&mut self, line: String) {
+        if let Some(s) = &self.stdin {
+            let _ = s.send(line); // fails when the process is gone, which `poll` reports
         }
     }
 
@@ -308,6 +323,50 @@ graph = builder.compile()
             }
             assert!(!alive(&group), "way {i}: the command is still at work");
         }
+    }
+
+    /// The input is not on the command line, and one that is longer than a command line may be arrives whole.
+    #[test]
+    fn a_long_input_arrives_and_is_not_on_the_command_line() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("long-input");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("echo.py");
+        std::fs::write(
+            &module,
+            r#"
+import sys
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict, total=False):
+    text: str
+    size: int
+    args: str
+
+
+builder = StateGraph(State)
+builder.add_node("work", lambda state: {"text": state["text"][:6], "size": len(state["text"]), "args": " ".join(sys.argv)})
+builder.add_edge(START, "work")
+builder.add_edge("work", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let text = format!("héé\n🙂 {}", "x".repeat(3_000_000));
+        let input = format!("{{\n  \"text\": {}\n}}", json::to_string(&json::string(&text)));
+        let began = Instant::now();
+        let mut h = Handle::spawn_with(&py, &module, &input, 25, true, &[], &[]).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(2), "starting does not wait for the process to read");
+        let all = collect(&mut h);
+        let state = all.iter().find_map(|m| match m {
+            Msg::Event(e) if e.s("event") == "done" => e.get("state").cloned(),
+            _ => None,
+        });
+        let state = state.expect("the run ends");
+        assert_eq!((state.s("text").as_str(), state.f("size", 0.0) as usize), ("héé\n🙂 ", text.chars().count()));
+        assert!(!state.s("args").contains("text"), "{}", state.s("args"));
     }
 
     /// Whatever a step writes or returns, the events after it arrive and the run ends.

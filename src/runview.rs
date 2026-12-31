@@ -1772,7 +1772,7 @@ impl App {
         }
         // Package mode: build the tool package from the library for this run and put it on PYTHONPATH.
         if !crate::toolpkg::package_tools(&self.graph).is_empty() {
-            let package = crate::toolpkg::run_dir().filter(|dir| crate::toolpkg::write(dir, &crate::toolpkg::files(&self.library.tools)).is_ok());
+            let package = crate::safefs::runtime_dir().ok().and_then(|d| crate::toolpkg::run_dir(&d.join("tools-pkg"), &crate::toolpkg::files(&self.library.tools)).ok());
             if let Some(dir) = package {
                 let mut path = dir.display().to_string();
                 let ours = env.iter().position(|(k, _)| k == "PYTHONPATH").map(|i| env.remove(i).1).or_else(|| std::env::var("PYTHONPATH").ok()).filter(|s| !s.is_empty());
@@ -2089,8 +2089,8 @@ mod tests {
         app.graph.env.push(crate::env::EnvVar::new("PYTHONPATH", "/somewhere", false));
         let (env, _) = app.run_env(Path::new("x.py"), true);
         let path = &env.iter().find(|(k, _)| k == "PYTHONPATH").unwrap().1;
-        let dir = crate::toolpkg::run_dir().unwrap();
-        assert!(path.starts_with(&dir.display().to_string()) && path.ends_with("/somewhere"), "{path}");
+        let dir = std::env::split_paths(path).next().unwrap();
+        assert!(dir.starts_with(crate::safefs::runtime_dir().unwrap()) && path.ends_with("/somewhere"), "{path}");
         assert!(dir.join("graphelier_tools/shout.py").is_file());
         assert_eq!(env.iter().filter(|(k, _)| k == "PYTHONPATH").count(), 1);
     }
