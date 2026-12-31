@@ -20,6 +20,8 @@
 - **Changing one condition of an imported router no longer changes the others.** `state.get("key")` stays as it is; it
   became `state["key"]`, which fails while the key is not set. A router over a Pydantic or dataclass state keeps
   `state.key`. Conditions, updates and worker inputs may use `state.get("key", default)`.
+- **Exported Python stays valid** when a workflow's description holds a backslash, or a tool's description or a router's name
+  ends with a quote.
 - **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
   tab and quitting the app.
 - **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank

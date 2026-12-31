@@ -24,8 +24,19 @@ pub fn py_str(s: &str) -> String {
     out
 }
 
+/// `s` as the text of a docstring, on one line.
 pub fn doc_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"").replace('\n', " ")
+    doc_lines(s).replace('\n', " ")
+}
+
+/// `s` as the text of a docstring. A quote at the end is escaped too: it would join the three that close the docstring.
+pub fn doc_lines(s: &str) -> String {
+    let text = s.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"");
+    match text.strip_suffix('"') {
+        // an odd number of backslashes: this quote is escaped already
+        Some(start) if (start.len() - start.trim_end_matches('\\').len()) % 2 == 0 => format!("{start}\\\""),
+        _ => text,
+    }
 }
 
 /// `state.priority == "high"` -> `state["priority"] == "high"`; `state.get(..)` stays the method call it is

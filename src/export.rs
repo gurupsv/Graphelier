@@ -370,7 +370,7 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     let mut desc = if g.settings.description.trim().is_empty() {
         String::new()
     } else {
-        format!("\n\n{}", g.settings.description.trim().replace("\"\"\"", "\'\'\'"))
+        format!("\n\n{}", nodegen::doc_lines(g.settings.description.trim()))
     };
     // Which environment variables the module reads (names only, never values).
     let mut names: Vec<String> = g.env.iter().filter(|v| crate::env::valid_name(v.name.trim())).map(|v| v.name.trim().to_string()).collect();
@@ -773,6 +773,39 @@ pub fn export_plan(g: &Graph, workflow: &str, cwd: &Path) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Text people type ends up in docstrings: whatever it is, the module stays valid Python that says the same.
+    #[test]
+    fn quotes_and_backslashes_in_names_and_descriptions_stay_valid_python() {
+        let texts = ["say \"hi\"", "C:\\new\\users", "ends in \\", "\"\"\"", "four \"\"\"\"", "\\\"", "two\nlines \"\"\"x\"\"", "\\N{x} \\u12"];
+        let script = r#"
+import ast, json, sys
+for text, code in json.load(sys.stdin):
+    module = ast.parse(code)
+    assert text in ast.get_docstring(module, clean=False), text
+    docs = [ast.get_docstring(f, clean=False) or "" for f in module.body if isinstance(f, ast.FunctionDef)]
+    assert sum(text.replace("\n", " ") in d for d in docs) >= 3, (text, docs)
+"#;
+        let mut cases = vec![];
+        for text in texts {
+            let mut g = Graph::sample();
+            g.settings.description = text.into();
+            for n in g.nodes.iter_mut().filter(|n| !matches!(n.kind, Kind::Start | Kind::End)) {
+                n.name = text.into();
+            }
+            for t in g.tools.iter_mut() {
+                t.description = text.into();
+            }
+            let code = langgraph_python(&g, text);
+            cases.push(crate::json::Value::Arr(vec![crate::json::string(text), crate::json::string(&code)]));
+        }
+        use std::process::{Command, Stdio};
+        let Ok(mut py) = Command::new("python3").arg("-c").arg(script).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
+        let input = crate::json::to_string(&crate::json::Value::Arr(cases));
+        std::io::Write::write_all(&mut py.stdin.take().unwrap(), input.as_bytes()).unwrap();
+        let out = py.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
 
     #[test]
     fn rewrites_state_access() {
