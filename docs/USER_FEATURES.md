@@ -21,14 +21,14 @@ step-by-step instructions from it.
 
 **What it is for.** Working in a dark or a light window, or matching the rest of the computer.
 
-**How to use.** Settings (the gear, `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
-Run viewer included, and to the app icon (window, macOS Dock, top bar logo), which has a light and a dark version.
+**How to use.** Settings (the **Settings** button, or `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
+Run viewer included, and to the app icon (window, macOS Dock, the logo at the top left), which has a light and a dark version.
 *Auto* follows the system's setting and changes with it while Graphelier is open. The same page has
 *Tint*: *Violet* (the standard), *Cream* (warm paper, blue accent), *Apricot* (orange), *Ocean* (blue), *Rose* or *Graphite* (grey). It
 colours the whole interface and the Run viewer, in light and dark; the app icon stays the same. Below it is
-*Text size*: *Small*, *Medium* (the standard) or *Large*. It scales the whole interface and is remembered.
+*Text size*: *Small*, *Medium* or *Large* (the standard). It scales the whole interface and is remembered.
 
-**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto*, *Violet* and *Medium*. *Reset all settings*
+**Settings.** Kept in the settings file on this computer (not in workflows). Defaults: *Auto*, *Violet* and *Large*. *Reset all settings*
 returns to them. There is no environment variable.
 
 **Limits.** *Auto* shows light if the system does not report a theme. System file dialogs follow the system, not this
@@ -52,7 +52,7 @@ The app icon showed in both appearances in the macOS app, and followed a change 
 **Settings.** Kept in the settings file on this computer (not in workflows). There is no environment variable.
 
 **Limits.** Fonts without the basic letters, symbol fonts and damaged files are not offered or not used. A missing font is
-replaced by the standard one until it is back. Wide fonts such as Verdana can cut off texts in a narrow inspector. Text is always
+replaced by the standard one until it is back. Text is always
 smoothed, in grey only: there is no way to switch that off or to use coloured (ClearType) smoothing.
 
 **Verified.** Tests cover saving, searching, choosing, a missing and a damaged font. Layout tests ran with seven interface and two code
@@ -117,9 +117,10 @@ answer fields, and the prompts and replies the node adds to the message history.
 text then appears once it is complete, not as it is written. LLM routers follow the variables (they have no inspector
 section of their own).
 
-**Limits.** State keys keep the text a run was given, so tools and code nodes still see it, and what you type in the
-Run tab is saved as typed. LangSmith traces and what your own code prints are not cleaned. No other middleware can be
-added.
+**Limits.** State keys keep the text a run was given, so tools and code nodes still see it. A saved run keeps what you
+type in the Run tab with that data removed, and leaves out your replies to a paused run; on screen both stay as you
+typed them. LangSmith traces from the project's runner or exported code, and what your own code prints, are not
+cleaned. No other middleware can be added.
 
 **Verified.** Tested on real LangGraph in the exported code and the runner. The inspector controls have not been
 checked in the running app, and Langfuse redaction has not been checked against a Langfuse server.
@@ -129,14 +130,16 @@ checked in the running app, and Langfuse redaction has not been checked against 
 **What it is for.** Stop `state.messages` from growing without end.
 
 **How to use.** On an AI agent turn on *Keep conversation history* and set *keeping at most N messages*. On a Model
-block set *History keeps at most*.
+block set *History keeps at most*. On either, *History token limit* caps the size in tokens instead, or as well; the
+tokens are counted approximately, and the latest message is always kept.
 
-**Settings.** Node value, else `LLM_HISTORY_MESSAGES`; unset keeps everything.
+**Settings.** Node value, else `LLM_HISTORY_MESSAGES` / `LLM_HISTORY_TOKENS`; unset keeps everything.
 
-**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). Trimming
-rewrites the whole list, so a node that runs beside another one writing the history (parallel branches, or once per
-item) never trims: a number set on it is reported as a problem, and `LLM_HISTORY_MESSAGES` is applied by the next
-node that runs alone. Trimming by token count is not offered.
+**Limits.** Older messages are removed (to summarise instead, see *Summarise after* on an AI agent). Nodes that write
+the history side by side (parallel branches, or once per item) each remove the old messages one by one, so the history
+can pass the limit by what the others added until the next node trims it. They never trim in code imported from Python,
+with a `messages` field of another type, or beside a subgraph that writes the history: a number set there is reported
+as a problem. Summarising is still not offered beside another writer.
 
 ## Ending a loop before the step limit
 
@@ -176,7 +179,8 @@ callbacks. `GRAPHLR_LANGFUSE=0` turns tracing off.
 address and at the model address in `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL`. The log names one that doesn't answer. Without Langfuse
 the run goes on untraced; for a model address it is only a warning. Addresses reached through a proxy aren't checked.
 
-**LangSmith.** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`; nothing to set in Graphelier.
+**LangSmith.** Off in runs started in Graphelier, because it would receive prompts and tool data without secrets
+removed. The project's own runner and exported code trace with `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`.
 
 ## Serving with LangGraph Server
 
@@ -229,14 +233,22 @@ folder beside the settings file; your changes to them are never written over.
 ## Workflows and tabs
 
 **For.** Working on several workflows at once.
-**Use.** `Ctrl/Cmd+N` or **+** opens the New dialog (name and folder, or **Without a folder**). **Open** puts a file or
+**Use.** `Ctrl/Cmd+N` or **+** opens the New dialog (name and folder, or **Choose a folder later**). **Open** puts a file or
 project folder in a new tab, or switches to it if it is open. `Ctrl/Cmd+W` or **×** closes; `Ctrl+Tab` /
 `Ctrl+Shift+Tab` cycle. The window's title names the workflow in front. Graph, selection, zoom, unsaved state and run are per tab; a run continues while you work
 elsewhere. An example, `workflows/dev_pipeline.relay.json`, shows a preflight, developer, tester, reviewer and finalizer
 loop.
 
+**Window.** The top row has a tab for each open workflow, then **New**, **Open**, **Save**, **Export** and **Settings**
+(icons only on a narrow window). The second row has the views of the workflow in front (**Graph**, **State & tools**,
+**Run**, **Run viewer**) and the run controls. Two workflows of the same name also show where each is kept.
+
+**Keyboard and screen readers.** `Tab` walks the window from the top and a ring shows which control has the keyboard;
+`Return` or Space presses it. Controls have names for screen readers. **Limits.** Nodes, lines and the minimap are not
+reached by every keyboard action, and it was not tried with VoiceOver.
+
 **Version.** *State & tools > Workflow > Version* gives the workflow a version of your choice (`1.2.0`), saved with it and
-shown in the top bar; empty shows nothing. Graphelier does not raise it for you, and runs and exported code do not use it.
+shown beside its name on the canvas; empty shows nothing. Graphelier does not raise it for you, and runs and exported code do not use it.
 
 **App version.** *Settings > General* shows the version of Graphelier itself, from the release it was built from, and `graphlr --version` prints it. It is separate from a workflow's version.
 
@@ -252,27 +264,43 @@ was tried with a stand-in for the installer.
 ## Canvas, node library and inspector
 
 **For.** Drawing the graph.
+**First screen.** A new, untouched workflow shows a card between Start and End: drag an AI agent there, *Open an
+example*, or *Open a .py file*. Its problems are reported from the first edit on.
 **Use.** Drag a card from the library (Graph tab; `/` searches) or click it. The library list scrolls when the window is short. Drag from an output port to an input port
 to connect (the Connect tool drags from anywhere on a node). Click an edge to choose *as soon as the source finishes*
 or *after all joined sources finish*. Pan by dragging the background or with the Pan tool; zoom with Ctrl+scroll,
-pinch or the zoom box; fit-to-view; snap to grid; minimap. `Delete` removes the selection; undo and redo.
+pinch or the zoom box; fit-to-view; snap to grid; a minimap while part of the graph is out of sight (not on a narrow
+canvas). `Delete` removes the selection; undo and redo.
 *Auto-layout* (top right) arranges every node; the button next to it switches between *Top to bottom* and *Left to
 right* and arranges again. The direction is saved with the workflow and changes nothing in the code.
 Shift- or Cmd/Ctrl-click adds a node to the selection and Shift+drag on the background selects a box; selected nodes
 move and are deleted together. Copy, cut, paste and duplicate keep the connections between the copied nodes and bring
 the tools and MCP servers their agents use into the other tab. Find a node by name or function name (Enter for the next
 match). Drag a document tab to reorder it. The
-inspector holds each block's settings, name, connections, last output and notes. Drag the edge of the library or the
+inspector holds each block's settings, name, connections, last output and notes. A number that is not set reads
+*Default* (*Off*, *No limit* or *No expiry* where that is what it means) and names the variable that then applies.
+*Expand* opens a system prompt, user message, question, routing instruction or Python step in a large window; *Done* or
+`Esc` closes it, and what was typed is already in the node. Drag the edge of the library or the
 inspector to resize it (double-click the edge for the usual width); the button in its corner hides it and a button
-(top left of the canvas, or beside Run) shows it again. Both choices are remembered. The status bar lists validation
-problems (unconnected outputs, unreachable nodes, bad or duplicate names, missing model or output key, unknown tools).
+(top left of the canvas) shows it again. Both choices are remembered.
+**Problems.** The status bar counts them (unconnected outputs, unreachable nodes, bad or duplicate names, missing model
+or output key, unknown tools, a missing shared instructions file). Click the count to list them, and click one to go to
+its node or its page of *State & tools*. A node with a problem carries a warning triangle; point at it to read why.
+Notices appear at the top right of the canvas.
 **Shortcuts.** `Ctrl/Cmd+,` Settings, `N` new tab, `W` close, `O` open, `S` save (`Shift+S` save as), `Enter` run,
 `Z` undo (`Shift+Z` or `Ctrl+Y` redo); `C` copy, `X` cut, `V` paste, `D` duplicate, `A` select all, `F` find node; `V` select, `H` pan, `C` connect, `A` add node, `/` search, `Del` delete.
 **Tracing lines.** Point at a block, or select it: its lines (also handoff and *asks* lines) are highlighted and the
 others fade. *Auto-layout* keeps a router's branches in the order of its ports and puts an agent reached only by a
 handoff below the agent that hands off.
 
-**Zoomed out.** Below 60% a block shows its icon and name only, in text that stays readable.
+**Direction.** Every line ends in an arrowhead at the block it goes to, also handoff lines. An *asks* line ends in a
+dot at the agent that is asked.
+
+**Long names.** A name or function name too long for its card ends in an ellipsis; point at the block to read it in
+full.
+
+**Zoomed out.** Below 60% a block shows its icon and name only, in text that stays readable. A name that does not fit
+beside the icon takes its room, and a bar in the icon's colour stands at the card's edge.
 
 **Auto-layout.** Keeps room for edges that skip levels or loop back, and arranges the blocks so that lines cross and
 turn as little as it can find. It moves every block, so blocks you placed by hand are rearranged.
@@ -409,9 +437,14 @@ pause before / after. Unset means LangGraph's defaults. These are per node, not 
 
 ## State and tools
 
+A list at the left chooses the page: *State schema* (where the tab opens), *Tools*, *MCP servers*, *Workflow*, *Shared
+instructions*, *Variables*, *Observability*, *Generated Python*.
 **State:** fields with types and reducers (chat messages, append lists, merging dicts, adding numbers). Nodes running in
-parallel that write one key need a reducer. **Checkpointer** and **recursion limit** are set here; the tab previews the
-generated Python.
+parallel that write one key need a reducer. **Checkpointer**, **recursion limit** and **parallel limit** are set here;
+the tab previews the generated Python.
+**Parallel limit** caps how many branches or fan-out copies work at the same time, for example to stay under a provider's
+rate limit (`GRAPHLR_MAX_CONCURRENCY` when the workflow sets none). A limit of 1 turns off live text in runs; a Functional
+API workflow ignores the limit.
 **Tools:** `@tool` functions with one row per parameter (name, type, default). Options: parameter descriptions; *reads
 the workflow state*; *writes state keys* (`_write_state("key", value)` in the body); *returns (content, artifact)*;
 classes (Pydantic, enums) for the parameters; *return errors to the model*; *async body*.
@@ -440,8 +473,10 @@ source code. Search files leaves out other git worktrees inside the project (ano
 
 ## MCP servers
 
-State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). An agent
-enables a server and gets all its tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. `GRAPHLR_MCP_TIMEOUT` (seconds) limits how long a server may take; unset, no limit. Secrets stay
+State & tools: a `stdio` server (a command, one argument per line) or an `http` server (streamable HTTP URL). Remote
+HTTP servers need HTTPS; plain HTTP is allowed for localhost and loopback IPs. An agent enables a server and gets all its
+tools, or those under *Only these tools*. Needs `langchain-mcp-adapters`. MCP calls and tool listing time out after 60
+seconds by default; set `GRAPHLR_MCP_TIMEOUT` to a positive number of seconds to change this. Secrets stay
 out of the project: name the variables a command gets; write `$VAR` in an HTTP header.
 
 Per server: *Keep one session for the run* (servers that keep state), *Let agents read its resources*, *Let agents use
@@ -464,7 +499,7 @@ No secret values are written. Tool code and server arguments are exported as wri
 
 ## Environment variables, profiles, settings
 
-**State & tools > Environment:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
+**State & tools > Variables:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
 The settings file holds keys as plain text: do not share it; `graphlr --show-settings` prints it without secrets.
 **Variables this workflow uses:** descriptions, *optional* marks, *Check against profile*, copy `.env.example`,
 `requirements.txt` or a CI `env:` block.
@@ -510,6 +545,8 @@ open. Live text needs a model that streams (not Mock). It is off while a guardra
 
 ## The Run log
 
+The counters above it (model and tool calls, time, tokens, context size) appear once there is a run.
+
 One row per node run (time, model and tool calls, tokens); open it for prompts, replies, tool input and output. Filters,
 search, *Follow*, *Copy log*; a *Result* tab with the final state; a figures strip (calls, total run time, tokens, context size); a warning when a node repeats itself
 (the same tool call, or one that differs only in numbers or temporary file names and returns the same result) or a call is unusually slow (*Auto-stop on repeats*: 5, 8, 12 or 20). The canvas marks the running, finished and failed
@@ -540,8 +577,8 @@ same Mock / Live mode). `GRAPHLR_CHECKPOINTS=0` turns Pause and Retry off. IDE o
 **Save** writes `graphelier.workflow.json`, `graphelier.layout.json`, `prompts/`, `nodes/`, `tools/` and `runner/graphelier_run.py`;
 a new folder also gets `README.md`, `.env.example` and `.gitignore` (written once). Outside edits are noticed within a
 second; with unsaved changes, **Review changes…** merges side by side, or *Reload from disk* / *Keep my changes*.
-`.graphelier.json` single files still open and save, and are watched the same way (*Reload from disk* / *Keep my changes*, no
-side-by-side merge); **Save** never writes over an edit of the file you have not seen.
+`.graphelier.json` single files still open and save, and are watched the same way, with the same **Review changes…** (the
+file is shown in parts, as a folder would hold it); **Save** never writes over an edit of the file you have not seen.
 
 ## Running outside Graphelier (CI, servers)
 
@@ -558,9 +595,10 @@ Graphelier runs use the same runner code; `GRAPHLR_RUN_MODE=codegen` runs the ge
 ## Export to Python
 
 A graph built in Graphelier: *Runner project (folder)* or *Python module (.py)*. An imported graph: writes `<name>.graphelier.py`
-beside the original, which is never changed. Only wiring statements (and routers you edited) are rewritten, new nodes
-get stubs; comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is
-appended as `graphelier_app`. An untouched import exports byte for byte.
+beside the original, which is never changed. An unedited import is an exact copy of your file (a custom workflow class is
+converted instead). After an edit, only wiring statements (and routers you edited) are rewritten, new nodes get stubs;
+comments between wiring statements are lost. If the builder cannot be edited in place, the new graph is appended as
+`graphelier_app`.
 
 ## Importing Python
 

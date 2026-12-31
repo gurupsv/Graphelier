@@ -44,7 +44,7 @@ edits count as edits.
 * Background runs: `RunState::poll` is called for every document each frame (`App::poll_run`), so a run
   continues and finishes while another tab is in front. Closing a tab drops its `Handle`, which kills the
   Python process.
-* Layout: `DOCTABS_H` bar between the top bar and the Graph / State & tools / Run tabs.
+* Layout: the `DOCTABS_H` row at the top of the window, above the row with the Graph / State & tools / Run tabs.
 
 ## Modules
 
@@ -80,7 +80,10 @@ the comparison (`App::open_merge`, `Folder::merge`, `merge_dialog` / `hunk_ui`):
 first); **Apply** (`apply_merge`) re-reads the disk (changed again: the comparison is rebuilt, nothing applied), loads
 the combined files with `from_files` (a combination that does not load keeps the dialog open with the reason), makes
 them the open workflow with the disk as the new baseline, and leaves it unsaved when it differs from the disk (Save
-writes it); a file that does not parse is reported once and the open version stays; **Save never writes over an unseen
+writes it). A tab bound to a single file is compared the same way (`open_file_merge`, `WorkflowFile::merge`): the text
+last seen, the tab and the disk each go through `projectdir::parts` (the folder's files without the schema; nodes sharing
+a name are numbered, not refused), and `restore_ids` gives the combined graph its node ids and idents back, since
+`from_files` numbers nodes afresh. Imported tabs are not offered it. A file that does not parse is reported once and the open version stays; **Save never writes over an unseen
 outside edit**: `write_folder` compares the text of every baseline file with the disk (`Folder::unseen`; line endings and
 deleted files do not count) and asks when an edit is left that could not be loaded. Only files in `owned` are ever deleted. Imported (`provenance`) graphs and tabs opened from a single
 `.graphelier.json` still save as that file.
@@ -107,7 +110,7 @@ go through it: **never write a project, library or history file with `std::fs::w
 
 ### `src/merge.rs`
 
-three-way merge of a project folder (pure text, no UI): `Merge::new(baseline, mine, theirs)` splits every differing file
+three-way merge of a project folder, or of a single file taken apart as one (pure text, no UI): `Merge::new(baseline, mine, theirs)` splits every differing file
 into diff3 chunks; a `Hunk` is `OnlyMine` / `OnlyTheirs` (one side kept the baseline, its choice is made), `Same`
 (identical edit, hidden) or `Conflict` (no choice until the user makes it). `Merge::result` joins the chosen sides,
 `None` while a conflict is open; an empty file is a removed one

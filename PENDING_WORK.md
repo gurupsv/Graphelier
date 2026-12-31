@@ -13,24 +13,25 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   look at the window title bar, menus and tooltips.
 * **Where:** `theme::apply` in `src/theme.rs`.
 
+### P99. Screen reader and keyboard: not tried with a screen reader
+* **Why:** controls now have names and a focus ring, checked by tests on `egui`'s accessibility tree. Nobody has used
+  Graphelier with VoiceOver or a Windows screen reader, and nodes and lines cannot be moved or joined from the keyboard.
+* **What:** walk the main screens with VoiceOver; decide how far the canvas should work from the keyboard.
+* **Where:** `describe` and `focus_ring` in `src/app.rs`, `src/canvas.rs`.
+
 ## 3. Gaps in built features
+
 
 ### P7. Guardrails: what is still not covered
 * **Why:** some places can still hold personal data.
-* **What:** state keys a run was given (and the request typed in the Run tab, saved as typed), LangSmith traces, text the
-  user's own code prints, and routers with no setting of their own. Decide whether to redact input on entry. No way to
-  add your own middleware.
+* **What:** state keys a run was given, LangSmith traces of the runner and exported code, text the user's own code
+  prints, and routers with no setting of their own. The model and the state get the input as typed (only the history
+  and the log are cleaned). No way to add your own middleware.
 * **Where:** `GUARDRAILS_HELPER` in `src/nodegen.rs` and `tools/graphelier_run.py`, `src/runview.rs`, `src/scrub.rs`.
-
-### P8. Trim history by token count
-* **Why:** only a message count is offered. Also, a node beside another history writer never trims; trimming there
-  would need a reducer that accepts removing an already removed message.
-* **What:** a token limit for `_trim_history`.
-* **Where:** `TRIM_HISTORY_HELPER` in `src/nodegen.rs`, `tools/graphelier_run.py`, `src/inspector.rs`.
 
 ### P30. MCP: no OAuth, no sampling
 * **Why:** servers that need a sign-in flow, or that ask the client's model for text, do not work.
-* **What:** OAuth for http servers, sampling. Also reopen a kept session after the server dies.
+* **What:** OAuth for http servers, sampling.
 * **Where:** `src/mcp.rs`, MCP helpers in `src/nodegen.rs` and `tools/graphelier_run.py`.
 
 ### P34. Hand-written `Send` / `Command` in imported code
@@ -41,18 +42,12 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
 
 ### P35. Functional API is import-only
 * **Why:** such workflows are a read-only picture.
-* **What:** authoring and writing back. The picture also misses `match` blocks and calls made through helper functions.
+* **What:** authoring and writing back. The picture does not follow methods of classes or functions of other files.
 * **Where:** `src/importer.rs` (`Flow`), `src/export.rs`.
 
-### P55. Compare changes of a single-file workflow
-* **Why:** with unsaved changes, an outside edit of a `*.graphelier.json` offers only one side or the other; a project folder has
-  **Review changes…**.
-* **What:** compare through `projectdir::to_files` of both versions (prompts and code are single long lines in the file
-  itself), then `from_files`. Decide what happens to names a folder does not accept (`imported_graphs_and_duplicate_names…`).
-* **Where:** `src/folder.rs` (`open_merge`, `apply_merge`).
-
 ### P37. No OpenTelemetry
-* **Why:** only Langfuse (and LangSmith through its own variables) can receive traces.
+* **Why:** only Langfuse can receive traces of a run started in Graphelier. LangSmith is off there, since LangChain sends
+  to it without removing secrets (`docs/LANGSMITH_DESIGN.md`); the runner and exported code trace to it unscrubbed.
 * **What:** an opt-in, environment-driven OpenTelemetry hook.
 * **Where:** `env::tracing`, `tools/graphelier_runner.py`, `tools/graphelier_run.py`, `src/export.rs`.
 
@@ -69,18 +64,10 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   `setApplicationIconImage`, which is `unsafe`. The Dock switch with the appearance is not tried on Windows or Linux.
 * **Where:** `src/appicon.rs`, `build_production.sh`, `assets/icon/`.
 
-### P82. Tints: a weak hover shade, and runs not looked at
-* **Why:** white text on the hovered red button in dark Violet has a contrast of 4.38:1; the aim is 4.5:1. In dark Apricot the error
-  red and the accent orange are close for people with red-green colour blindness.
-* **What:** darken `danger_hover` in `DARK` and drop the exception in the test. Look at a failed run, in the Run tab and the Run
-  viewer, in dark Apricot and dark Rose: every error should also show an icon or a word.
-* **Where:** `src/theme.rs` (`DARK`, `every_tint_is_readable_in_light_and_dark`), `src/runlog.rs`, `src/rundash/view.rs`.
-
-### P83. Fonts: wide ones in the narrowest inspector, Windows and Linux
-* **Why:** with Verdana or Georgia some rows of the agent's form are wider than the narrowest inspector (270 points) and get cut off.
-  The font list and the system font were only tried on macOS.
-* **What:** let the widest rows wrap; choose a system, an interface and a code font on Windows and Linux.
-* **Where:** `src/inspector.rs`; check with `GRAPHLR_TEST_UI_FONT=Verdana cargo test inspector_forms_fit`. `src/fonts.rs`.
+### P83. Fonts on Windows and Linux
+* **Why:** the font list and the system font were only tried on macOS.
+* **What:** choose a system, an interface and a code font on Windows and Linux.
+* **Where:** `src/fonts.rs`, `src/fontpage.rs`.
 
 ### P84. How long the old names are still read
 * **Why:** the app was called Relay before, and the old names are still read next to the new ones: `RELAY_…` variables,
@@ -102,13 +89,6 @@ open), with why, what and where. Remove an entry when it is done. Last reviewed:
   `docs/agents/` was only spot checked. Verify one area at a time and add what was verified.
 * **Where:** `docs/USER_FEATURES.md`, `docs/agents/`.
 
-### P52. "Exports byte-identically" is not true for every import
-* **Why:** `AGENTS.md` (Hard rules) and `docs/USER_FEATURES.md` say an untouched import exports byte for byte. Of the 18
-  samples in `fixtures/`, 11 do. `chained.py` and `function_builder.py` get their wiring rewritten, three get the graph
-  appended as `graphelier_app`, and two (functional API, custom workflow object) are regenerated. The graphs are equal.
-* **What:** decide whether to fix the export or the wording. `docs/guide/import-export.md` describes today's behaviour.
-* **Where:** `src/export.rs`, `AGENTS.md`, `docs/USER_FEATURES.md`.
-
 ### P77. The capability list was written for older LangGraph and LangChain versions
 * **Why:** `docs/LANGGRAPH_CAPABILITIES.md` was read from `langgraph` 1.2.24 and `langchain` 1.5.2. The tests on GitHub already pass with
   1.3.6 and 1.7.1 (29 December 2026), but nobody has looked at what those versions add or deprecate.
@@ -127,7 +107,6 @@ Larger items, not started unless said.
 | P16 | Multiple interrupts, editing state before resume | One `interrupt()` per node, no review or edit | `src/inspector.rs`, `src/nodegen.rs`, `src/runview.rs` | Two concurrent interrupts are resumed by id or order, in the app and the runtime. |
 | P17 | Fork a saved run from an earlier step | Retry works only while the run's process lives | `src/history.rs`, `src/runview.rs`, `src/runpanes.rs` | A saved run is reopened, forked from an earlier step with edited state, and finishes. Saved checkpoints hold raw state, so the no-checkpoints-on-disk rule must be settled first. |
 | P18 | Import `match` / dict-lookup / helper routers, f-strings, comprehensions | They become opaque rules or are skipped | `src/importer.rs` | Each pattern has a fixture and test, `check_langgraph.py` passes, untouched imports stay byte-identical. |
-| P19 | `max_concurrency` setting | Parallel branches cannot be capped | `src/model.rs`, `src/settings_view.rs`, runners | — |
 | P20 | Project templates (supervisor, RAG, reflection loop) | Common shapes are built by hand | New dialog, `fixtures/` or `workflows/` | — |
 | P49 | Better auto-arrange and edge routing (`docs/AUTO_LAYOUT_DESIGN.md`) | Phases 1 to 3 are done, and of phase 4 the simple cards, tighter fit, the direction offer and folding of long chains (not those with a loop beside them), arranging only the selection and "back to X" tags (not for short returns, so a supervisor's workers keep their lines). Left: branch labels are still tiny when zoomed out; "asks" and handoff lines are not routed round cards | `src/layout.rs`, `src/canvas.rs`, `src/route.rs` | On the sample graphs no line is behind a card and no unrelated lines lie on each other, checked by tests. |
 | P23 | Edge waypoints (dragging an edge to re-route it) | Routes are automatic and can cross cards | `src/canvas.rs`, `src/model.rs`, project files | — |

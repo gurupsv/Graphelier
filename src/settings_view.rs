@@ -6,7 +6,7 @@ use egui::{pos2, Align2, Rect, RichText, ScrollArea, Ui, UiBuilder};
 use crate::app::App;
 use crate::env::{self, EnvVar};
 use crate::export;
-use crate::model::{is_py_ident, ToolDef, MESSAGES_TYPE};
+use crate::model::{is_py_ident, Part, Place, ToolDef, MESSAGES_TYPE};
 use crate::theme::*;
 use crate::ui_kit as kit;
 
@@ -23,30 +23,83 @@ const TYPE_PRESETS: [(&str, &str); 10] = [
     ("integer (each node adds)", "Annotated[int, operator.add]"),
 ];
 
+/// The pages of the State & tools tab, in the order of its side list: what the tab is named after comes first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum StatePage {
+    #[default]
+    State,
+    Tools,
+    McpServers,
+    Workflow,
+    SharedInstructions,
+    Variables,
+    Observability,
+    Python,
+}
+
+impl StatePage {
+    pub const ALL: [StatePage; 8] = [Self::State, Self::Tools, Self::McpServers, Self::Workflow, Self::SharedInstructions, Self::Variables, Self::Observability, Self::Python];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::State => "State schema",
+            Self::Tools => "Tools",
+            Self::McpServers => "MCP servers",
+            Self::Workflow => "Workflow",
+            Self::SharedInstructions => "Shared instructions",
+            Self::Variables => "Variables",
+            Self::Observability => "Observability",
+            Self::Python => "Generated Python",
+        }
+    }
+
+    /// The page where a part of the workflow's settings is edited.
+    pub fn of(part: Part) -> Self {
+        match part {
+            Part::State => Self::State,
+            Part::Tools => Self::Tools,
+            Part::McpServers => Self::McpServers,
+            Part::Variables => Self::Variables,
+            Part::SharedInstructions => Self::SharedInstructions,
+        }
+    }
+}
+
 impl App {
     pub fn settings_view(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         let now = ui.input(|i| i.time);
-        let x = r.left() + 24.0;
+        let nav = Rect::from_min_max(r.min, pos2(r.left() + 210.0, r.bottom()));
+        let current = StatePage::ALL.iter().position(|page| *page == self.state_page).unwrap_or(0);
+        if let Some(picked) = crate::settings_tab::side_nav(ui, nav, "state_page", &StatePage::ALL.map(StatePage::title), current) {
+            self.state_page = StatePage::ALL[picked];
+        }
+        let page = self.state_page;
+        let x = nav.right() + 28.0;
         text_tracked(&p, pos2(x, r.top() + 27.5), "STATE & TOOLS", 10.0, W::Medium, true, 1.15, pal().primary);
-        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, "Workflow data", 22.0, W::Bold, false, pal().ink);
+        text(&p, pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, page.title(), 22.0, W::Bold, false, pal().ink);
 
         let body = Rect::from_min_max(pos2(x, r.top() + 84.0), pos2(r.right() - 24.0, r.bottom() - 8.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(body));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let mut changed = false;
         let width = body.width().min(760.0);
-        ScrollArea::vertical().id_salt("settings_scroll").auto_shrink([false, false]).show(&mut child, |ui| {
+        // each page keeps its own place
+        ScrollArea::vertical().id_salt(("settings_scroll", page)).auto_shrink([false, false]).show(&mut child, |ui| {
             ui.set_width(width);
-            changed |= self.general_section(ui);
-            changed |= self.shared_prompt_section(ui);
-            changed |= self.env_section(ui);
-            changed |= self.production_section(ui, now);
-            self.observability_section(ui);
-            changed |= self.state_section(ui);
-            changed |= self.tools_section(ui, now);
-            changed |= self.mcp_section(ui);
-            self.code_preview(ui);
+            match page {
+                StatePage::State => changed |= self.state_section(ui),
+                StatePage::Tools => changed |= self.tools_body(ui, now),
+                StatePage::McpServers => changed |= self.mcp_section(ui),
+                StatePage::Workflow => changed |= self.general_section(ui),
+                StatePage::SharedInstructions => changed |= self.shared_prompt_section(ui),
+                StatePage::Variables => {
+                    changed |= self.env_section(ui);
+                    changed |= self.production_section(ui, now);
+                }
+                StatePage::Observability => self.observability_section(ui),
+                StatePage::Python => self.code_preview(ui),
+            }
             ui.add_space(30.0);
         });
         if changed {
@@ -56,17 +109,15 @@ impl App {
 
     fn general_section(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        kit::section(ui, "Workflow");
         changed |= kit::field(ui, "Name", &mut self.workflow_name, false);
         changed |= kit::field(ui, "Workspace", &mut self.workspace, false);
         let s = &mut self.graph.settings;
-        changed |= kit::field(ui, "Version (for example 1.2.0; shown in the top bar)", &mut s.version, false);
+        changed |= kit::field(ui, "Version (for example 1.2.0; shown on the canvas)", &mut s.version, false);
         changed |= kit::area(ui, "Description (written to the module docstring)", &mut s.description, 2, false);
         ui.add_space(4.0);
-        kit::label(ui, "Default model");
-        changed |= kit::line(ui, &mut s.default_model, true);
-        kit::hint(ui, "Used by every agent and LLM router that has no model of its own. \"$LLM_MODEL|anthropic:claude-sonnet-5-5\" reads the model from the LLM_MODEL environment variable (see below) and falls back to the name after |.");
-        kit::hint(ui, "Every model call takes its request timeout and retry count from the LLM_TIMEOUT (seconds) and LLM_MAX_RETRIES environment variables below (Add variable: Model timeout and retries). Unset means the provider's default.");
+        changed |= kit::field(ui, "Default model", &mut s.default_model, true);
+        kit::hint(ui, "Used by every agent and LLM router that has no model of its own. \"$LLM_MODEL|anthropic:claude-sonnet-5-5\" reads the model from the LLM_MODEL environment variable (see the Variables page) and falls back to the name after |.");
+        kit::hint(ui, "Every model call takes its request timeout and retry count from the LLM_TIMEOUT (seconds) and LLM_MAX_RETRIES environment variables (Variables page > Add variable: Model timeout and retries). Unset means the provider's default.");
         ui.add_space(4.0);
         let forced = self.graph.nodes.iter().any(|n| n.kind == crate::model::Kind::Human || n.cfg.pause_before || n.cfg.pause_after);
         let s = &mut self.graph.settings;
@@ -87,6 +138,15 @@ impl App {
             }
             kit::hint(ui, "Maximum steps per run: stops runaway loops (LangGraph's default is 25).");
         });
+        ui.horizontal(|ui| {
+            kit::label(ui, "Parallel limit");
+            let mut n = s.max_concurrency;
+            if ui.add(kit::unset_number(&mut n, "no limit", "").range(0..=crate::model::MAX_RECURSION_LIMIT)).changed() {
+                s.max_concurrency = n;
+                changed = true;
+            }
+            kit::hint(ui, "Most tasks at the same time, such as fan-out copies. Unset: GRAPHLR_MAX_CONCURRENCY, else no limit.");
+        });
         if self.graph.provenance.is_some() {
             kit::hint(ui, "This graph was opened from Python: these settings apply to nodes and graphs built in Graphelier; the original compile() call is kept as is.");
         }
@@ -96,11 +156,8 @@ impl App {
     /// Instructions every agent and Model node ends its system prompt with.
     fn shared_prompt_section(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        kit::separator(ui);
-        kit::section(ui, "Shared instructions");
         kit::hint(ui, "Added after the system prompt of every agent and Model node: the file, then the text. A node can switch them off.");
-        kit::label(ui, "File in the project folder");
-        changed |= kit::line(ui, &mut self.graph.settings.shared_prompt_file, true);
+        changed |= kit::field(ui, "File in the project folder", &mut self.graph.settings.shared_prompt_file, true);
         let file = self.graph.settings.shared_prompt_file.trim();
         if let Some(problem) = crate::model::shared_file_issue(file) {
             kit::hint(ui, &problem);
@@ -114,15 +171,15 @@ impl App {
         changed
     }
 
-    /// Whether the shared instructions file is there, looked for where a run looks: `GRAPHLR_PROJECT_DIR`, else the
-    /// workflow's folder.
-    fn shared_file_status(&self, file: &str, shell: &dyn Fn(&str) -> Option<String>) -> String {
+    /// The folder a run looks for the shared instructions file in (`GRAPHLR_PROJECT_DIR`, else the workflow's folder), with
+    /// how to name it to the user. An `Err` says why it cannot be told from here.
+    fn shared_file_folder(&self, shell: &dyn Fn(&str) -> Option<String>) -> Result<(std::path::PathBuf, String), String> {
         let var = crate::model::PROJECT_DIR_VAR;
-        let (dir, place) = match self.project_dir_setting(shell) {
+        Ok(match self.project_dir_setting(shell) {
             Some((value, from)) => {
                 let dir = std::path::PathBuf::from(&value);
                 if dir.is_relative() {
-                    return format!("{var} (from {from}) is not an absolute path, so the file can't be checked here.");
+                    return Err(format!("{var} (from {from}) is not an absolute path, so the file can't be checked here."));
                 }
                 let secret = self.graph.env.iter().chain(&self.profile_vars()).any(|v| crate::brand::same_var(v.name.trim(), var) && v.secret);
                 let shown = if secret { "the folder".to_string() } else { value };
@@ -134,11 +191,61 @@ impl App {
                 let place = format!("{} ({var} is not set)", dir.display());
                 (dir, place)
             }
+        })
+    }
+
+    /// Whether the shared instructions file is there, looked for where a run looks.
+    fn shared_file_status(&self, file: &str, shell: &dyn Fn(&str) -> Option<String>) -> String {
+        let (dir, place) = match self.shared_file_folder(shell) {
+            Ok(found) => found,
+            Err(why) => return why,
         };
         match std::fs::metadata(dir.join(file)) {
             Ok(m) if m.is_file() => format!("{} bytes in {place}; every model call pays for them.", m.len()),
             _ => format!("Not found in {place}. A run stops unless the file is there."),
         }
+    }
+
+    /// The problems of the open workflow, each with the place it is about: the graph's own, and a shared instructions
+    /// file that is not there, which only this computer can tell and which stops a run.
+    pub(crate) fn problems(&self) -> Vec<(Place, String)> {
+        let mut found = self.graph.located_issues();
+        found.extend(self.missing_shared_file(&crate::brand::shell).map(|m| (Place::Workflow(Part::SharedInstructions), m)));
+        found
+    }
+
+    /// [`App::problems`] as the status bar reports them: a workflow nothing was done to is not yet wrong for being
+    /// unconnected.
+    pub(crate) fn reported_problems(&self) -> Vec<(Place, String)> {
+        let mut found = self.problems();
+        if self.untouched() {
+            found.retain(|(place, _)| !matches!(place, Place::Node(_)));
+        }
+        found
+    }
+
+    /// What to say when a run would stop for want of the shared instructions file. Nothing when no node reads one, when
+    /// its path is already reported as wrong, or when it cannot be checked from here.
+    fn missing_shared_file(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        let var = crate::runview::SHARED_FILE_VAR;
+        if !self.graph.reads_shared_file(true) {
+            return None;
+        }
+        let own = self.graph.settings.shared_prompt_file.trim();
+        let (file, named) = if own.is_empty() {
+            let value = self.effective_env().into_iter().find(|(k, _)| k == var).map(|(_, v)| v).or_else(|| shell(var))?;
+            // the variable may be a secret one, so its value is not repeated
+            (value.trim().to_string(), format!("The shared instructions file that {var} names"))
+        } else if crate::model::shared_file_issue(own).is_some() {
+            return None;
+        } else {
+            (own.to_string(), format!("The shared instructions file “{own}”"))
+        };
+        if file.is_empty() {
+            return None;
+        }
+        let (dir, place) = self.shared_file_folder(shell).ok()?;
+        (!dir.join(&file).is_file()).then(|| format!("{named} is not in {place}. A run stops unless the file is there."))
     }
 
     /// The workflow's contract with production: every variable it needs, whether it is declared, and what a profile
@@ -243,9 +350,7 @@ impl App {
 
     /// Langfuse tracing: what a run started now would do, and how to turn it on.
     fn observability_section(&mut self, ui: &mut Ui) {
-        kit::separator(ui);
-        kit::section(ui, "Observability");
-        kit::hint(ui, "Runs started from Graphelier are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set in Environment above or in the shell that launched Graphelier. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_BASE_URL (or the older LANGFUSE_HOST) for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
+        kit::hint(ui, "Runs started from Graphelier are traced to Langfuse (every node, LLM call and tool call) when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set on the Variables page or in the shell that launched Graphelier. Add them with “+ Add variable…” -> “Langfuse tracing”. Set LANGFUSE_BASE_URL (or the older LANGFUSE_HOST) for a self-hosted instance (the default is Langfuse Cloud). The Python from the Run tab needs `pip install langfuse`.");
         kit::hint(ui, "Only runs from Graphelier are traced. The exported module does not contain Langfuse code, so a graph you run yourself needs its own callback handler. GRAPHLR_LANGFUSE=0 switches tracing off without removing the keys.");
         ui.add_space(4.0);
         let (text, color) = tracing_line(&env::tracing_for(&self.profile_vars(), &self.graph.env));
@@ -254,7 +359,6 @@ impl App {
 
     /// Environment variables: the workflow's own, and the global ones shared by every run.
     fn env_section(&mut self, ui: &mut Ui) -> bool {
-        kit::separator(ui);
         kit::section(ui, "Environment");
         kit::hint(ui, "Set for the Python process of every run started from Graphelier. Workflow variables override global ones of the same name; both override the environment Graphelier was started from. Secret values are masked, are never saved in the project file and never appear in exported code (the code only reads os.environ).");
         ui.add_space(4.0);
@@ -299,21 +403,21 @@ impl App {
 
     fn state_section(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        kit::separator(ui);
-        kit::section(ui, "State schema");
         kit::hint(ui, "The data every node reads and updates. Each key becomes a field of the generated State class.");
         let mut remove: Option<usize> = None;
         for (i, (k, t)) in self.graph.state_fields.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.set_width(ui.available_width());
                 let mut name = k.clone();
-                ui.add_sized([170.0, 22.0], egui::TextEdit::singleline(&mut name).font(egui::FontId::monospace(11.5)));
+                let field = ui.add_sized([170.0, 22.0], egui::TextEdit::singleline(&mut name).font(egui::FontId::monospace(11.5)));
+                kit::name(&field, "Name of the state key");
                 if name != *k {
                     *k = name;
                     changed = true;
                 }
                 let mut ty = t.clone();
-                ui.add_sized([250.0, 22.0], egui::TextEdit::singleline(&mut ty).font(egui::FontId::monospace(11.5)));
+                let field = ui.add_sized([250.0, 22.0], egui::TextEdit::singleline(&mut ty).font(egui::FontId::monospace(11.5)));
+                kit::name(&field, "Type of the state key");
                 if ty != *t {
                     *t = ty;
                     changed = true;
@@ -369,27 +473,10 @@ impl App {
         changed
     }
 
-    fn tools_section(&mut self, ui: &mut Ui, now: f64) -> bool {
-        let mut changed = false;
-        kit::separator(ui);
-        let count = self.graph.tools.len();
-        let title = kit::heading(ui, &format!("Tools for agents ({count})"));
-        let shown = self.tools_open;
-        let r = egui::CollapsingHeader::new(title).id_salt("tools_section").open(Some(shown)).show(ui, |ui| {
-            changed |= self.tools_body(ui, now);
-        });
-        if r.header_response.clicked() {
-            self.tools_open = !shown;
-        }
-        changed
-    }
-
     /// MCP servers (`mcp.rs`): agents enable one in the inspector and get its tools.
     fn mcp_section(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        kit::separator(ui);
-        kit::section(ui, &format!("MCP servers ({})", self.graph.mcp_servers.len()));
-        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here. GRAPHLR_MCP_TIMEOUT (seconds) limits how long a server may take; unset, there is no limit.");
+        kit::hint(ui, "Tools from Model Context Protocol servers. An agent enables a server in the inspector and gets the tools it offers (needs the package langchain-mcp-adapters). Secrets stay in the environment: name the variables, never paste a key here. Remote HTTP URLs require HTTPS; plain HTTP is allowed only for localhost or loopback addresses. MCP calls and tool listing time out after 60 seconds by default; GRAPHLR_MCP_TIMEOUT sets a positive timeout in seconds.");
         let mut remove: Option<usize> = None;
         let (mut ask, mut cancel) = (None, false);
         if let Some(listing) = self.mcp_list.as_mut() {
@@ -560,7 +647,7 @@ impl App {
                         return;
                     }
                     let old = t.name.clone();
-                    if kit::line(ui, &mut t.name, true) {
+                    if kit::line(ui, "Tool name", &mut t.name, true) {
                         changed = true;
                         renames.push((old, t.name.clone()));
                     }
@@ -651,14 +738,12 @@ impl App {
     }
 
     fn code_preview(&self, ui: &mut Ui) {
-        kit::separator(ui);
-        egui::CollapsingHeader::new(kit::heading(ui, "Generated Python (preview)")).id_salt("code_preview").default_open(false).show(ui, |ui| {
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let plan = export::plan(&self.graph, &self.workflow_name, &cwd);
-            kit::hint(ui, &format!("Written to {} by Export.", plan.path.display()));
-            let mut code = plan.code;
-            ui.add(egui::TextEdit::multiline(&mut code).font(egui::FontId::monospace(10.5)).desired_width(f32::INFINITY).desired_rows(18).interactive(true));
-        });
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let plan = export::export_plan(&self.graph, &self.workflow_name, &cwd);
+        kit::hint(ui, &format!("Written to {} by Export.", plan.path.display()));
+        let mut code = plan.code;
+        let field = ui.add(egui::TextEdit::multiline(&mut code).font(egui::FontId::monospace(10.5)).desired_width(f32::INFINITY).desired_rows(18).interactive(true));
+        kit::name(&field, "Generated Python");
     }
 }
 
@@ -673,7 +758,9 @@ fn toggle(set: &mut std::collections::HashSet<String>, key: &str) {
 fn fold_toggle(ui: &mut Ui, open: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 20.0), egui::Sense::click());
     crate::runlog::chevron(ui.painter(), rect.center(), open, if resp.hovered() { pal().ink } else { pal().muted });
-    resp.on_hover_text(if open { "Fold this tool" } else { "Open this tool" }).clicked()
+    let name = if open { "Fold this tool" } else { "Open this tool" };
+    crate::app::describe(&resp, egui::Role::Button, name, Some(open));
+    resp.on_hover_text(name).clicked()
 }
 
 pub fn tracing_line(t: &env::Tracing) -> (String, egui::Color32) {
@@ -783,6 +870,20 @@ mod shared_file_tests {
         app.graph.env.push(crate::env::EnvVar::new("GRAPHLR_PROJECT_DIR", &dir.display().to_string(), false));
         let found = app.shared_file_status("AGENTS.md", &none);
         assert!(found.starts_with("5 bytes in") && found.contains("GRAPHLR_PROJECT_DIR from Environment"), "{found}");
+
+        // the same file as a problem of the workflow: only when a node reads it and it is not there
+        app.graph.settings.shared_prompt_file = "AGENTS.md".into();
+        assert_eq!(app.missing_shared_file(&none), None, "no agent or model node reads it");
+        app.graph.add_node(crate::model::Kind::Agent, egui::pos2(0.0, 0.0));
+        assert_eq!(app.missing_shared_file(&none), None, "it is there");
+        app.graph.settings.shared_prompt_file = "TEAM.md".into();
+        let problem = app.missing_shared_file(&none).expect("a missing file stops the run");
+        assert!(problem.contains("“TEAM.md” is not in"), "{problem}");
+        assert!(app.problems().contains(&(crate::model::Place::Workflow(crate::model::Part::SharedInstructions), problem)));
+        app.graph.settings.shared_prompt_file = String::new();
+        let shell = |name: &str| (name == crate::runview::SHARED_FILE_VAR).then(|| "hidden-name.md".to_string());
+        let problem = app.missing_shared_file(&shell).expect("a file named by the variable");
+        assert!(problem.contains("that LLM_SHARED_PROMPT_FILE names") && !problem.contains("hidden-name"), "{problem}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -55,8 +55,8 @@ pub fn state_word(run: &RunState) -> Option<(&'static str, Color32)> {
     }
 }
 
-/// The dot on the Run tab: yellow and pulsing while running, an amber ring while the run waits, then green (finished),
-/// red (failed) or grey (stopped). Nothing before the first run. It stays until the next run starts.
+/// The mark on the Run tab: a yellow pulsing dot while running, an amber ring while the run waits, then a tick
+/// (finished), a cross (failed) or a grey square (stopped), each in its colour. Nothing before the first run. It stays until the next run starts.
 pub fn tab_dot(p: &egui::Painter, c: egui::Pos2, run: &RunState, now: f64) {
     match run.status {
         RunStatus::Idle => {}
@@ -70,8 +70,14 @@ pub fn tab_dot(p: &egui::Painter, c: egui::Pos2, run: &RunState, now: f64) {
             p.circle_stroke(c, 3.5, Stroke::new(1.8, pal().glyph_amber));
         }
         _ => {
-            if let Some((_, color)) = state_word(run) {
-                p.circle_filled(c, 4.0, color);
+            let Some((_, color)) = state_word(run) else { return };
+            // finished, failed and stopped also differ in shape
+            if run.status == RunStatus::Finished {
+                crate::canvas::run_badge(p, NodeRun::Done, c, 6.0, color);
+            } else if !run.stopped {
+                crate::canvas::run_badge(p, NodeRun::Failed, c, 6.0, color);
+            } else {
+                p.rect_filled(egui::Rect::from_center_size(c, egui::vec2(8.0, 8.0)), 1.0, color);
             }
         }
     }
@@ -584,6 +590,7 @@ fn block(ui: &mut Ui, id: egui::Id, label: &str, content: &str, mono: bool, wrap
 fn fold_title(ui: &mut Ui, id: egui::Id, title: &str, preview: &str, open: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
     let resp = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::app::describe(&resp, egui::Role::Button, title, Some(open));
     let p = ui.painter();
     let cy = rect.center().y;
     chevron(p, pos2(rect.left() + 5.0, cy), open, if resp.hovered() { pal().ink } else { pal().muted });
@@ -687,6 +694,7 @@ fn child_row(ui: &mut Ui, li: usize, l: &RunLine, wrap: bool, indent: f32, open:
         // merely hovering grew the scroll content, which moved the rows and the pointer with them (jitter
         // while the log follows a running workflow). Interact and paint at a fixed spot instead.
         let copy = ui.interact(r, id.with("copy"), Sense::click());
+        crate::app::describe(&copy, egui::Role::Button, "Copy this entry", None);
         let col = if copy.hovered() { pal().primary.gamma_multiply(0.75) } else { pal().primary };
         let tr = text(ui.painter(), r.right_center(), Align2::RIGHT_CENTER, "copy", 11.0, W::Regular, false, col);
         ui.painter().hline(tr.x_range(), tr.bottom() + 0.5, Stroke::new(1.0, col));
@@ -706,6 +714,14 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
     let g = &run.groups[gi];
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, HEADER_H), Sense::click());
+    let spoken = match g.state {
+        GroupState::Running => format!("{}, running", g.node),
+        GroupState::Waiting => format!("{}, waiting for you", g.node),
+        GroupState::Failed => format!("{}, failed", g.node),
+        GroupState::Stopped => format!("{}, stopped", g.node),
+        GroupState::Done => g.node.clone(),
+    };
+    crate::app::describe(&resp, egui::Role::Button, &spoken, Some(open));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -790,6 +806,7 @@ fn group_header(ui: &mut Ui, run: &RunState, gi: usize, open: bool, now: f64) ->
         let w = measure(p, label, 11.0, false) + 20.0;
         let pill = Rect::from_min_size(pos2(rect.right() - 12.0 - w, cy - 10.0), vec2(w, 20.0));
         let pr = ui.interact(pill, ui.scope_id().with(("retry", gi)), Sense::click());
+        crate::app::describe(&pr, egui::Role::Button, label, None);
         p.rect_filled(pill, cr(10.0), if pr.hovered() { pal().primary_soft } else { pal().panel });
         p.rect_stroke(pill, cr(10.0), Stroke::new(1.0, if pr.hovered() { pal().label_border } else { pal().border }), egui::StrokeKind::Inside);
         text(p, pill.center(), Align2::CENTER_CENTER, label, 11.0, W::Medium, false, if pr.hovered() { pal().primary } else { pal().muted });
@@ -842,6 +859,7 @@ fn turn_row(ui: &mut Ui, run: &RunState, t: &Turn, open: bool, indent: f32) -> b
     let lines = &run.lines;
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TURN_H), Sense::click());
+    crate::app::describe(&resp, egui::Role::Button, &format!("Turn {}", t.n), Some(open));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -926,6 +944,7 @@ fn earlier_row(ui: &mut Ui, e: &runturn::Earlier, indent: f32) -> bool {
     let left = rect.left() + indent;
     chevron(p, pos2(left + 8.0, cy), !folded, pal().muted);
     let head = if folded { format!("{count} earlier turns ({from}–{to})") } else { format!("Earlier turns ({from}–{to})") };
+    crate::app::describe(&resp, egui::Role::Button, &head, Some(!folded));
     let r = text(p, pos2(left + 20.0, cy), Align2::LEFT_CENTER, &head, 11.5, W::Semi, false, pal().ink);
     let mut meta = vec![millis(ms)];
     if tok > 0 {
@@ -1065,22 +1084,33 @@ fn nested_row(ui: &mut Ui, run: &RunState, nested: &runturn::Nested, li: usize, 
     }
 }
 
-/// The Mock | Live switch. Returns true when the choice changed. Live is amber so it is never missed.
+/// The size of the words in the Mock | Live switch, and the space between its two halves.
+const MODE_TEXT: f32 = 11.5;
+const MODE_GAP: f32 = 3.0;
+
+/// How wide [`mode_switch`] comes out.
+pub fn mode_switch_width(ui: &Ui) -> f32 {
+    let p = ui.painter();
+    ["Mock", "Live"].iter().map(|label| measure(p, label, MODE_TEXT, false) + 2.0 * ui.spacing().button_padding.x).sum::<f32>() + MODE_GAP + 2.0
+}
+
+/// The Mock | Live switch, laid out left to right. Returns true when the choice changed. Live is amber so it is never missed.
 pub fn mode_switch(ui: &mut Ui, mock: &mut bool) -> bool {
     let seg = |ui: &mut Ui, label: &str, on: bool, fg: Color32, fill: Color32, tip: &str| -> bool {
         let (fg, fill, edge) = if on { (fg, fill, pal().label_border) } else { (pal().muted, pal().panel, pal().border) };
-        let b = egui::Button::new(RichText::new(label).size(11.5).strong().semi(ui).color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
-        ui.add(b).on_hover_text(tip).clicked()
+        let b = egui::Button::new(RichText::new(label).size(MODE_TEXT).strong().semi(ui).color(fg)).fill(fill).stroke(Stroke::new(1.0, edge)).corner_radius(cr(11.0)).min_size(vec2(0.0, 22.0));
+        let resp = ui.add(b);
+        crate::app::describe(&resp, egui::Role::Button, label, Some(on));
+        resp.on_hover_text(tip).clicked()
     };
     let mut changed = false;
-    ui.spacing_mut().item_spacing.x = 3.0;
-    // right to left: Live is added first so it sits at the right of Mock
-    if seg(ui, "Live", !*mock, pal().amber_text, pal().tile_amber, "Real models, using your API keys. They cost money, and tools such as bash really run.") && *mock {
-        *mock = false;
-        changed = true;
-    }
+    ui.spacing_mut().item_spacing.x = MODE_GAP;
     if seg(ui, "Mock", *mock, pal().primary, pal().primary_soft, "Offline fake model: no keys, no network, no cost.") && !*mock {
         *mock = true;
+        changed = true;
+    }
+    if seg(ui, "Live", !*mock, pal().amber_text, pal().tile_amber, "Real models, using your API keys. They cost money, and tools such as bash really run.") && *mock {
+        *mock = false;
         changed = true;
     }
     changed
@@ -1112,14 +1142,17 @@ impl App {
         // No headline here: the Total run time tile and the dot on the Run tab say how the run is going.
         let mut top = r.top() + 12.0;
         let bottom = r.bottom() - 16.0;
-        let tiles = kpis(&self.run, now);
-        let spots = kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
-        for (k, spot) in tiles.iter().zip(spots) {
-            if !k.tip.is_empty() {
-                ui.interact(spot, ui.scope_id().with(("kpi", k.label)), Sense::hover()).on_hover_text(&k.tip);
+        // No figures before there is a run: six tiles of zeros say nothing.
+        if self.run.status != RunStatus::Idle {
+            let tiles = kpis(&self.run, now);
+            let spots = kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
+            for (k, spot) in tiles.iter().zip(spots) {
+                if !k.tip.is_empty() {
+                    ui.interact(spot, ui.scope_id().with(("kpi", k.label)), Sense::hover()).on_hover_text(&k.tip);
+                }
             }
+            top += KPI_H + 10.0;
         }
-        top += KPI_H + 10.0;
         if let Some(a) = alert(&self.run, now) {
             let band = Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + 34.0));
             p.rect_filled(band, cr(8.0), pal().tile_amber);
@@ -1170,7 +1203,9 @@ impl App {
 
         // The divider between the panes.
         let handle = Rect::from_min_max(pos2(left.right() + 4.0, top), pos2(left.right() + 20.0, bottom));
-        let hr = ui.interact(handle, ui.scope_id().with("run_split"), Sense::drag());
+        // dragged only: the keyboard has nothing to do on it, so Tab does not stop there
+        let hr = ui.interact(handle, ui.scope_id().with("run_split"), Sense::DRAG);
+        crate::app::describe(&hr, egui::Role::Splitter, "Resize the panes of the Run tab", None);
         if hr.hovered() || hr.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             p.rect_filled(Rect::from_center_size(handle.center(), vec2(3.0, (handle.height() - 24.0).max(10.0))), cr(1.5), if hr.dragged() { pal().primary } else { pal().label_border });
@@ -1259,8 +1294,21 @@ impl App {
             if (!self.run.past.is_empty() || self.run.baseline.is_some()) && kit::toggle_chip(ui, if self.run.baseline.is_some() { "Compare ●" } else { "Compare" }, self.run.view == RunView::Compare) {
                 self.run.view = RunView::Compare;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if matches!(self.run.view, RunView::Log | RunView::Timeline) && self.run.started.is_some() && kit::small_button(ui, "Export trace", "Save the run's structure (nodes, calls, times, tokens, errors, final state) as a JSON file to share") {
+            // The buttons sit at the right of the tabs; when they do not fit there they take a row of their own.
+            let export = matches!(self.run.view, RunView::Log | RunView::Timeline) && self.run.started.is_some();
+            let labels: &[&str] = match self.run.view {
+                RunView::Log => &["Copy log", "Collapse all", "Expand all"],
+                _ if self.run.final_state.is_some() => &["Copy"],
+                _ => &[],
+            };
+            let need: f32 = labels.iter().chain(export.then_some(&"Export trace")).map(|l| kit::small_button_width(ui, l) + ui.spacing().item_spacing.x).sum();
+            if need > ui.available_size_before_wrap().x {
+                ui.end_row();
+            }
+            // Should not even a whole row hold them, they wrap like the tabs do.
+            let layout = if need <= ui.available_size_before_wrap().x { Layout::right_to_left(Align::Center) } else { Layout::left_to_right(Align::Center).with_main_wrap(true) };
+            ui.with_layout(layout, |ui| {
+                if export && kit::small_button(ui, "Export trace", "Save the run's structure (nodes, calls, times, tokens, errors, final state) as a JSON file to share") {
                     self.export_trace(now);
                 }
                 if self.run.view == RunView::Log {
@@ -1522,6 +1570,41 @@ mod tests {
         assert!(matches_query(model, "poem 1") && matches_query(model, "gpt-x") && matches_query(model, "write a poem"), "reply, model and prompt are searched");
         assert!(matches_query(tool, "writer"), "the node name too");
         assert!(!matches_query(tool, "zebra") && matches_query(tool, ""));
+    }
+
+    /// The log's buttons sit beside the tabs, or under them in a narrow window, never on them.
+    #[test]
+    fn the_log_buttons_never_cover_the_tabs() {
+        use crate::app::App;
+        for width in [760.0_f32, 860.0, 956.0, 1100.0, 1440.0] {
+            let mut app = App::new();
+            app.config.set_default_vars(&[]);
+            app.run = busy_run();
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 640.0))), ..Default::default() };
+            let mut boxes = vec![];
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    let r = ui.max_rect();
+                    app.run_view(ui, Rect::from_min_max(pos2(r.left() + 24.0, r.top() + 118.0), pos2(r.right() - 20.0, r.bottom() - 20.0)));
+                });
+                out.textures_delta.clear();
+                boxes = out
+                    .shapes
+                    .iter()
+                    .filter_map(|cs| match &cs.shape {
+                        Shape::Text(t) if ["Log", "Timeline", "Result", "Export trace", "Copy log", "Collapse all", "Expand all"].contains(&t.galley.text()) => Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            assert_eq!(boxes.len(), 7, "{width}: {boxes:?}");
+            for (i, (a, ra)) in boxes.iter().enumerate() {
+                for (b, rb) in &boxes[i + 1..] {
+                    assert!(!ra.intersects(*rb), "{width}: {a:?} and {b:?} overlap");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1936,9 +2019,9 @@ mod tests {
     #[test]
     fn the_figures_strip_shows_calls_tokens_time_and_context() {
         let idle = kpis(&RunState::new(), 0.0);
-        assert_eq!(idle.len(), 6, "the tiles are there before the first run");
+        assert_eq!(idle.len(), 6, "every figure has a value before anything ran");
         assert!(idle.iter().all(|k| !k.sub.contains("not reported") && !k.sub.starts_with("avg")), "{idle:?}");
-        assert!(strings(RunState::new()).iter().any(|t| t == "Model calls"));
+        assert!(!strings(RunState::new()).iter().any(|t| t == "Model calls"), "no strip before a run");
         let mut r = RunState::new();
         r.started = Some(0.0);
         r.status = RunStatus::Running;
@@ -1961,6 +2044,7 @@ mod tests {
         feed(&mut quiet, 1.0, r#"{"event":"tool_end","node":"a","tool":"bash","ms":10,"output":"ok"}"#);
         let q = kpis(&quiet, 9.0);
         assert_eq!(q.iter().find(|k| k.label == "Input tokens").unwrap().sub, "not reported");
+        assert!(strings(r).iter().any(|t| t == "Model calls"), "and there is one once there is a run");
     }
 
     #[test]

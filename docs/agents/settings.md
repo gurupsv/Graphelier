@@ -60,7 +60,7 @@ set in this profile" note
 
 the **Settings tab** (phase 1 of `docs/SETTINGS_WINDOW_DESIGN.md`): a tab of its own at the right end of the workflow
 tab row, **not a `Doc`** (`App::settings_tab: SettingsState { open, active, page, .. }`, `open_settings(page)` /
-`close_settings`; `switch_to` clears `active`, the tab stays open). Opened by the gear in `doctabs_ui` or `Ctrl/Cmd+,`;
+`close_settings`; `switch_to` clears `active`, the tab stays open). Opened by the Settings button in `doctabs_ui` or `Ctrl/Cmd+,`;
 `Ctrl/Cmd+W` closes it first. While `active`: `app_ui` draws `settings_tab_ui` instead of `canvas_ui` (library /
 inspector hidden), `tabs_ui` shows only a "Settings" header (no Graph / State / Run tabs, no run controls), `status_ui`
 names the settings file, and the canvas shortcuts (Delete, V H C A, Cmd+Enter) are off, so a key never reaches a

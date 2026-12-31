@@ -5,6 +5,8 @@
 Events (one JSON object per line):
     {"event": "start", "graph": "app", "controls": true}   `controls`: Pause, Step and Retry work (needs a LangGraph with
                                                            checkpoint streaming; a checkpointer is added when the graph has none)
+                                                           `input`: the request with personal data removed, only when
+                                                           guardrails name some (the history keeps this copy)
     {"event": "update", "node": "ident", "update": {...}}
     {"event": "interrupt", "value": ...}        waits for ONE line on stdin: the reply (JSON or text); an approval of
                                tool calls also has `calls`: [{"name", "args"}], answered with {"decisions": [..]}
@@ -66,6 +68,8 @@ installed) every run is traced to Langfuse through its LangChain callback handle
 (or the older LANGFUSE_HOST) selects a self-hosted instance. Set GRAPHLR_LANGFUSE=0 to switch it off.
 A server that accepts no connection within a few seconds is named and the run goes on without tracing.
 Traces are flushed before the process exits. Status lines go to stderr, never to stdout.
+LangSmith is turned off in these runs (LANGSMITH_TRACING and its older names): LangChain would send
+prompts and tool data there without removing secrets.
 """
 
 import argparse
@@ -225,6 +229,19 @@ class RunInfo:
         self.failed = False  # the latest run ended with an error
 
 
+def run_limit(app, limit):
+    """`max_concurrency` for this app. A Functional API workflow gets none: its entrypoint and its tasks wait for each
+    other on the limited workers, so a small limit would never end."""
+    if not limit:
+        return None
+    from langgraph.graph.state import CompiledStateGraph
+
+    if not isinstance(app, CompiledStateGraph):
+        print("The parallel limit is not used for a Functional API workflow: its tasks wait for each other and would never finish under it.", file=sys.stderr, flush=True)
+        return None
+    return limit
+
+
 def run_once(app, cmd, config, ctl, controls, info):
     """Run (or continue) the graph until it ends. Emits `done` or `error`; returns "ended", or "eof" when stdin closed."""
     from langgraph.types import Command
@@ -233,6 +250,7 @@ def run_once(app, cmd, config, ctl, controls, info):
     # GRAPHLR_STREAM_TOKENS=0 turns it off (OpenAI-compatible servers on a custom base URL then report no token usage).
     stream = os.environ.get("GRAPHLR_STREAM_TOKENS", "") != "0"
     modes = ["updates", "values"] + (["checkpoints"] if controls else []) + (["messages"] if stream else []) + ["custom"]
+    modes = graphelier_run._stream_modes(config.get("max_concurrency"), modes)
     info.failed = False
     # State lookups ask for the thread's newest checkpoint; `config` may name an older one to fork from.
     latest = {**config, "configurable": {"thread_id": config["configurable"]["thread_id"]}}
@@ -330,11 +348,31 @@ def retry(args, app, config, ctl, info, got):
     return fresh
 
 
+LANGSMITH_SWITCHES = ("LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING")
+
+
+def turn_off_langsmith():
+    """LangChain sends every prompt, tool argument and reply to LangSmith from environment variables alone, without
+    removing secret values or personal data. Runs started in Graphelier do not trace there."""
+    wanted = any(os.environ.get(name, "").strip().lower() == "true" for name in LANGSMITH_SWITCHES)
+    for name in LANGSMITH_SWITCHES:
+        os.environ[name] = "false"
+    try:
+        import langsmith
+
+        langsmith.configure(enabled=False)  # holds also when the workflow's code sets the variables again
+    except (ImportError, AttributeError, TypeError):
+        pass  # no LangSmith, or a version from before `configure`: the variables above are what it reads
+    if wanted:
+        print("LangSmith tracing is off in runs started in Graphelier: it would send prompts and tool data without removing secrets. The project's own runner and the exported module still trace.", file=sys.stderr, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("module")
     ap.add_argument("--input", default="{}")
     ap.add_argument("--recursion-limit", type=int, default=25)
+    ap.add_argument("--max-concurrency", type=int, default=0)  # the workflow's setting; 0 = none
     ap.add_argument("--mock", action="store_true")
     ap.add_argument("--step", action="store_true", help="hold the run before every step")
     ap.add_argument("--serve", action="store_true", help="stay alive after the run and wait for `retry` commands")
@@ -349,6 +387,7 @@ def main():
         print("CHECKPOINT_URL is not used by runs started in Graphelier (checkpoints stay in memory); it applies to the project's own runner and the exported module", file=sys.stderr)
 
     try:
+        turn_off_langsmith()
         if args.mock or os.environ.get("GRAPHLR_MOCK_LLM"):
             install_mock_llm()
         elif os.environ.get("GRAPHLR_OPENAI_RESPONSES") == "1":
@@ -357,10 +396,12 @@ def main():
         mod = load_module(args.module)
         name, app = find_graph(mod)
         controls = supports_controls(app)
-        emit(event="start", graph=name, controls=controls)
+        # With personal data to remove, the app keeps no copy of the request as typed: the history gets this one.
+        asked = {"input": json.loads(args.input)} if _scrubber.pii else {}
+        emit(event="start", graph=name, controls=controls, **asked)
         if not (args.mock or os.environ.get("GRAPHLR_MOCK_LLM")):
             warn_unreachable_models()
-        config = {"recursion_limit": args.recursion_limit, "configurable": {"thread_id": "graphelier"}}
+        config = {"recursion_limit": args.recursion_limit, "max_concurrency": run_limit(app, args.max_concurrency or graphelier_run._max_concurrency()), "configurable": {"thread_id": "graphelier"}}
         callbacks = langfuse_callbacks(_scrubber)
         try:
             callbacks.append(make_tracer())

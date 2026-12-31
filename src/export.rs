@@ -269,9 +269,16 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
     if fields.is_empty() {
         state.push_str("    pass\n");
     }
+    let tolerant = g.needs_tolerant_history();
     for (k, t) in &fields {
         // `issues` reports such a type; the module must not run whatever it says when it is imported
-        let t = if crate::model::type_allowed(t) { t.as_str() } else { "object" };
+        let t = if tolerant && k == "messages" {
+            crate::model::TOLERANT_MESSAGES_TYPE
+        } else if crate::model::type_allowed(t) {
+            t.as_str()
+        } else {
+            "object"
+        };
         state.push_str(&format!("    {k}: {t}\n"));
     }
 
@@ -324,9 +331,14 @@ pub fn langgraph_python(g: &Graph, workflow: &str) -> String {
         ("", "", "")
     };
     let tail = format!(
-        "{helper}\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n{attach}    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n{flush}",
+        "{helper}\n\nif __name__ == \"__main__\":\n    import json\n    import sys\n\n    initial = json.loads(sys.argv[1] if len(sys.argv) > 1 else {})\n    # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one\n    thread = sys.argv[2] if len(sys.argv) > 2 else __import__(\"uuid\").uuid4().hex\n    print(f\"thread id: {{thread}}\", file=sys.stderr)\n    config = {{\"recursion_limit\": {}, \"max_concurrency\": {}, \"configurable\": {{\"thread_id\": thread}}}}\n{attach}    print(json.dumps(app.invoke(initial, config), indent=2, default=str))\n{flush}",
         py_str(&initial),
-        g.settings.recursion_limit.max(1)
+        g.settings.recursion_limit.max(1),
+        // the workflow's setting, then the variable, then nothing (LangGraph sets no limit)
+        match g.settings.max_concurrency {
+            0 => "_max_concurrency()".to_string(),
+            n => n.to_string(),
+        }
     );
 
     let body = format!("{state}\n\n{defs}{wiring}{tail}");
@@ -661,7 +673,62 @@ pub fn append(g: &Graph, p: &Provenance) -> Option<String> {
     Some(out)
 }
 
-/// Decide where to write and what to write.
+/// The code made of an imported graph, and how.
+enum How {
+    /// The source's own builder statements were rewritten.
+    Patched,
+    /// The builder could not be edited, so the graph follows the source as `graphelier_app`.
+    Appended(String),
+    /// Written from the graph alone.
+    Regenerated(String),
+}
+
+fn imported_code(g: &Graph, p: &Provenance, workflow: &str) -> (String, How) {
+    match patch(g, p) {
+        Ok(code) => (code, How::Patched),
+        Err(why) => match append(g, p) {
+            Some(code) => (code, How::Appended(why)),
+            None => (langgraph_python(g, workflow), How::Regenerated(why)),
+        },
+    }
+}
+
+/// Whether `code`, made of `g`, is what would be made of `source` imported afresh: nothing that reaches the code was
+/// edited, so the source itself says the same thing, better.
+fn unedited(code: &str, workflow: &str, source: &str, path: Option<&Path>) -> bool {
+    crate::importer::import_python(source, path).is_ok_and(|fresh| match fresh.graph.provenance.as_deref() {
+        Some(p) => imported_code(&fresh.graph, p, workflow).0 == code,
+        None => langgraph_python(&fresh.graph, workflow) == code,
+    })
+}
+
+const COPY_NOTE: &str = "an exact copy of the file you imported, which is unchanged";
+
+/// Where the export of an imported file goes: `<stem>.graphelier.py` beside it, never over it.
+fn beside(source: Option<&Path>, workflow: &str, cwd: &Path) -> PathBuf {
+    let dir = source
+        .and_then(Path::parent)
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let stem = source
+        .and_then(Path::file_stem)
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim_end_matches(".relay").trim_end_matches(".graphelier").to_string())
+        .unwrap_or_else(|| slug(workflow));
+    let path = dir.join(format!("{stem}.graphelier.py"));
+    // an export written under the old name keeps it: a build may run that file, and two exports would drift apart
+    let old = dir.join(format!("{stem}.relay.py"));
+    let path = if old.is_file() && !path.exists() && source != Some(old.as_path()) { old } else { path };
+    if source == Some(path.as_path()) {
+        dir.join(format!("{stem}.graphelier.new.py"))
+    } else {
+        path
+    }
+}
+
+/// Decide where to write and what to write. This is what a run of an imported workflow executes, so it has to hold a
+/// graph the runner can find; [`export_plan`] is what Export writes.
 pub fn plan(g: &Graph, workflow: &str, cwd: &Path) -> Plan {
     let Some(p) = g.provenance.as_deref() else {
         return Plan {
@@ -670,48 +737,35 @@ pub fn plan(g: &Graph, workflow: &str, cwd: &Path) -> Plan {
             note: String::new(),
         };
     };
-    let dir = p
-        .path
-        .as_ref()
-        .and_then(|x| x.parent())
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| cwd.to_path_buf());
-    let stem = p
-        .path
-        .as_ref()
-        .and_then(|x| x.file_stem())
-        .and_then(|s| s.to_str())
-        .map(|s| s.trim_end_matches(".relay").trim_end_matches(".graphelier").to_string())
-        .unwrap_or_else(|| slug(workflow));
-    let mut path = dir.join(format!("{stem}.graphelier.py"));
-    // an export written under the old name keeps it: a build may run that file, and two exports would drift apart
-    let old = dir.join(format!("{stem}.relay.py"));
-    if old.is_file() && !path.exists() && p.path.as_ref() != Some(&old) {
-        path = old;
+    let path = beside(p.path.as_deref(), workflow, cwd);
+    let (code, how) = imported_code(g, p, workflow);
+    let (code, note) = match how {
+        How::Patched if unedited(&code, workflow, &p.source, p.path.as_deref()) => (p.source.clone(), COPY_NOTE.to_string()),
+        How::Patched => (code, "your original file is unchanged".to_string()),
+        How::Appended(why) => (code, format!("couldn't edit the builder in place ({why}), so the graph is appended as `graphelier_app`; your original file is unchanged")),
+        How::Regenerated(why) => (code, format!("regenerated from scratch ({why}), so your function bodies were not carried over")),
+    };
+    Plan { path, code, note }
+}
+
+/// What Export writes: [`plan`], except that an imported workflow nobody edited is always an exact copy of its file,
+/// also where a run has to add to it or write it anew. A converted custom workflow class keeps no file: converting is
+/// the point there.
+pub fn export_plan(g: &Graph, workflow: &str, cwd: &Path) -> Plan {
+    let mut plan = plan(g, workflow, cwd);
+    let (source, path) = match (&g.provenance, &g.original) {
+        (Some(p), _) => (&p.source, p.path.as_deref()),
+        (None, Some(o)) => {
+            plan.path = beside(o.path.as_deref(), workflow, cwd);
+            (&o.source, o.path.as_deref())
+        }
+        (None, None) => return plan,
+    };
+    if plan.code != *source && unedited(&plan.code, workflow, source, path) {
+        plan.code = source.clone();
+        plan.note = COPY_NOTE.to_string();
     }
-    if p.path.as_ref() == Some(&path) {
-        path = dir.join(format!("{stem}.graphelier.new.py"));
-    }
-    match patch(g, p) {
-        Ok(code) => Plan {
-            path,
-            code,
-            note: "your original file is unchanged".into(),
-        },
-        Err(why) => match append(g, p) {
-            Some(code) => Plan {
-                path,
-                code,
-                note: format!("couldn't edit the builder in place ({why}), so the graph is appended as `graphelier_app`; your original file is unchanged"),
-            },
-            None => Plan {
-                path,
-                code: langgraph_python(g, workflow),
-                note: format!("regenerated from scratch ({why}), so your function bodies were not carried over"),
-            },
-        },
-    }
+    plan
 }
 
 #[cfg(test)]

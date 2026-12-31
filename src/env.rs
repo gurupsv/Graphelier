@@ -39,7 +39,7 @@ pub fn looks_secret(name: &str) -> bool {
 
 /// Ready-made groups for "Add variable". Every `GRAPHLR_` variable of `docs/reference/environment.md` is either here or
 /// in `NOT_OFFERED`; a test checks that, so a new variable cannot be left out of both by accident.
-pub const PRESETS: [(&str, &[(&str, bool)]); 35] = [
+pub const PRESETS: [(&str, &[(&str, bool)]); 36] = [
     ("OpenAI (key + base URL)", &[("OPENAI_API_KEY", true), ("OPENAI_BASE_URL", false), ("GRAPHLR_OPENAI_RESPONSES", false)]),
     ("Anthropic (key)", &[("ANTHROPIC_API_KEY", true)]),
     ("Default model (LLM_MODEL)", &[("LLM_MODEL", false)]),
@@ -52,7 +52,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 35] = [
     ("Durable node cache (SQLite / Redis)", &[("CACHE_URL", true)]),
     ("Clear old tool results", &[("LLM_KEEP_TOOL_RESULTS", false), ("LLM_CLEAR_AFTER", false), ("LLM_CLEAR_TOOL_INPUTS", false)]),
     ("Summarise long conversations", &[("LLM_SUMMARIZE_AFTER", false), ("LLM_SUMMARIZE_KEEP", false)]),
-    ("Trim the shared message history", &[("LLM_HISTORY_MESSAGES", false)]),
+    ("Trim the shared message history", &[("LLM_HISTORY_MESSAGES", false), ("LLM_HISTORY_TOKENS", false)]),
     ("Guardrails (personal data, blocked text)", &[("LLM_PII_TYPES", false), ("LLM_PII_STRATEGY", false), ("LLM_BLOCK_PATTERN", false)]),
     ("Fallback models", &[("LLM_FALLBACK_MODELS", false)]),
     ("Shared instructions file for agents", &[("LLM_SHARED_PROMPT_FILE", false)]),
@@ -68,6 +68,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 35] = [
     ("Shell commands refused in addition (regular expressions)", &[("GRAPHLR_SHELL_DENY_EXTRA", false)]),
     ("Tool output limits", &[("GRAPHLR_READ_FILE_LINE_CHARS", false), ("GRAPHLR_READ_FILE_MAX_BYTES", false), ("GRAPHLR_READ_FILE_RANGES", false), ("GRAPHLR_READ_FILE_LINES", false), ("GRAPHLR_READ_FILE_MAX_LINES", false), ("GRAPHLR_READ_FILE_CHARS", false), ("GRAPHLR_LIST_DIR_CHARS", false), ("GRAPHLR_LIST_DIR_ENTRIES", false), ("GRAPHLR_GREP_HITS", false), ("GRAPHLR_GREP_CHARS", false), ("GRAPHLR_GREP_LINE_CHARS", false), ("GRAPHLR_GREP_TIMEOUT", false), ("GRAPHLR_GIT_DIFF_SUMMARY_CHARS", false), ("GRAPHLR_GIT_DIFF_CHARS", false), ("GRAPHLR_GIT_DIFF_LINES", false), ("GRAPHLR_FETCH_URL_CHARS", false), ("GRAPHLR_SHELL_LINE_CHARS", false)]),
     ("MCP server timeout (seconds)", &[("GRAPHLR_MCP_TIMEOUT", false)]),
+    ("Most tasks of a run at the same time", &[("GRAPHLR_MAX_CONCURRENCY", false)]),
     ("Offline mock model (no calls to a provider)", &[("GRAPHLR_MOCK_LLM", false)]),
     ("Live text while a model answers, and the length of logged text", &[("GRAPHLR_STREAM_TOKENS", false), ("GRAPHLR_EVENT_CHARS", false)]),
     ("Groq (key)", &[("GROQ_API_KEY", true)]),
@@ -75,7 +76,7 @@ pub const PRESETS: [(&str, &[(&str, bool)]); 35] = [
     ("Langfuse tracing (keys + URL)", &LANGFUSE_VARS),
     ("Turn Langfuse tracing off", &[("GRAPHLR_LANGFUSE", false)]),
     ("Langfuse upload interval", &[("LANGFUSE_FLUSH_INTERVAL", false)]),
-    ("LangSmith tracing (key)", &[("LANGSMITH_TRACING", false), ("LANGSMITH_API_KEY", true)]),
+    ("LangSmith tracing (exported code only)", &[("LANGSMITH_TRACING", false), ("LANGSMITH_API_KEY", true)]),
 ];
 
 /// `GRAPHLR_` variables that the reference documents but "Add variable" does not offer, on purpose. The first four are

@@ -219,8 +219,8 @@ Run tab the status bar shows no canvas figures and no run status, on State & too
 status. A run's state is the dot on the Run tab (`runlog::tab_dot`, tooltip `status_line`) and the Total run time tile;
 the tab row adds words only for "Needs your reply". A stopped run is `RunStatus::Failed` with `stopped` set: read it
 through `state_word`, so it does not show as a failure. The Run panel draws no headline of its
-own: it starts with the `kpis` tiles, which are always there (zeros before the
-first run), then the bands. A waiting or paused run's prompt is in `runpanes::outcome_band`.
+own: it starts with the `kpis` tiles, which are drawn only once there is a run
+(`status != Idle`), then the bands. A waiting or paused run's prompt is in `runpanes::outcome_band`.
 `tool_start` / `tool_end` / `tool_error` carry the LangChain run `id`; `RunState::pending`
 queues each start under it (first-in-first-out per node and tool when an older runner sends none), so parallel calls to
 one tool keep their own input. All detail events are optional: an older runner or
@@ -238,6 +238,10 @@ does the same check in the background for `MODEL_URLS` (`OPENAI_BASE_URL` ...) o
 note. Both runners use them; exported modules do not. The key rule lives in `env::tracing` (UI status line in State & tools
 -> Observability and the Run tab): keep the two in step. The tests use a fake `langfuse` package on PYTHONPATH.
 Generated/exported code is deliberately free of Langfuse code.
+
+LangSmith: `turn_off_langsmith` in `graphelier_runner.py` sets the `*_TRACING` variables to false and calls
+`langsmith.configure(enabled=False)` before the workflow is loaded, because LangChain would send everything unscrubbed.
+Only the in-app runner does: the standalone runtime and exported modules trace as LangChain does.
 
 ## Modules
 

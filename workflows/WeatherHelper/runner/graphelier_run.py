@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 60  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 62  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -2485,6 +2485,54 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
     return _route(answer.get("route", ""), routes, router)
 
 
+def _mcp_url_problem(url):
+    """Why the address of an HTTP MCP server is refused, or None. The editor has the same rules with the same words
+    (`mcp::http_url_problem`)."""
+    from ipaddress import IPv6Address, ip_address
+
+    if any(c.isspace() for c in url) or "\\" in url:
+        return "the URL contains whitespace or a backslash"
+    scheme, found, rest = url.partition("://")
+    scheme = scheme.lower()
+    if not found or scheme not in ("http", "https"):
+        return "the URL must use https, or http for a loopback server"
+    authority = re.split(r"[/?#]", rest)[0]
+    if not authority or "@" in authority:
+        return "the URL needs a host and cannot contain user information"
+    if "#" in url:
+        return "the URL cannot contain a fragment"
+
+    def port(text):
+        return re.fullmatch(r"\+?0*[0-9]{1,5}", text) and 0 < int(text) <= 65535
+
+    if authority.startswith("["):
+        host, closed, tail = authority[1:].partition("]")
+        try:
+            IPv6Address(host)
+        except ValueError:
+            closed = ""
+        if not closed or "%" in host:
+            return "the URL has an invalid host"
+        if tail and not (tail.startswith(":") and port(tail[1:])):
+            return "the URL has an invalid port"
+    else:
+        host, colon, number = authority.partition(":")
+        if colon and not port(number):
+            return "the URL has an invalid port"
+    if not host or "[" in host or "]" in host or host.startswith("."):
+        return "the URL has an invalid host or port"
+    host = host.rstrip(".").lower()
+    loopback = host == "localhost" or host.endswith(".localhost")
+    try:
+        ip = ip_address(host)
+        loopback = loopback or ip.is_loopback and (ip.version == 4 or str(ip) == "::1")
+    except ValueError:
+        pass
+    if scheme == "http" and not loopback:
+        return "remote MCP URLs must use https; http is allowed only for localhost or a loopback address"
+    return None
+
+
 _MCP_LISTED = {}
 _MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
 
@@ -2497,6 +2545,7 @@ def _mcp_tools(name, server):
     for the whole process; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
     import asyncio
     import concurrent.futures
+    import math
     import threading
 
     try:
@@ -2506,12 +2555,12 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro, loop=None):
-        raw = (os.environ.get("GRAPHLR_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
+        raw = (os.environ.get("GRAPHLR_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "60").strip()
         try:
-            seconds = float(raw) if raw else None  # unset: no timeout of our own
+            seconds = float(raw)
         except ValueError:
             seconds = 0
-        if seconds is not None and not seconds > 0:
+        if not math.isfinite(seconds) or not seconds > 0:
             coro.close()
             raise ValueError(f"MCP server {name}: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
@@ -2522,7 +2571,7 @@ def _mcp_tools(name, server):
                 return await asyncio.wait_for(coro, seconds)
             except Exception as e:
                 # a client stopped by the limit may raise an error of its own instead of the timeout
-                late = seconds is not None and clock() - started >= seconds
+                late = clock() - started >= seconds
                 if not late and not isinstance(e, asyncio.TimeoutError):
                     raise
                 raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRAPHLR_MCP_TIMEOUT)") from None
@@ -2549,6 +2598,9 @@ def _mcp_tools(name, server):
 
     def connection():
         if server["transport"] == "http":
+            problem = _mcp_url_problem(server["url"])
+            if problem:
+                raise ValueError(f"MCP server {name}: {problem}")
             headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
             return {"transport": "streamable_http", "url": server["url"], "headers": headers}
         env = {k: need(k) for k in server.get("env", [])}
@@ -3343,6 +3395,10 @@ def problems_of(d, check_env=True):
                 out.append(f"MCP server “{nm}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{var}}})")
         if _url_secret(m["url"]):
             out.append(f"MCP server “{nm}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)")
+        if m["transport"] == "http" and m["url"].strip():
+            problem = _mcp_url_problem(m["url"])
+            if problem:
+                out.append(f"MCP server “{nm}”: {problem}")
     names = []
     for v in d.env:
         nm = v["name"].strip()

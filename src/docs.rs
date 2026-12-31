@@ -158,6 +158,27 @@ impl App {
         }
     }
 
+    /// For each tab whose name another open tab also has: where it is kept, as much of the path as tells them apart.
+    /// `None` for a tab whose name is its own.
+    pub fn tab_places(&self) -> Vec<Option<String>> {
+        let names: Vec<String> = (0..self.doc_count()).map(|i| self.doc_title(i).0).collect();
+        // a project is its folder, not the manifest inside it
+        let kept: Vec<Option<PathBuf>> = (0..names.len())
+            .map(|i| self.doc_path(i).map(|p| if App::is_project_path(&p) { crate::projectdir::folder_of(&p) } else { p }))
+            .collect();
+        let mut places = vec![None; names.len()];
+        for (i, name) in names.iter().enumerate() {
+            let group: Vec<usize> = (0..names.len()).filter(|j| names[*j] == *name).collect();
+            if group.len() > 1 && group[0] == i {
+                let paths: Vec<Option<&Path>> = group.iter().map(|j| kept[*j].as_deref()).collect();
+                for (j, place) in group.iter().zip(tell_apart(&paths)) {
+                    places[*j] = Some(place);
+                }
+            }
+        }
+        places
+    }
+
     /// What to open to get tab `i` back: its project folder or file, or the imported source.
     pub fn doc_path(&self, i: usize) -> Option<PathBuf> {
         let (path, graph) = if i == self.active { (&self.project_path, &self.graph) } else { self.docs.get(i).map(|d| (&d.project_path, &d.graph))? };
@@ -176,6 +197,18 @@ impl App {
     /// An untouched document (the startup workflow or a blank one): opening something replaces it.
     pub fn is_pristine(&self) -> bool {
         !self.unsaved && self.project_path.is_none() && self.graph.provenance.is_none() && !self.run.active() && self.run.lines.is_empty()
+    }
+
+    /// Start and End, unconnected, as a new workflow begins, with nothing done to it yet: the canvas then says what to
+    /// do next, and the two are not reported as problems.
+    pub fn untouched(&self) -> bool {
+        !self.unsaved
+            && self.graph.provenance.is_none()
+            && self.graph.edges.is_empty()
+            && self.graph.nodes.len() == 2
+            && self.graph.nodes.iter().all(|n| matches!(n.kind, Kind::Start | Kind::End))
+            && !self.run.active()
+            && self.run.lines.is_empty()
     }
 
     pub fn switch_to(&mut self, i: usize) {
@@ -297,6 +330,32 @@ impl App {
     }
 }
 
+/// A short name for each of `paths` that the others do not have: its last part, with as many of the folders above it as
+/// it takes. A tab with no path yet says so, with a number when there are several.
+fn tell_apart(paths: &[Option<&Path>]) -> Vec<String> {
+    let parts: Vec<Vec<String>> = paths
+        .iter()
+        .map(|p| p.map_or_else(Vec::new, |p| p.components().filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        }).collect()))
+        .collect();
+    let tail = |v: &[String], n: usize| v[v.len() - n.min(v.len())..].join("/");
+    let unsaved = paths.iter().filter(|p| p.is_none()).count();
+    let mut nth = 0;
+    (0..parts.len())
+        .map(|i| {
+            if paths[i].is_none() {
+                nth += 1;
+                return if unsaved > 1 { format!("not saved {nth}") } else { "not saved".to_string() };
+            }
+            let mine = &parts[i];
+            let n = (1..=mine.len()).find(|n| parts.iter().enumerate().all(|(j, other)| j == i || paths[j].is_none() || tail(other, *n) != tail(mine, *n)));
+            tail(mine, n.unwrap_or(mine.len()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +454,21 @@ mod tests {
         assert_eq!(app.workflow_name, "C", "the parked tabs moved with their titles");
         app.move_doc(7, 0);
         assert_eq!(app.active, 1);
+    }
+
+    #[test]
+    fn tabs_of_the_same_name_say_where_each_is_kept() {
+        let at = |s: &'static str| Some(Path::new(s));
+        assert_eq!(tell_apart(&[at("/work/a/pipeline"), at("/work/b/other")]), ["pipeline", "other"], "the last part is enough");
+        assert_eq!(tell_apart(&[at("/work/a/pipeline"), at("/work/b/pipeline")]), ["a/pipeline", "b/pipeline"], "one folder more");
+        assert_eq!(tell_apart(&[None, at("/x/graph.py"), None]), ["not saved 1", "graph.py", "not saved 2"]);
+
+        let mut app = App::new();
+        named(&mut app, "B");
+        assert_eq!(app.tab_places(), [None, None], "names of their own need nothing more");
+        named(&mut app, "B");
+        app.project_path = Some(PathBuf::from("/work/copy/b.graphelier.json"));
+        assert_eq!(app.tab_places(), [None, Some("not saved".to_string()), Some("b.graphelier.json".to_string())]);
     }
 
     #[test]

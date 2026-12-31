@@ -5,9 +5,10 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
 
 ## UI conventions and egui 0.38 gotchas
 
-* Layout constants are in `app.rs`: `TOPBAR_H=64`, `TABS_H=54`, `STATUS_H=34`, `DOCTABS_H=38`, `LIBRARY_W=248`,
+* Layout constants are in `app.rs`: `DOCTABS_H=46`, `TABS_H=46`, `STATUS_H=28`, `LIBRARY_W=248`,
   `INSPECTOR_W=306`. Regions are positioned from the Figma coordinates; keep pixel values
-  from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`).
+  from the design unless the task says otherwise (colours/radii/fonts come from `theme.rs`). The header does not follow
+  Figma, which has three bars: it is two rows, to leave the graph more room.
 * **Headings and lines**: section headings come from `ui_kit::section` (or `ui_kit::heading` for a folding section):
   14 pt, `ink`, sentence case. Lines between sections and panels use `pal().divider`; boxes and fields use
   `pal().border`.
@@ -15,8 +16,20 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   `pal().panel` and so on, read in the frame that paints (never stored). `primary` / `danger` are for text, icons and
   lines; a fill under white text is `accent_fill` / `danger_fill` with `ON_ACCENT`. A new token needs a value in both
   `LIGHT` and `DARK`, and in `tints.rs` when it carries the tint. Look at a change in both appearances.
-* Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id)` (in `app.rs`) for
-  hit areas. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable global ids.
+* Panels are drawn with `Painter` calls at computed rects, with `button(ui, rect, id, name)` (in `app.rs`) for
+  hit areas, or `tab_button` / `toggle_button`. Use `ui.scope_id().with(..)` for widget ids, `Id::unique(..)` for stable
+  global ids. Those helpers give a pressed control its shade (`app::pressed_shade`, after everything else).
+* **Heights**: egui's own widgets are at least `theme::CONTROL_H` (24); a painted control is 28 where there is room, and
+  never under 20.
+* A workflow nobody has changed (`Doc::untouched`) shows the start card (`canvas::start_card_ui`) and no node problems.
+* **Names, focus, Tab.** egui cannot see painted text, so every control says its name: the helpers above, `describe` for
+  one with a `Sense` of its own, `labelled_by(caption.id)` for a field under a caption, and `kit::line`'s `spoken` for
+  one without. `app::focus_ring` draws the ring for whatever has the keyboard, painted or not; do not draw another. `Tab`
+  follows the order widgets are created in, so create the bars first, from the top. A new screen goes into
+  `ui_tests::every_screen`, where `every_control_has_a_name_for_screen_readers` checks it.
+* **Problems** are `(model::Place, message)` pairs: `Graph::located_issues`, plus what `App::problems` adds from outside
+  the graph. The status bar's count opens `issue_list_ui`, `go_to_problem` follows a row (a `Place::Workflow(Part)` to its
+  `StatePage`), and the canvas marks the node. A new check says where it is.
 * The canvas works in "world" coordinates; `to_screen = origin + w * zoom`, `origin = canvas.min + pan`.
   `App::pending_fit = Some(max_zoom)` requests a one-shot fit-to-view on the next canvas frame
   (used after import).
@@ -40,8 +53,15 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   as it is drawn. Test: `ui_tests::canvas_name_is_cut_short_before_the_buttons`.
 * With two or more nodes selected, the *Auto-layout* button is *Arrange selection* (`arrange_selected`): no refit and
   no direction offer.
-* Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px and cut
-  with an ellipsis. Run badges and ports stay. Fit-to-view leaves 160 px of height and 64 px of width for the overlays.
+* Below `SIMPLE_BELOW` (60%) a card draws only its tile and name (`draw_simple_face`), the name at least 11 px. A name
+  that does not fit beside the tile takes its room, with a stripe in the tile's colour instead (`simple_mark`). Run
+  badges and ports stay. Fit-to-view leaves 160 px of height and 64 px of width for the overlays.
+* A name or code name too long for its card ends in an ellipsis (`shorten`); `draw_node` returns whether it cut one, and
+  the card then has a tooltip with both in full (not over the run badge, which has its own).
+* Arrowheads: `plan_edges` gives each edge a `head` (`port_arrow`), which points into the input port and stops at its
+  ring; a far return draws it only with its line. A handoff line runs behind its target to reach the far side when
+  the target is above or below, so its arrowhead stands where the line first meets the card (`entry`). "asks" lines end
+  in a dot.
 * After the *Auto-layout* button (not the direction button) `direction_offer` lays the graph out the other way, puts it
   back, and suggests turning when it would fit `WORTH_TURNING` (1.15×) larger. The offer goes when a card moves. Fit
   zoom is capped at 100% and 25%, so graphs that hit a cap both ways get no offer.
@@ -49,7 +69,7 @@ Read before changing anything drawn on screen. Paths are relative to the reposit
   source) is drawn as a "back to X" tag beside its port (`place_tag`). The line shows while its tag or one of its blocks
   is pointed at or selected; clicking the tag selects the edge. The router still routes it.
 * `canvas::plan_edges` routes every edge first, then `place_label` puts each label on its own line, clear of cards,
-  other labels and other lines where a spot exists. Labels are painted after the cards. A hovered block (else the one
+  other labels, arrowheads and other lines where a spot exists. Labels are painted after the cards. A hovered block (else the one
   selected block) has its lines drawn on top and the rest faded (`Graph::has_lines` skips a block with none).
 * The inspector rules section is drawn in a clipped child `Ui` and scrolled by `App::insp_scroll`.
   `MAX_RULES` (inspector.rs) is 8.
@@ -85,8 +105,9 @@ entry point, window options, CLI modes (--dump, --export, --export-project, --va
 
 ### `src/app.rs`
 
-App state, top-level frame layout, shortcuts, toast (ordinary ones expire after 3.5 s; a sticky one, with a ×, stays
-until closed and wraps inside the canvas — the tools-updated tip after an Open), unsaved-close and open-error modals,
+App state, top-level frame layout, shortcuts, toast (at the top right of the canvas, under its buttons; ordinary ones
+expire after 3.5 s; a sticky one, with a ×, stays until closed, such as the tools-updated tip after an Open), unsaved-close
+and open-error modals,
 import notes card, drag-and-drop, Import entry points
 
 ### `src/theme.rs`
@@ -98,7 +119,8 @@ follows the system live, and the window's title bar matches) and sets the thread
 `is_dark()`. A frame drawn without `app_ui` (some tests) is light and Violet.
 `Tint` (`Config::tint`, saved as `tint`, absent = Violet) picks the pair of tables: Violet is `LIGHT` / `DARK`, the others are
 in `src/tints.rs`, written as differences from Violet. In Apricot and Rose the error (and, in Apricot, warning) colours are moved
-away from the accent. `theme::tests` checks the contrast of every table. Also text helpers: text(), measure(), cr(), rgb(),
+away from the accent. `theme::tests` checks the contrast of every table. A field to type or choose in is outlined with
+`field_border` (3:1); `border` stays faint, for cards and separators. Also text helpers: text(), measure(), cr(), rgb(),
 W weights
 
 `Look` (`Config::look`) is everything `theme::apply` needs: appearance, tint, `TextWeight` (egui's `color_transfer_function`) and
@@ -114,13 +136,14 @@ always the bundled fonts. `fonts::families` lists what can be chosen, found on a
 Appearance page. Keep the `fontique` version equal to eframe's.
 
 Check a layout with another font: `GRAPHLR_TEST_UI_FONT="Avenir Next" GRAPHLR_TEST_CODE_FONT=Menlo cargo test inspector_forms_fit`
-(also `ui_tests::no_screen_paints_text_over_text`). Verdana and Georgia are known to lose some points in the narrowest inspector.
+(also `ui_tests::no_screen_paints_text_over_text`). `ui_tests::inspector_forms_fit_with_wide_fonts` checks Verdana and Georgia when
+they are installed. A folding section comes from `ui_kit::fold`, which wraps its title.
 
 ### `src/appicon.rs`
 
 the app icon in the current appearance. `sync` (from `App::app_ui`, after `theme::apply`) sends `ViewportCommand::Icon`
 (Windows, X11) and, on macOS, sets the Dock tile's content view (safe API; `setApplicationIconImage` is `unsafe`, so
-the app switcher keeps the dark launch icon). `logo` is the top bar texture. The PNGs and `AppIcon.icns` (bundle, dark
+the app switcher keeps the dark launch icon). `logo` is the texture at the top left. The PNGs and `AppIcon.icns` (bundle, dark
 only, copied by `build_production.sh`) are generated: change `assets/icon/make.py`, never the images.
 
 ### Window title
@@ -135,8 +158,9 @@ painter-drawn icons (stand-ins for the Figma SVGs), 16x16 grid scaled at draw ti
 
 ### `src/canvas.rs`
 
-canvas: dot grid, edges (elbow + loop routing, dashed), nodes, ports, minimap, zoom/pan, fit_to_view, State-schema tab
-view
+canvas: dot grid, edges (elbow + loop routing, dashed), nodes, ports, problem marks, minimap, zoom/pan, fit_to_view,
+State-schema tab view. The minimap is drawn only while a node is out of sight and the canvas is at least
+`MINIMAP_FROM_WIDTH` wide
 
 Flow direction is `Settings::left_to_right` (saved as `settings.layout`): `Graph::out_port` / `in_port` pick the card
 sides, routing reuses the top-to-bottom code with the axes swapped, and `layout::auto_layout` does the same.
@@ -161,8 +185,10 @@ wins the pointer; `app_ui` narrows both for one frame when the canvas would get 
 
 ### `src/chrome.rs`
 
-top bar (New / Open / Save / Export), document tabs, the tab row with the run controls at its right end ("Needs your
-reply" notice, Mock | Live switch, Run / Stop: on every tab; the Run tab button carries the run's dot), status bar
+two rows: document tabs with New / Open / Save / Export / Settings at the right (icons only below
+`ICON_BUTTONS_BELOW`), then the views (Graph, State & tools, Run, Run viewer) with the run controls at their right end
+("Needs your reply" notice, Mock | Live switch, Run / Stop: on every tab; the Run tab button carries the run's dot; words
+give way one step at a time when the row is narrow). Then the status bar and the list of problems
 
 ### `src/undo.rs`
 
@@ -177,7 +203,8 @@ Ctrl+Y (not while a text field has focus: it keeps its own undo), buttons next t
 
 ### `src/settings_view.rs`
 
-"State & tools" tab (state fields, tools, settings, generated-code preview); a tool card folds to one line
+"State & tools" tab: a side list (`settings_tab::side_nav`, shared with Settings) and one page at a time
+(`StatePage`, `App::state_page`, the state schema first); a tool card folds to one line
 (`App::tools_folded`, by name, `built-in:<name>` for built-ins; UI only, not saved)
 
 ### `src/ui_kit.rs`
@@ -189,9 +216,18 @@ row that ends in a hint uses `ui.horizontal_wrapped`; a text field with somethin
 that much room (`REMOVE_W` for a *Remove* button). A row that clips and holds a `button` is at least `BUTTON_H` high.
 `ui_tests::inspector_forms_fit_*` checks every block's form at the usual and the narrowest width.
 
+**Unset numbers.** A node's number where 0 means "not set here" is a `kit::unset_number` (it reads *Default*, *Off* and
+so on) with `kit::source_hint` naming the variable; never a "0 = …" hint.
+
+**Long fields.** A prompt or code field of the inspector is a `kit::long_area`: its *Expand* window edits the same string.
+It counts as a dialog (`kit::field_expanded`), so the graph behind gets no keys, and it closes by itself when its field is
+no longer drawn.
+
 **Text size.** `theme::TextSize` (Settings > Appearance, `Config::text_size`) is egui's zoom factor, so it scales
-everything; painted panels need no code for it. A larger size leaves fewer points in the window:
-`ui_tests::no_screen_paints_text_over_text` covers the smallest window at each size.
+everything; painted panels need no code for it. The standard size is Large (1.15). A larger size leaves fewer points in
+the window (the 1100 × 640 minimum is 956 × 556 points at Large): `ui_tests::no_screen_paints_text_over_text` covers the
+smallest window at each size. A test that lays out the whole window and computes positions divides its size by
+`ctx.zoom_factor()`, as eframe does.
 
 **Widget text.** `theme::install` sets egui's Body and Button text to 12, the size of `ui_kit`'s fields and checkboxes, so
 menus, radio buttons and number boxes need no size of their own.

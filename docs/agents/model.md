@@ -24,7 +24,8 @@ Start at [AGENTS.md](../../AGENTS.md).
   * `Join`: one of several sources in `add_edge([a, b], c)`; the target is typically a `Merge` node.
   * `Dynamic`: decided at run time (`Command(goto=..)`, `Send`, `destinations=`). Drawn dashed,
     **never exported** and not validated.
-* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected outputs, ...). For nodes
+* `Graph::issues()` is the validation shown in the status bar (missing Start/End, unconnected outputs, ...), the messages
+  of `located_issues()`, which also says where each one is (`Place`). For nodes
   built in Graphelier, `node_key_and_rule_issues` also requires that declared state fields and the keys nodes write (output /
   context / answer / update keys) are Python names, that a rule-based router's branch without a condition is the last
   one and the last one has none (the generator returns the last branch unconditionally, so a condition there was
@@ -208,10 +209,12 @@ Start at [AGENTS.md](../../AGENTS.md).
      value (0 / empty) that means "from the
      environment"; a value set on the node wins. Unset everywhere = the feature is off or the provider / library keeps
      its own default: never a Graphelier default.
-  3. *Exception, output budgets of tool templates only:* a tool cannot return unbounded text, so its limits have a
+  3. *Two exceptions.* Output budgets of tool templates: a tool cannot return unbounded text, so its limits have a
      fallback in the template, read through
      `env_limit("GRAPHLR_…", fallback)` (`tooltpl/prelude.py`; a bad value falls back) and listed in the template's header
-     comment / README. Nothing else gets a fallback.
+     comment / README. And the MCP time limit, `GRAPHLR_MCP_TIMEOUT`, 60 seconds when unset (`nodegen::MCP_HELPER`,
+     `mcplist.rs`): an MCP server is a program of someone else's, and one that never answers would hold the run or the
+     window for good; a bad value is refused, not replaced. Nothing else gets a fallback.
   4. *Same rule in both places:* the generated helper (`nodegen.rs`) and `tools/graphelier_run.py` read the same variables
      with the same precedence and the same
      `ValueError` text for a bad value; add a `runner::tests` test that checks both (pattern:
@@ -228,6 +231,11 @@ Start at [AGENTS.md](../../AGENTS.md).
   `NodeCfg::for_kind`. `Graph.tools: Vec<ToolDef>`, `Graph.settings` (checkpointer, recursion limit,
   description). `Kind::Human` is the `interrupt()` node; its label is part of the docstring marker, same
   rule as above.
+* `Settings.max_concurrency` (0 = unset, then `GRAPHLR_MAX_CONCURRENCY`, then none) is LangGraph's `max_concurrency`.
+  In a sync run it is the size of a thread pool, so anything that waits on a worker for other work of the same pool
+  deadlocks: `custom` / `messages` streaming holds one worker (`graphelier_run._stream_modes` drops them at a limit
+  of 1), and a Functional API entrypoint waits for its tasks (`graphelier_runner.run_limit` passes no limit). The
+  generated `_max_concurrency` helper is the same text in `nodegen.rs` and `graphelier_run.py`.
 * Idents of nodes made in Graphelier are editable and follow the display name (`slug_ident`) until the user
   edits them; idents of imported nodes (`Graph::is_imported`) are read-only and their cfg is ignored by
   export (their code stays in the source).
@@ -411,8 +419,10 @@ since the last user message. `Graph::expand_agent` turns an AI agent into the lo
 
 ## History trimming and remaining steps
 
-`use_history` agents return `_trim_history(state, new, keep_history)` for `messages` (`nodegen::TRIM_HISTORY_HELPER`,
-same function in `graphelier_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once the list passes the limit. A state
+`use_history` agents return `_trim_history(state, new, keep_history, keep_history_tokens)` for `messages`
+(`nodegen::TRIM_HISTORY_HELPER`, same function in `graphelier_run.py`): `REMOVE_ALL_MESSAGES` plus the latest ones once
+the list passes a limit (`count_tokens_approximately` for tokens; the latest message stays). The token argument is
+written only when the node sets it. A state
 read of `remaining_steps` gets the type `RemainingSteps` (`model::REMAINING_STEPS`); it is left out of the default
 input and writing it is an issue.
 
@@ -433,6 +443,16 @@ events, summary and result, and `langfuse_callbacks` passes it as the Langfuse `
 (`runview.rs`; internal, not a user setting). The runner then turns token streaming off: a redactor cannot check
 pieces. Test: `runner::tests::guarded_state_and_log_parallel_history_and_returned_keys`.
 
-**History beside other writers** (`Graph::writes_history_beside` = `graphelier_run._history_beside`): trimming replaces the
-whole `messages` list (removing by id fails when two parallel nodes remove the same message), so such a node is
-generated without `_trim_history` (a Model node gets `keep = -1`), and a `keep_history` set on it is an issue.
+The request typed in the Run tab would reach the history from the app, which has no detectors. So when the runner gets
+kinds (`runview::removes_personal_data`), the history's head has no input; the runner's `start` event carries the cleaned
+one (`input`), which a replay shows as the request and a retry copies. A typed reply is saved as a placeholder. Test:
+`app::smoke_tests::a_saved_run_keeps_the_request_without_personal_data`.
+
+**History beside other writers** (`Graph::writes_history_beside` = `graphelier_run._history_beside`): replacing the whole
+`messages` list would lose what the others add, so such a node never summarises, and trims with `beside=True`: one
+`RemoveMessage` per message that falls off. Two nodes remove the same old ones, which `add_messages` refuses, so `State`
+gets the reducer `_add_messages` (`needs_tolerant_history`; `TOLERANT_MESSAGES_TYPE`, which the importer reads back as
+`MESSAGES_TYPE`). `trims_beside_by_id` (= `_trims_by_id`) rules that out for imported code (its `State` is not ours), a
+`messages` field of another type, and a subgraph writing it beside (it returns its whole list, which would bring removed
+messages back): there the node is generated without `_trim_history` (a Model node gets `keep = -1`), and a limit set on
+it is an issue.

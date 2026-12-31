@@ -76,6 +76,14 @@ pub struct Provenance {
     pub module_level: bool,
 }
 
+/// The file of an import that has no [`Provenance`] because there is no builder to patch (the Functional API), kept so
+/// that an unedited workflow can be exported as a copy of it.
+#[derive(Debug)]
+pub struct Original {
+    pub path: Option<PathBuf>,
+    pub source: String,
+}
+
 pub struct Imported {
     pub graph: Graph,
     pub name: String,
@@ -1395,7 +1403,12 @@ fn state_fields(cx: &Cx, class_name: &str) -> Vec<(String, String)> {
             if let (Some(Tok::Name(name)), Some(Tok::Op(":"))) = (b.toks.first().map(|t| &t.tok), b.toks.get(1).map(|t| &t.tok)) {
                 let rest = &b.toks[2..];
                 let end = find_top_op(rest, "=").unwrap_or(rest.len());
-                out.push((name.clone(), raw_text(cx.src, &rest[..end])));
+                let mut ty = raw_text(cx.src, &rest[..end]);
+                // Graphelier's own export: the reducer is written again where it is needed
+                if ty == crate::model::TOLERANT_MESSAGES_TYPE {
+                    ty = crate::model::MESSAGES_TYPE.into();
+                }
+                out.push((name.clone(), ty));
             }
             j += 1;
         }
@@ -1624,17 +1637,78 @@ struct Jumps {
     continues: Vec<NodeId>,
 }
 
+/// The names a statement calls as plain functions (`x(`, not `obj.x(`), each with the place of its `(`.
+fn plain_calls(toks: &[Token]) -> impl Iterator<Item = (usize, &str)> {
+    (0..toks.len().saturating_sub(1)).filter_map(move |i| {
+        let Tok::Name(name) = &toks[i].tok else { return None };
+        let plain = i == 0 || match &toks[i - 1].tok {
+            Tok::Op(".") => false,
+            Tok::Name(k) => k != "def",
+            _ => true,
+        };
+        (toks[i + 1].tok == Tok::Op("(") && plain).then_some((i + 1, name.as_str()))
+    })
+}
+
+/// The plain functions of the file that lead to a task call, with their body lines: `Flow` follows calls into them.
+fn task_helpers(cx: &Cx, tasks: &[(String, NodeId)], decorated: &[Decorated]) -> HashMap<String, Range<usize>> {
+    let mut candidates: HashMap<String, Range<usize>> = HashMap::new();
+    for (name, infos) in &cx.defs {
+        if decorated.iter().any(|d| d.func == *name) {
+            continue;
+        }
+        // not a method: `x()` never means one; of several definitions Python keeps the last
+        let function = infos.iter().filter(|d| d.owner.is_none_or(|o| cx.lines[o].first_name() != Some("class"))).max_by_key(|d| d.line);
+        if let Some(d) = function {
+            candidates.insert(name.clone(), d.body.clone());
+        }
+    }
+    let mut helpers: HashMap<String, Range<usize>> = HashMap::new();
+    loop {
+        let found: Vec<String> = candidates
+            .iter()
+            .filter(|(_, body)| (*body).clone().any(|l| plain_calls(&cx.lines[l].toks).any(|(_, f)| helpers.contains_key(f) || tasks.iter().any(|(t, _)| t == f))))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if found.is_empty() {
+            return helpers;
+        }
+        for name in found {
+            if let Some(body) = candidates.remove(&name) {
+                helpers.insert(name, body);
+            }
+        }
+    }
+}
+
+/// What a call in a statement leads to.
+#[derive(Clone, Copy)]
+enum Callee<'a> {
+    Task(NodeId),
+    Helper(&'a str),
+}
+
+/// How many calls of helper functions one import follows: helpers that call each other multiply without end.
+const HELPER_CALLS: usize = 500;
+
 /// Follows an entrypoint's statements, keeping the nodes control can come from (the frontier) and noting an edge for
 /// every task call. It reads the shape of the code only: no condition is evaluated.
 struct Flow<'a> {
     lines: &'a [Line],
     /// (function name, node) of every task.
     tasks: &'a [(String, NodeId)],
+    helpers: &'a HashMap<String, Range<usize>>,
     end: NodeId,
     edges: Vec<(NodeId, NodeId)>,
+    /// The helpers being followed, outermost first.
+    inside: Vec<&'a str>,
+    /// Where the `return`s of the innermost of them leave from.
+    returned: Vec<NodeId>,
+    /// Helper calls still to follow.
+    budget: usize,
 }
 
-impl Flow<'_> {
+impl<'a> Flow<'a> {
     fn link(&mut self, from: &[NodeId], to: NodeId) {
         for &f in from {
             if f != to && !self.edges.contains(&(f, to)) {
@@ -1643,9 +1717,8 @@ impl Flow<'_> {
         }
     }
 
-    /// The task calls of a statement as (node, is inside `gather(..)`), inner calls first (they run first).
-    fn calls(&self, toks: &[Token]) -> Vec<(NodeId, bool)> {
-        let mut out: Vec<(usize, NodeId, bool)> = vec![];
+    /// The calls of a statement as (callee, is inside `gather(..)`), inner calls first (they run first).
+    fn calls(&self, toks: &[Token]) -> Vec<(Callee<'a>, bool)> {
         let close = |open: usize| {
             let mut depth = 0i32;
             for (i, t) in toks.iter().enumerate().skip(open) {
@@ -1664,38 +1737,84 @@ impl Flow<'_> {
             .filter(|&i| toks[i].tok == Tok::Op("(") && matches!(&toks[i - 1].tok, Tok::Name(n) if n == "gather"))
             .map(|i| (i, close(i)))
             .collect();
-        for i in 0..toks.len().saturating_sub(1) {
-            let Tok::Name(name) = &toks[i].tok else { continue };
-            let plain = i == 0 || !matches!(&toks[i - 1].tok, Tok::Op(".") | Tok::Name(_)) || matches!(&toks[i - 1].tok, Tok::Name(k) if k != "def");
-            if toks[i + 1].tok != Tok::Op("(") || !plain {
-                continue;
-            }
-            if let Some((_, id)) = self.tasks.iter().find(|(f, _)| f == name) {
-                out.push((close(i + 1), *id, gathers.iter().any(|&(a, z)| a < i && i < z)));
-            }
-        }
+        let (tasks, helpers) = (self.tasks, self.helpers);
+        let mut out: Vec<(usize, Callee<'a>, bool)> = plain_calls(toks)
+            .filter_map(|(open, name)| {
+                let callee = match tasks.iter().find(|(f, _)| f == name) {
+                    Some((_, id)) => Callee::Task(*id),
+                    None => Callee::Helper(helpers.get_key_value(name)?.0),
+                };
+                Some((close(open), callee, gathers.iter().any(|&(a, z)| a < open && open < z)))
+            })
+            .collect();
         out.sort_by_key(|c| c.0);
         out.into_iter().map(|c| (c.1, c.2)).collect()
+    }
+
+    /// Runs one call from `front` and returns where control is afterwards.
+    fn call(&mut self, callee: Callee<'a>, front: Vec<NodeId>) -> Vec<NodeId> {
+        let name = match callee {
+            Callee::Task(id) => {
+                self.link(&front, id);
+                return vec![id];
+            }
+            Callee::Helper(name) => name,
+        };
+        let Some(body) = self.helpers.get(name).cloned() else { return front };
+        // a helper that calls itself adds nothing the second time
+        if self.inside.contains(&name) || self.budget == 0 {
+            return front;
+        }
+        self.budget -= 1;
+        self.inside.push(name);
+        let outer = std::mem::take(&mut self.returned);
+        let mut out = self.block(body, front, &mut Jumps::default(), self.inside.len());
+        for id in std::mem::replace(&mut self.returned, outer) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        self.inside.pop();
+        out
     }
 
     /// Runs the calls of one statement from `front`: one after the other, except those gathered together.
     fn statement(&mut self, toks: &[Token], mut front: Vec<NodeId>) -> Vec<NodeId> {
         let calls = self.calls(toks);
-        let together: Vec<NodeId> = calls.iter().filter(|c| c.1).map(|c| c.0).collect();
         let mut gathered = false;
-        for (id, in_gather) in calls {
+        for &(callee, in_gather) in &calls {
             if !in_gather {
-                self.link(&front, id);
-                front = vec![id];
+                front = self.call(callee, front);
             } else if !gathered {
                 gathered = true;
-                for t in &together {
-                    self.link(&front, *t);
+                let mut after = vec![];
+                for &(other, _) in calls.iter().filter(|c| c.1) {
+                    for id in self.call(other, front.clone()) {
+                        if !after.contains(&id) {
+                            after.push(id);
+                        }
+                    }
                 }
-                front = together.clone();
+                front = after;
             }
         }
         front
+    }
+
+    /// The tasks a statement calls, directly or through helpers: what a task's own body leads to.
+    fn tasks_called(&self, toks: &[Token], seen: &mut HashSet<&'a str>, out: &mut Vec<NodeId>) {
+        for (callee, _) in self.calls(toks) {
+            match callee {
+                Callee::Task(id) => out.push(id),
+                Callee::Helper(name) => {
+                    if seen.insert(name) {
+                        for line in self.helpers.get(name).cloned().unwrap_or(0..0) {
+                            self.tasks_called(&self.lines[line].toks, seen, out);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The statements of `range` (all at the indentation of its first one, or deeper), from `front`.
@@ -1745,7 +1864,7 @@ impl Flow<'_> {
             let is_block = matches!(head, "if" | "elif" | "else" | "for" | "while" | "try" | "except" | "finally" | "with" | "def" | "class");
             let header = if is_block { &line.toks[..colon.unwrap_or(line.toks.len())] } else { &line.toks[..] };
             let waits = line.toks.iter().any(|t| matches!(&t.tok, Tok::Name(n) if n == "await" || n == "result" || n == "return"));
-            let future = !is_block && !waits && line.toks.iter().any(|t| t.tok == Tok::Op("=")) && !self.calls(&line.toks).is_empty();
+            let future = !is_block && !waits && line.toks.iter().any(|t| t.tok == Tok::Op("=")) && self.calls(&line.toks).iter().any(|c| matches!(c.0, Callee::Task(_)));
             if future {
                 let (before, mut all) = started.take().unwrap_or_else(|| (front.clone(), vec![]));
                 let after = self.statement(&line.toks, before.clone());
@@ -1793,6 +1912,11 @@ impl Flow<'_> {
                     join(&mut out, &inner.breaks);
                     front = out;
                 }
+                // `match` is a soft keyword: only a header with `case` lines under it is one
+                "match" if colon.is_some() && lines.get(i + 1).is_some_and(|l| i + 1 < next && l.first_name() == Some("case")) => {
+                    let tested = self.statement(&line.toks[..colon.unwrap_or(line.toks.len())], front.clone());
+                    front = self.cases(body.clone(), tested, jumps, depth);
+                }
                 "except" => {
                     let out = run(self, front.clone(), jumps);
                     join(&mut front, &out);
@@ -1811,14 +1935,66 @@ impl Flow<'_> {
         front
     }
 
+    /// The `case`s of a `match`: each may run from `tested`; without a `case _:` none may.
+    fn cases(&mut self, range: Range<usize>, mut tested: Vec<NodeId>, jumps: &mut Jumps, depth: usize) -> Vec<NodeId> {
+        let lines = self.lines;
+        let (mut out, mut always, mut i) = (vec![], false, range.start);
+        while i < range.end {
+            let line = &lines[i];
+            let mut next = i + 1;
+            while next < range.end && lines[next].indent > line.indent {
+                next += 1;
+            }
+            let mut level = 0i32;
+            let colon = line.toks.iter().position(|t| {
+                match t.tok {
+                    Tok::Op("(" | "[" | "{") => level += 1,
+                    Tok::Op(")" | "]" | "}") => level -= 1,
+                    _ => {}
+                }
+                level == 0 && t.tok == Tok::Op(":")
+            });
+            let header = &line.toks[..colon.unwrap_or(line.toks.len())];
+            always |= matches!(header, [_, Token { tok: Tok::Name(n), .. }] if n == "_");
+            // A guard may call a task before the body runs. When it says no, the next case is tried from after that task.
+            let from = self.statement(header, tested.clone());
+            for id in &from {
+                if !tested.contains(id) {
+                    tested.push(*id);
+                }
+            }
+            let inline = colon.filter(|c| c + 1 < line.toks.len()).map(|c| &line.toks[c + 1..]);
+            let left = match inline {
+                Some(toks) => self.one(toks, from, jumps),
+                None => self.block(i + 1..next, from, jumps, depth + 1),
+            };
+            for id in left {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            i = next;
+        }
+        if !always {
+            for id in tested {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+
     /// A simple statement: its calls, then where `return`, `raise`, `break` and `continue` send control.
     fn one(&mut self, toks: &[Token], front: Vec<NodeId>, jumps: &mut Jumps) -> Vec<NodeId> {
         let front = self.statement(toks, front);
         match toks.first().map(|t| &t.tok) {
-            Some(Tok::Name(n)) if n == "return" => {
+            Some(Tok::Name(n)) if n == "return" && self.inside.is_empty() => {
                 let end = self.end;
                 self.link(&front, end);
             }
+            // a helper's `return` goes back to its caller
+            Some(Tok::Name(n)) if n == "return" => self.returned.extend(front),
             Some(Tok::Name(n)) if n == "break" => jumps.breaks.extend(front),
             Some(Tok::Name(n)) if n == "continue" => jumps.continues.extend(front),
             Some(Tok::Name(n)) if n == "raise" => {}
@@ -1871,16 +2047,22 @@ fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<I
     let end = b.endpoint(END_KEY);
 
     // the entrypoint's control flow, then the tasks each task calls itself
-    let mut flow = Flow { lines: &cx.lines, tasks: &ids, end, edges: vec![] };
+    let helpers = task_helpers(cx, &ids, &found);
+    let mut flow = Flow { lines: &cx.lines, tasks: &ids, helpers: &helpers, end, edges: vec![], inside: vec![], returned: vec![], budget: HELPER_CALLS };
     let mut jumps = Jumps::default();
     let last = flow.block(info.body.clone(), vec![start], &mut jumps, 0);
     flow.link(&last, end);
     for (t, (_, id)) in tasks.iter().zip(&ids) {
+        let (mut seen, mut called) = (HashSet::new(), vec![]);
         for line in cx.defs[&t.func][t.def].body.clone() {
-            for sub in flow.calls(&cx.lines[line].toks) {
-                flow.link(&[*id], sub.0);
-            }
+            flow.tasks_called(&cx.lines[line].toks, &mut seen, &mut called);
         }
+        for sub in called {
+            flow.link(&[*id], sub);
+        }
+    }
+    if flow.budget == 0 {
+        b.warn(ln, format!("helper functions call each other too often to follow (over {HELPER_CALLS} calls): some edges may be missing"));
     }
     for (from, to) in std::mem::take(&mut flow.edges) {
         b.add_edge(from, 0, to, EdgeKind::Dynamic);
@@ -1895,6 +2077,7 @@ fn import_functional(cx: &Cx, src: &str, path: Option<&Path>) -> Option<Result<I
         b.warn(ln, format!("the entrypoint `{}` calls no `@task`: there is nothing to draw but Start and End", entry.func));
     }
     let mut graph = b.g;
+    graph.original = Some(std::sync::Arc::new(Original { path: path.map(Path::to_path_buf), source: src.to_string() }));
     crate::layout::auto_layout(&mut graph);
     let stem = path.and_then(|p| p.file_stem()).and_then(|s| s.to_str()).map(humanize).unwrap_or_else(|| humanize(&entry.func));
     let name = module_docstring(cx)
@@ -2313,6 +2496,7 @@ mod tests {
     const COMMAND_AUTHORING: &str = include_str!("../fixtures/command_authoring.py");
     const SUBGRAPH: &str = include_str!("../fixtures/subgraph_compiled.py");
     const FUNCTIONAL: &str = include_str!("../fixtures/functional_api.py");
+    const FUNCTIONAL_HELPERS: &str = include_str!("../fixtures/functional_helpers.py");
     const LITERAL: &str = include_str!("../fixtures/literal_router.py");
     const SEQUENCE: &str = include_str!("../fixtures/sequence_and_class.py");
     const SAME_NAME: &str = include_str!("../fixtures/same_name_functions.py");
@@ -2458,6 +2642,29 @@ mod tests {
         assert!(has(&g, "a", "b") && has(&g, "b", "c") && has(&g, "START", "a") && has(&g, "c", "END"));
     }
 
+    /// An export where agents trim side by side imports back with the standard `messages` type: the reducer is
+    /// Graphelier's own and is written again where it is needed.
+    #[test]
+    fn the_tolerant_history_reducer_imports_as_the_standard_messages_type() {
+        use crate::model::{Graph, MESSAGES_TYPE};
+        let mut g = Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+        for name in ["left", "right"] {
+            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
+            let n = g.node_mut(id).unwrap();
+            (n.ident, n.name) = (name.into(), name.into());
+            n.cfg.model = "openai:x".into();
+            n.cfg.output_key = format!("{name}_out");
+            n.cfg.use_history = true;
+            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+        }
+        let code = export::langgraph_python(&g, "Beside");
+        assert!(code.contains("_add_messages]"), "{code}");
+        let back = imp(&code).graph;
+        assert!(back.all_state_fields().contains(&("messages".into(), MESSAGES_TYPE.into())), "{:?}", back.state_fields);
+    }
+
     #[test]
     fn its_own_export_round_trips() {
         let i = imp(TRIAGE);
@@ -2580,6 +2787,98 @@ mod tests {
         assert!(i.warnings.iter().any(|w| w.contains("task `archive` is never called")), "{:?}", i.warnings);
         // a module with no entrypoint is still an error, not an empty graph
         assert!(import_python("from langgraph.func import task\n\n@task\ndef a(x):\n    return x\n", None).is_err());
+    }
+
+    /// The edges of an imported picture as "from>to", sorted, with "start" and "end" for the endpoints.
+    fn picture(i: &Imported) -> Vec<String> {
+        let name = |id: NodeId| {
+            i.graph.node(id).map_or_else(String::new, |n| match n.kind {
+                Kind::Start => "start".to_string(),
+                Kind::End => "end".to_string(),
+                _ => n.ident.clone(),
+            })
+        };
+        let mut edges: Vec<String> = i.graph.edges.iter().map(|e| format!("{}>{}", name(e.from), name(e.to))).collect();
+        edges.sort();
+        edges
+    }
+
+    fn sorted(mut edges: Vec<&str>) -> Vec<&str> {
+        edges.sort_unstable();
+        edges
+    }
+
+    #[test]
+    fn a_functional_picture_follows_match_blocks_and_helper_functions() {
+        let i = imp(FUNCTIONAL_HELPERS);
+        let want = sorted(vec![
+            "start>classify",
+            "classify>fix_bug",
+            // the `case _:` goes through two helpers; the first returns early
+            "classify>escalate",
+            "classify>look_up",
+            "look_up>draft_answer",
+            "fix_bug>record",
+            "escalate>record",
+            "draft_answer>record",
+            "record>end",
+        ]);
+        assert_eq!(picture(&i), want, "{:?}", i.warnings);
+        assert!(!i.warnings.iter().any(|w| w.contains("never called")), "{:?}", i.warnings);
+    }
+
+    #[test]
+    fn a_functional_picture_handles_guards_gathered_helpers_recursion_and_helpers_of_tasks() {
+        let src = r#"
+import asyncio
+from langgraph.func import entrypoint, task
+
+@task
+def check(x):
+    return x
+
+@task
+def left(x):
+    return x
+
+@task
+def right(x):
+    return x
+
+@task
+def deep(x):
+    return again(x)
+
+@task
+def leaf(x):
+    return x
+
+def again(x):
+    leaf(x)
+    return again(x)
+
+async def go_left(x):
+    return await left(x)
+
+async def go_right(x):
+    return await right(x)
+
+@entrypoint()
+async def flow(x):
+    match x:
+        case 1 if await check(x): await deep(x)
+    await asyncio.gather(go_left(x), go_right(x))
+"#;
+        let i = imp(src);
+        let want = sorted(vec![
+            "start>check",
+            // no `case _:`, so the block may be passed over
+            "start>left", "start>right", "check>left", "check>right",
+            "check>deep", "deep>left", "deep>right",
+            "deep>leaf",
+            "left>end", "right>end",
+        ]);
+        assert_eq!(picture(&i), want, "{:?}", i.warnings);
     }
 
     #[test]
@@ -2784,6 +3083,37 @@ a = A()
             let i = imp(src);
             let p = i.graph.provenance.as_deref().unwrap();
             assert_eq!(export::patch(&i.graph, p).unwrap(), src);
+        }
+    }
+
+    /// Export of an unedited import is the file itself: also where the patch would rewrite wiring lines, where the
+    /// builder cannot be edited, and for the Functional API, which has no builder.
+    #[test]
+    fn export_writes_an_unedited_import_as_a_copy() {
+        let compile_options = include_str!("../fixtures/compile_options.py");
+        for src in [REACT, CHAINED, COMMAND, FUNCTION, FANOUT, BRANCH_FAN_OUT, MAP_REDUCE, COMMAND_AUTHORING, SUBGRAPH, FUNCTIONAL, FUNCTIONAL_HELPERS, LITERAL, SEQUENCE, SAME_NAME, TRIAGE, compile_options] {
+            let mut i = imp(src);
+            // where a card stands does not reach the code
+            i.graph.nodes[0].pos.x += 40.0;
+            let out = export::export_plan(&i.graph, "Renamed", std::path::Path::new("."));
+            assert_eq!(out.code, src, "{}", out.note);
+        }
+        // a custom workflow class is converted: that is what its import is for
+        let converted = imp(include_str!("../fixtures/workflow_object.py"));
+        let out = export::export_plan(&converted.graph, &converted.name, std::path::Path::new("."));
+        assert!(out.code.contains("StateGraph("), "{}", out.code);
+    }
+
+    #[test]
+    fn export_of_an_edited_import_is_not_a_copy() {
+        for src in [CHAINED, FUNCTIONAL, SEQUENCE] {
+            let mut i = imp(src);
+            let (start, end) = (i.graph.nodes.iter().find(|n| n.kind == Kind::Start).unwrap().id, i.graph.nodes.iter().find(|n| n.kind == Kind::End).unwrap().id);
+            let added = i.graph.add_node(Kind::Tool, egui::pos2(0.0, 0.0));
+            i.graph.node_mut(added).unwrap().ident = "added_step".into();
+            assert!(i.graph.connect(start, 0, added, 0) && i.graph.connect(added, 0, end, 0));
+            let out = export::export_plan(&i.graph, &i.name, std::path::Path::new("."));
+            assert!(out.code != src && out.code.contains("added_step"), "{}", out.code);
         }
     }
 

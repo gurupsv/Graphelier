@@ -21,7 +21,7 @@ macro_rules! file {
 
 /// In the order the recent list shows them.
 const EXAMPLES: [Example; 2] = [
-    Example { open: "dev_pipeline.relay.json", files: &[file!("dev_pipeline.relay.json")] },
+    Example { open: "dev_pipeline.relay.json", files: &[file!("AGENTS.md"), file!("dev_pipeline.relay.json")] },
     Example {
         open: "WeatherHelper",
         files: &[
@@ -50,7 +50,25 @@ fn install(dir: &Path, example: &Example) -> std::io::Result<PathBuf> {
     Ok(dir.join(example.open))
 }
 
+/// The one the first screen offers: a single agent with a tool.
+const FIRST: usize = 1;
+
 impl App {
+    /// Writes the example the first screen offers, unless it is there already, and opens it.
+    pub fn open_example(&mut self, now: f64) {
+        match crate::config::config_dir() {
+            Some(dir) => self.open_example_in(&dir.join("examples"), now),
+            None => self.show_toast("There is no settings folder to keep the example in", now),
+        }
+    }
+
+    fn open_example_in(&mut self, dir: &Path, now: f64) {
+        match install(dir, &EXAMPLES[FIRST]) {
+            Ok(path) => self.request_import(std::fs::canonicalize(&path).unwrap_or(path), now),
+            Err(e) => self.show_toast(format!("Couldn't write the example workflow: {e}"), now),
+        }
+    }
+
     /// Puts the examples in the recent list when it has nothing that can be opened. Without a settings folder there
     /// is nowhere to keep them.
     pub fn offer_examples(&mut self, now: f64) {
@@ -102,6 +120,10 @@ mod tests {
             app.open_error = None;
             app.import_file(Path::new(path), 2.0);
             assert!(app.open_error.is_none(), "{path}: {:?}", app.open_error);
+            // a run stops without the shared instructions file a workflow names
+            let shared = app.graph.settings.shared_prompt_file.clone();
+            let folder = if Path::new(path).is_dir() { Path::new(path) } else { Path::new(path).parent().unwrap() };
+            assert!(shared.is_empty() || folder.join(&shared).is_file(), "{path}: {shared} did not come with the example");
         }
         assert_eq!(app.workflow_name, "Weather based Travel Planner");
         // the agent can call the tool; its code is the body of the function and its description comes from its own file
@@ -111,6 +133,18 @@ mod tests {
         assert!(module.contains("def get_weather(place: str, start_date: str, end_date: str) -> str:"), "{module}");
         assert!(app.graph.nodes.iter().any(|n| n.cfg.tools == ["get_weather"]), "attached to the agent");
         assert!(app.doc_count() >= 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_first_screen_opens_an_example_in_place_of_the_untouched_workflow() {
+        let dir = scratch("first");
+        let mut app = App::new();
+        assert!(app.untouched());
+        app.open_example_in(&dir, 1.0);
+        assert!(app.open_error.is_none(), "{:?}", app.open_error);
+        assert_eq!((app.doc_count(), app.workflow_name.as_str()), (1, "Weather based Travel Planner"));
+        assert!(!app.untouched());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

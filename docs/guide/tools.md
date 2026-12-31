@@ -13,7 +13,7 @@ How to give agents tools: your own Python functions, Graphelier's ready-made too
 
 ## Your own tools
 
-Tools are `@tool` Python functions in the **State & tools** tab. Each parameter has an editable row: name, type and
+Tools are `@tool` Python functions on **State & tools > Tools**. Each parameter has an editable row: name, type and
 default. A parameter without a default is required. Tools fold to one line; *Collapse all* and *Expand all* fold the list.
 
 A tool card's **Options**:
@@ -118,10 +118,11 @@ existing one is updated before each query (`codegraph sync`), so answers include
 
 ## MCP servers
 
-MCP (Model Context Protocol) servers are a second source of tools. Add them in **State & tools**, below the tools:
+MCP (Model Context Protocol) servers are a second source of tools. Add them in **State & tools > MCP servers**:
 
 - a `stdio` server is a command Graphelier starts, with one argument per line;
-- an `http` server is a streamable-HTTP URL.
+- an `http` server is a streamable-HTTP URL. Remote servers must use HTTPS; plain HTTP is allowed for `localhost` and
+  loopback IP addresses for local development.
 
 Install the adapter first (a project's `requirements.txt` lists it):
 
@@ -134,15 +135,15 @@ contacts the server and shows what it offers, with a checkbox for each.
 
 | Option | What it does |
 | --- | --- |
-| Keep one session for the run | For servers that keep state. Otherwise each call opens its own session. |
+| Keep one session for the run | For servers that keep state. Otherwise each call opens its own session. A server that stopped is started again at the next call, without the state it held. |
 | Let agents read its resources | Adds the tool `<server>_read_resource`. |
 | Use its prompts | Adds the tool `<server>_get_prompt`. |
 
 **Secrets stay out of the project.** A stdio server gets only the variables you name, plus PATH and HOME. An http header
 may contain `$VAR` (`Authorization: Bearer $GITHUB_TOKEN`), read when the run starts.
 
-An environment setting (in seconds) limits how long a server may take; unset, there is no limit ([reference](../reference/environment.md#graphelier-and-its-runner)). OAuth sign-in and sampling are
-not supported.
+Servers have a 60-second time limit by default. Set `GRAPHLR_MCP_TIMEOUT` to a positive number of seconds to change it
+([reference](../reference/environment.md#graphelier-and-its-runner)). OAuth sign-in and sampling are not supported.
 
 ## Tool library
 

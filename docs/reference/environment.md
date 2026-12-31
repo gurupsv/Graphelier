@@ -10,7 +10,7 @@ Every variable Graphelier, its runner and its exported code read. How to set the
 wins. Versions 0.1.0 to 0.1.4 used another prefix, which is not read any more: see [Upgrading](../guide/upgrading.md). A Python
 module only knows the names of the version that exported it: export it again to use the new ones.
 
-*Add variable…* in **State & tools > Environment** offers these as presets, such as *Fallback models*, *Summarise long
+*Add variable…* in **State & tools > Variables** offers these as presets, such as *Fallback models*, *Summarise long
 conversations* and *Durable checkpoints*. Every `GRAPHLR_…` variable here is offered except these, which are read when
 Graphelier starts, are set by Graphelier itself, or are switches kept out on purpose (type them by hand if you need them):
 `GRAPHLR_RUN_MODE`, `GRAPHLR_UPDATE_CHECK`, `GRAPHLR_CONFIG_DIR`, `GRAPHLR_PROJECT_DIR`, `GRAPHLR_SHELL_POLICY` (`off` turns
@@ -42,6 +42,7 @@ These apply to every agent. LLM routers use the same request options.
 | `LLM_MAX_MODEL_CALLS`, `LLM_MAX_TOOL_CALLS` | Model and tool calls per agent run. |
 | `LLM_MAX_LOOKUPS` | Model calls in a row that only read or search (Graphelier's file and code graph tools) before the agent is told to test an idea or answer. Unset: off. It never stops the agent. |
 | `LLM_HISTORY_MESSAGES` | Most messages kept in `state.messages`. |
+| `LLM_HISTORY_TOKENS` | About how many tokens of `state.messages` are kept, counted approximately. Older messages go first; the latest one always stays. |
 | `LLM_SUMMARIZE_AFTER`, `LLM_SUMMARIZE_KEEP` | Summarise past this many tokens, keeping the last messages. |
 | `LLM_KEEP_TOOL_RESULTS`, `LLM_CLEAR_AFTER` | Tool results to keep, and the token limit after which older ones are cleared. |
 | `LLM_CLEAR_TOOL_INPUTS` | `1` also empties the arguments of cleared calls. |
@@ -64,7 +65,7 @@ These apply to every agent. LLM routers use the same request options.
 | `LANGFUSE_BASE_URL` | The Langfuse address (`LANGFUSE_HOST` is the older name). If nothing answers there when a run starts, that run isn't traced. |
 | `LANGFUSE_FLUSH_INTERVAL` | Read by Langfuse itself: `1` uploads faster. |
 | `GRAPHLR_LANGFUSE` | `0` turns Langfuse off. |
-| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing. |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` | Read by LangChain itself: turn on LangSmith tracing, without removing secrets. Runs started in Graphelier turn it off; the project's own runner and exported code trace. |
 
 ## Graphelier and its runner
 
@@ -79,7 +80,8 @@ These apply to every agent. LLM routers use the same request options.
 | `GRAPHLR_CHECKPOINTS` | `0` turns Pause and Retry off. |
 | `GRAPHLR_OPENAI_RESPONSES` | `1` uses OpenAI's Responses API. In Graphelier, use the *Use Responses API* option. |
 | `GRAPHLR_EVENT_CHARS` | Characters of each text logged by the runner. Default 600; 0 = everything. |
-| `GRAPHLR_MCP_TIMEOUT` | Seconds an MCP server may take. |
+| `GRAPHLR_MAX_CONCURRENCY` | Most tasks of a run at the same time, such as parallel branches or fan-out copies. The workflow's *Parallel limit* wins. Unset: no limit. A whole number above 0. See [building workflows](../guide/building-workflows.md#parallel-limit). |
+| `GRAPHLR_MCP_TIMEOUT` | How long an MCP server may take, in seconds, for a tool call and for *List tools*. Default: 60. Must be a number above 0. |
 
 ## File and search tools
 

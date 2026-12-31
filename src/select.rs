@@ -93,6 +93,11 @@ impl App {
         let found = self.find_nodes(query);
         let at = self.selected_node().and_then(|s| found.iter().position(|&id| id == s));
         let Some(&id) = found.get(at.map_or(0, |i| (i + 1) % found.len())) else { return };
+        self.show_node(id);
+    }
+
+    /// Selects `id` and brings it to the middle of the canvas.
+    pub fn show_node(&mut self, id: NodeId) {
         self.set_selection(vec![id]);
         if let Some(n) = self.graph.node(id) {
             if self.canvas_rect.is_positive() {

@@ -12,7 +12,7 @@ use crate::json::{self, Value};
 use crate::brand;
 use crate::model::PROJECT_DIR_VAR;
 
-const SHARED_FILE_VAR: &str = "LLM_SHARED_PROMPT_FILE";
+pub(crate) const SHARED_FILE_VAR: &str = "LLM_SHARED_PROMPT_FILE";
 use crate::runner::{Handle, Msg};
 use crate::scrub::Scrubber;
 use crate::theme::*;
@@ -362,6 +362,15 @@ pub enum RunView {
 /// Set for the runner only, from the graph (not a setting of the user's).
 const PII_REDACT_VAR: &str = "GRAPHLR_PII_REDACT";
 
+/// Whether the runner of a run with these variables removes personal data from what it reports: it reads these two,
+/// from the variables it is given or from the shell (`Scrubber.from_environment` in `graphelier_run.py`).
+fn removes_personal_data(env: &[(String, String)], shell: impl Fn(&str) -> Option<String>) -> bool {
+    [PII_REDACT_VAR, "LLM_PII_TYPES"].iter().any(|name| {
+        let given = env.iter().find(|(k, _)| brand::same_var(k, name)).map(|(_, v)| v.clone());
+        given.or_else(|| shell(name)).is_some_and(|v| !v.trim().is_empty())
+    })
+}
+
 /// One tool call that waits for approval.
 #[derive(Clone, Debug)]
 pub struct ApprovalCall {
@@ -458,6 +467,11 @@ pub struct RunState {
     // ---- chat: this run only ----
     /// The input state this run started with, scrubbed.
     pub run_input: String,
+    /// The runner of this run removes personal data: what was typed goes to the history only as the runner gives it
+    /// back.
+    personal_data: bool,
+    /// The input state as the runner gave it back, without that data: what the history keeps of a run like that.
+    saved_input: String,
     /// The node this run was retried from.
     pub retried_from: Option<String>,
     /// "Clear" took this run out of the transcript.
@@ -569,6 +583,8 @@ impl RunState {
             history_open: false,
             options_open: false,
             run_input: String::new(),
+            personal_data: false,
+            saved_input: String::new(),
             retried_from: None,
             turn_hidden: false,
             answer_cache: None,
@@ -644,6 +660,8 @@ impl RunState {
         self.results.clear();
         self.final_json = None;
         self.run_input.clear();
+        self.personal_data = false;
+        self.saved_input.clear();
         self.retried_from = None;
         self.turn_hidden = false;
         self.memory_used = 0;
@@ -950,6 +968,14 @@ impl RunState {
         match e.s("event").as_str() {
             "start" => {
                 r.controls = e.b("controls");
+                // Only of a run that removes personal data. A saved run has nothing else to show as its request.
+                if let Some(input) = e.get("input") {
+                    r.saved_input = json::to_string_pretty(input);
+                    if r.run_input.is_empty() {
+                        r.input = r.saved_input.clone();
+                        r.run_input = r.saved_input.clone();
+                    }
+                }
                 r.push_intro("Running", format!("graph `{}`", e.s("graph")));
             }
             "custom" => {
@@ -1376,6 +1402,18 @@ impl RunState {
         self.push(kind, title, body);
     }
 
+    /// "You replied": the log shows what was typed. The saved copy of a run that removes personal data leaves it out,
+    /// since only the runner can find that data.
+    fn note_reply(&mut self, shown: String, now: f64) {
+        if !self.personal_data {
+            return self.note(LineKind::Info, "You replied", shown, now);
+        }
+        let t = self.t_of(now);
+        self.log_rec(history::rec_note(t, kind_name(LineKind::Info), "You replied", "(not saved: this workflow removes personal data)"));
+        let shown = self.scrub.clean(&shown);
+        self.push(LineKind::Info, "You replied", shown);
+    }
+
     /// The Python process ended. If the run was still going that is a failure.
     fn process_exited(&mut self, now: f64, code: Option<i32>) {
         let t = self.t_of(now);
@@ -1748,6 +1786,9 @@ impl App {
         let located = self.project_path.is_some() || self.graph.provenance.is_some();
         let dir = project_dir(self.project_path.as_deref(), self.graph.provenance.is_some().then_some(plan_path));
         let saving = match history::runs_dir(Some(&dir), located) {
+            // With personal data to remove, the request is not written as typed: the runner gives it back cleaned (in
+            // its `start` event, which the history records), and a retry has it from the run it came from.
+            Some(runs) if self.run.personal_data => Recorder::start(&runs, &self.workflow_name, self.run.mock, &self.run.saved_input),
             Some(runs) => Recorder::start(&runs, &self.workflow_name, self.run.mock, &self.run.scrub.clean(&self.run.input)),
             None => Err("there is no folder for it".to_string()),
         };
@@ -1812,9 +1853,14 @@ impl App {
         if r.responses_api && !r.mock {
             spawn_env.push((crate::runner::RESPONSES_API_VAR.to_string(), "1".to_string()));
         }
+        r.personal_data = removes_personal_data(&spawn_env, brand::shell);
+        let limit = self.graph.settings.max_concurrency.to_string();
         let mut extra = vec!["--serve"];
         if r.step_mode {
             extra.push("--step");
+        }
+        if self.graph.settings.max_concurrency > 0 {
+            extra.extend(["--max-concurrency", limit.as_str()]);
         }
         match Handle::spawn_with(&python.path, &path, &r.input, self.graph.settings.recursion_limit, r.mock, &spawn_env, &extra) {
             Ok(h) => {
@@ -1907,7 +1953,7 @@ impl App {
         if let Some(h) = self.run.handle.as_mut() {
             h.reply(&json::to_string(&json::obj(vec![("decisions", Value::Arr(decisions))])));
         }
-        self.run.note(LineKind::Info, "You replied", shown.join(", "), now);
+        self.run.note_reply(shown.join(", "), now);
         self.run.resume(now);
     }
 
@@ -1924,7 +1970,7 @@ impl App {
             h.reply(&text);
         }
         let shown = if text.is_empty() { "(continue)".to_string() } else { text };
-        self.run.note(LineKind::Info, "You replied", shown, now);
+        self.run.note_reply(shown, now);
         self.run.resume(now);
     }
 
@@ -1964,6 +2010,8 @@ impl App {
         r.started = Some(now);
         r.input_open = false;
         r.run_input = std::mem::take(&mut old.run_input);
+        r.personal_data = old.personal_data;
+        r.saved_input = std::mem::take(&mut old.saved_input);
         r.memory_used = old.memory_used;
         r.retried_from = Some(node.clone());
         let history_line = self.open_recorder(&plan.path);
@@ -2085,6 +2133,17 @@ mod tests {
 
     fn saved(r: &RunState) -> String {
         history::read_run(&r.rec.as_ref().unwrap().dir).unwrap()
+    }
+
+    #[test]
+    fn a_run_removes_personal_data_when_a_guardrail_variable_names_some() {
+        let var = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        let none = |_: &str| None;
+        assert!(!removes_personal_data(&[], none));
+        assert!(removes_personal_data(&var(PII_REDACT_VAR, "email"), none));
+        assert!(removes_personal_data(&var("LLM_PII_TYPES", "ip"), none));
+        assert!(removes_personal_data(&[], |k| (k == "LLM_PII_TYPES").then(|| "email".to_string())));
+        assert!(!removes_personal_data(&var("LLM_PII_TYPES", " "), |k| (k == "LLM_PII_TYPES").then(|| "email".to_string())), "an empty value given to the run replaces the shell's");
     }
 
     /// The app was not drawing for a long while (window hidden, Mac asleep) and read the whole backlog in one

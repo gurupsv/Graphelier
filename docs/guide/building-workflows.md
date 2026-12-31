@@ -26,7 +26,7 @@ tab, and a run keeps going while you work in another one. The window's title nam
 
 | Action | How |
 | --- | --- |
-| New workflow | `Ctrl/Cmd+N` or **+**. Give a name and a folder, or choose **Without a folder** for an untitled tab. |
+| New workflow | `Ctrl/Cmd+N` or **+**. Give a name and a folder, or choose **Choose a folder later** for an untitled tab. |
 | Open | **Open** > **File…** or **Folder…**, `Ctrl/Cmd+O` (file), `Ctrl/Cmd+Shift+O` (folder), or drop a `.py` or `.graphelier.json` file on the window. |
 | Reopen a recent workflow | **Open** lists up to 10 by name; hover one for its path. |
 | Close | `Ctrl/Cmd+W` or **×**. Graphelier asks first when there are unsaved changes. |
@@ -40,28 +40,36 @@ ask.
 
 ## Drawing the graph
 
-1. **New** gives an empty canvas with Start and End.
+1. **New** gives an empty canvas with Start and End. Until you change it, a card in the middle offers an example and a
+   `.py` file to open.
 2. Drag a block from the library, or click it to place it in the centre of the view. `/` searches the library.
 3. Drag from a block's output port to another block's input port. With the Connect tool you can drag from anywhere on
    a block.
-4. Select a block to configure it in the inspector.
-5. Watch the status bar: it reports unconnected outputs, unreachable nodes, invalid or duplicate names, agents without a
-   model or output key, unknown tools and more.
+4. Select a block to configure it in the inspector. A number you have not set reads **Default** (or *Off*, *No limit*,
+   *No expiry*), and the text beside it names the variable that then applies. **Expand** opens a prompt or code field in
+   a large window.
+5. Watch the status bar: it counts unconnected outputs, unreachable nodes, invalid or duplicate names, agents without a
+   model or output key, unknown tools, a missing shared instructions file and more. Click the count to list them, and
+   click one to go to the block or the setting it is about. A block with a problem carries a warning triangle.
 
 **Joining parallel branches.** Click an edge to choose when its target runs: *as soon as the source finishes* or *after
 all joined sources finish*.
 
 **Moving around.** Drag the background, scroll, or use the Pan tool to pan. Zoom with Ctrl+scroll, pinch or the zoom
-box. There is a fit-to-view button and a minimap you can click or drag. Blocks you drag, add or paste land with
+box. There is a fit-to-view button, and while part of the graph is out of sight
+a minimap you can click or drag (not on a narrow canvas). Blocks you drag, add or paste land with
 their middle on a 16 px grid; click **Snap on** in the status bar to switch that off. Zoomed out below
-60%, blocks show just their icon and a readable name.
+60%, blocks show a readable name and their icon, or a bar in the icon's colour where both do not fit. Point at a block
+whose name ends in an ellipsis to read it in full.
 
 **Selecting several blocks.** Use Shift/Cmd+click, or Shift+drag on the background. You can move, delete, copy, cut,
 paste (also into another tab) and duplicate them together. `Ctrl/Cmd+F` finds a block by name.
 
-**Reading the lines.** Lines go round the blocks in their way. Point at a block, or select it, to highlight its lines
-and fade the others. A line that returns four or more steps is shown as a **back to X** tag; point at it to see the line.
-Dashed lines are decided at run time (*goto* and *hand off*).
+**Reading the lines.** An arrowhead shows where each line goes. Lines go round the blocks in their way. Point at a
+block, or select it, to highlight its lines and fade the others. A line that returns four or more steps is shown as a
+**back to X** tag; point at it to see the line. Dashed lines are decided at run time: a *goto*, or a handoff, labelled
+**hands off**. A line with short dashes ending in a dot, with no arrowhead, goes to an agent that may be asked; the
+answer comes back to the agent that asked.
 
 **Automatic layout**
 
@@ -171,9 +179,15 @@ once, so you can try the step offline.
   Off by default. A setting in the environment (see the [reference](../reference/environment.md#limits-and-long-conversations))
   also empties the arguments of those calls: requests get smaller, but the model
   can no longer see what it sent.
-- **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. It replaces the
-  whole list, so a node that writes the history beside another one never trims, and a number set there is reported as a
-  problem.
+- **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. *History token
+  limit* does the same by size (`LLM_HISTORY_TOKENS` when unset): about that many tokens are kept, and always the latest
+  message.
+  - A node that writes the history beside another one (parallel branches, or once per item) removes the old messages one
+    by one, so the others' messages stay. The history can pass the limit by what the others added, until the next node
+    trims it. The exported `State` then uses its own reducer, `_add_messages`, which accepts a message being removed
+    twice.
+  - Such a node never trims in code imported from Python, with a `messages` field of another type, or beside a subgraph
+    that writes the history. A number set there is reported as a problem.
 
 ### Guardrails
 
@@ -184,7 +198,8 @@ Guardrails keep personal data from the model and can stop a run.
 - A regular expression can stop the run.
 - Tool-call arguments, structured answers and the history the node writes are covered too. LLM routers follow the
   variables.
-- The chosen kinds are also redacted from run logs, saved runs, CI output and Langfuse traces. Live text is then off.
+- The chosen kinds are also redacted from run logs, saved runs (your request too; replies to a paused run are left
+  out), CI output and Langfuse traces. Live text is then off.
 
 State keys keep what a run was given, so tools and Python steps still see it.
 
@@ -285,7 +300,7 @@ through variables, because they describe the graph and not the place it runs in.
 | Setting | What it does |
 | --- | --- |
 | Retry attempts | Also the first wait, backoff, longest wait, exact waits (no jitter), and which exceptions are retried (`ValueError`, `httpx.HTTPError`; empty = LangGraph's default). |
-| Cache results for the same input | Kept for N seconds (0 = no expiry). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache is kept per workflow, and any edit of the workflow starts it afresh. It does not notice other changes, such as another model in `LLM_MODEL` or an edited file that the node reads: old results then stay until they expire. |
+| Cache results for the same input | Kept for N seconds (*No expiry* unless set). In memory, unless `CACHE_URL` names SQLite or Redis; runs started in Graphelier always use memory. A durable cache is kept per workflow, and any edit of the workflow starts it afresh. It does not notice other changes, such as another model in `LLM_MODEL` or an edited file that the node reads: old results then stay until they expire. |
 | Run last | The node waits for every other branch (`defer=True`). |
 | Timeout (s) | A slower call fails with `TimeoutError`, which retries and *On failure go to* handle like any error. Not for Human input or Tool node. |
 | Async code | For Python steps: the step is an `async def` and may `await`. `app.invoke()` keeps working on exported modules. |
@@ -300,16 +315,33 @@ with `ainvoke` / `astream`.
 ## Name and version
 
 **State & tools → Workflow** holds the workflow's name, workspace, version and description. The version is optional and yours to
-choose, such as `1.2.0`. It is saved with the workflow and shown in the top bar; without one, nothing is shown.
+choose, such as `1.2.0`. It is saved with the workflow and shown beside its name on the canvas; without one, nothing is
+shown.
 
 ## Workflow state
 
-The **State & tools** tab holds the state fields, tools, checkpointer, recursion limit and a live preview of the
-generated Python.
+The **State & tools** tab has a list of its pages at the left: the state schema, tools, MCP servers, the workflow's own
+settings (checkpointer and recursion limit among them), shared instructions, variables, observability and a live preview
+of the generated Python. It opens on the state schema.
 
 Each field has a type and, where needed, a reducer that says how repeated writes combine: chat messages, lists each node
 appends to, dicts that merge, or numbers that add up. Any `Annotated[type, reducer]` works. Nodes that run in parallel
 and write the same key need a reducer; validation names those that lack one.
+
+### Parallel limit
+
+*Parallel limit* on the *Workflow* page caps how many tasks of a run work at the same time: parallel branches and the
+copies a fan-out starts. It is LangGraph's `max_concurrency`. Use it to stay under a provider's rate limit. Unset means
+`GRAPHLR_MAX_CONCURRENCY`, and no limit without that. Runs, the project's own runner and exported code all use it.
+
+LangGraph counts some waiting against the limit, so:
+
+- A limit of 1 turns off live text and the events your nodes publish, in runs started in Graphelier and with the
+  project's runner.
+- A run may work on one task less than the limit until the first output arrives.
+- A Functional API workflow runs without the limit: its tasks wait for each other and would never finish.
+- If code of your own calls `@task` functions inside a node and waits for them, give the limit room for the waiting
+  nodes too, or the run stops moving.
 
 ## Models and providers
 
@@ -340,6 +372,9 @@ The shortcuts for the canvas, the tabs and the run viewer are in [Keyboard short
 ## Example: the dev pipeline
 
 The Dev pipeline example (in the repository's `workflows/` folder) is a preflight → developer → tester → reviewer → finalizer workflow.
+Its agents read the `AGENTS.md` beside it as their [shared instructions](#shared-instructions). To have the pipeline work
+on your own project, set `GRAPHLR_PROJECT_DIR` to that folder; the `AGENTS.md` there is then the one read, and a run
+stops if it has none.
 
 - Preflight sends invalid requests straight to the finalizer.
 - The tester sends work back only for a failure or a fix the source needs. `STATUS: pass_needs_seam` (tests pass, but some

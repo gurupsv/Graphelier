@@ -9,6 +9,26 @@ use crate::theme::*;
 
 pub type NodeId = u32;
 
+/// Where a problem of the workflow is, so a list of problems can take the user there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Node(NodeId),
+    /// Something the graph as a whole is missing.
+    Graph,
+    /// A setting of the workflow, on the State & tools tab.
+    Workflow(Part),
+}
+
+/// The parts of a workflow's settings that can have a problem.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    State,
+    Tools,
+    McpServers,
+    Variables,
+    SharedInstructions,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Start,
@@ -214,6 +234,9 @@ pub struct NodeCfg {
     /// Messages the shared `messages` history holds after this agent; older ones are removed. 0 =
     /// `LLM_HISTORY_MESSAGES`, else all of them. Only with `use_history`.
     pub keep_history: u32,
+    /// The same limit counted in tokens (approximately; the latest message always stays). 0 = `LLM_HISTORY_TOKENS`,
+    /// else no token limit.
+    pub keep_history_tokens: u32,
     /// Models tried in turn when a model call fails (`provider:model`, `$VAR`, `$VAR|fallback`). Empty = `LLM_FALLBACK_MODELS`.
     pub fallback_models: Vec<String>,
     /// Personal data the agent's model must not see or say (`PII_TYPES`); empty = `LLM_PII_TYPES`.
@@ -428,6 +451,7 @@ impl Default for NodeCfg {
             summarize_after: 0,
             summarize_keep: 0,
             keep_history: 0,
+            keep_history_tokens: 0,
             fallback_models: vec![],
             pii_types: vec![],
             pii_strategy: String::new(),
@@ -635,6 +659,9 @@ pub struct Settings {
     /// Maximum supersteps per run (LangGraph's `recursion_limit`); guards loops. Between 1 and
     /// `MAX_RECURSION_LIMIT`, the range `tools/graphelier_run.py` accepts.
     pub recursion_limit: u32,
+    /// Most tasks (parallel branches, fan-out copies) a run works on at the same time (LangGraph's `max_concurrency`).
+    /// 0 = not set here: `GRAPHLR_MAX_CONCURRENCY`, and no limit without it. At most `MAX_RECURSION_LIMIT`.
+    pub max_concurrency: u32,
     /// Free-form description, written to the module docstring.
     pub description: String,
     /// Model for agents and LLM routers that don't set their own (see `DEFAULT_MODEL_SPEC`).
@@ -646,7 +673,7 @@ pub struct Settings {
     /// The canvas flows left to right (inputs on the left of a card, outputs on the right) instead of top to bottom.
     /// Only the drawing: it changes nothing in the code. Saved as `"layout": "left-to-right"`; absent means top to bottom.
     pub left_to_right: bool,
-    /// The workflow's own version, as its author writes it (e.g. "1.2.0"), shown in the top bar. Saved as `version` in the
+    /// The workflow's own version, as its author writes it (e.g. "1.2.0"), shown beside its name on the canvas. Saved as `version` in the
     /// settings; absent = none. Not the format version at the top of the file.
     pub version: String,
     /// State key the Run tab's chat writes the request into (saved as `chat_input`; empty = `runreport::input_key`).
@@ -668,6 +695,7 @@ impl Default for Settings {
         Self {
             checkpointer: false,
             recursion_limit: 25,
+            max_concurrency: 0,
             description: String::new(),
             default_model: DEFAULT_MODEL_SPEC.into(),
             package_tools: false,
@@ -763,6 +791,8 @@ pub struct Graph {
     pub base_dir: Option<std::path::PathBuf>,
     /// Set when the graph was imported from Python; lets Export patch the original source.
     pub provenance: Option<Box<Provenance>>,
+    /// The file of a Functional API import, which has no provenance (not saved, and edits never change it).
+    pub original: Option<std::sync::Arc<crate::importer::Original>>,
 }
 
 /// Everything an edit can change in a `Graph`, for undo / redo (`undo.rs`). `provenance` is left out: edits never change
@@ -841,6 +871,8 @@ pub const PII_STRATEGIES: [&str; 4] = ["redact", "mask", "hash", "block"];
 pub const REMAINING_STEPS: (&str, &str) = ("remaining_steps", "RemainingSteps");
 
 pub const MESSAGES_TYPE: &str = "Annotated[list[AnyMessage], add_messages]";
+/// `messages` in generated code where nodes side by side trim it: a reducer that lets a message be removed twice.
+pub const TOLERANT_MESSAGES_TYPE: &str = "Annotated[list[AnyMessage], _add_messages]";
 
 pub fn is_py_ident(s: &str) -> bool {
     let mut cs = s.chars();
@@ -1251,6 +1283,24 @@ impl Graph {
         self.nodes.push(node);
     }
 
+    /// The highest node id given out so far.
+    pub fn last_id(&self) -> NodeId {
+        self.next_id
+    }
+
+    /// Give the nodes these ids, one each in node order, with the edges following. `used` is the highest id that was
+    /// given out before: nodes added from now on get higher ones.
+    pub fn set_ids(&mut self, ids: &[NodeId], used: NodeId) {
+        let new: std::collections::HashMap<NodeId, NodeId> = self.nodes.iter().map(|n| n.id).zip(ids.iter().copied()).collect();
+        for e in &mut self.edges {
+            (e.from, e.to) = (new.get(&e.from).copied().unwrap_or(e.from), new.get(&e.to).copied().unwrap_or(e.to));
+        }
+        for (n, id) in self.nodes.iter_mut().zip(ids) {
+            n.id = *id;
+        }
+        self.next_id = ids.iter().copied().fold(used, NodeId::max);
+    }
+
     /// Add a node with an explicit name, identifier and rules (used by the importer).
     pub fn push_node(&mut self, kind: Kind, name: String, ident: String, rules: Vec<Rule>) -> NodeId {
         self.next_id += 1;
@@ -1451,135 +1501,81 @@ impl Graph {
         }
     }
 
-    /// Human-readable problems that make the graph invalid.
     /// Whether a configured shared instructions file (`env_file`: `LLM_SHARED_PROMPT_FILE` is set) would be read.
     pub fn reads_shared_file(&self, env_file: bool) -> bool {
         (env_file || !self.settings.shared_prompt_file.trim().is_empty())
             && self.nodes.iter().any(|n| matches!(n.kind, Kind::Agent | Kind::Model) && n.cfg.shared_prompt && !self.is_imported(n.id))
     }
 
+    /// Human-readable problems that make the graph invalid.
     pub fn issues(&self) -> Vec<String> {
-        let mut out = vec![];
-        out.extend(shared_file_issue(&self.settings.shared_prompt_file));
+        self.located_issues().into_iter().map(|(_, message)| message).collect()
+    }
+
+    /// `issues()`, each with the place it is about.
+    pub fn located_issues(&self) -> Vec<(Place, String)> {
+        let mut out: Vec<(Place, String)> = vec![];
+        out.extend(shared_file_issue(&self.settings.shared_prompt_file).map(|m| (Place::Workflow(Part::SharedInstructions), m)));
         for n in &self.nodes {
             if !n.cfg.reasoning.is_empty() && !REASONING_LEVELS.contains(&n.cfg.reasoning.as_str()) {
-                out.push(format!("{}: reasoning effort “{}” is not one of {}", n.name, n.cfg.reasoning, REASONING_LEVELS.join(", ")));
+                out.push((Place::Node(n.id), format!("{}: reasoning effort “{}” is not one of {}", n.name, n.cfg.reasoning, REASONING_LEVELS.join(", "))));
             }
         }
         if !self.nodes.iter().any(|n| n.kind == Kind::Start) {
-            out.push("No Start node".to_string());
+            out.push((Place::Graph, "No Start node".to_string()));
         }
         if !self.nodes.iter().any(|n| n.kind == Kind::End) {
-            out.push("No End node".to_string());
+            out.push((Place::Graph, "No End node".to_string()));
         }
         for n in &self.nodes {
-            // an agent's handoff is a way in too
-            let handed = self.nodes.iter().any(|a| {
-                (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)) || (!self.is_imported(a.id) && a.cfg.on_error.trim() == n.ident)
-            });
-            let helper = self.is_helper(n);
-            if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed && !helper {
-                out.push(format!("{} has no incoming edge", n.name));
-            }
-            for p in 0..if helper { 0 } else { self.output_count(n) } {
-                if !self.edges.iter().any(|e| e.from == n.id && e.port == p) {
-                    out.push(format!("{} has an unconnected output", n.name));
-                    break;
-                }
-            }
-            self.router_target_issues(n, &mut out); // imported ones too: a new branch can lead anywhere
-            if self.is_imported(n.id) || matches!(n.kind, Kind::Start | Kind::End) {
-                continue;
-            }
-            if !is_py_ident(&n.ident) {
-                out.push(format!("{}: “{}” is not a valid Python name", n.name, n.ident));
-            }
-            if self.nodes.iter().any(|o| o.id != n.id && o.ident == n.ident) {
-                out.push(format!("{}: the name “{}” is used by another node", n.name, n.ident));
-            }
-            match n.kind {
-                Kind::Agent => {
-                    if self.model_of(&n.cfg.model).trim().is_empty() {
-                        out.push(format!("{} has no model (set one, or a default model on the State & tools tab)", n.name));
-                    }
-                    if n.cfg.output_key.trim().is_empty() && !helper {
-                        out.push(format!("{} has no output key", n.name));
-                    }
-                    for t in &n.cfg.tools {
-                        if let Some(s) = crate::mcp::server_of(t) {
-                            if !self.mcp_servers.iter().any(|m| m.name == s) {
-                                out.push(format!("{} uses the unknown MCP server “{s}”", n.name));
-                            }
-                        } else if self.find_tool(t).is_none() {
-                            out.push(format!("{} uses the unknown tool “{t}”", n.name));
-                        }
-                    }
-                }
-                Kind::Human if n.cfg.answer_key.trim().is_empty() => {
-                    out.push(format!("{} has no answer key", n.name));
-                }
-                Kind::Conditional => {
-                    let mut names: Vec<&str> = vec![];
-                    for r in &n.rules {
-                        if names.contains(&r.name.as_str()) {
-                            out.push(format!("{} has two branches named “{}”", n.name, r.name));
-                        }
-                        names.push(&r.name);
-                        if r.name.trim().is_empty() {
-                            out.push(format!("{} has an unnamed branch", n.name));
-                        }
-                    }
-                    if n.cfg.llm_router && self.model_of(&n.cfg.router_model).trim().is_empty() {
-                        out.push(format!("{} has no router model", n.name));
-                    }
-                }
-                _ => {}
-            }
-            if n.kind == Kind::Agent && self.is_asked(n) && !self.tool_write_keys(n).is_empty() {
-                out.push(format!("{}: another agent asks it, so what its tools write to the state would be lost: remove “Writes state keys” from its tools", n.name));
-            }
-            self.node_key_and_rule_issues(n, &mut out);
+            let mut found = vec![];
+            self.node_issues(n, &mut found);
+            out.extend(found.into_iter().map(|m| (Place::Node(n.id), m)));
         }
+        let mut set: Vec<String> = vec![];
         if self.provenance.is_none() {
             let mut declared: Vec<&str> = vec![];
             for (k, t) in &self.state_fields {
                 let k = k.trim();
                 if !type_allowed(t) {
-                    out.push(format!("State field “{k}” has a type Graphelier does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
+                    set.push(format!("State field “{k}” has a type Graphelier does not accept: use types such as str, list[str], Optional[int] or Annotated[list, operator.add]"));
                 }
                 if !is_py_ident(k) {
-                    out.push(format!("State field “{k}” is not a valid Python name"));
+                    set.push(format!("State field “{k}” is not a valid Python name"));
                 }
                 if declared.contains(&k) {
-                    out.push(format!("Two state fields are named “{k}”"));
+                    set.push(format!("Two state fields are named “{k}”"));
                 }
                 declared.push(k);
             }
         }
+        out.extend(set.drain(..).map(|m| (Place::Workflow(Part::State), m)));
         self.parallel_write_issues(&mut out);
-        out.extend(env::problems(&self.env, "Workflow"));
+        out.extend(env::problems(&self.env, "Workflow").into_iter().map(|m| (Place::Workflow(Part::Variables), m)));
         let mut tool_names: Vec<&str> = vec![];
         for t in &self.tools {
             if !is_py_ident(&t.name) {
-                out.push(format!("Tool “{}” is not a valid Python name", t.name));
+                set.push(format!("Tool “{}” is not a valid Python name", t.name));
             }
             if tool_names.contains(&t.name.as_str()) {
-                out.push(format!("Two tools are named “{}”", t.name));
+                set.push(format!("Two tools are named “{}”", t.name));
             }
             tool_names.push(&t.name);
             if t.description.trim().is_empty() {
-                out.push(format!("Tool “{}” needs a description (the model reads it)", t.name));
+                set.push(format!("Tool “{}” needs a description (the model reads it)", t.name));
             }
-            out.extend(t.option_problems());
+            set.extend(t.option_problems());
         }
+        out.extend(set.drain(..).map(|m| (Place::Workflow(Part::Tools), m)));
         let mut servers: Vec<&str> = vec![];
         for m in &self.mcp_servers {
             if servers.contains(&m.name.as_str()) {
-                out.push(format!("Two MCP servers are named “{}”", m.name));
+                set.push(format!("Two MCP servers are named “{}”", m.name));
             }
             servers.push(&m.name);
-            out.extend(m.problems());
+            set.extend(m.problems());
         }
+        out.extend(set.into_iter().map(|m| (Place::Workflow(Part::McpServers), m)));
         // Everything should be reachable from Start, otherwise it can never run.
         if let Some(start) = self.nodes.iter().find(|n| n.kind == Kind::Start) {
             let mut seen = vec![start.id];
@@ -1595,11 +1591,81 @@ impl Graph {
             }
             for n in &self.nodes {
                 if !seen.contains(&n.id) && n.kind.inputs() > 0 && self.edges.iter().any(|e| e.to == n.id) {
-                    out.push(format!("{} can't be reached from Start", n.name));
+                    out.push((Place::Node(n.id), format!("{} can't be reached from Start", n.name)));
                 }
             }
         }
         out
+    }
+
+    /// The checks of one node.
+    fn node_issues(&self, n: &Node, out: &mut Vec<String>) {
+        // an agent's handoff is a way in too
+        let handed = self.nodes.iter().any(|a| {
+            (a.kind == Kind::Agent && a.cfg.handoffs.iter().any(|h| h.trim() == n.ident)) || (!self.is_imported(a.id) && a.cfg.on_error.trim() == n.ident)
+        });
+        let helper = self.is_helper(n);
+        if n.kind.inputs() > 0 && !self.edges.iter().any(|e| e.to == n.id) && !handed && !helper {
+            out.push(format!("{} has no incoming edge", n.name));
+        }
+        for p in 0..if helper { 0 } else { self.output_count(n) } {
+            if !self.edges.iter().any(|e| e.from == n.id && e.port == p) {
+                out.push(format!("{} has an unconnected output", n.name));
+                break;
+            }
+        }
+        self.router_target_issues(n, out); // imported ones too: a new branch can lead anywhere
+        if self.is_imported(n.id) || matches!(n.kind, Kind::Start | Kind::End) {
+            return;
+        }
+        if !is_py_ident(&n.ident) {
+            out.push(format!("{}: “{}” is not a valid Python name", n.name, n.ident));
+        }
+        if self.nodes.iter().any(|o| o.id != n.id && o.ident == n.ident) {
+            out.push(format!("{}: the name “{}” is used by another node", n.name, n.ident));
+        }
+        match n.kind {
+            Kind::Agent => {
+                if self.model_of(&n.cfg.model).trim().is_empty() {
+                    out.push(format!("{} has no model (set one, or a default model on the State & tools tab)", n.name));
+                }
+                if n.cfg.output_key.trim().is_empty() && !helper {
+                    out.push(format!("{} has no output key", n.name));
+                }
+                for t in &n.cfg.tools {
+                    if let Some(s) = crate::mcp::server_of(t) {
+                        if !self.mcp_servers.iter().any(|m| m.name == s) {
+                            out.push(format!("{} uses the unknown MCP server “{s}”", n.name));
+                        }
+                    } else if self.find_tool(t).is_none() {
+                        out.push(format!("{} uses the unknown tool “{t}”", n.name));
+                    }
+                }
+            }
+            Kind::Human if n.cfg.answer_key.trim().is_empty() => {
+                out.push(format!("{} has no answer key", n.name));
+            }
+            Kind::Conditional => {
+                let mut names: Vec<&str> = vec![];
+                for r in &n.rules {
+                    if names.contains(&r.name.as_str()) {
+                        out.push(format!("{} has two branches named “{}”", n.name, r.name));
+                    }
+                    names.push(&r.name);
+                    if r.name.trim().is_empty() {
+                        out.push(format!("{} has an unnamed branch", n.name));
+                    }
+                }
+                if n.cfg.llm_router && self.model_of(&n.cfg.router_model).trim().is_empty() {
+                    out.push(format!("{} has no router model", n.name));
+                }
+            }
+            _ => {}
+        }
+        if n.kind == Kind::Agent && self.is_asked(n) && !self.tool_write_keys(n).is_empty() {
+            out.push(format!("{}: another agent asks it, so what its tools write to the state would be lost: remove “Writes state keys” from its tools", n.name));
+        }
+        self.node_key_and_rule_issues(n, out);
     }
 
     /// A branch goes to a node, and in LangGraph a router is not one: the graph is not built, or (`commands`) the run
@@ -1793,9 +1859,9 @@ impl Graph {
         }
     }
 
-    /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Trimming
-    /// replaces the whole list, so such a node never trims: it would lose the others' messages. `tools/graphelier_run.py`
-    /// `_history_beside` is the same rule.
+    /// Whether `id` writes `messages` while another node does (side by side, or once per item of a map router). Such a
+    /// node must not replace the list, which would lose the others' messages: it never summarises, and trims by removing
+    /// single messages where `trims_beside_by_id`. `tools/graphelier_run.py` `_history_beside` is the same rule.
     pub fn writes_history_beside(&self, id: NodeId) -> bool {
         let messages = |n: &Node| self.node_writes(n).iter().any(|k| k == "messages");
         let sent = |m: &Node| (0..m.rules.len()).any(|i| self.targets(m.id, i).contains(&id));
@@ -1804,28 +1870,45 @@ impl Graph {
         mapped || self.side_by_side().iter().any(|(k, a, b)| k == "messages" && (self.nodes[*a].id == id || self.nodes[*b].id == id))
     }
 
+    /// Whether nodes writing the history side by side may trim it by removing single messages: only where Graphelier
+    /// writes `State` (not for imported code) with the standard `messages` field, and no subgraph writes it beside
+    /// them (a subgraph returns its whole list, which would bring removed messages back).
+    pub fn trims_beside_by_id(&self) -> bool {
+        self.provenance.is_none()
+            && self.all_state_fields().iter().any(|(k, t)| k == "messages" && t == MESSAGES_TYPE)
+            && !self.nodes.iter().any(|n| n.kind == Kind::Subgraph && self.writes_history_beside(n.id))
+    }
+
+    /// Whether `State` needs `TOLERANT_MESSAGES_TYPE`: some node that can trim writes the history beside another.
+    pub fn needs_tolerant_history(&self) -> bool {
+        let trims = |n: &Node| n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history);
+        self.trims_beside_by_id() && self.nodes.iter().any(|n| trims(n) && self.writes_history_beside(n.id))
+    }
+
     /// Two nodes on different branches that write one key in the same step make LangGraph stop with `InvalidUpdateError`
-    /// unless the key has a reducer; and one that trims the message history would lose the other's messages.
+    /// unless the key has a reducer; and one that summarises the message history (or trims it where it cannot remove
+    /// single messages) would lose the other's messages.
     /// `tools/graphelier_run.py` `parallel_write_problems` has the same rules and texts.
-    fn parallel_write_issues(&self, out: &mut Vec<String>) {
+    fn parallel_write_issues(&self, out: &mut Vec<(Place, String)>) {
         let types = self.all_state_fields();
         let reduced = |k: &str| types.iter().any(|(f, t)| f == k && has_reducer(t));
         for n in &self.nodes {
-            if n.cfg.keep_history > 0 && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) {
-                out.push(format!("{}: keeps at most {} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone", n.name, n.cfg.keep_history));
+            let limited = n.cfg.keep_history > 0 || n.cfg.keep_history_tokens > 0;
+            if limited && (n.kind == Kind::Model || (n.kind == Kind::Agent && n.cfg.use_history)) && self.writes_history_beside(n.id) && !self.trims_beside_by_id() {
+                out.push((Place::Node(n.id), format!("{}: limits the history but writes it beside another node, so trimming would lose messages: set the limit on a node that runs alone", n.name)));
             }
             if n.cfg.summarize_after > 0 && n.kind == Kind::Model && self.writes_history_beside(n.id) {
-                out.push(format!("{}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone", n.name));
+                out.push((Place::Node(n.id), format!("{}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone", n.name)));
             }
         }
         for (k, a, b) in self.side_by_side() {
             if reduced(&k) {
                 continue;
             }
-            out.push(format!(
+            out.push((Place::Node(self.nodes[a].id), format!(
                 "“{}” and “{}” run in parallel and both write “{k}”: give “{k}” a reducer on State & tools (for example “list (each node appends)”), or let only one of them write it",
                 self.nodes[a].name, self.nodes[b].name
-            ));
+            )));
         }
     }
 
@@ -3102,7 +3185,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_beside_another_history_writer_never_trims() {
+    fn agents_side_by_side_trim_the_history_by_removing_single_messages() {
         let (mut g, left, right) = fan_out("total");
         for (id, key) in [(left, "a"), (right, "b")] {
             let n = g.node_mut(id).unwrap();
@@ -3110,17 +3193,35 @@ mod tests {
             n.cfg.output_key = key.into();
             n.cfg.use_history = true;
         }
-        assert!(g.writes_history_beside(left) && g.writes_history_beside(right));
+        assert!(g.writes_history_beside(left) && g.writes_history_beside(right) && g.needs_tolerant_history());
+        g.node_mut(left).unwrap().cfg.keep_history = 4;
+        assert!(g.issues().is_empty(), "{:?}", g.issues());
         let code = crate::export::langgraph_python(&g, "Side by side");
-        assert!(!code.contains("_trim_history"), "{code}");
-        assert!(code.contains("\"messages\": [*_guard([HumanMessage(prompt)], _guardrails([], \"\", \"\")), AIMessage(reply)]"), "{code}");
+        assert!(code.contains("messages: Annotated[list[AnyMessage], _add_messages]") && code.contains("def _add_messages("), "{code}");
+        assert!(code.contains("AIMessage(reply)], 4, beside=True)") && code.contains("AIMessage(reply)], 0, beside=True)"), "{code}");
+        // alone, it replaces the list again and `State` is as before
+        g.node_mut(right).unwrap().cfg.use_history = false;
+        let alone = crate::export::langgraph_python(&g, "Alone");
+        assert!(!g.writes_history_beside(left) && !alone.contains("_add_messages") && !alone.contains("beside=True"), "{alone}");
+    }
+
+    /// Where removing single messages is not possible, the node never trims and says so.
+    #[test]
+    fn an_agent_never_trims_beside_a_messages_field_of_its_own_kind() {
+        let (mut g, left, right) = fan_out("total");
+        for (id, key) in [(left, "a"), (right, "b")] {
+            let n = g.node_mut(id).unwrap();
+            n.kind = Kind::Agent;
+            n.cfg.output_key = key.into();
+            n.cfg.use_history = true;
+        }
+        g.state_fields.push(("messages".into(), "Annotated[list, operator.add]".into()));
+        assert!(!g.trims_beside_by_id() && !g.needs_tolerant_history());
+        let code = crate::export::langgraph_python(&g, "Side by side");
+        assert!(!code.contains("_trim_history") && !code.contains("_add_messages"), "{code}");
         assert!(g.issues().is_empty(), "{:?}", g.issues());
         g.node_mut(left).unwrap().cfg.keep_history = 4;
-        assert!(has(&g, "Left: keeps at most 4 messages but writes the history beside another node"), "{:?}", g.issues());
-        // alone, it trims again
-        g.node_mut(right).unwrap().cfg.use_history = false;
-        assert!(g.issues().is_empty() && !g.writes_history_beside(left), "{:?}", g.issues());
-        assert!(crate::export::langgraph_python(&g, "Alone").contains("_trim_history(state, "));
+        assert!(has(&g, "Left: limits the history but writes it beside another node"), "{:?}", g.issues());
     }
 
     #[test]

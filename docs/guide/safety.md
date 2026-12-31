@@ -48,7 +48,9 @@ and what you should check.
 
 Guardrails can keep personal data away from the model: email addresses, card numbers, IP and MAC addresses, and web
 addresses. You can redact, mask, hash or refuse them in messages to the model and in its answers. The same kinds are
-removed from run logs, saved runs, CI output and Langfuse traces. See [Guardrails](building-workflows.md#guardrails).
+removed from run logs, saved runs, CI output and Langfuse traces. A saved run keeps your request with them removed, and
+leaves out what you replied to a paused run; the Run tab still shows both as you typed them. See
+[Guardrails](building-workflows.md#guardrails).
 
 ## Update checks
 
@@ -63,7 +65,8 @@ removed from run logs, saved runs, CI output and Langfuse traces. See [Guardrail
 ## Traces
 
 - **Langfuse** receives the prompts, answers and tool calls of each run, when it is set up. Its address decides where they go.
-- **LangSmith** is set up by LangChain, not by Graphelier. Graphelier does not remove secrets from LangSmith traces.
+- **LangSmith** is set up by LangChain, not by Graphelier. Graphelier does not remove secrets from LangSmith traces, so
+  runs started in Graphelier turn it off. The project's own runner and exported code send to it when you turn it on.
 - **Traces leave your computer** when they go to a hosted service. Check the service's data terms before you turn them on.
 
 ## Checkpoints

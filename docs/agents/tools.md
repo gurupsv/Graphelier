@@ -29,8 +29,10 @@ root. Start at [AGENTS.md](../../AGENTS.md).
   unless the other anchor tells. A file in a `secrets/`, `.secrets/` or `.env/` folder is a secrets file unless it is
   source code. `run_shell` judges `cp` / `mv` / `install` / `touch` ... in command position only, and redirects by their
   target; it remembers its last six commands, so two that take turns are a loop too. CodeGraph tools sync only when the
-  names, sizes or times of the project's files changed since the last sync of the process.  MCP calls have no timeout unless `GRAPHLR_MCP_TIMEOUT` is set (helper text in `nodegen.rs` and
-  `graphelier_run.py`; an already exported module keeps its old helper). On Windows the locks hold within one process only
+  names, sizes or times of the project's files changed since the last sync of the process. MCP calls and MCP tool listing
+  time out after 60 seconds by default; `GRAPHLR_MCP_TIMEOUT` overrides this with a positive number of seconds. Remote MCP
+  HTTP URLs require HTTPS; plain HTTP is accepted only for localhost or a loopback IP. The generated helper and
+  `graphelier_run.py` must stay in step; an already exported module keeps its old helper. On Windows the locks hold within one process only
   and process trees are ended with `taskkill` (not tried on Windows).
 * **Project file tools** (`src/tooltpl.rs`, `ToolDef::PROJECT_PRESETS`, the second group of "+ Add tool…"): `list_dir`,
   `read_file`, `grep`, `git_diff`, `edit_file`, `write_file`, distilled from the author's own coding-agent framework's
@@ -301,7 +303,8 @@ and `McpServer::cleaned` removes it from everything written (`to_json`, `py`, sh
 `tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `graphelier_run.py`): lists the tools once per
 process with `langchain-mcp-adapters` and wraps each async tool in a synchronous `StructuredTool` that runs one session
 per call and returns its text. `keep_session` (dict key `session`) holds one session on a loop of its own thread for the
-whole process; `resources` / `prompts` add `<name>_read_resource` / `<name>_get_prompt`. These keys are written only
+whole process. It is pinged before each use and opened again when the server has gone (a slow ping is not a dead
+server; the failed call itself is never repeated, it may have run). `resources` / `prompts` add `<name>_read_resource` / `<name>_get_prompt`. These keys are written only
 when set. `mcplist.rs` is the "List tools" button: a short Python process calls `_mcp_tools` with the tab's run
 environment; its output is scrubbed. UI: State & tools "MCP servers", the inspector's tool list.
 

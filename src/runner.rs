@@ -279,6 +279,182 @@ mod tests {
         assert!(!quiet.iter().any(|e| e.s("event") == "llm_token"), "no pieces when streaming is off");
     }
 
+    /// LangChain would send a run to LangSmith unscrubbed from environment variables alone: runs started in Graphelier
+    /// turn that off, also when the workflow's code sets the variables again, and say so.
+    #[test]
+    fn a_run_started_in_graphelier_does_not_trace_to_langsmith() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("langsmith-off");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("traced.py");
+        std::fs::write(
+            &module,
+            r#"
+import os
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+from langsmith.utils import tracing_is_enabled
+
+os.environ["LANGSMITH_TRACING"] = "true"
+
+
+class State(TypedDict):
+    traced: str
+
+
+builder = StateGraph(State)
+builder.add_node("look", lambda state: {"traced": str(tracing_is_enabled())})
+builder.add_edge(START, "look")
+builder.add_edge("look", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let env = [("LANGSMITH_TRACING".to_string(), "true".to_string()), ("LANGCHAIN_TRACING_V2".to_string(), "true".to_string())];
+        let mut h = Handle::spawn(&py, &module, "{}", 25, true, &env).unwrap();
+        let all = collect(&mut h);
+        let done = all.iter().find_map(|m| match m {
+            Msg::Event(v) if v.s("event") == "done" => Some(v.clone()),
+            _ => None,
+        });
+        assert_eq!(done.expect("the run finishes").get("state").unwrap().s("traced"), "False");
+        assert!(all.iter().any(|m| matches!(m, Msg::Log(l) if l.starts_with("LangSmith tracing is off"))), "the run says so");
+    }
+
+    /// `max_concurrency` caps the branches a run works on at once: the workflow's setting, then
+    /// `GRAPHLR_MAX_CONCURRENCY`, in the exported module and in the runtime, with one message for a bad value.
+    #[test]
+    fn a_run_takes_its_parallel_limit_from_the_workflow_then_the_variable() {
+        use crate::model::Kind;
+        let mut g = crate::model::Graph::default();
+        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+        for _ in 0..3 {
+            let id = g.add_node(Kind::Tool, egui::pos2(0.0, 100.0));
+            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+        }
+        let unset = crate::export::langgraph_python(&g, "Limit");
+        assert!(unset.contains("\"max_concurrency\": _max_concurrency()") && unset.contains("def _max_concurrency("), "{unset}");
+        g.settings.max_concurrency = 2;
+        let set = crate::export::langgraph_python(&g, "Limit");
+        assert!(set.contains("\"max_concurrency\": 2,") && !set.contains("_max_concurrency"), "{set}");
+
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("parallel-limit");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (path, text) in crate::projectdir::to_files(&g, "Limit", "").unwrap() {
+            let p = dir.join("set").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        std::fs::write(dir.join("limit_mod.py"), unset).unwrap();
+        let script = r##"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import graphelier_run
+import limit_mod
+out = {"setting": graphelier_run.load_definition(os.path.join(sys.argv[1], "set")).settings["max_concurrency"]}
+for raw in ("", "3", "0", "two"):
+    os.environ["GRAPHLR_MAX_CONCURRENCY"] = raw
+    for name, helper in (("gen", limit_mod._max_concurrency), ("rt", graphelier_run._max_concurrency)):
+        try:
+            out[name + raw] = str(helper())
+        except ValueError as e:
+            out[name + raw] = str(e)
+print(json.dumps(out))
+"##;
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).stdin(Stdio::null()).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let out = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+        assert_eq!(out.f("setting", 0.0), 2.0);
+        for name in ["gen", "rt"] {
+            assert_eq!((out.s(name), out.s(&format!("{name}3"))), ("None".to_string(), "3".to_string()));
+            for bad in ["0", "two"] {
+                assert_eq!(out.s(&format!("{name}{bad}")), format!("GRAPHLR_MAX_CONCURRENCY must be a whole number above 0, not '{bad}'"));
+            }
+        }
+    }
+
+    /// The in-app runner holds the run to the limit: three branches of 0.3 s cannot overlap under a limit of one.
+    #[test]
+    fn the_in_app_runner_holds_a_run_to_its_parallel_limit() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("parallel-runner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("branches.py");
+        std::fs::write(
+            &module,
+            r#"
+import operator, time
+from typing import Annotated, TypedDict
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict):
+    spans: Annotated[list, operator.add]
+
+
+def work(state):
+    began = time.monotonic()
+    time.sleep(0.3)
+    return {"spans": [[began, time.monotonic()]]}
+
+
+builder = StateGraph(State)
+for name in "abc":
+    builder.add_node(name, work)
+    builder.add_edge(START, name)
+    builder.add_edge(name, END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        // how many branches were at work at the same time, at most
+        let at_once = |env: &[(String, String)], extra: &[&str]| {
+            let mut h = Handle::spawn_with(&py, &module, "{\"spans\": []}", 25, true, env, extra).unwrap();
+            let all = collect(&mut h);
+            let done = all.iter().find_map(|m| match m {
+                Msg::Event(v) if v.s("event") == "done" => v.get("state").and_then(|s| s.get("spans")).map(crate::json::to_string),
+                _ => None,
+            });
+            let Ok(Value::Arr(spans)) = json::parse(&done.expect("the run finishes")) else { panic!("not a list") };
+            let spans: Vec<(f64, f64)> = spans.iter().map(|s| match s { Value::Arr(p) => (p[0].num().unwrap(), p[1].num().unwrap()), _ => panic!("not a pair") }).collect();
+            spans.iter().map(|(t, _)| spans.iter().filter(|(b, e)| b <= t && t < e).count()).max().unwrap()
+        };
+        let var = |n: &str| [("GRAPHLR_MAX_CONCURRENCY".to_string(), n.to_string())];
+        assert_eq!(at_once(&[], &[]), 3, "without a limit the branches run side by side");
+        // LangGraph's stream takes one of the limited workers until the first output, so a limit of 2 may start with one
+        assert_eq!(at_once(&var("1"), &[]), 1, "the variable, and a limit of 1 must not hang the stream");
+        assert!((1..=2).contains(&at_once(&var("2"), &[])), "never more than the limit");
+        assert_eq!(at_once(&var("3"), &["--max-concurrency", "1"]), 1, "the setting wins");
+
+        // a Functional API workflow waits for its own tasks: under any limit this small it would never end
+        let functional = dir.join("tasks.py");
+        std::fs::write(
+            &functional,
+            r#"
+from langgraph.func import entrypoint, task
+
+
+@task
+def one(x):
+    return x
+
+
+@entrypoint()
+def app(x):
+    return [f.result() for f in [one(x), one(x)]]
+"#,
+        )
+        .unwrap();
+        let mut h = Handle::spawn_with(&py, &functional, "1", 25, true, &var("1"), &[]).unwrap();
+        let all = collect(&mut h);
+        assert!(all.iter().any(|m| matches!(m, Msg::Event(v) if v.s("event") == "done")), "the run finishes");
+        assert!(all.iter().any(|m| matches!(m, Msg::Log(l) if l.starts_with("The parallel limit is not used"))), "and says why");
+    }
+
     /// What a node publishes with `get_stream_writer()` reaches the in-app runner as `custom` events, in order, before
     /// the node's result.
     #[test]
@@ -553,6 +729,16 @@ for name, app in (("gen", loop_mod.app), ("rt", graphelier_run.build_app(d, igno
         os.environ["LLM_HISTORY_MESSAGES"] = keep
         final = app.invoke({}, {"recursion_limit": 12, "configurable": {"thread_id": name + keep}})
         out.append(f"{name}{keep}:{len(final['messages'])}")
+    os.environ["LLM_HISTORY_MESSAGES"] = ""
+    # a token limit: one token keeps only the latest message; a large one keeps everything
+    for tokens in ("1", "100000", "-2"):
+        os.environ["LLM_HISTORY_TOKENS"] = tokens
+        try:
+            final = app.invoke({}, {"recursion_limit": 12, "configurable": {"thread_id": name + "t" + tokens}})
+            out.append(f"{name}t{tokens}:{len(final['messages'])}")
+        except ValueError as e:
+            out.append(str(e).replace(" ", "_"))
+    os.environ["LLM_HISTORY_TOKENS"] = ""
 print(" ".join(out))
 "##;
         let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
@@ -560,7 +746,13 @@ print(" ".join(out))
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         // the gate is an edge, not a step: 9 agent turns fit before fewer than 4 of 12 steps remain (2 messages each)
         let out = String::from_utf8_lossy(&run.stdout).trim().to_string();
-        assert_eq!(out, "gen:18 gen3:3 rt:18 rt3:3");
+        let bad = "LLM_HISTORY_TOKENS_must_not_be_negative,_got_'-2'";
+        assert_eq!(out, format!("gen:18 gen3:3 gent1:1 gent100000:18 {bad} rt:18 rt3:3 rtt1:1 rtt100000:18 {bad}"));
+
+        // the node's own limit is written into the call
+        g.node_mut(chat).unwrap().cfg.keep_history_tokens = 700;
+        let set = crate::export::langgraph_python(&g, "Loop");
+        assert!(set.contains("_trim_history(state, ") && set.contains(", 0, 700)"), "{set}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1090,34 +1282,37 @@ print(json.dumps(out))
             "x = 1\nreturn x",
             "return {}",
         ];
-        let mut g = crate::model::Graph::default();
-        let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
-        let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
-        for name in ["left", "right"] {
-            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 100.0));
-            let n = g.node_mut(id).unwrap();
-            n.name = name.into();
-            n.ident = name.into();
-            n.cfg.model = "openai:x".into();
-            n.cfg.prompt = format!("{name} {{state.input}}");
-            n.cfg.output_key = format!("{name}_out");
-            n.cfg.use_history = true;
-            n.cfg.pii_types = vec!["email".into()];
-            assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
-        }
-        let code = crate::export::langgraph_python(&g, "Beside");
-        let Some(py) = python() else { return };
-        let dir = crate::safefs::test_dir().join("beside");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("beside_mod.py"), code).unwrap();
-        for (path, text) in crate::projectdir::to_files(&g, "Beside", "").unwrap() {
-            let p = dir.join("rt").join(path);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        }
-        std::fs::write(dir.join("codes.json"), json::to_string_readable(&Value::Arr(codes.iter().map(|c| Value::Str(c.to_string())).collect()))).unwrap();
-        let script = r##"
+        // agents and the Model nodes of drawn loops trim the history the same way
+        for kind in [Kind::Agent, Kind::Model] {
+            let mut g = crate::model::Graph::default();
+            let start = g.add_node(Kind::Start, egui::pos2(0.0, 0.0));
+            let end = g.add_node(Kind::End, egui::pos2(0.0, 300.0));
+            for name in ["left", "right"] {
+                let id = g.add_node(kind, egui::pos2(0.0, 100.0));
+                let n = g.node_mut(id).unwrap();
+                n.name = name.into();
+                n.ident = name.into();
+                n.cfg.model = "openai:x".into();
+                n.cfg.prompt = format!("{name} {{state.input}}");
+                n.cfg.output_key = format!("{name}_out");
+                n.cfg.use_history = true;
+                n.cfg.pii_types = vec!["email".into()];
+                assert!(g.connect(start, 0, id, 0) && g.connect(id, 0, end, 0));
+            }
+            let code = crate::export::langgraph_python(&g, "Beside");
+            assert!(g.issues().is_empty(), "{:?}", g.issues());
+            let Some(py) = python() else { return };
+            let dir = crate::safefs::test_dir().join(format!("beside-{}", kind.label()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("beside_mod.py"), code).unwrap();
+            for (path, text) in crate::projectdir::to_files(&g, "Beside", "").unwrap() {
+                let p = dir.join("rt").join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            std::fs::write(dir.join("codes.json"), json::to_string_readable(&Value::Arr(codes.iter().map(|c| Value::Str(c.to_string())).collect()))).unwrap();
+            let script = r##"
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
@@ -1145,23 +1340,24 @@ codes = json.load(open(os.path.join(sys.argv[1], "codes.json")))
 out["keys"] = [",".join(graphelier_run.returned_keys(c)) for c in codes]
 print(json.dumps(out))
 "##;
-        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
-        let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("GRAPHLR_PII_REDACT").stdin(Stdio::null()).output().unwrap();
-        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-        let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
-        for name in ["gen", "rt"] {
-            let r = v.get(name).unwrap().arr();
-            // the two given, plus a prompt and a reply from each agent: none lost to the other's trimming
-            assert_eq!(r[0], Value::Num(6.0), "{v:?}");
-            assert!(r[1] == Value::Num(0.0) && r[2] == Value::Bool(true), "the prompts in the history are redacted: {v:?}");
+            let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+            let run = Command::new(&py).arg("-c").arg(script).arg(&dir).arg(&tools).env_remove("CHECKPOINT_URL").env_remove("LLM_PII_TYPES").env_remove("LLM_PII_STRATEGY").env_remove("LLM_BLOCK_PATTERN").env_remove("GRAPHLR_PII_REDACT").stdin(Stdio::null()).output().unwrap();
+            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+            let v = json::parse(String::from_utf8_lossy(&run.stdout).trim()).unwrap();
+            for name in ["gen", "rt"] {
+                let r = v.get(name).unwrap().arr();
+                // each agent drops the two given ones (the limit is 2) and neither loses the prompt and reply of the other
+                assert_eq!(r[0], Value::Num(4.0), "{v:?}");
+                assert!(r[1] == Value::Num(0.0) && r[2] == Value::Bool(true), "the prompts in the history are redacted: {v:?}");
+            }
+            assert_eq!(v.s("args"), "[REDACTED_EMAIL]", "{v:?}");
+            assert_eq!(v.s("log"), "from [REDACTED_EMAIL]", "{v:?}");
+            assert_eq!(v.s("plain"), "from me@corp.com", "no guardrail, nothing is removed: {v:?}");
+            let keys: Vec<&str> = v.get("keys").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
+            let rust: Vec<String> = codes.iter().map(|c| crate::model::returned_keys(c).join(",")).collect();
+            assert_eq!(keys, rust, "Python reads returned keys like Graphelier");
+            let _ = std::fs::remove_dir_all(&dir);
         }
-        assert_eq!(v.s("args"), "[REDACTED_EMAIL]", "{v:?}");
-        assert_eq!(v.s("log"), "from [REDACTED_EMAIL]", "{v:?}");
-        assert_eq!(v.s("plain"), "from me@corp.com", "no guardrail, nothing is removed: {v:?}");
-        let keys: Vec<&str> = v.get("keys").map_or(&[][..], Value::arr).iter().filter_map(Value::str).collect();
-        let rust: Vec<String> = codes.iter().map(|c| crate::model::returned_keys(c).join(",")).collect();
-        assert_eq!(keys, rust, "Python reads returned keys like Graphelier");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `fetch_url` reads http and https only: `file:` would put Graphelier's settings (API keys) into the conversation.
@@ -3962,6 +4158,19 @@ for seconds in ("0.001", "soon"):
             make("late", server)
         except (TimeoutError, ValueError) as e:
             out["late"].append(str(e))
+# A kept session whose server has stopped is opened again, for the next call.
+import signal, time
+os.environ["GRAPHLR_MCP_TIMEOUT"] = "30"
+pid_server = os.path.join(os.path.dirname(sys.argv[3]), "pid_server.py")
+kept = {"transport": "stdio", "command": sys.executable, "args": [pid_server], "env": [], "session": True}
+out["reopened"] = []
+for make in (mcp_mod._mcp_tools, graphelier_run._mcp_tools):
+    pid = make("pid", kept)[0]
+    first = pid.invoke({})
+    same = pid.invoke({})
+    os.kill(int(first), getattr(signal, "SIGKILL", signal.SIGTERM))
+    time.sleep(1)
+    out["reopened"].append([first == same, first != pid.invoke({})])
 # The MCP client can answer a cancelled call with an error of its own; an error within the limit stays what it is.
 import asyncio
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -4008,6 +4217,11 @@ print(json.dumps(out))
         let broken: Vec<&str> = v.get("broken").unwrap().arr().iter().map(|x| x.str().unwrap()).collect();
         let timeout = "TimeoutError: MCP server late did not answer within 0.05 seconds (GRAPHLR_MCP_TIMEOUT)";
         assert_eq!(broken, [timeout, timeout, "OSError: no such server", "OSError: no such server"]);
+        for (i, seen) in v.get("reopened").unwrap().arr().iter().enumerate() {
+            let seen: Vec<bool> = seen.arr().iter().map(|x| matches!(x, Value::Bool(true))).collect();
+            assert_eq!(seen, [true, true], "one session while the server lives, a new one after it stopped (helper {i}): {text}");
+        }
+        assert_eq!(v.get("reopened").unwrap().arr().len(), 2, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

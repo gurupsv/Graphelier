@@ -381,6 +381,7 @@ fn pill(ui: &mut Ui, p: &Painter, pal: &Palette, id: &str, left: f32, cy: f32, l
     let w = measure(p, label, 12.0, false) + 22.0;
     let r = Rect::from_min_size(pos2(left, cy - 13.0), vec2(w, 26.0));
     let resp = ui.interact(r, ui.scope_id().with(("act_pill", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::app::describe(&resp, egui::Role::Button, label, Some(on));
     let lit = on || resp.hovered();
     p.rect_filled(r, cr(13.0), if lit { pal.accent_soft } else { pal.card });
     p.rect_stroke(r, cr(13.0), Stroke::new(1.0, if on { pal.accent } else { pal.border }), egui::StrokeKind::Inside);
@@ -527,7 +528,7 @@ fn list_pane(ui: &mut Ui, pal: &Palette, r: Rect, rep: &RunReport, st: &mut Acti
     child.spacing_mut().item_spacing.y = 0.0;
     if rows.is_empty() {
         let why = if st.query.is_empty() { "Nothing matches the filter" } else { "Nothing matches the search" };
-        text(child.painter(), r.center(), Align2::CENTER_CENTER, why, 13.0, W::Regular, false, pal.faint);
+        text(child.painter(), r.center(), Align2::CENTER_CENTER, why, 13.0, W::Regular, false, pal.muted);
         return;
     }
     let mut counts = vec![0usize; rep.passes.len()];
@@ -577,9 +578,11 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
     p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, pal.border.gamma_multiply(0.6)));
     let cy = rect.center().y;
     let right = rect.right() - 12.0;
+    let spoken;
     match row.key {
         Key::Intro => {
-            text(p, pos2(rect.left() + 28.0, cy), Align2::LEFT_CENTER, "Run started", 13.0, W::Medium, false, pal.muted);
+            spoken = "Run started".to_string();
+            text(p, pos2(rect.left() + 28.0, cy), Align2::LEFT_CENTER, &spoken, 13.0, W::Medium, false, pal.muted);
         }
         Key::Outcome => {
             let when = rep.seconds.map(|s| format!(" after {}", dur(s))).unwrap_or_default();
@@ -593,9 +596,11 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
                 Status::Unknown => "No outcome reported".to_string(),
             };
             text(p, pos2(rect.left() + 28.0, cy), Align2::LEFT_CENTER, &label, 13.0, W::Semi, false, outcome_color(pal, rep.status));
+            spoken = label;
         }
         Key::Pass(i) => {
             let ps = &rep.passes[i];
+            spoken = format!("{}, {}", ps.agent, ps.result.name());
             let open = st.narrowed() || st.is_open(rep, i);
             chevron(p, pos2(rect.left() + 14.0, cy), open, pal.muted);
             let time = if ps.result == PassResult::Running { live.and_then(|l| l.elapsed).map_or(ps.secs, |e| (e - ps.start - ps.waited).max(0.0)) } else { ps.secs };
@@ -611,7 +616,7 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
             let name = text(p, pos2(rect.left() + 28.0, cy), Align2::LEFT_CENTER, &name, 13.0, W::Semi, false, pal.text);
             let result = text(p, pos2(name.right() + 10.0, cy), Align2::LEFT_CENTER, ps.result.name(), 11.5, W::Medium, false, result_color(pal, ps.result));
             let x = result.right() + 10.0;
-            text(p, pos2(x, cy), Align2::LEFT_CENTER, &fit(p, &note.join(" · "), 11.5, false, t.left() - x - 8.0), 11.5, W::Regular, false, pal.faint);
+            text(p, pos2(x, cy), Align2::LEFT_CENTER, &fit(p, &note.join(" · "), 11.5, false, t.left() - x - 8.0), 11.5, W::Regular, false, pal.muted);
             if resp.clicked() {
                 // The first click selects (and opens); a click on the selected pass folds it.
                 let on_chevron = resp.interact_pointer_pos().is_some_and(|q| q.x < rect.left() + 26.0);
@@ -621,7 +626,7 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
         Key::Step(..) => {
             let Some(s) = row.step.map(|i| &rep.steps[i]) else { return };
             let left = rect.left() + 28.0 + f32::from(s.depth.min(4)) * 18.0;
-            text(p, pos2(left, cy), Align2::LEFT_CENTER, &offset(s.start), 11.0, W::Regular, true, pal.faint);
+            text(p, pos2(left, cy), Align2::LEFT_CENTER, &offset(s.start), 11.0, W::Regular, true, pal.muted);
             let color = if s.failed {
                 pal.bad
             } else if s.running {
@@ -651,10 +656,13 @@ fn list_row(ui: &mut Ui, pal: &Palette, rep: &RunReport, st: &mut ActivityState,
                     }
                 }
             }
+            let title = row_title(s);
+            spoken = format!("{}: {title}", s.kind.tag());
             let x = left + 88.0;
-            text(p, pos2(x, cy), Align2::LEFT_CENTER, &fit(p, &s.title, 12.5, false, end - x), 12.5, W::Regular, false, if s.failed { pal.bad } else { pal.text });
+            text(p, pos2(x, cy), Align2::LEFT_CENTER, &fit(p, &title, 12.5, false, end - x), 12.5, W::Regular, false, if s.failed { pal.bad } else { pal.text });
         }
     }
+    crate::app::describe(&resp, egui::Role::Button, &spoken, Some(selected));
     if resp.clicked() {
         st.selected = Some(row.key);
         st.pause(rep);
@@ -827,7 +835,7 @@ fn detail_pane(ui: &mut Ui, pal: &Palette, r: Rect, rep: &RunReport, st: &mut Ac
     child.set_clip_rect(r.intersect(ui.clip_rect()));
     style_ui(&mut child, pal);
     let Some(d) = detail_of(rep, key, live) else {
-        text(child.painter(), r.center(), Align2::CENTER_CENTER, "Pick a row to see its details", 13.0, W::Regular, false, pal.faint);
+        text(child.painter(), r.center(), Align2::CENTER_CENTER, "Pick a row to see its details", 13.0, W::Regular, false, pal.muted);
         return None;
     };
     let mut action = None;
@@ -894,5 +902,32 @@ fn block(ui: &mut Ui, pal: &Palette, id: (Key, usize), label: &str, content: &st
     });
     if cut && ui.link(RichText::new(format!("Show all ({} characters)", tokens(content.chars().count() as u64))).size(11.5)).clicked() {
         st.full.insert(id);
+    }
+}
+
+/// What a step's row says. A failed step says so in words: red alone is lost to some readers. An error step has its
+/// "error" tag already.
+fn row_title(s: &Step) -> String {
+    if s.failed && s.kind != StepKind::Error {
+        format!("failed · {}", s.title)
+    } else {
+        s.title.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_step_says_so_in_words() {
+        let mut tool = Step::new(StepKind::Tool, None, "worker", 0, 0.0);
+        tool.title = "run_shell".into();
+        assert_eq!(row_title(&tool), "run_shell");
+        tool.failed = true;
+        assert_eq!(row_title(&tool), "failed · run_shell");
+        let mut error = Step::new(StepKind::Error, None, "worker", 0, 0.0);
+        (error.failed, error.title) = (true, "Error: no such file".into());
+        assert_eq!(row_title(&error), "Error: no such file");
     }
 }

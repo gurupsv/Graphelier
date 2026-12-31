@@ -22,6 +22,8 @@ pub struct Colors {
     pub surface: Color32,
     pub canvas: Color32,
     pub border: Color32,
+    /// The outline of a field to type or choose in: 3:1 against what it sits on, so that an empty one is seen.
+    pub field_border: Color32,
     /// Lines between major sections and panels; stronger than `border`, which outlines boxes and fields.
     pub divider: Color32,
     pub node_border: Color32,
@@ -73,6 +75,7 @@ pub static LIGHT: Colors = Colors {
     surface: rgb(0xfaf9fc),
     canvas: rgb(0xf8f7fb),
     border: rgb(0xe7e4ed),
+    field_border: rgb(0x918c9d),
     divider: rgb(0xcbc6d6),
     node_border: rgb(0xe2deeb),
     label_border: rgb(0xddd4f7),
@@ -115,6 +118,7 @@ pub static DARK: Colors = Colors {
     surface: rgb(0x23212d),
     canvas: rgb(0x131218),
     border: rgb(0x343140),
+    field_border: rgb(0x6f6b7d),
     divider: rgb(0x4d4960),
     node_border: rgb(0x3f3b4c),
     label_border: rgb(0x4b3f7c),
@@ -135,7 +139,7 @@ pub static DARK: Colors = Colors {
     danger_soft: rgb(0x3a1e1f),
     danger_border: rgb(0x6e3330),
     danger_fill: rgb(0xc2392f),
-    danger_hover: rgb(0xd4483d),
+    danger_hover: rgb(0xd0453a),
     tile_green: rgb(0x17352b),
     glyph_green: rgb(0x4cc596),
     tile_amber: rgb(0x3a2d12),
@@ -344,8 +348,9 @@ pub struct Look {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextSize {
     Small,
-    #[default]
     Medium,
+    /// The standard size: most painted text is 11 or 12 points, which this draws at 12.6 to 13.8, about what macOS uses.
+    #[default]
     Large,
 }
 
@@ -387,7 +392,8 @@ impl TextSize {
 /// still zooms until another size is picked.
 pub fn apply_size(ctx: &Context, size: TextSize) {
     let key = egui::Id::unique("graphelier_text_size");
-    if ctx.data(|d| d.get_temp::<TextSize>(key)).unwrap_or_default() != size {
+    // Compared with what was applied, not with the default: egui starts unzoomed, so the standard size is applied too.
+    if ctx.data(|d| d.get_temp::<TextSize>(key)) != Some(size) {
         ctx.set_zoom_factor(size.zoom());
         ctx.data_mut(|d| d.insert_temp(key, size));
     }
@@ -403,7 +409,7 @@ fn visuals(look: Look, dark: bool) -> Visuals {
     v.selection.bg_fill = c.primary_soft;
     v.selection.stroke = Stroke::new(1.0, c.primary);
     v.extreme_bg_color = c.panel;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.border);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.field_border);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, c.label_border);
     // Light Violet keeps egui's own light menus and pop-ups; they would not match any other table.
     if dark || tint != Tint::Violet {
@@ -516,6 +522,9 @@ impl Weighted for RichText {
 /// The text size of egui's own widgets, the same as `ui_kit`'s fields and checkboxes.
 const WIDGET_TEXT: f32 = 12.0;
 
+/// The least height of egui's own widgets.
+pub const CONTROL_H: f32 = 24.0;
+
 fn install(ctx: &Context) {
     // The app has put in the chosen fonts before the first frame; a panel drawn on its own gets the bundled ones.
     if !crate::fonts::applied(ctx) {
@@ -523,6 +532,8 @@ fn install(ctx: &Context) {
     }
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
+        // buttons, number boxes, pickers and tick boxes: macOS wants at least 20 points and usually 28
+        s.spacing.interact_size.y = CONTROL_H;
         // menus, radio buttons, number boxes and empty fields name no size: the one of the text around them
         for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
             s.text_styles.insert(style, FontId::proportional(WIDGET_TEXT));
@@ -656,6 +667,7 @@ mod tests {
                     for (what, fg) in [("ink", c.ink), ("muted", c.muted), ("primary", c.primary), ("success", c.success), ("danger", c.danger), ("amber_text", c.amber_text), ("blue_text", c.blue_text)] {
                         check(what, fg, bg, 4.5);
                     }
+                    check("field_border", c.field_border, bg, 3.0);
                     for (what, fg) in [("selected", c.selected), ("glyph_amber", c.glyph_amber), ("glyph_green", c.glyph_green), ("glyph_blue", c.glyph_blue)] {
                         check(what, fg, bg, 3.0);
                     }
@@ -665,10 +677,18 @@ mod tests {
                 check("amber_text on tile_amber", c.amber_text, c.tile_amber, 4.5);
                 check("glyph_amber on tile_amber", c.glyph_amber, c.tile_amber, 3.0);
                 check("toast", c.toast_text, c.toast_bg, 4.5);
+                // `faint` is for decoration and disabled things, so it has no floor here; `ui_tests` checks that no
+                // line to read is painted with it. The Run viewer has a palette of its own.
+                let viewer = crate::rundash::palette::Palette::new(dark, tint);
+                for bg in [viewer.bg, viewer.card, viewer.inset] {
+                    check("Run viewer muted", viewer.muted, bg, 4.5);
+                }
+                check("Run viewer line", viewer.line, viewer.card, 3.0);
+                for bg in [viewer.card, viewer.inset] {
+                    check("Run viewer field_border", viewer.field_border, bg, 3.0);
+                }
                 for (what, bg) in [("accent_fill", c.accent_fill), ("accent_hover", c.accent_hover), ("danger_fill", c.danger_fill), ("danger_hover", c.danger_hover)] {
-                    // Known: the hovered red button of dark Violet is at 4.38:1, a shade from before the other tints.
-                    let least = if (tint, dark, what) == (Tint::Violet, true, "danger_hover") { 4.3 } else { 4.5 };
-                    check(what, ON_ACCENT, bg, least);
+                    check(what, ON_ACCENT, bg, 4.5);
                 }
             }
         }

@@ -226,7 +226,7 @@ fn main() -> eframe::Result {
             .and_then(|src| importer::import_python(&src, Some(path)));
         match result {
             Ok(imp) => {
-                let plan = export::plan(&imp.graph, &imp.name, std::path::Path::new("."));
+                let plan = export::export_plan(&imp.graph, &imp.name, std::path::Path::new("."));
                 eprintln!("{} ({})", plan.path.display(), plan.note);
                 print!("{}", plan.code);
                 return Ok(());

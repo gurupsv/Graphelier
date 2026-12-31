@@ -97,6 +97,11 @@ pub fn timeline_view(ui: &mut Ui, area: Rect, run: &RunState, name_of: &dyn Fn(&
             }
             // hover and click
             let resp = ui.interact(lane_rect, ui.scope_id().with(("lane", i)), Sense::click());
+            crate::app::describe(&resp, egui::Role::Button, &format!("{name} on the timeline: open its last run in the log"), None);
+            // from the keyboard there is no bar to point at
+            if resp.clicked() && resp.interact_pointer_pos().is_none() {
+                pick = lane.bars.last().map(|b| (b.group, lane.ident.clone()));
+            }
             if let Some(pos) = resp.hover_pos().filter(|q| q.x >= plot.left() - 4.0) {
                 let on_bar = lane.bars.iter().find(|b| bar_rect(b).expand2(vec2(2.0, 3.0)).contains(pos));
                 if let Some(b) = on_bar {

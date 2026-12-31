@@ -2,6 +2,61 @@
 
 ## Not released yet
 
+- **Review changes for single files:** when a `.graphelier.json` file changes outside Graphelier while you have unsaved
+  changes, **Review changes…** now combines both sides, as it does for a project folder.
+- **History token limit:** *History token limit* on an agent or Model node (or `LLM_HISTORY_TOKENS`) trims
+  `state.messages` by size, next to the message limit.
+- **Trimming works beside parallel agents:** agents and Model nodes that write the history side by side now trim it too.
+  Exported code for such workflows has its own `messages` reducer in `State`, and a limit set on such a node is no longer
+  reported as a problem.
+- **Parallel limit:** the Workflow page (or `GRAPHLR_MAX_CONCURRENCY`) caps how many branches and fan-out copies work at
+  the same time. A limit of 1 turns off live text in runs, and Functional API workflows run without the limit. A project
+  that sets a limit needs this version's runner.
+- **Export of an unedited import is a copy of your file**, byte for byte, also for Functional API files and builders that
+  cannot be edited in place. Before, wiring lines could be rewritten, or the code appended or written anew. Export also
+  no longer offers to write a Functional API import over its own file.
+- **Guardrails also cover the saved request:** in a workflow that removes personal data, the run history keeps the
+  request with that data removed, and leaves out replies you typed to a paused run. The run itself is unchanged.
+- **LangSmith is off in Graphelier's runs:** `LANGSMITH_TRACING` no longer sends a run started in the app to LangSmith,
+  because prompts and tool data would arrive without secrets removed. The project's own runner and exported code are
+  unchanged.
+- **MCP sessions come back:** with *Keep one session for the run*, a server that stopped is started again at the next
+  call (the state it held is gone). A Python file exported earlier keeps the old behaviour until you export it again.
+- **Functional API picture:** tasks called inside `match` blocks or through plain helper functions now have their edges,
+  instead of being reported as never called.
+- **Bigger text:** *Large* is now the standard text size. Choose *Medium* in Settings > Appearance for the size
+  Graphelier had before; a *Medium* chosen earlier was not saved as such, so choose it again.
+- **Fields are easier to see:** text fields, drop-downs and check boxes have a darker outline in every tint.
+- **Run tab in a narrow window:** the log's buttons move to a row of their own instead of covering the tabs.
+- **Failures say so:** a failed tool step in the Run viewer reads *failed*, and a failed pass in its flow graph carries
+  a mark, not only the colour red. The hovered red button of the dark theme is easier to read.
+- **Wide fonts fit:** with Verdana or Georgia, the narrowest inspector no longer cuts off the agent's settings.
+- **MCP servers:** a remote server now needs `https://`; plain `http://` is for `localhost` and loopback addresses only.
+  Calls and *List tools* stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` sets another limit. A Python file exported
+  earlier keeps the old behaviour until you export it again.
+- **The Dev pipeline example runs as shipped:** it now comes with the `AGENTS.md` it names. A copy written by an earlier
+  version does not get the file: add one beside it.
+- **Less room for the bars.** The top of the window is two rows instead of three: workflow tabs with New, Open, Save,
+  Export and Settings; then the views and the run controls.
+- **Problems lead you to them.** Click the count in the status bar for the list, and a problem to go to its block or
+  setting. Blocks with a problem carry a warning triangle. A missing shared instructions file is counted too.
+- **State & tools** has a list of pages at the left and opens on the state schema. Variables are on the *Variables* page.
+- **Keyboard:** a ring shows which control has the focus, and `Tab` goes from the top of the window down. `Delete` and the
+  tool keys also work while a button has the focus, and not behind a dialog or menu.
+- **Screen readers:** buttons and fields have names.
+- **Easier to read:** faint text is darker, and a block's run status differs by shape as well as colour.
+- **Notices** appear at the top right of the canvas. The minimap shows only while part of the graph is out of sight.
+- **A first step on the first screen.** A new, untouched workflow offers an example, a `.py` file to open, or an agent to
+  drag in. It reports its problems from the first edit on.
+- **Inspector:** a number you have not set reads *Default* (or *Off*, *No limit*, *No expiry*) instead of 0, with the
+  variable it then comes from. *Expand* opens a prompt or code field in a large window. A long line name is shortened;
+  point at it to read it.
+- **Run tab:** the counters appear once there is a run, and *Run workflow* is outlined there, as *Send* is the main button.
+- **Controls** are a little taller and show when they are pressed. In *New workflow*, *Create project folder* looks like
+  the default it is, and *Without a folder* is now *Choose a folder later*.
+- **Arrowheads** on the canvas show which way each line goes.
+- **Long names** on a card end in an ellipsis instead of being cut mid-letter; point at the block to read them. Zoomed
+  out, a name that does not fit takes the icon's room.
 - **Retry from here** in a workflow that asks a person: the reply was lost. The run went back to the retried block and asked the same
   question again. It now goes on from the reply, also after a breakpoint.
 

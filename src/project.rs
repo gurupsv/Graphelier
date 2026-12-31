@@ -50,6 +50,7 @@ pub(crate) fn cfg_json(c: &NodeCfg) -> Value {
         ("summarize_after", num(c.summarize_after)),
         ("summarize_keep", num(c.summarize_keep)),
         ("keep_history", num(c.keep_history)),
+        ("keep_history_tokens", num(c.keep_history_tokens)),
         ("pii_types", Value::Arr(c.pii_types.iter().map(|m| string(m)).collect())),
         ("pii_strategy", string(&c.pii_strategy)),
         ("block_pattern", string(&c.block_pattern)),
@@ -129,6 +130,7 @@ pub(crate) fn cfg_from(v: &Value) -> NodeCfg {
         summarize_after: v.f("summarize_after", 0.0).clamp(0.0, 10_000_000.0) as u32,
         summarize_keep: v.f("summarize_keep", 0.0).clamp(0.0, 10_000.0) as u32,
         keep_history: v.f("keep_history", 0.0).clamp(0.0, 10_000.0) as u32,
+        keep_history_tokens: v.f("keep_history_tokens", 0.0).clamp(0.0, 10_000_000.0) as u32,
         pii_types: v.get("pii_types").map_or(&[][..], Value::arr).iter().filter_map(|m| m.str().map(str::to_string)).collect(),
         pii_strategy: v.s("pii_strategy").to_string(),
         block_pattern: v.s("block_pattern").to_string(),
@@ -236,6 +238,7 @@ pub fn to_json(g: &Graph, name: &str, workspace: &str) -> String {
                 ("default_model", string(&g.settings.default_model)),
             ]
             .into_iter()
+            .chain((g.settings.max_concurrency > 0).then(|| ("max_concurrency", num(g.settings.max_concurrency))))
             .chain(g.settings.package_tools.then(|| ("tool_source", string("package"))))
             .chain(g.settings.left_to_right.then(|| ("layout", string("left-to-right"))))
             .chain((!g.settings.version.trim().is_empty()).then(|| ("version", string(g.settings.version.trim()))))
@@ -294,6 +297,7 @@ pub fn from_json(text: &str) -> Result<Loaded, String> {
         g.settings = Settings {
             checkpointer: s.b("checkpointer"),
             recursion_limit: s.f("recursion_limit", d.recursion_limit as f64).clamp(1.0, 10_000.0) as u32,
+            max_concurrency: s.f("max_concurrency", 0.0).clamp(0.0, 10_000.0) as u32,
             description: s.s("description"),
             default_model: s.get("default_model").and_then(Value::str).map_or(d.default_model, str::to_string),
             package_tools: s.s("tool_source") == "package",
@@ -426,6 +430,7 @@ mod tests {
             c.use_history = true;
             c.context_keys = vec!["priority".into(), "summary".into()];
             c.keep_tool_results = 6;
+            c.keep_history_tokens = 900;
             c.clear_after = 30_000;
             c.retry = 3;
             c.pause_before = true;
@@ -440,7 +445,7 @@ mod tests {
             ..Default::default()
         });
         g.state_fields.push(("topic".into(), "str".into()));
-        g.settings = Settings { checkpointer: true, recursion_limit: 40, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true, version: "1.2.0".into(), chat_input: "topic".into(), chat_output: "topic".into(), chat_memory: "messages".into(), shared_prompt_file: "AGENTS.md".into(), shared_prompt: "Be brief.\nUse tabs.".into() };
+        g.settings = Settings { checkpointer: true, recursion_limit: 40, max_concurrency: 3, description: "demo".into(), default_model: "$LLM_MODEL".into(), package_tools: true, left_to_right: true, version: "1.2.0".into(), chat_input: "topic".into(), chat_output: "topic".into(), chat_memory: "messages".into(), shared_prompt_file: "AGENTS.md".into(), shared_prompt: "Be brief.\nUse tabs.".into() };
         g.env = vec![env::EnvVar::new("OPENAI_BASE_URL", "http://localhost:8000/v1", false), env::EnvVar::new("OPENAI_API_KEY", "sk-secret", true)];
         g
     }

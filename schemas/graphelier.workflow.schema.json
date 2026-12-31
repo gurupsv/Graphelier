@@ -19,6 +19,7 @@
       "properties": {
         "checkpointer": { "type": "boolean", "description": "Compile with an in-memory checkpointer (needed for human input and pauses)." },
         "recursion_limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most steps a run may take; guards loops." },
+        "max_concurrency": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Most tasks of a run at the same time. Absent: GRAPHLR_MAX_CONCURRENCY, and no limit without it." },
         "description": { "$ref": "#/$defs/text" },
         "tool_source": { "enum": ["embed", "package"], "description": "package: tools that came from the tool library are imported from the graphelier_tools package instead of being written into the code. Default (absent): embed." },
         "layout": { "enum": ["top-to-bottom", "left-to-right"], "description": "Which way the canvas flows. Drawing only. Default (absent): top-to-bottom." },
@@ -96,7 +97,7 @@
     },
     "mcp_servers": {
       "type": "array",
-      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. GRAPHLR_MCP_TIMEOUT (seconds) limits how long a server may take to list its tools or answer a call; unset, there is no limit.",
+      "description": "MCP servers agents take tools from: an agent's tools entry \"mcp:<name>\" enables every tool of the server (or those in its tools list). Needs langchain-mcp-adapters. Secrets stay in the environment: env names variables, a header value may contain $VAR. Remote MCP HTTP URLs require HTTPS; plain HTTP is allowed only for localhost or a loopback address. MCP calls and tool listing time out after 60 seconds by default; GRAPHLR_MCP_TIMEOUT sets a positive timeout in seconds.",
       "items": {
         "type": "object",
         "required": ["name", "transport"],
@@ -107,7 +108,7 @@
           "command": { "type": "string", "description": "stdio: the program to start." },
           "args": { "type": "array", "items": { "type": "string" } },
           "env": { "type": "array", "items": { "type": "string" }, "description": "stdio: names of environment variables passed on to the server." },
-          "url": { "type": "string", "description": "http: the streamable HTTP endpoint." },
+          "url": { "type": "string", "description": "http: the streamable HTTP endpoint. Remote servers require HTTPS; plain HTTP is only for localhost or loopback IP addresses." },
           "headers": {
             "type": "array",
             "items": {
@@ -179,6 +180,7 @@
         "output_key": { "type": "string" },
         "use_history": { "type": "boolean" },
         "keep_history": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "messages kept in the shared history; 0 = LLM_HISTORY_MESSAGES, else all" },
+        "keep_history_tokens": { "type": "integer", "minimum": 0, "maximum": 10000000, "description": "approximate tokens kept in the shared history, the latest message always; 0 = LLM_HISTORY_TOKENS, else no limit" },
         "resume": { "type": "boolean", "description": "continue the agent's own earlier conversation (state key <ident>_conversation) on a later visit" },
         "context_keys": { "type": "array", "items": { "type": "string" } },
         "keep_tool_results": { "type": "integer", "minimum": 0, "maximum": 200, "description": "0 = LLM_KEEP_TOOL_RESULTS, else off; LLM_CLEAR_TOOL_INPUTS=1 also clears the arguments of those calls" },

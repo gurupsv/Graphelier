@@ -23,7 +23,7 @@ workflow can run without Graphelier later.
 3. Drag from the output port of the agent to the input port of **End**.
 
 Each arrow is a step the run follows. Graphelier checks the graph as you draw. If the status bar at the bottom reports
-an unconnected output, check the arrows.
+an issue, such as an unconnected output, click the count to see which block it is about.
 
 ## 3. Configure the agent
 

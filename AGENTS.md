@@ -56,7 +56,7 @@ Running user code:
 Code:
 * Keep `unsafe` out. No `unwrap()` on user-derived data: the importer and exporter degrade with a warning or an `Err`,
   never panic. Unsupported input produces a warning, never a silent drop.
-* An untouched imported graph exports **byte-identically**.
+* An untouched imported graph exports **byte-identically** (a converted custom workflow class is the one exception).
 * Node ids are never reused or renumbered.
 * Changing a `Kind::label()` breaks round-tripping of previously exported files.
 * Open graphs through `App::open_graph`, never by assigning `self.graph`. A new per-workflow field goes in `Doc`,
@@ -66,7 +66,7 @@ Code:
 Configuration comes from the environment, never from hardcoded defaults. For every new knob:
 1. It has an environment variable (`LLM_*` for models and agents, `GRAPHLR_<TOOL>_*` for tools).
 2. Precedence: the node's setting, then the variable, then nothing (the provider's own default).
-3. Only tool output budgets may have a fallback (`env_limit`).
+3. Only tool output budgets (`env_limit`) and the MCP time limit (`GRAPHLR_MCP_TIMEOUT`, 60 s) may have a fallback.
 4. The generator and `tools/graphelier_run.py` follow the same rule with the same error text, with a test for both.
 5. Make it findable: `env::PRESETS`, an inspector hint, the schema description, a row in `docs/reference/environment.md`.
 

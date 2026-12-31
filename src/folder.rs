@@ -8,7 +8,7 @@
 //!
 //! A workflow kept in a single `*.graphelier.json` is bound by `App::file` instead and watched the same way.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -20,7 +20,7 @@ use crate::ci::{self, Extras};
 use crate::convert;
 use crate::icons::{self, Icon};
 use crate::merge::{Kind as ChangeKind, Merge, Side};
-use crate::model::Graph;
+use crate::model::{Graph, NodeId};
 use crate::project::Loaded;
 use crate::projectdir::{self, Files, WriteReport};
 use crate::runtime;
@@ -104,12 +104,14 @@ pub struct WorkflowFile {
     seen: Result<String, String>,
     stamp: FileStamp,
     checked: f64,
+    /// The comparison of this tab with the file, while the user is choosing.
+    merge: Option<Merge>,
 }
 
 impl WorkflowFile {
     pub fn new(path: PathBuf, text: String) -> WorkflowFile {
         let stamp = file_stamp(&path);
-        WorkflowFile { path, seen: Ok(text), stamp, checked: f64::NEG_INFINITY }
+        WorkflowFile { path, seen: Ok(text), stamp, checked: f64::NEG_INFINITY, merge: None }
     }
 
     fn name(&self) -> String {
@@ -119,10 +121,45 @@ impl WorkflowFile {
     /// Read the file as a workflow; also its text.
     fn load(&self) -> Result<(Loaded, String), String> {
         let text = read_now(&self.path)?;
-        let mut l = crate::project::from_json(&text)?;
-        l.graph.base_dir = self.path.parent().map(Path::to_path_buf);
-        Ok((l, text))
+        Ok((self.parse(&text)?, text))
     }
+
+    fn parse(&self, text: &str) -> Result<Loaded, String> {
+        let mut l = crate::project::from_json(text)?;
+        l.graph.base_dir = self.path.parent().map(Path::to_path_buf);
+        Ok(l)
+    }
+}
+
+/// Give a combined single-file workflow the node ids it had. It was put together as a project folder, which numbers
+/// its nodes afresh. `base` is what was last seen of the file, `mine` this tab's graph and `theirs` the one on disk.
+fn restore_ids(merged: &mut Graph, base: &Graph, mine: &Graph, theirs: &Graph) {
+    let keyed = |g: &Graph| -> HashMap<String, (NodeId, String)> {
+        projectdir::node_keys(g).into_iter().zip(g.nodes.iter().map(|n| (n.id, n.ident.clone()))).collect()
+    };
+    let (ours, disk) = (keyed(mine), keyed(theirs));
+    let before: HashSet<NodeId> = base.nodes.iter().map(|n| n.id).collect();
+    let used = mine.last_id();
+    let mut next = used.max(theirs.last_id());
+    let mut taken = HashSet::new();
+    // This tab's nodes first: the selection and undo know them by these ids.
+    let mut ids: Vec<Option<NodeId>> = merged.nodes.iter().map(|n| ours.get(&n.ident).map(|x| x.0).filter(|id| taken.insert(*id))).collect();
+    for (slot, n) in ids.iter_mut().zip(&merged.nodes) {
+        if slot.is_none() {
+            // The disk's id, unless this tab once gave it to a node it has since removed.
+            let theirs = disk.get(&n.ident).map(|x| x.0).filter(|id| (before.contains(id) || *id > used) && taken.insert(*id));
+            *slot = Some(theirs.unwrap_or_else(|| {
+                next += 1;
+                next
+            }));
+        }
+    }
+    for n in &mut merged.nodes {
+        if let Some((_, ident)) = ours.get(&n.ident).or_else(|| disk.get(&n.ident)) {
+            n.ident = ident.clone();
+        }
+    }
+    merged.set_ids(&ids.into_iter().flatten().collect::<Vec<_>>(), used);
 }
 
 /// What the top bar's Open and Export buttons offer.
@@ -720,6 +757,9 @@ impl App {
         let Some(f) = self.file.as_ref().filter(|f| f.path == path && f.path.exists()) else { return true };
         if read_now(path) == f.seen {
             self.external = None;
+            if let Some(f) = self.file.as_mut() {
+                f.merge = None;
+            }
             return true;
         }
         let name = f.name();
@@ -789,6 +829,7 @@ impl App {
         if let (None, Some(f)) = (&self.folder, &mut self.file) {
             f.seen = read_now(&f.path);
             f.stamp = file_stamp(&f.path);
+            f.merge = None;
             self.external = None;
             self.unsaved = true; // this tab and the disk differ
             return;
@@ -805,8 +846,20 @@ impl App {
         self.unsaved = true; // this tab and the disk differ
     }
 
+    /// The comparison the user is working through, of a project folder or of a single file.
+    fn merge_mut(&mut self) -> Option<&mut Merge> {
+        match (&mut self.folder, &mut self.file) {
+            (Some(f), _) => f.merge.as_mut(),
+            (None, f) => f.as_mut()?.merge.as_mut(),
+        }
+    }
+
     /// "Review changes…": compare this tab's version of every file with the disk, change by change (`Folder::merge`).
+    /// A single file is compared as the parts a project folder would hold.
     pub fn open_merge(&mut self, now: f64) {
+        if self.folder.is_none() {
+            return self.open_file_merge(now);
+        }
         if let Some(f) = self.folder.as_mut() {
             f.follow_names();
             self.project_path = Some(f.manifest());
@@ -830,6 +883,9 @@ impl App {
     /// "Apply": the files with every change taken from the side the user chose become the open workflow. They are not
     /// written: the tab shows as having unsaved changes whenever the result differs from the disk, and Save writes it.
     pub fn apply_merge(&mut self, now: f64) {
+        if self.folder.is_none() {
+            return self.apply_file_merge(now);
+        }
         let Some((dir, m)) = self.folder.as_ref().and_then(|f| f.merge.clone().map(|m| (f.dir.clone(), m))) else { return };
         let Some(result) = m.result() else { return };
         let disk = match projectdir::read_dir(&dir) {
@@ -860,7 +916,69 @@ impl App {
         f.baseline = disk.files;
         f.failed = None;
         f.merge = None;
-        self.take_loaded(merged.loaded);
+        self.merged(merged.loaded, unsaved, (mine_n, theirs_n), "the files", now);
+    }
+
+    fn open_file_merge(&mut self, now: f64) {
+        let Some(f) = self.file.as_ref() else { return };
+        let compared = f.seen.as_deref().map_err(String::clone).and_then(|seen| {
+            let (base, disk) = (f.parse(seen)?, f.load()?.0);
+            let parts = |l: &Loaded| projectdir::parts(&l.graph, &l.name, l.workspace.as_deref().unwrap_or(&self.workspace));
+            let mine = projectdir::parts(&self.graph, &self.workflow_name, &self.workspace)?;
+            Ok(Merge::new(&parts(&base)?, &mine, &parts(&disk)?))
+        });
+        match compared {
+            Ok(m) => {
+                if let Some(f) = self.file.as_mut() {
+                    f.merge = Some(m);
+                }
+            }
+            Err(e) => self.show_toast(format!("Couldn't compare: {e}"), now),
+        }
+    }
+
+    fn apply_file_merge(&mut self, now: f64) {
+        let Some(f) = self.file.as_ref() else { return };
+        let Some(m) = f.merge.as_ref() else { return };
+        let Some(result) = m.result() else { return };
+        let read = f.load().and_then(|(disk, text)| {
+            let theirs = projectdir::parts(&disk.graph, &disk.name, disk.workspace.as_deref().unwrap_or(&self.workspace))?;
+            Ok((disk, text, theirs))
+        });
+        let (disk, text, theirs) = match read {
+            Ok(r) => r,
+            Err(e) => return self.show_toast(format!("Couldn't read {}: {e}", f.name()), now),
+        };
+        if theirs != m.theirs {
+            self.open_merge(now);
+            return self.show_toast("The file changed on disk again while you were choosing: the comparison is up to date, check it once more", now);
+        }
+        let (taken, unsaved) = (m.taken(), result != theirs);
+        let mut merged = match projectdir::from_files(&mut |p| Ok(result.get(p).cloned())) {
+            Ok(o) => o.loaded,
+            Err(e) => {
+                if let Some(m) = self.merge_mut() {
+                    m.error = Some(format!("The combined changes do not load: {e}. Choose differently."));
+                }
+                return;
+            }
+        };
+        merged.graph.base_dir = f.path.parent().map(Path::to_path_buf);
+        // what was compared against loaded then, so it loads now
+        if let Some(base) = f.seen.as_ref().ok().and_then(|seen| f.parse(seen).ok()) {
+            restore_ids(&mut merged.graph, &base.graph, &self.graph, &disk.graph);
+        }
+        if let Some(f) = self.file.as_mut() {
+            f.stamp = file_stamp(&f.path);
+            f.seen = Ok(text);
+            f.merge = None;
+        }
+        self.merged(merged, unsaved, taken, "the file", now);
+    }
+
+    /// Make the result of a comparison the open workflow. `disk` is what Save would write over.
+    fn merged(&mut self, loaded: Loaded, unsaved: bool, (mine_n, theirs_n): (usize, usize), disk: &str, now: f64) {
+        self.take_loaded(loaded);
         self.external = None;
         if unsaved {
             self.mark_dirty(now);
@@ -869,7 +987,7 @@ impl App {
             self.last_edit = None;
         }
         let msg = match (mine_n, theirs_n, unsaved) {
-            (_, 0, _) => "Kept your version of everything: Save writes it over the files on disk".to_string(),
+            (_, 0, _) => format!("Kept your version of everything: Save writes it over {disk} on disk"),
             (0, n, false) => format!("Took {n} change{} from disk", if n == 1 { "" } else { "s" }),
             (a, b, _) => format!("Combined {a} of your changes with {b} from disk: Save writes the result"),
         };
@@ -879,6 +997,9 @@ impl App {
     /// Close the comparison and go back to the question.
     pub fn close_merge(&mut self) {
         if let Some(f) = self.folder.as_mut() {
+            f.merge = None;
+        }
+        if let Some(f) = self.file.as_mut() {
             f.merge = None;
         }
     }
@@ -1021,16 +1142,16 @@ impl App {
             ui.set_width(480.0);
             ui.label(RichText::new("New workflow").size(16.0).strong().semi(ui));
             ui.add_space(8.0);
-            ui.label("Name");
-            let name = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
+            let caption = ui.label("Name");
+            let name = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY)).labelled_by(caption.id);
             if d.first {
                 name.request_focus();
                 d.first = false;
             }
             ui.add_space(6.0);
-            ui.label("Create it in");
+            let caption = ui.label("Create it in");
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut d.location).desired_width(370.0));
+                ui.add(egui::TextEdit::singleline(&mut d.location).desired_width(370.0)).labelled_by(caption.id);
                 if ui.button("Browse…").clicked() {
                     act = Some(Do::Browse);
                 }
@@ -1049,13 +1170,14 @@ impl App {
             };
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(target.is_ok(), egui::Button::new("Create project folder")).clicked() {
+                // filled, as the default: it is what Enter does
+                if ui.add_enabled_ui(target.is_ok(), |ui| crate::ui_kit::button(ui, "Create project folder", true, false)).inner {
                     act = Some(Do::Create);
                 }
-                if ui.button("Without a folder").on_hover_text("An untitled workflow; choose a folder when you save").clicked() {
+                if crate::ui_kit::button(ui, "Choose a folder later", false, false) {
                     act = Some(Do::Plain);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::ui_kit::button(ui, "Cancel", false, false) {
                     act = Some(Do::Cancel);
                 }
             });
@@ -1148,7 +1270,7 @@ impl App {
             self.external = None; // nothing to compare with
             return;
         }
-        if self.folder.as_ref().is_some_and(|f| f.merge.is_some()) {
+        if self.merge_mut().is_some() {
             return self.merge_dialog(ui, now);
         }
         #[derive(PartialEq)]
@@ -1188,8 +1310,8 @@ impl App {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                // The comparison works on the files of a project folder.
-                if !single && ui.button("Review changes…").on_hover_text("See what differs, change by change, and choose which version each one keeps").clicked() {
+                // An imported graph cannot be written as parts to compare, and the file does not hold its Python.
+                if !imported && ui.button("Review changes…").on_hover_text("See what differs, change by change, and choose which version each one keeps").clicked() {
                     act = Some(Do::Review);
                 }
                 if ui.button("Reload from disk").on_hover_text(reload_tip).clicked() {
@@ -1215,7 +1337,8 @@ impl App {
             Apply,
             Back,
         }
-        let Some(m) = self.folder.as_mut().and_then(|f| f.merge.as_mut()) else { return };
+        let single = self.folder.is_none();
+        let Some(m) = self.merge_mut() else { return };
         let mut act = None;
         let screen = ui.ctx().content_rect().size();
         let (w, h) = ((screen.x - 80.0).clamp(480.0, 1000.0), (screen.y - 120.0).clamp(300.0, 760.0));
@@ -1223,6 +1346,9 @@ impl App {
             ui.set_width(w);
             ui.label(RichText::new("Choose what each change keeps").size(16.0).strong().semi(ui));
             ui.add_space(2.0);
+            if single {
+                ui.label(RichText::new("The file is shown in parts, as a project folder would hold it.").color(crate::theme::pal().muted));
+            }
             let (shown, open) = (m.shown(), m.unresolved());
             let (a, b) = m.taken();
             ui.label(
@@ -1795,6 +1921,91 @@ mod tests {
         app.toast = None;
         app.watch_file(5.0, true);
         assert!(app.toast.is_none() && app.external.is_none());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Change the step limit in the file, as another program would.
+    fn set_single_limit_on_disk(path: &Path, to: u32) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let edited = text.replace("\"recursion_limit\": 25", &format!("\"recursion_limit\": {to}"));
+        assert_ne!(text, edited);
+        std::fs::write(path, edited).unwrap();
+    }
+
+    #[test]
+    fn changes_of_a_single_file_are_reviewed_and_combined_with_the_ids_kept() {
+        let (mut app, path) = single_file("file-merge");
+        // a gap in the ids, and two nodes a folder would refuse to tell apart
+        let gone = app.graph.add_node(Kind::Agent, egui::pos2(0.0, 0.0));
+        app.graph.remove_node(gone);
+        let second = app.graph.add_node(Kind::Agent, egui::pos2(600.0, 200.0));
+        let first = app.graph.nodes.iter().find(|n| n.kind == Kind::Agent).unwrap().id;
+        let ident = app.graph.node(first).unwrap().ident.clone();
+        app.graph.node_mut(second).unwrap().ident = ident.clone();
+        app.save_project(false, 1.0);
+        let ids: Vec<_> = app.graph.nodes.iter().map(|n| n.id).collect();
+
+        set_prompt(&mut app, "Mine, edited in Graphelier.\nSecond line.", 2.0);
+        set_single_limit_on_disk(&path, 40);
+        app.watch_file(10.0, true);
+        assert!(app.external.is_some());
+        app.open_merge(11.0);
+        let m = app.file.as_ref().unwrap().merge.as_ref().unwrap_or_else(|| panic!("{}", toast(&app)));
+        // a prompt of two lines is a file of its own: that file and the line that names it are this tab's
+        assert_eq!((m.unresolved(), m.taken()), (0, (2, 1)), "the prompt from this tab, the limit from disk");
+
+        app.apply_merge(12.0);
+        assert_eq!(agent_prompt(&app), "Mine, edited in Graphelier.\nSecond line.");
+        assert_eq!(app.graph.settings.recursion_limit, 40);
+        assert_eq!(app.graph.nodes.iter().map(|n| n.id).collect::<Vec<_>>(), ids, "no node is renumbered");
+        assert_eq!(app.graph.node(second).unwrap().ident, ident, "the number added for the comparison is taken off");
+        assert!(app.graph.add_node(Kind::Agent, egui::pos2(0.0, 0.0)) > second.max(gone), "ids are not used again");
+        assert!(app.unsaved && app.external.is_none() && app.file.as_ref().unwrap().merge.is_none());
+        app.watch_file(13.0, true);
+        assert!(app.external.is_none(), "the disk is what was last seen now");
+        app.save_project(false, 14.0);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!app.unsaved && saved.contains("\"recursion_limit\": 40") && saved.contains("Mine, edited"), "{}", toast(&app));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_review_of_a_single_file_is_made_again_when_the_file_changes_meanwhile() {
+        let (mut app, path) = single_file("file-merge-again");
+        set_prompt(&mut app, "Mine.", 1.0);
+        set_prompt_on_disk(&path, "You are careful.", "Theirs.");
+        app.watch_file(10.0, true);
+        app.open_merge(11.0);
+        assert_eq!(app.file.as_ref().unwrap().merge.as_ref().unwrap().unresolved(), 1);
+        app.file.as_mut().unwrap().merge.as_mut().unwrap().set_all(Side::Theirs);
+        set_prompt_on_disk(&path, "Theirs.", "Theirs, once more.");
+        app.apply_merge(12.0);
+        assert_eq!(agent_prompt(&app), "Mine.", "nothing is taken yet");
+        assert!(toast(&app).contains("changed on disk again"), "{}", toast(&app));
+        app.file.as_mut().unwrap().merge.as_mut().unwrap().set_all(Side::Theirs);
+        app.apply_merge(13.0);
+        assert_eq!(agent_prompt(&app), "Theirs, once more.");
+        assert!(!app.unsaved && app.external.is_none(), "the tab matches the file");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_node_added_on_disk_never_gets_an_id_this_tab_has_used() {
+        let (mut app, path) = single_file("file-merge-ids");
+        let mut theirs = crate::project::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap().graph;
+        let gone = app.graph.add_node(Kind::Model, egui::pos2(0.0, 0.0));
+        app.graph.remove_node(gone);
+        set_prompt(&mut app, "Mine.", 1.0);
+        // the other program gives its new node the same id
+        let added = theirs.add_node(Kind::Merge, egui::pos2(0.0, 400.0));
+        assert_eq!(added, gone);
+        std::fs::write(&path, crate::project::to_json(&theirs, "Flow", "Workspace")).unwrap();
+        app.watch_file(10.0, true);
+        app.open_merge(11.0);
+        app.apply_merge(12.0);
+        let merge = app.graph.nodes.iter().find(|n| n.kind == Kind::Merge).unwrap_or_else(|| panic!("{}", toast(&app)));
+        assert!(merge.id > gone, "{}", merge.id);
+        assert_eq!(agent_prompt(&app), "Mine.");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

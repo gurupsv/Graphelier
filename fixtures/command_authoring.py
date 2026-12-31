@@ -18,6 +18,16 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
 
+def _max_concurrency():
+    """Most tasks of a run at the same time, from GRAPHLR_MAX_CONCURRENCY; None means no limit."""
+    raw = os.environ.get("GRAPHLR_MAX_CONCURRENCY", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"GRAPHLR_MAX_CONCURRENCY must be a whole number above 0, not {raw!r}")
+    return int(raw)
+
+
 def _fmt(template: str, state: dict) -> str:
     """Fill {state.key} placeholders from the graph state."""
     return re.sub(r"\{state\.(\w+)\}", lambda m: str(state.get(m.group(1), "")), template)
@@ -693,5 +703,5 @@ if __name__ == "__main__":
     # a thread id as the second argument continues that thread (with a durable CHECKPOINT_URL); else a new one
     thread = sys.argv[2] if len(sys.argv) > 2 else __import__("uuid").uuid4().hex
     print(f"thread id: {thread}", file=sys.stderr)
-    config = {"recursion_limit": 25, "configurable": {"thread_id": thread}}
+    config = {"recursion_limit": 25, "max_concurrency": _max_concurrency(), "configurable": {"thread_id": thread}}
     print(json.dumps(app.invoke(initial, config), indent=2, default=str))

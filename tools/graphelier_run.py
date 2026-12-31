@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 60  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 64  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -110,6 +110,7 @@ CFG_DEFAULTS = {
     "summarize_after": 0,
     "summarize_keep": 0,
     "keep_history": 0,
+    "keep_history_tokens": 0,
     "code": "",
     "updates": [],
     "llm_router": False,
@@ -163,7 +164,7 @@ CFG_DEFAULTS = {
     "pause_after": False,
     "notes": "",
 }
-SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed", "shared_prompt_file": "", "shared_prompt": ""}
+SETTINGS_DEFAULTS = {"checkpointer": False, "recursion_limit": 25, "max_concurrency": 0, "description": "", "default_model": DEFAULT_MODEL, "tool_source": "embed", "shared_prompt_file": "", "shared_prompt": ""}
 REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")  # model.rs REASONING_LEVELS
 TEXT_FIELDS = ("system_prompt", "prompt", "router_prompt", "question", "notes", "code")
 KINDS = ("start", "conditional", "merge", "end", "agent", "tool", "update_state", "human", "subgraph", "model", "tool_node")
@@ -321,6 +322,7 @@ def load_definition(arg):
     s = v.get("settings") or {}
     d.settings["checkpointer"] = s.get("checkpointer") is True
     d.settings["recursion_limit"] = max(1, min(10000, int(s.get("recursion_limit", SETTINGS_DEFAULTS["recursion_limit"]) or 1)))
+    d.settings["max_concurrency"] = max(0, min(10000, int(s.get("max_concurrency") or 0)))
     d.settings["description"] = text(s.get("description"), "settings.description")
     if isinstance(s.get("shared_prompt_file"), str):
         d.settings["shared_prompt_file"] = s["shared_prompt_file"]
@@ -400,7 +402,7 @@ def load_definition(arg):
                     cfg[k] = x
                 else:
                     d.warnings.append(f"node “{ident}”: reasoning effort “{x}” is not one of {', '.join(REASONING_LEVELS)}; the environment's is used")
-            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "keep_history", "max_model_calls", "max_tool_calls", "max_tokens"):
+            elif k in ("keep_tool_results", "clear_after", "retry", "summarize_after", "summarize_keep", "keep_history", "keep_history_tokens", "max_model_calls", "max_tool_calls", "max_tokens"):
                 lo, hi = {
                     "keep_tool_results": (0, 200),
                     "clear_after": (0, 1000000),
@@ -408,6 +410,7 @@ def load_definition(arg):
                     "summarize_after": (0, 10000000),
                     "summarize_keep": (0, 10000),
                     "keep_history": (0, 10000),
+                    "keep_history_tokens": (0, 10000000),
                     "max_model_calls": (0, 100000),
                     "max_tool_calls": (0, 100000),
                     "max_tokens": (0, 10000000),
@@ -1395,6 +1398,8 @@ def state_class(d):
             ann[k] = eval(t.strip() or "str", {"__builtins__": {n: getattr(builtins, n) for n in ("str", "int", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object")}}, ns)
         except Exception as e:  # noqa: BLE001
             raise DefinitionError(f"state field “{k}”: the type “{t}” can't be evaluated ({type(e).__name__}: {e})") from None
+    if _needs_tolerant_history(d):
+        ann["messages"] = ns["Annotated"][list[ns["AnyMessage"]], _add_messages]
     return TypedDict("State", ann, total=False)
 
 
@@ -1632,6 +1637,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         runner, user_prompt = agent_parts(n)
         beside = _history_beside(d, n)
+        by_id = _trims_by_id(d)
 
         def node(state):
             prompt = user_prompt(state)
@@ -1651,7 +1657,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 said = json.dumps(reply, ensure_ascii=False) if c["answer_fields"] else reply
                 new = [*_guard([HumanMessage(prompt)], guards), AIMessage(said)]
                 # trimming replaces the whole list, which would lose what a node running beside this one adds
-                out["messages"] = new if beside else _trim_history(state, new, c["keep_history"])
+                out["messages"] = new if beside and not by_id else _trim_history(state, new, c["keep_history"], c["keep_history_tokens"], beside)
             if c["resume"]:
                 out[conversation_key(n.ident)] = [m for m in result["messages"] if m.type != "system"]
             return {**out, **written}
@@ -1664,7 +1670,8 @@ def build_app(d, ignore_breakpoints=False, nested=()):
         c = n.cfg
         spec = d.model_of(c["model"])
         bound = tools_of(c["tools"], f"model “{n.name}”")
-        keep = -1 if _history_beside(d, n) else c["keep_history"]  # nodegen: the same
+        beside = _history_beside(d, n)
+        keep = -1 if beside and not _trims_by_id(d) else c["keep_history"]  # nodegen: the same
 
         def make(name):
             model = new_chat_model(name, c["temperature"], c["reasoning"], own_options(c))
@@ -1690,7 +1697,7 @@ def build_app(d, ignore_breakpoints=False, nested=()):
                 system = _with_shared(system, *_shared_args(d))
             prompt = _fmt(c["prompt"], state) if c["prompt"].strip() else ""
             guards = _guardrails([t.strip() for t in c["pii_types"]], c["pii_strategy"].strip(), c["block_pattern"])
-            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary())
+            return _model_step(state, llm(), system, prompt, c["output_key"].strip(), guards, keep, c["max_model_calls"], summary(), c["keep_history_tokens"], beside and keep >= 0)
 
         node.__name__ = n.ident
         return node
@@ -2100,7 +2107,7 @@ def _with_model_fallbacks(llm, make, models=()):
     return again(llm).with_fallbacks([again(make(name)) for name in names])
 
 
-def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=()) -> dict:
+def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, keep: int = 0, max_calls: int = 0, summarize=(), keep_tokens: int = 0, beside: bool = False) -> dict:
     """One model call of a drawn agent loop over state.messages. `prompt` opens a turn; coming back from the tools adds
     nothing. The reply goes into `messages` (with its tool calls) and, once it asks for no tool, into `key`.
     `max_calls` (else LLM_MAX_MODEL_CALLS) limits the calls of one turn; `summarize` (see `_summarization`) replaces
@@ -2128,10 +2135,10 @@ def _model_step(state, llm, system: str, prompt: str, key: str, guards: list, ke
         return {"messages": added}
     if keep >= 0:
         if cleared:
-            trimmed = _trim_history({}, [*history, reply], keep)
+            trimmed = _trim_history({}, [*history, reply], keep, keep_tokens)
             added = trimmed if trimmed[0].__class__.__name__ == "RemoveMessage" else added
         else:
-            added = _trim_history(state, added, keep)
+            added = _trim_history(state, added, keep, keep_tokens, beside)
     out = {"messages": added}
     if key:
         out[key] = _text(reply.content)
@@ -2194,30 +2201,60 @@ def _loop_tools(tools, ask=(), max_calls=0, writes=()):
     return run
 
 
-def _trim_history(state, new: list, keep: int = 0) -> list:
-    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages, the older
-    ones are removed. `keep` comes from the node, else LLM_HISTORY_MESSAGES; neither = keep everything. It replaces
-    the whole list, so use it on one of the agents that run side by side, not several."""
+def _add_messages(left, right):
+    """`add_messages` that lets a message be removed twice: agents side by side each trim the history they were given,
+    so both may drop the same old message."""
+    from langchain_core.messages import RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
+
+    if isinstance(right, list):
+        there = {m.id for m in left or []}
+        right = [m for m in right if not (isinstance(m, RemoveMessage) and m.id != REMOVE_ALL_MESSAGES and m.id not in there)]
+    return add_messages(left, right)
+
+
+def _trim_history(state, new: list, keep: int = 0, tokens: int = 0, beside: bool = False) -> list:
+    """The update of the shared `messages` history: `new`, and when the history would pass `keep` messages or about
+    `tokens` tokens, the older ones are removed (the latest message always stays). Each limit comes from the node, else
+    LLM_HISTORY_MESSAGES / LLM_HISTORY_TOKENS; neither = keep everything. It replaces the whole list; with `beside`
+    (another node writes the history in the same step) it removes single messages, so the others' are not lost."""
     from langchain_core.messages import RemoveMessage
     from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-    if not keep:
-        value = os.environ.get("LLM_HISTORY_MESSAGES", "").strip()
-        if not value:
-            return new
-        try:
-            keep = int(value)
-        except ValueError:
-            raise ValueError(f"LLM_HISTORY_MESSAGES must be a whole number, got {value!r}") from None
-        if keep < 0:
-            raise ValueError(f"LLM_HISTORY_MESSAGES must not be negative, got {value!r}")
-    messages = [*state.get("messages", []), *new]
-    if not keep or len(messages) <= keep:
+    limits = []
+    for name, own in (("LLM_HISTORY_MESSAGES", keep), ("LLM_HISTORY_TOKENS", tokens)):
+        value = "" if own else os.environ.get(name, "").strip()
+        if value:
+            try:
+                own = int(value)
+            except ValueError:
+                raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+            if own < 0:
+                raise ValueError(f"{name} must not be negative, got {value!r}")
+        limits.append(own)
+    keep, tokens = limits
+    if not keep and not tokens:
         return new
-    kept = messages[-keep:]
-    while kept and getattr(kept[0], "type", "") == "tool":  # a tool result without its request is refused by providers
-        kept = kept[1:]
-    return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]
+    messages = [*state.get("messages", []), *new]
+    start = max(0, len(messages) - keep) if keep else 0
+    if tokens:
+        from langchain_core.messages.utils import count_tokens_approximately
+
+        sizes = [count_tokens_approximately([m]) for m in messages[start:]]
+        dropped, total = 0, sum(sizes)
+        while dropped < len(sizes) - 1 and total > tokens:
+            total -= sizes[dropped]
+            dropped += 1
+        start += dropped
+    if not start:
+        return new
+    while start < len(messages) and getattr(messages[start], "type", "") == "tool":  # a tool result without its request is refused by providers
+        start += 1
+    if not beside:
+        return [RemoveMessage(id=REMOVE_ALL_MESSAGES), *messages[start:]]
+    old = len(messages) - len(new)
+    gone = [RemoveMessage(id=m.id) for m in messages[:min(start, old)] if getattr(m, "id", None)]
+    return [*gone, *messages[max(start, old):]]
 
 
 def _guardrails(types: list, strategy: str = "", pattern: str = "") -> list:
@@ -2485,8 +2522,56 @@ def _ask_route(llm, prompt, routes, router="", instruction="", structured=False,
     return _route(answer.get("route", ""), routes, router)
 
 
+def _mcp_url_problem(url):
+    """Why the address of an HTTP MCP server is refused, or None. The editor has the same rules with the same words
+    (`mcp::http_url_problem`)."""
+    from ipaddress import IPv6Address, ip_address
+
+    if any(c.isspace() for c in url) or "\\" in url:
+        return "the URL contains whitespace or a backslash"
+    scheme, found, rest = url.partition("://")
+    scheme = scheme.lower()
+    if not found or scheme not in ("http", "https"):
+        return "the URL must use https, or http for a loopback server"
+    authority = re.split(r"[/?#]", rest)[0]
+    if not authority or "@" in authority:
+        return "the URL needs a host and cannot contain user information"
+    if "#" in url:
+        return "the URL cannot contain a fragment"
+
+    def port(text):
+        return re.fullmatch(r"\+?0*[0-9]{1,5}", text) and 0 < int(text) <= 65535
+
+    if authority.startswith("["):
+        host, closed, tail = authority[1:].partition("]")
+        try:
+            IPv6Address(host)
+        except ValueError:
+            closed = ""
+        if not closed or "%" in host:
+            return "the URL has an invalid host"
+        if tail and not (tail.startswith(":") and port(tail[1:])):
+            return "the URL has an invalid port"
+    else:
+        host, colon, number = authority.partition(":")
+        if colon and not port(number):
+            return "the URL has an invalid port"
+    if not host or "[" in host or "]" in host or host.startswith("."):
+        return "the URL has an invalid host or port"
+    host = host.rstrip(".").lower()
+    loopback = host == "localhost" or host.endswith(".localhost")
+    try:
+        ip = ip_address(host)
+        loopback = loopback or ip.is_loopback and (ip.version == 4 or str(ip) == "::1")
+    except ValueError:
+        pass
+    if scheme == "http" and not loopback:
+        return "remote MCP URLs must use https; http is allowed only for localhost or a loopback address"
+    return None
+
+
 _MCP_LISTED = {}
-_MCP_SESSIONS = {}  # name -> (event loop on its own thread, session) of a server that keeps one session
+_MCP_SESSIONS = {}  # name -> (event loop on its own thread, session, its tools) of a server that keeps one session
 
 
 def _mcp_tools(name, server):
@@ -2494,9 +2579,11 @@ def _mcp_tools(name, server):
     synchronous nodes: each call opens a session, runs the tool and returns its text. `server`: {"transport": "stdio",
     "command", "args", "env": [names of variables passed on]} or {"transport": "http", "url", "headers": {header: value,
     $VAR read from the environment}}, and "tools": the ones to keep (empty = all). Optional: "session": one session
-    for the whole process; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
+    for the whole process, opened again after its server has stopped; "resources" / "prompts": also a tool that reads the server's resources / fills its prompts."""
     import asyncio
     import concurrent.futures
+    import math
+    import sys
     import threading
 
     try:
@@ -2506,12 +2593,12 @@ def _mcp_tools(name, server):
     from langchain_core.tools import StructuredTool
 
     def run(coro, loop=None):
-        raw = (os.environ.get("GRAPHLR_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "").strip()
+        raw = (os.environ.get("GRAPHLR_MCP_TIMEOUT") or os.environ.get("RELAY_MCP_TIMEOUT") or "60").strip()
         try:
-            seconds = float(raw) if raw else None  # unset: no timeout of our own
+            seconds = float(raw)
         except ValueError:
             seconds = 0
-        if seconds is not None and not seconds > 0:
+        if not math.isfinite(seconds) or not seconds > 0:
             coro.close()
             raise ValueError(f"MCP server {name}: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw!r}")
 
@@ -2522,7 +2609,7 @@ def _mcp_tools(name, server):
                 return await asyncio.wait_for(coro, seconds)
             except Exception as e:
                 # a client stopped by the limit may raise an error of its own instead of the timeout
-                late = seconds is not None and clock() - started >= seconds
+                late = clock() - started >= seconds
                 if not late and not isinstance(e, asyncio.TimeoutError):
                     raise
                 raise TimeoutError(f"MCP server {name} did not answer within {raw} seconds (GRAPHLR_MCP_TIMEOUT)") from None
@@ -2549,6 +2636,9 @@ def _mcp_tools(name, server):
 
     def connection():
         if server["transport"] == "http":
+            problem = _mcp_url_problem(server["url"])
+            if problem:
+                raise ValueError(f"MCP server {name}: {problem}")
             headers = {k: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: need(m.group(1)), v) for k, v in server.get("headers", {}).items()}
             return {"transport": "streamable_http", "url": server["url"], "headers": headers}
         env = {k: need(k) for k in server.get("env", [])}
@@ -2578,13 +2668,38 @@ def _mcp_tools(name, server):
                 async def opening():
                     return await asyncio.wrap_future(ready)
 
-                _MCP_SESSIONS[name] = (loop, run(opening()))
+                _MCP_SESSIONS[name] = (loop, run(opening()), {})
             return _MCP_SESSIONS[name]
+
+    def alive(loop, session):
+        """False once the kept session's server has gone. One that is only slow to answer counts as there."""
+
+        async def ping():
+            try:
+                await asyncio.wait_for(session.send_ping(), 5)
+            except asyncio.TimeoutError:
+                return True
+            except Exception as e:  # noqa: BLE001 - a closed stream, a session the server ended
+                return getattr(getattr(e, "error", None), "code", None) == -32601  # the server has no ping
+            return True
+
+        return asyncio.run_coroutine_threadsafe(ping(), loop).result()
+
+    def live():
+        """The kept session, opened again when its server has stopped since it was last used."""
+        entry = kept()
+        if alive(entry[0], entry[1]):
+            return entry
+        with _MCP_SESSIONS[""]:
+            if _MCP_SESSIONS.get(name) is entry:  # another thread may have opened the new one already
+                del _MCP_SESSIONS[name]
+                print(f"MCP server {name} stopped: opening a new session (what the old one held is gone)", file=sys.stderr, flush=True)
+        return kept()
 
     def using(make):
         """Runs `make(session)` in this server's session: the kept one, else one of its own."""
         if server.get("session"):
-            loop, session = kept()
+            loop, session, _ = live()
             return run(make(session), loop)
 
         async def once():
@@ -2600,10 +2715,22 @@ def _mcp_tools(name, server):
             _MCP_LISTED[name] = using(load_mcp_tools)
         else:
             _MCP_LISTED[name] = run(client().get_tools(server_name=name))
-    loop = kept()[0] if server.get("session") else None
+    def call(tool, args):
+        if not server.get("session"):
+            return run(tool.ainvoke(args))
+        # a listed tool is bound to the session it was listed in: take the one of the session that is open now
+        loop, session, tools = live()
+        if not tools:
+            from langchain_mcp_adapters.tools import load_mcp_tools
+
+            tools.update((t.name, t) for t in run(load_mcp_tools(session), loop))
+        if tool.name not in tools:
+            raise ValueError(f"MCP server {name}: it no longer has the tool {tool.name!r}")
+        return run(tools[tool.name].ainvoke(args), loop)
+
     keep = set(server.get("tools") or [])
     out = [
-        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(run(t.ainvoke(kw), loop)))(t))
+        StructuredTool(name=t.name, description=t.description or t.name, args_schema=t.args_schema, func=(lambda t: lambda **kw: text(call(t, kw)))(t))
         for t in _MCP_LISTED[name]
         if not keep or t.name in keep
     ]
@@ -3128,6 +3255,18 @@ def _history_beside(d, n):
     return any(k == "messages" and i in (a, b) for k, a, b in _side_by_side(d))
 
 
+def _trims_by_id(d):
+    """model::Graph::trims_beside_by_id: nodes writing the history side by side may trim it by removing single messages:
+    with the standard `messages` field, and no subgraph writing it beside them."""
+    return any(k == "messages" and t == MESSAGES_TYPE for k, t in all_state_fields(d)) and not any(n.kind == "subgraph" and _history_beside(d, n) for n in d.nodes)
+
+
+def _needs_tolerant_history(d):
+    """model::Graph::needs_tolerant_history: some node that can trim writes the history beside another."""
+    trims = lambda n: n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])
+    return _trims_by_id(d) and any(trims(n) and _history_beside(d, n) for n in d.nodes)
+
+
 def parallel_write_problems(d):
     """model::Graph::parallel_write_issues: two nodes side by side that write one key without a reducer (LangGraph's
     InvalidUpdateError), and a node that trims the history while another writes it. The same messages."""
@@ -3135,9 +3274,9 @@ def parallel_write_problems(d):
     reduced = lambda k: any(f == k and has_reducer(t) for f, t in types)  # noqa: E731
     out = []
     for n in d.nodes:
-        keep = n.cfg["keep_history"]
-        if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n):
-            out.append(f"{n.name}: keeps at most {keep} messages but writes the history beside another node, so trimming would lose messages: set it on a node that runs alone")
+        keep = n.cfg["keep_history"] or n.cfg["keep_history_tokens"]
+        if keep > 0 and (n.kind == "model" or (n.kind == "agent" and n.cfg["use_history"])) and _history_beside(d, n) and not _trims_by_id(d):
+            out.append(f"{n.name}: limits the history but writes it beside another node, so trimming would lose messages: set the limit on a node that runs alone")
         if n.kind == "model" and n.cfg["summarize_after"] > 0 and _history_beside(d, n):
             out.append(f"{n.name}: summarises the history beside another node, so messages would be lost: set it on a node that runs alone")
     for k, a, b in _side_by_side(d):
@@ -3343,6 +3482,10 @@ def problems_of(d, check_env=True):
                 out.append(f"MCP server “{nm}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{var}}})")
         if _url_secret(m["url"]):
             out.append(f"MCP server “{nm}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)")
+        if m["transport"] == "http" and m["url"].strip():
+            problem = _mcp_url_problem(m["url"])
+            if problem:
+                out.append(f"MCP server “{nm}”: {problem}")
     names = []
     for v in d.env:
         nm = v["name"].strip()
@@ -3393,6 +3536,27 @@ def env_notes(d):
 
 
 PII_TYPES = ("email", "credit_card", "ip", "mac_address", "url")  # model::PII_TYPES
+
+
+def _max_concurrency():
+    """Most tasks of a run at the same time, from GRAPHLR_MAX_CONCURRENCY; None means no limit."""
+    raw = os.environ.get("GRAPHLR_MAX_CONCURRENCY", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"GRAPHLR_MAX_CONCURRENCY must be a whole number above 0, not {raw!r}")
+    return int(raw)
+
+
+def _stream_modes(limit, modes):
+    """The modes a sync `stream()` can ask for when at most `limit` tasks may run at once. LangGraph waits for `custom`
+    and `messages` output on one of those workers, so with a limit of 1 the run would never move."""
+    if limit != 1:
+        return modes
+    left = [m for m in modes if m not in ("custom", "messages")]
+    if left != modes:
+        print("A parallel limit of 1 turns off live text and the events nodes publish: LangGraph cannot stream them with one worker.", file=sys.stderr, flush=True)
+    return left
 
 
 def _pii_redactors(types):
@@ -4331,7 +4495,7 @@ def cmd_run(args):
         thread = args.thread_id or (uuid.uuid4().hex if durable else "graphelier")
         if durable:
             rep.say(f"thread id: {thread}", always=True)
-        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "configurable": {"thread_id": thread}}
+        config = {"recursion_limit": args.recursion_limit or d.settings["recursion_limit"], "max_concurrency": d.settings["max_concurrency"] or _max_concurrency(), "configurable": {"thread_id": thread}}
         callbacks = langfuse_callbacks(rep.scrub)
         try:
             callbacks.append(make_tracer())
@@ -4345,11 +4509,12 @@ def cmd_run(args):
         cmd, last = state_in, state_in
         if args.resume:
             cmd, last = resume_command(app, config, thread)
+        modes = _stream_modes(config["max_concurrency"], ["updates", "values", "custom"])
         while True:
             found = []
             if cmd is RESUME_ASK:  # resuming a run that stopped at a question: answer it first
                 found, cmd = [None], None
-            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=["updates", "values", "custom"])):
+            for mode, chunk in (() if found else app.stream(cmd, config, stream_mode=modes)):
                 if mode == "values":
                     last = chunk
                     continue

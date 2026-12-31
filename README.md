@@ -86,7 +86,7 @@ pip install langgraph langchain langchain-anthropic
 (`Ctrl/Cmd+Enter`). The **Run** tab shows each step as it happens. If WeatherHelper is not listed and you have the
 source, use **Folder…** and pick `workflows/WeatherHelper`.
 
-**4. Use a real model.** Open **State & tools > Environment** and add your provider's key, such as `ANTHROPIC_API_KEY`, under
+**4. Use a real model.** Open **State & tools > Variables** and add your provider's key, such as `ANTHROPIC_API_KEY`, under
 *Global*. Then switch to **Live** and run again.
 
 To open your own LangGraph file instead, click **Open** and choose **File…**, or drop the file on the window.
@@ -142,8 +142,8 @@ not take the editor down.
 | Postgres checkpoints | Tested against PostgreSQL 18 |
 | LangGraph Server | `langgraph dev` and `langgraph build` tested; a built image needs a LangGraph license to start |
 
-Not available yet: long-term memory, MCP servers that need an OAuth sign-in, a limit on parallel branches, and branching off
-from a saved run. Icons are temporary.
+Not available yet: long-term memory, MCP servers that need an OAuth sign-in, and branching off from a saved run. Icons are
+temporary.
 
 Graphelier was called Relay before. If you used it under that name, read the [release notes](CHANGELOG.md) before you
 update. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).

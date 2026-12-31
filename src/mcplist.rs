@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::json;
@@ -19,16 +20,23 @@ tools = graphelier_run._mcp_tools(sys.argv[2], ast.literal_eval(sys.argv[3]))
 print(json.dumps([[t.name, (t.description or "").strip().split("\n")[0]] for t in tools]))
 "#;
 
+const DEFAULT_TIMEOUT_SECONDS: f64 = 60.0;
+const MAX_STDOUT_BYTES: usize = 1_000_000;
+const MAX_STDERR_BYTES: usize = 64_000;
+
 /// `(name, first line of its description)` of each tool, or why they could not be listed.
 pub type Tools = Result<Vec<(String, String)>, String>;
 
 pub struct Listing {
     /// The server it was asked about (without its tool filter), so an edited server does not show another's tools.
     pub key: String,
+    name: String,
     pub result: Option<Tools>,
     child: Child,
-    rx: Receiver<(String, String)>,
+    rx: Receiver<(String, String, bool)>,
     scrub: Scrubber,
+    deadline: Instant,
+    timeout_seconds: f64,
 }
 
 impl Drop for Listing {
@@ -47,11 +55,31 @@ pub fn key(server: &McpServer) -> String {
 }
 
 fn start(python: &str, server: &McpServer, env: &[(String, String)], scrub: Scrubber) -> Result<Listing, String> {
+    start_script(python, SCRIPT, server, env, scrub)
+}
+
+/// [`start`] with the script given, so that a test can stand in a command that never answers.
+fn start_script(python: &str, script: &str, server: &McpServer, env: &[(String, String)], scrub: Scrubber) -> Result<Listing, String> {
+    let raw_timeout = env
+        .iter()
+        .find(|(name, value)| name == "GRAPHLR_MCP_TIMEOUT" && !value.trim().is_empty())
+        .or_else(|| env.iter().find(|(name, value)| name == "RELAY_MCP_TIMEOUT" && !value.trim().is_empty()))
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var("GRAPHLR_MCP_TIMEOUT").ok().filter(|v| !v.trim().is_empty()))
+        .or_else(|| std::env::var("RELAY_MCP_TIMEOUT").ok().filter(|v| !v.trim().is_empty()))
+        .unwrap_or_else(|| DEFAULT_TIMEOUT_SECONDS.to_string());
+    let seconds = raw_timeout.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| format!("MCP server {}: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw_timeout:?}", server.name))?;
+    let timeout = Duration::try_from_secs_f64(seconds)
+        .map_err(|_| format!("MCP server {}: GRAPHLR_MCP_TIMEOUT is too large", server.name))?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| format!("MCP server {}: GRAPHLR_MCP_TIMEOUT is too large", server.name))?;
     crate::runner::script_path()?; // the helper imports the runtime, which only a run would have written
     let dir = crate::runner::script_dir()?;
     let all = McpServer { tools: vec![], resources: false, prompts: false, keep_session: false, ..server.clone() };
     let mut child = Command::new(python)
-        .args(["-c", SCRIPT])
+        .args(["-c", script])
         .arg(&dir)
         .arg(&all.name)
         .arg(all.py())
@@ -67,23 +95,31 @@ fn start(python: &str, server: &McpServer, env: &[(String, String)], scrub: Scru
     std::thread::spawn(move || {
         // stderr on a thread of its own: a chatty server must not block on a full pipe
         let errors = std::thread::spawn(move || {
-            let mut s = String::new();
             if let Some(mut e) = err {
-                let _ = e.read_to_string(&mut s);
+                return read_capped(&mut e, MAX_STDERR_BYTES);
             }
-            s
+            (String::new(), false)
         });
-        let mut s = String::new();
-        if let Some(mut o) = out {
-            let _ = o.read_to_string(&mut s);
-        }
-        let _ = tx.send((s, errors.join().unwrap_or_default()));
+        let output = out.map_or((String::new(), false), |mut o| read_capped(&mut o, MAX_STDOUT_BYTES));
+        let (errors, err_limited) = errors.join().unwrap_or_default();
+        let _ = tx.send((output.0, errors, output.1 || err_limited));
     });
-    Ok(Listing { key: key(server), result: None, child, rx, scrub })
+    Ok(Listing { key: key(server), name: server.name.clone(), result: None, child, rx, scrub, deadline, timeout_seconds: seconds })
+}
+
+fn read_capped(input: &mut impl Read, limit: usize) -> (String, bool) {
+    let mut bytes = Vec::with_capacity(limit.min(16_384));
+    let _ = input.take((limit + 1) as u64).read_to_end(&mut bytes);
+    let limited = bytes.len() > limit;
+    bytes.truncate(limit);
+    (String::from_utf8_lossy(&bytes).into_owned(), limited)
 }
 
 /// The tools in what the script printed, else the last line of its error output (both cleaned of secrets).
-fn read(out: &str, err: &str, scrub: &Scrubber) -> Tools {
+fn read(out: &str, err: &str, too_large: bool, scrub: &Scrubber) -> Tools {
+    if too_large {
+        return Err("MCP server returned too much output while listing its tools".into());
+    }
     let listed = out.lines().last().and_then(|l| json::parse(l).ok());
     match listed {
         Some(v) => Ok(v
@@ -102,9 +138,14 @@ impl Listing {
     /// True once the answer is in.
     pub fn poll(&mut self) -> bool {
         if self.result.is_none() {
-            if let Ok((out, err)) = self.rx.try_recv() {
+            if let Ok((out, err, too_large)) = self.rx.try_recv() {
+                let _ = self.child.kill();
                 let _ = self.child.wait();
-                self.result = Some(read(&out, &err, &self.scrub));
+                self.result = Some(read(&out, &err, too_large, &self.scrub));
+            } else if Instant::now() >= self.deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                self.result = Some(Err(format!("MCP server {} did not answer within {} seconds (GRAPHLR_MCP_TIMEOUT)", self.name, self.timeout_seconds)));
             }
         }
         self.result.is_some()
@@ -150,14 +191,53 @@ mod tests {
         assert_eq!(names, ["shout", "whisper"]);
     }
 
+    /// Lists with `script` run by the shell in place of Python, and waits for the answer.
+    #[cfg(unix)]
+    fn shell(script: &str, env: &[(&str, &str)]) -> Tools {
+        let env: Vec<_> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let mut listing = start_script("/bin/sh", script, &McpServer::new("slow"), &env, Scrubber::default()).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !listing.poll() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        listing.result.take().expect("no answer")
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_server_that_does_not_answer_is_stopped_at_the_time_limit() {
+        // `exec`: the process that is stopped is the one that holds the pipes
+        for name in ["GRAPHLR_MCP_TIMEOUT", "RELAY_MCP_TIMEOUT"] {
+            let began = Instant::now();
+            let message = shell("exec sleep 30", &[(name, "0.2")]).unwrap_err();
+            assert_eq!(message, "MCP server slow did not answer within 0.2 seconds (GRAPHLR_MCP_TIMEOUT)");
+            assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        }
+        let message = shell("exec head -c 2000000 /dev/zero", &[("GRAPHLR_MCP_TIMEOUT", "20")]).unwrap_err();
+        assert_eq!(message, "MCP server returned too much output while listing its tools");
+        assert_eq!(shell("echo '[[\"add\", \"Adds\"]]'", &[("GRAPHLR_MCP_TIMEOUT", "20")]), Ok(vec![("add".into(), "Adds".into())]));
+    }
+
+    #[test]
+    fn a_time_limit_that_is_not_one_is_refused_before_anything_starts() {
+        let refused = |raw: &str| {
+            let env = [("GRAPHLR_MCP_TIMEOUT".to_string(), raw.to_string())];
+            start_script("/no/such/python", "", &McpServer::new("slow"), &env, Scrubber::default()).err().unwrap()
+        };
+        for raw in ["0", "-1", "soon", "inf", "NaN"] {
+            assert_eq!(refused(raw), format!("MCP server slow: GRAPHLR_MCP_TIMEOUT must be a number of seconds above 0, not {raw:?}"));
+        }
+        assert_eq!(refused("1e300"), "MCP server slow: GRAPHLR_MCP_TIMEOUT is too large");
+    }
+
     #[test]
     fn the_listing_reads_the_last_line_and_hides_secrets() {
         let scrub = Scrubber::new(vec!["hunter2-hunter2".into()]);
         let out = "server says hello\n[[\"add\", \"Adds hunter2-hunter2\"]]\n";
-        let tools = read(out, "", &scrub).unwrap();
+        let tools = read(out, "", false, &scrub).unwrap();
         assert_eq!(tools[0].0, "add");
         assert!(!tools[0].1.contains("hunter2"), "{tools:?}");
-        let failed = read("", "Traceback\nValueError: token hunter2-hunter2 refused\n\n", &scrub).unwrap_err();
+        let failed = read("", "Traceback\nValueError: token hunter2-hunter2 refused\n\n", false, &scrub).unwrap_err();
         assert!(failed.starts_with("ValueError") && !failed.contains("hunter2"), "{failed}");
         let other = McpServer { tools: vec!["add".into()], ..McpServer::new("a") };
         assert_eq!(key(&McpServer::new("a")), key(&other));

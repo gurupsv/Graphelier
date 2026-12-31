@@ -37,7 +37,8 @@ leaves the block's type to be guessed from its name.
 **The functional API** (`@entrypoint` / `@task`) opens as a picture:
 
 - every task becomes a node, named as LangGraph names it (`@task(name=..)` wins);
-- dashed edges follow the calls, including branches, loops, early returns, `gather` and tasks that call tasks;
+- dashed edges follow the calls, including branches (`if`, `match`), loops, early returns, `gather`, tasks that call tasks
+  and calls through plain functions of the same file (not methods of a class);
 - a task the entrypoint never calls appears without edges, with a note;
 - Export writes a `StateGraph` sketch, not functional-API code.
 
@@ -46,7 +47,10 @@ a warning.
 
 ## Exporting an imported graph
 
-Export writes `<name>.graphelier.py` next to the original. It patches your source instead of regenerating it:
+Export writes `<name>.graphelier.py` next to the original. If you edited nothing that reaches the code, it is an exact
+copy of your file. Moving cards is not such an edit. (A custom workflow class is always converted to LangGraph.)
+
+Where you did edit, Export patches your source instead of regenerating it:
 
 - **Kept byte for byte:** imports, the state class, node function bodies and helpers.
 - **Rewritten:** the statements that build the graph (`add_node`, `add_edge`, `add_conditional_edges` and similar), and
@@ -55,7 +59,11 @@ Export writes `<name>.graphelier.py` next to the original. It patches your sourc
 - **Lost:** comments between the graph-building statements.
 
 If the graph-building code can't be edited in place, because it is one chained statement or sits inside a loop or `if`, the
-original code is kept and the new graph is appended as `graphelier_app`.
+original code is kept and the new graph is appended as `graphelier_app`. A Functional API file has no such code: after an
+edit, the graph is written as new code, without your function bodies.
+
+**Run** writes to the same `<name>.graphelier.py` and runs it. Where a run has to append `graphelier_app`, the file it
+leaves has that addition.
 
 ## How this is checked
 

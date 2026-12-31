@@ -63,6 +63,9 @@ fn live_card(ui: &mut Ui, id: (&str, usize, usize), node: &str, text: &str) {
 
 /// A bubble: the request (indented, filled) or a question / note of the run.
 fn bubble(ui: &mut Ui, text: &str, mine: bool) {
+    if text.trim().is_empty() {
+        return; // a run started without a request has nothing to show
+    }
     let width = ui.available_width();
     ui.horizontal(|ui| {
         if mine {
@@ -80,6 +83,7 @@ fn bubble(ui: &mut Ui, text: &str, mine: bool) {
 /// A folding header painted over its whole width. Returns true when clicked.
 fn head(ui: &mut Ui, rect: Rect, id: &str, title: &str, note: &str, open: bool) -> bool {
     let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::app::describe(&resp, egui::Role::Button, title, Some(open));
     let p = ui.painter_at(rect);
     p.rect_filled(rect, cr(6.0), pal().panel);
     p.rect_stroke(rect, cr(6.0), Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
@@ -370,7 +374,7 @@ impl App {
     fn composer(&mut self, ui: &mut Ui, r: Rect, now: f64) {
         let p = ui.painter_at(r);
         p.rect_filled(r, cr(8.0), pal().panel);
-        p.rect_stroke(r, cr(8.0), Stroke::new(1.0, pal().node_border), egui::StrokeKind::Inside);
+        p.rect_stroke(r, cr(8.0), Stroke::new(1.0, pal().field_border), egui::StrokeKind::Inside);
         let inner = r.shrink(8.0);
         let bar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - kit::BUTTON_H - 2.0), inner.max);
         let body = Rect::from_min_max(inner.min, pos2(inner.right(), bar.top() - 6.0));
@@ -386,7 +390,7 @@ impl App {
                 kit::label(ui, "Input state (JSON)");
                 kit::hint(ui, "The graph starts with this state. Keys come from the State & tools tab.");
                 let mut text = self.run.input.clone();
-                if kit::area(ui, "", &mut text, 8, true) {
+                if kit::bare_area(ui, "State the run starts with, as JSON", &mut text, 8, true) {
                     self.run.input = text;
                     self.run.input_auto = false;
                 }
