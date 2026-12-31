@@ -14,15 +14,9 @@ How to run a workflow in Graphelier, follow what it does and find out what went 
 
 ## Starting a run
 
-Press **Run workflow** (`Ctrl/Cmd+Enter`). The button becomes **Stop** while a run is going. Runs use your own Python with
-LangGraph installed:
-
-```bash
-pip install langgraph langchain langchain-anthropic
-```
-
-Replace `langchain-anthropic` with the package of the provider you use. [Settings](settings.md#python) explains which
-Python is chosen, and how Graphelier can create an environment for you.
+Press **Run workflow** (`Ctrl/Cmd+Enter`). The button becomes **Stop** while a run is going. Runs use a Python on your
+computer with LangGraph installed: [First steps](first-steps.md#3-set-up-the-virtual-environment) sets it up, and
+[Settings](settings.md#python) explains which Python is chosen.
 
 **Mock or Live.** The switch sits beside the run button.
 
@@ -30,7 +24,8 @@ Python is chosen, and how Graphelier can create an environment for you.
 - **Live** calls real models with your API keys. Graphelier remembers your choice.
 
 A run in Graphelier uses the workflow on screen, unsaved edits included, and the same runner code that CI uses. Set
-A setting in the environment Graphelier starts in runs the generated Python module instead. It is listed in the [environment reference](../reference/environment.md#graphelier-and-its-runner).
+`GRAPHLR_RUN_MODE=codegen` before starting Graphelier to run the generated Python module instead (see the
+[environment reference](../reference/environment.md#graphelier-and-its-runner)).
 
 *Use Responses API* (Run options, Live only) makes OpenAI and Azure OpenAI models created with `init_chat_model` use
 OpenAI's Responses API. Code that builds `ChatOpenAI(...)` itself is unchanged.
@@ -103,7 +98,8 @@ longer than usual. *Auto-stop on repeats* (Settings > Run) can end the run after
 
 - It is cleaned of secrets like the rest of the log and is not saved in history; the finished answer is.
 - Streaming happens only in Graphelier's own runs.
-- Turn it off with the streaming setting in the environment Graphelier starts in (see the [environment reference](../reference/environment.md#graphelier-and-its-runner)). Do this for an OpenAI-compatible server
+- To turn it off, set `GRAPHLR_STREAM_TOKENS=0` before starting Graphelier (see the
+  [environment reference](../reference/environment.md#graphelier-and-its-runner)). Do this for an OpenAI-compatible server
   on a custom base URL: LangChain does not ask such servers for token usage while streaming, so token figures would read 0.
 
 **Progress from your own code.** A Python step or tool can publish progress:
@@ -129,7 +125,8 @@ and private keys are replaced by `••••••`.
   A retry is a run of its own in the history.
 
 **Limits of retry.** It needs the run's Python process, which stays alive until you start another run, open a saved run or
-close the tab. It must use the same Mock or Live mode. All steps' states are kept in memory meanwhile. A setting in the environment turns Pause and Retry off (see the
+close the tab. It must use the same Mock or Live mode. All steps' states are kept in memory meanwhile.
+`GRAPHLR_CHECKPOINTS=0` turns Pause and Retry off (see the
 [environment reference](../reference/environment.md#graphelier-and-its-runner)).
 
 ## Run viewer and activity
@@ -170,9 +167,11 @@ its texts cut to 600 characters.
 
 ## Tracing
 
-**Langfuse.** Run `pip install langfuse` in the Python you run with, then set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
-`LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`). The Run viewer needs the address for Langfuse Cloud too. Nodes, model
-calls and tool calls are then traced. A setting in the environment turns it off (see the [environment reference](../reference/environment.md#storage-and-tracing)).
+**Langfuse.** Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`), and
+have the `langfuse` package in the Python of the run. For Graphelier's environment, set the keys first, then press
+**Install packages and use it** on **Settings > Python**. In your own environment, run `pip install langfuse` with it
+active. The Run viewer needs the address for Langfuse Cloud too. Nodes, model calls and tool calls are then traced.
+`GRAPHLR_LANGFUSE=0` turns it off (see the [environment reference](../reference/environment.md#storage-and-tracing)).
 
 - A project folder's runner traces too.
 - If nothing answers at the Langfuse address when a run starts, the log says so and that run isn't traced.

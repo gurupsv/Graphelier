@@ -1,7 +1,19 @@
 # Release notes
 
-## Not released yet
+## 0.1.6 (31 December 2026)
 
+### Before you upgrade
+
+- **Remote MCP servers need `https://`**, and MCP calls stop after 60 seconds unless `GRAPHLR_MCP_TIMEOUT` says otherwise.
+- **LangSmith tracing is off** for runs started in Graphelier.
+- ***Large* is now the standard text size.** *Medium* is in Settings > Appearance.
+- **A project that sets a parallel limit needs this version's runner.**
+- **Python files exported earlier** keep the old MCP behaviour until you export them again.
+
+### Changes
+
+- **New *First steps* guide:** Python, the virtual environment, API keys and a first run, in one place
+  ([docs/guide/first-steps.md](docs/guide/first-steps.md)). The other guides point to it.
 - **Chat: your messages on the right:** what you send sits against the right edge, with **Edit request** under it.
   Answers are plain text across the width, with **Copy** and the other buttons underneath, and the line between runs is
   gone. The scroll bar no longer covers the right edge of the chat side.

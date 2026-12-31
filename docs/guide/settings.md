@@ -13,12 +13,15 @@ row, or `Ctrl/Cmd+,`. All variables are listed in the [environment reference](..
 
 ## Environment variables
 
-**State & tools > Variables** has two lists:
+Variables are set in two places:
 
-- **This workflow** is saved in the project. Use it for a base URL or model that belongs to one workflow.
-- **Global** is stored on this computer and applies to every run from every tab. Use it for API keys.
+- **Settings > Profiles** is stored on this computer. A run gets the values of the [profile](#profiles) its tab runs with.
+  Use it for API keys.
+- **State & tools > Variables > This workflow** is saved in the project. Use it for a base URL or model that belongs to one
+  workflow.
 
-*Add variable…* offers presets for OpenAI, Anthropic, Groq, Gemini, `LLM_MODEL` and more.
+**+ Common variables…** (on Profiles, with *Default* selected) and **+ Add variable…** (on *This workflow*) offer presets for
+OpenAI, Anthropic, Groq, Gemini, `LLM_MODEL` and more.
 
 Mark a variable **secret** to mask it. Secret values are never written to the project or to exported Python, which only
 read `os.environ`. *Copy .env.example* gives you the names for your own `.env`.
@@ -84,12 +87,12 @@ here. See [Upgrading from the earlier name](upgrading.md#before-you-start-graphe
 - **Code font:** *IBM Plex Mono* (the standard) or any installed font whose letters all have the same width.
 - **Text weight:** *Lighter*, *Standard* or *Stronger* letters.
 - **Letter spacing:** *Even* (the standard) or *Crisp*, which is sharper on a standard display but has less even gaps.
-
-*Reset fonts and text* returns to the standard fonts, weight and spacing. A font that is not installed any more is replaced by the
-standard one, and the page says so. A wide font can cut off some texts in narrow places.
 - **New workflows:** default model, recursion limit and checkpointer.
 - **Run:** the limit for *Auto-stop on repeats*.
 - **Files:** the files Graphelier keeps for you.
+
+*Reset fonts and text* returns to the standard fonts, weight and spacing. A font that is not installed any more is replaced
+by the standard one, and the page says so. A wide font can cut off some texts in narrow places.
 
 ## Updates
 
@@ -108,12 +111,14 @@ Only released versions are offered, not betas. What a check sends is in [Safety 
 
 ## Where Graphelier keeps its files
 
-Settings, the tool library, the history of unsaved workflows and Graphelier's Python environment live in `~/.graphelier` on every
-system (on Windows `~` is your user folder). An environment setting can move the settings elsewhere ([reference](../reference/environment.md#graphelier-and-its-runner)).
+Settings, the tool library, the history of unsaved workflows and Graphelier's Python environment live in `~/.graphelier` on
+every system (on Windows `~` is your user folder). `GRAPHLR_CONFIG_DIR` can move the settings elsewhere
+([reference](../reference/environment.md#graphelier-and-its-runner)).
 
 > [!WARNING]
 > `~/.graphelier/settings.json` holds your API keys as plain text, readable only by you. Do not print, paste or share it. Use
-> `graphlr --show-settings`, or *Export without secrets* on the settings page.
+> `graphlr --show-settings` ([where the command is](../reference/command-line.md#where-the-command-is)), or *Export without
+> secrets* on the settings page.
 
 The shell tool refuses commands that name this folder, and the file tools refuse to touch Graphelier's `settings.json`. This is a
 guard rail, not a sandbox.

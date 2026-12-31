@@ -3,7 +3,7 @@
 In this tutorial you build a two-step workflow: a **Start**, an AI agent called Assistant, and an **End**. You run it
 offline with the mock model, then run the saved project from a terminal. It takes about 15 minutes and needs no API key.
 
-Before you start, [install Graphelier](install.md) and check that it works.
+Before you start, [install Graphelier](install.md) and do the [first steps](first-steps.md).
 
 ## 1. Create a project
 
@@ -67,7 +67,14 @@ The full list is in [Project files](../reference/project-files.md).
 
 ## 6. Run the project from a terminal
 
-Open a terminal in the project folder. If you installed the Python packages in a virtual environment, activate it first.
+Open a terminal in the project folder and activate a virtual environment that has the packages. If you let Graphelier
+create one in [first steps](first-steps.md), that is:
+
+```bash
+. ~/.graphelier/venv/bin/activate
+```
+
+If you made your own, activate that one. Then run:
 
 ```bash
 python runner/graphelier_run.py validate graphelier.workflow.json --mock

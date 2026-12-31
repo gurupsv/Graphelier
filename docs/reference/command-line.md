@@ -17,5 +17,12 @@ The `graphlr` command opens Graphelier, and runs the import, export and check to
 
 The runner in a project folder has its own commands: see [Runner: commands and options](runner.md).
 
-If `graphlr` is not installed yet, build Graphelier from the source folder first. The
-[README](../../README.md#build-from-source) shows how.
+## Where the command is
+
+The downloads do not add `graphlr` to your `PATH`. Where these pages say `graphlr`, use:
+
+| You got Graphelier from | Command |
+| --- | --- |
+| The macOS download | `/Applications/Graphelier.app/Contents/MacOS/graphlr` |
+| The Windows download (not tested) | `graphlr.exe` in the unpacked folder |
+| The source, after `cargo build --release` | `target/release/graphlr` in the source folder |

@@ -19,7 +19,8 @@ and what you should check.
 
 - **Keys live in `~/.graphelier/settings.json`, as plain text.** Only your user account can read the file, but anyone
   with access to your account can. Do not print, paste or share it. To see your settings without secret values, run
-  `graphlr --show-settings`, or use **Export without secrets** on the settings page.
+  `graphlr --show-settings` ([where the command is](../reference/command-line.md#where-the-command-is)), or use **Export
+  without secrets** on the settings page.
 - **Secret values never go into project files or exported Python.** Mark a variable **secret** in the environment, and
   its value stays out of the workflow, the exported code and the project's `.env.example`, which lists only names.
 - **Run logs hide secrets.** Everything a run prints passes a filter first. Values of secret variables, common key

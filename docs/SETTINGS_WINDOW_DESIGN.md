@@ -1,6 +1,7 @@
 # Settings tab: design plan (revision 4)
 
-Status: proposal, nothing implemented. Revision 4. Revision 2 folded in the decisions made after the first draft
+Status: phases 0 to 5 are built, with the differences noted in section 7. Phase 6 is not finished: history retention is
+still fixed, and there is no keychain evaluation. The text below is the plan as written. Revision 4. Revision 2 folded in the decisions made after the first draft
 (section 1) and introduced a Default profile. Revision 3: **a workflow's own value of a variable always wins over
 any profile**, and `GRAPHLR_PROJECT_DIR` is defined per workflow. Revision 4: **profiles no longer inherit values from
 Default.** Default holds the shared list of variables; a variable that is new in Default is *Not set* in every other

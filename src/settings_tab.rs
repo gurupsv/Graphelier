@@ -306,7 +306,7 @@ impl App {
         }
         kit::separator(ui);
         kit::section(ui, "What is kept here");
-        kit::hint(ui, "Global variables (State & tools -> Environment -> Global), the appearance, tint, fonts and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the daily update check, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
+        kit::hint(ui, "Profiles and their variables (Settings > Profiles), the appearance, tint, fonts and text size, your Mock / Live choice, the auto-stop limit, the Responses API option, the daily update check, the list of Python interpreters and what new workflows start with. A workflow's own variables stay in the workflow's project file, without secrets.");
         kit::separator(ui);
         kit::section(ui, "Reset");
         if !self.settings_tab.reset_confirm {

@@ -499,7 +499,8 @@ No secret values are written. Tool code and server arguments are exported as wri
 
 ## Environment variables, profiles, settings
 
-**State & tools > Variables:** *This workflow* (saved in the project) and *Global* (this computer, all tabs).
+**State & tools > Variables:** *This workflow* (saved in the project). Values kept on this computer, such as API keys, are
+in **Settings > Profiles**.
 The settings file holds keys as plain text: do not share it; `graphlr --show-settings` prints it without secrets.
 **Variables this workflow uses:** descriptions, *optional* marks, *Check against profile*, copy `.env.example`,
 `requirements.txt` or a CI `env:` block.

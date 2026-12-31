@@ -64,13 +64,18 @@ save, without **Review changes…**.
 
 ## Running without Graphelier
 
-In the project folder:
+In the project folder, make a virtual environment with Python 3.11 or newer and activate it. On Windows, activate it with
+`.venv\Scripts\activate`.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+```
+
+While it is active, `python` and `pip` mean that environment's. Install the project's packages, then run it:
 
 ```bash
 pip install -r runner/requirements.txt
-```
-
-```bash
 python runner/graphelier_run.py run graphelier.workflow.json --mock
 ```
 
@@ -145,6 +150,8 @@ image loads the graph.
 The image is built from the whole project folder, except what `.dockerignore` names: `.env`, `.env.*`, saved runs
 (`.graphelier/`, `.relay/`) and `.github/`. Projects made before this change have the old `langgraph.json`, which a build
 cannot load: delete that file and use **Export > Add langgraph.json** again.
+
+With that environment active:
 
 ```bash
 pip install -U "langgraph-cli[inmem]"

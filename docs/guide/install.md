@@ -1,19 +1,20 @@
-# Install and check Graphelier
+# Install Graphelier
 
-Download Graphelier for a Mac with Apple silicon or for Windows, or build it from source on any system. You also need Python
-to run workflows. This page takes about 10 minutes, most of it the first build if you build it yourself.
+Download Graphelier for a Mac with Apple silicon or for Windows, or build it from source on any system. This page takes
+a few minutes, or about 10 if you build it yourself. Then do the [First steps](first-steps.md): you need Python to run
+workflows.
 
 ## What you need
 
 | Tool | Version | Why |
 | --- | --- | --- |
 | [Rust](https://rustup.rs) | 1.96 or newer | Only to build Graphelier from source. |
-| Python | 3.11 or newer | To run workflows, with LangGraph installed in it. |
+| Python | 3.11 or newer | To run workflows. [First steps](first-steps.md) sets it up. |
 | Git | any | Optional: to get the source and to keep your projects under version control. |
 
 Graphelier is tested on macOS. Linux works but is tested less. Windows can be built but has not been tested.
 
-## 1. Get Graphelier
+## Get Graphelier
 
 ### Download it
 
@@ -34,7 +35,7 @@ from the page above:
 
 Later versions can be installed from inside Graphelier on a Mac; see [Updates](settings.md#updates).
 
-Then go on with [step 2](#2-install-the-python-packages).
+Then go on with the [First steps](first-steps.md).
 
 ### Or build it from source
 
@@ -55,45 +56,10 @@ The window opens. To open a LangGraph file or a workflow folder at start-up, giv
 
 To make a packaged app for your own use, see [Building release binaries](../building.md).
 
-## 2. Install the Python packages
-
-Workflows run in your own Python, so install LangGraph into a virtual environment:
-
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
-pip install langgraph langchain langchain-anthropic
-```
-
-On Windows, activate the environment with `.venv\Scripts\activate` instead. Replace `langchain-anthropic` with the package of
-the provider you use, if it is not Anthropic. Graphelier can also make an environment for you; see
-[Python](settings.md#python).
-
-Graphelier installs nothing into your Python. It only reads it.
-
-## 3. Check the install
-
-Run a built-in example offline. The mock model needs no API key and no network.
-
-1. In the window, click **Open** and choose **WeatherHelper**. If it is not listed and you have the source, click
-   **Folder…** and choose a copy of `workflows/WeatherHelper`, so that your run files stay out of the repository.
-2. Leave the switch on **Mock**, and press **Run workflow** (`Ctrl/Cmd+Enter`).
-3. The **Run** tab shows the Travel Planner step finishing. Its answer starts with `[mock …]`, the offline model's marker.
-
-You can also check from a terminal, in the folder of that workflow:
-
-```bash
-python runner/graphelier_run.py run graphelier.workflow.json --mock
-```
-
-The final state prints as JSON, with `"travel_planner_output"` in it. Exit code `0` means the workflow finished.
-
-If something fails, see [Troubleshooting](troubleshooting.md).
-
 ## Next steps
 
-- [Your first workflow](first-workflow.md): build a small workflow and run it.
-- [Settings, profiles and Python](settings.md): add an API key and use a real model.
+1. [First steps](first-steps.md): Python, the virtual environment, API keys and a first run.
+2. [Your first workflow](first-workflow.md): build a small workflow and run it.
 
 ## Where Graphelier keeps its files
 

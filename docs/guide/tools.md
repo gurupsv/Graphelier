@@ -59,20 +59,21 @@ older version of the same work. The grep tool leaves it out, List directory mark
 an agent doesn't mix that branch into its work. An agent can still read or search it by giving its path. Submodules are
 searched as before, and so is a project that is itself a worktree.
 
-**Reading other folders.** An environment setting names more folders that `read_file` and `grep` may read, such as dependency
+**Reading other folders.** `GRAPHLR_READ_ROOTS` names more folders that `read_file` and `grep` may read, such as dependency
 sources (`~/.cargo/registry/src`). Use absolute or `~` paths, separated like `PATH`. Writing tools never use them and
 secrets files stay refused.
 
 > [!WARNING]
-> What an agent reads is sent to the model provider. Name only source folders in that setting, never your home
+> What an agent reads is sent to the model provider. Name only source folders in that variable, never your home
 > folder.
 
 ## Run shell and its policy
 
 **Run shell** (`run_shell`) runs a command in the project directory.
 
-**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks. Environment settings change both limits, and
-a separate one limits a run of selected tests however long the agent asks (see the
+**Time limits.** A command gets 180 seconds, or up to 900 when the agent asks. `GRAPHLR_SHELL_TIMEOUT` and
+`GRAPHLR_SHELL_MAX_TIMEOUT` change the two limits, and `GRAPHLR_SHELL_TEST_TIMEOUT` limits a run of selected tests however
+long the agent asks (see the
 [environment reference](../reference/environment.md#shell-and-edit-tools)).
 Such a run normally takes seconds, so one that takes minutes hangs. Leave room for compiling.
 
@@ -104,7 +105,7 @@ Such a run normally takes seconds, so one that takes minutes hangs. Leave room f
 **Git history is not filtered.** A committed secret can still be shown by `git grep` or `git log -p`, so keep secrets out
 of the repository.
 
-Environment settings tune the policy: see the
+`GRAPHLR_SHELL_DENY_EXTRA` adds patterns to refuse, and `GRAPHLR_SHELL_POLICY=off` turns the policy off: see the
 [environment reference](../reference/environment.md#shell-and-edit-tools).
 
 ## Code graph tools
@@ -113,7 +114,12 @@ Environment settings tune the policy: see the
 `code_node`, `code_calls`, `code_tests`) answer questions from the project's CodeGraph index: symbols, source, callers,
 impact, and which tests to run.
 
-They need the `codegraph` command. Without an index, the first query builds one (`codegraph init`, kept out of git). An
+They need the `codegraph` command from [CodeGraph](https://github.com/colbymchenry/codegraph). Install it with
+`npm install -g @colbymchenry/codegraph` (needs Node.js), or follow its README. Graphelier looks for the command on `PATH`,
+and in `/opt/homebrew/bin` and `/usr/local/bin`. Without it, these tools answer with an error that tells the agent to use
+grep and Read file.
+
+Without an index, the first query builds one (`codegraph init`, kept out of git). An
 existing one is updated before each query (`codegraph sync`), so answers include edits made by the file tools.
 
 ## MCP servers
@@ -124,7 +130,9 @@ MCP (Model Context Protocol) servers are a second source of tools. Add them in *
 - an `http` server is a streamable-HTTP URL. Remote servers must use HTTPS; plain HTTP is allowed for `localhost` and
   loopback IP addresses for local development.
 
-Install the adapter first (a project's `requirements.txt` lists it):
+A run needs the `langchain-mcp-adapters` package. For Graphelier's environment, enable a server on an agent, then press
+**Install packages and use it** on **Settings > Python**. A project's `requirements.txt` lists the package too. In your own
+environment, with it active:
 
 ```bash
 pip install langchain-mcp-adapters

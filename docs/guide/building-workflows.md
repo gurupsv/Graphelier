@@ -176,7 +176,7 @@ once, so you can try the step offline.
   - The oldest tool output is left out of the summary request if the history would not fit in N.
   - A summary that comes back empty stops the run.
 - **Keep last tool results.** Past a token limit, older tool results are replaced by a short note before each model call.
-  Off by default. A setting in the environment (see the [reference](../reference/environment.md#limits-and-long-conversations))
+  Off by default. `LLM_CLEAR_TOOL_INPUTS=1` (see the [reference](../reference/environment.md#limits-and-long-conversations))
   also empties the arguments of those calls: requests get smaller, but the model
   can no longer see what it sent.
 - **Keep conversation history**, *keeping at most* N messages, removes older ones from `state.messages`. *History token
@@ -358,8 +358,8 @@ Before a real run Graphelier lists keys that look missing for the providers in u
 **State & tools → Shared instructions** adds the same text after the system prompt of every AI agent and Model node.
 Each node can switch it off.
 
-- It can be a file in the project folder, such as `AGENTS.md`, typed text, or both. An environment setting can name the
-  file instead (see the [reference](../reference/environment.md#limits-and-long-conversations)).
+- It can be a file in the project folder, such as `AGENTS.md`, typed text, or both. `LLM_SHARED_PROMPT_FILE` can name the
+  file instead (see the [reference](../reference/environment.md#models-and-agents)).
 - The file is read when the workflow runs, relative to the project folder. By default that is the workflow's folder,
   and runs outside Graphelier use the current folder. The [environment reference](../reference/environment.md#graphelier-and-its-runner)
   says how to change it.
@@ -372,6 +372,7 @@ The shortcuts for the canvas, the tabs and the run viewer are in [Keyboard short
 ## Example: the dev pipeline
 
 The Dev pipeline example (in the repository's `workflows/` folder) is a preflight → developer → tester → reviewer → finalizer workflow.
+Its agents use the [code graph tools](tools.md#code-graph-tools), so install the `codegraph` command first.
 Its agents read the `AGENTS.md` beside it as their [shared instructions](#shared-instructions). To have the pipeline work
 on your own project, set `GRAPHLR_PROJECT_DIR` to that folder; the `AGENTS.md` there is then the one read, and a run
 stops if it has none.

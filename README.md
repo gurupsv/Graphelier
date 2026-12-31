@@ -8,7 +8,7 @@ workflow, configure each step, test it offline, then export standard Python or a
 ![Graphelier with the Dev pipeline example open: the block library on the left, the workflow graph in the middle, the inspector on the right](docs/images/graphelier-canvas.png)
 
 > [!NOTE]
-> Graphelier is in early development (version 0.1.5) and has no stable release yet. Expect changes, and see
+> Graphelier is in early development (version 0.1.6) and has no stable release yet. Expect changes, and see
 > [Project status](#project-status) for what has and hasn't been tested.
 
 **Contents:** [Why Graphelier](#why-graphelier) · [Features](#features) · [How it compares](#how-it-compares) ·
@@ -76,22 +76,19 @@ has not been tested.
 **2. Install the Python packages.** In Graphelier, open **Settings > Python** and press **Create environment and use it**. This
 includes the Anthropic and OpenAI packages.
 
-To use your own Python instead, install the packages in it. Replace `langchain-anthropic` with the package of the provider you use.
-
-```bash
-pip install langgraph langchain langchain-anthropic
-```
+To use your own Python instead, see [First steps](docs/guide/first-steps.md#or-use-your-own-environment).
 
 **3. Run an example.** Click **Open** and choose **WeatherHelper**. Leave the switch on **Mock**, then press **Run workflow**
 (`Ctrl/Cmd+Enter`). The **Run** tab shows each step as it happens. If WeatherHelper is not listed and you have the
 source, use **Folder…** and pick `workflows/WeatherHelper`.
 
-**4. Use a real model.** Open **State & tools > Variables** and add your provider's key, such as `ANTHROPIC_API_KEY`, under
-*Global*. Then switch to **Live** and run again.
+**4. Use a real model.** Open **Settings > Profiles** and add your provider's key, such as `ANTHROPIC_API_KEY`, to the
+*Default* profile. Then switch to **Live** and run again.
 
 To open your own LangGraph file instead, click **Open** and choose **File…**, or drop the file on the window.
 
-Next: [build your first workflow](docs/guide/first-workflow.md). The [install page](docs/guide/install.md) covers the steps above in more detail.
+[First steps](docs/guide/first-steps.md) covers steps 2 to 4 in detail, with Python setup and what to do when something
+fails. Next: [build your first workflow](docs/guide/first-workflow.md).
 
 ### Build from source
 
@@ -117,7 +114,8 @@ cargo run --release -- path/to/graph.py
 | **3. Debug** | Pause, step, retry from a node, compare runs | The cause of a problem, without repeating the whole run |
 | **4. Ship** | Save as a project, or export a Python module | Plain files for git, CI or your own app |
 
-A saved project includes a small runner, so it works on machines that don't have Graphelier:
+A saved project includes a small runner, so it works on machines that don't have Graphelier
+([how to set up its Python](docs/guide/projects.md#running-without-graphelier)):
 
 ```bash
 python runner/graphelier_run.py run graphelier.workflow.json --mock
@@ -152,7 +150,8 @@ update. Open work is listed in [PENDING_WORK.md](PENDING_WORK.md).
 
 | Guide | What it covers |
 | --- | --- |
-| [Install and check](docs/guide/install.md) | Building Graphelier, the Python packages, and a first check |
+| [First steps](docs/guide/first-steps.md) | After the first start: Python, the virtual environment, API keys, a first run |
+| [Install](docs/guide/install.md) | Downloading or building Graphelier |
 | [Your first workflow](docs/guide/first-workflow.md) | A 15-minute tutorial: build, run offline, and run the project from a terminal |
 | [Building workflows](docs/guide/building-workflows.md) | Canvas, blocks, agents, routing, state, models, shortcuts |
 | [Tools](docs/guide/tools.md) | Your own tools, ready-made tools, MCP servers, tool library, team sharing |

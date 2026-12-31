@@ -9,7 +9,10 @@ is not here, search this page for a word from it.
 | --- | --- | --- |
 | The status bar says a block **has an unconnected output** | A block's output has no arrow. | Drag an arrow from that output to the next block, or to **End**. |
 | A block **can't be reached from Start** | No arrow leads to it from **Start**, and no handoff does either. | Connect it, or delete it if you don't need it. |
-| **Run options** says the run **needs langgraph, langchain and the provider package installed** | The Python the run uses does not have those packages. | Open **Settings > Python**, press **Verify** on the interpreter, and install the packages listed in [Install](install.md#2-install-the-python-packages). The Run tab's **Python** line shows which interpreter the run uses. |
+| A run fails with `ModuleNotFoundError: No module named 'langchain_core'` (or `langgraph`, or a provider package) | The Python the run uses does not have the packages. | Do [step 3 of First steps](first-steps.md#3-set-up-the-virtual-environment). **The open workflow would run with**, on **Settings > Python**, shows which Python is used. |
+| `… is older than Python 3.11` when you create the environment | The Python it was to be made with is too old. | Install a newer Python, and type its full path in **Python to create it with**. |
+| `The environment in … uses a Python older than 3.11` | An earlier version made the environment with an old Python. | Delete `~/.graphelier/venv` and create it again. |
+| `couldn't start` followed by a Python's name | That interpreter does not exist, or cannot be run. | Choose another in **Settings > Python**, or type one in the Run options. |
 | `validate` reports **needs runtime N or newer (this runner: M)**, or **runtime N (this runner: M)** from an older runner | Nothing is wrong. N is the oldest runner the project works with, and M is the runner you have. | Nothing to do. |
 | The runner says `this project needs runtime N, this runner is runtime M` and stops | The runner is too old to run the project. | Choose **Export > Save and update runner** in Graphelier, or copy the newer `runner/graphelier_run.py` into the project. |
 
@@ -31,14 +34,14 @@ is not here, search this page for a word from it.
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| A real run says a key is missing, or the model call is rejected | The key is not set in the profile you run with. | Open **State & tools > Variables** or **Settings > Profiles**, add the key under **Global** (for API keys), and check the profile under **Runs with**. |
+| A real run says a key is missing, or the model call is rejected | The key is not set in the profile you run with. | Add the key in **Settings > Profiles**, and check that **Runs with** names that profile. |
 | A Live run fails, but Mock works | The network, the key, or the model name is wrong. | Check the key and the model name first. Run once with **Mock** to confirm the workflow itself is fine. |
 | OpenAI answers `Image URLs are only allowed for messages with role 'user'` | One of your tools returns a picture. OpenAI takes pictures from tools only through its Responses API. | In Graphelier, turn on *Use Responses API* (Run options). For an exported Python file, set the node's *Provider arguments* to `{"use_responses_api": true}`; for a project's own runner, that or `GRAPHLR_OPENAI_RESPONSES=1`. |
 | A custom server answers `Invalid tool_choice type: 'object'` | The server cannot be told to call one tool by name (seen with an LM Studio style server). | Set *Tool choice* to `required` and give the agent only that tool. |
 | `required` or *Parallel tool calls* off has no effect on a custom server | Some OpenAI-compatible servers accept these settings without following them. A model that ignores `required` may also write a very long answer. | Ask for the tool in the prompt, and set a longest answer (`LLM_MAX_TOKENS`). |
 | Token figures show 0 for a custom server | LangChain does not ask some OpenAI-compatible servers for token usage while streaming. | Turn live text off as described in [Live text](running.md#following-a-run). |
-| A Postgres checkpoint fails | The `langgraph-checkpoint-postgres` and `psycopg[binary]` packages are missing. The message says which. | Install the packages it names. |
-| `pip install langgraph-checkpoint-sqlite` is printed | A SQLite checkpoint or cache address needs its package. | Run the command in the Python of the run. |
+| A Postgres checkpoint fails | The `langgraph-checkpoint-postgres` and `psycopg[binary]` packages are missing. The message says which. | Install the packages it names. With Graphelier's environment, use `~/.graphelier/venv/bin/python -m pip install …`. |
+| `pip install langgraph-checkpoint-sqlite` is printed | A SQLite checkpoint or cache address needs its package. | Run the command in the Python of the run. With Graphelier's environment, use `~/.graphelier/venv/bin/python -m pip install …`. |
 
 ## Files and saving
 
