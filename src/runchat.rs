@@ -499,6 +499,7 @@ impl App {
                     ui.add_space(4.0);
                 }
                 ui.push_id(("turn", i), |ui| {
+                    let top = ui.cursor().top();
                     // the last answer's *Copy* shares the row of the run's buttons
                     let mut last_answer = None;
                     // A run that was started with a bare state has no request to reuse.
@@ -547,7 +548,11 @@ impl App {
                             }
                             for (n, a) in answers.iter().enumerate() {
                                 if n == 0 && *current && to_answer {
-                                    ui.scroll_to_cursor_animation(Some(Align::TOP), ScrollAnimation::none());
+                                    // with little above it, the run is shown from its top, your message included
+                                    let start = ui.cursor().top();
+                                    let from = if start - top <= body.height() / 3.0 { top } else { start };
+                                    let at = Rect::from_min_size(pos2(ui.cursor().left(), from), egui::Vec2::ZERO);
+                                    ui.scroll_to_rect_animation(at, Some(Align::TOP), ScrollAnimation::none());
                                 }
                                 let title = if answers.len() == 1 { "Answer".to_string() } else { format!("Answer · {}", a.key) };
                                 // plain text across the width: only what you sent is in a box

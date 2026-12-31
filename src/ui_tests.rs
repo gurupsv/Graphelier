@@ -1545,6 +1545,21 @@ fn the_caption_between_two_runs_is_centred() {
 }
 
 #[test]
+fn a_short_message_stays_in_view_above_a_long_answer() {
+    let tall = vec!["one line of a long request"; 20].join("\n");
+    for (request, short) in [("what is it", true), (tall.as_str(), false)] {
+        let mut win = chat_window();
+        let end = crate::runreport::TurnEnd::Finished(vec![crate::runreport::Answer { key: "out".into(), text: long_answer() }], String::new());
+        win.app.run.chat.push(crate::runreport::ChatTurn { request: "an earlier one".into(), retried: None, nodes: vec![], asks: vec![], end, remembered: 0, live: vec![] });
+        let key = crate::runreport::input_key(&win.app.graph).unwrap();
+        win.app.run.run_input = crate::runreport::with_request("{}", &key, request).unwrap();
+        finish_with(&mut win, &format!("the answer starts here\n\n{}", long_answer()));
+        assert!(win.shows("the answer starts here"), "short: {short}");
+        assert_eq!(win.painted.iter().any(|p| p.text == request), short, "the message above it");
+    }
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;

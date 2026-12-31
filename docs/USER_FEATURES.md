@@ -550,7 +550,7 @@ Down arrows walk through what was sent (from an empty box). A failed run shows i
 *Copy error*.
 
 While a run goes, the answering node's reply appears in the chat as it is written; a finished answer is shown from its
-start.
+start, with your message above it when that is short.
 
 **Limits.** Each message is a new run. Only runs that ended with an answer are remembered, for as long as the app is
 open. Live text needs a model that streams (not Mock). It is off while a guardrail names personal data to redact.
