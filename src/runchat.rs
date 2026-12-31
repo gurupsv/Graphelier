@@ -13,7 +13,7 @@ use crate::ui_kit as kit;
 
 /// Entries kept in one tab's transcript.
 const KEEP_TURNS: usize = 50;
-/// Characters of a final output drawn in the chat (Copy takes all of it).
+/// Characters of a long final output drawn until *Show all* is pressed.
 const SHOWN: usize = 6000;
 const HEAD_H: f32 = 28.0;
 const COMPOSER_H: f32 = 112.0;
@@ -24,22 +24,42 @@ enum Act {
     State,
 }
 
+/// The part of a long output shown first: whole lines when one ends in its second half, so that Markdown is not cut
+/// in the middle of a word.
+fn preview(text: &str) -> &str {
+    let Some((end, _)) = text.char_indices().nth(SHOWN) else { return text };
+    match text[..end].rfind('\n') {
+        Some(line) if line > end / 2 => &text[..line],
+        _ => &text[..end],
+    }
+}
+
 /// A card with one final output. `figures` is the run's time and tokens ("" to leave them out).
 pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), a: &Answer, figures: &str) {
     egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().primary)).corner_radius(cr(8.0)).inner_margin(egui::Margin::same(9)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
-            ui.add(egui::Label::new(RichText::new(format!("Final output · {}{extra}", a.key)).size(10.5).color(pal().primary)).truncate());
-        });
-        let mut shown: String = a.text.chars().take(SHOWN).collect();
-        if shown.len() < a.text.len() {
-            shown.push_str("\n… (Copy takes the whole text)");
-        }
         ui.push_id(id, |ui| {
-            crate::markdown::show(ui, &shown);
-            if kit::small_button(ui, "Copy", "Copy this output") {
-                ui.ctx().copy_text(a.text.clone());
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if kit::small_button(ui, "Copy", "Copy the whole text of this output") {
+                        ui.ctx().copy_text(a.text.clone());
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
+                        ui.add(egui::Label::new(RichText::new(format!("Final output · {}{extra}", a.key)).size(10.5).color(pal().primary)).truncate());
+                    });
+                });
+            });
+            let short = preview(&a.text);
+            let open_id = ui.scope_id().with("whole");
+            let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+            crate::markdown::show(ui, if open { &a.text } else { short });
+            if short.len() < a.text.len() {
+                let more = a.text[short.len()..].chars().count();
+                let (label, tip) = if open { ("Show less".to_string(), "Show only the start of this output") } else { (format!("Show all ({more} more characters)"), "Show the whole output here") };
+                if kit::small_button(ui, &label, tip) {
+                    ui.data_mut(|d| d.insert_temp(open_id, !open));
+                }
             }
         });
     });
@@ -272,7 +292,7 @@ impl App {
         let answered = matches!(&live, Some(t) if matches!(&t.end, TurnEnd::Finished(a, _) if !a.is_empty()));
         let to_answer = answered && !self.run.answer_shown;
         let to_end = !answered && live.is_some() && !self.run.chat_followed;
-        scrolled(ui, body, "run_chat", true, |ui| {
+        scrolled(ui, body, "run_chat", !answered, |ui| {
             if past.is_empty() && live.is_none() {
                 kit::hint(ui, "Type what the workflow should do. The answer appears here; the log on the right shows how it got there.");
                 return;
@@ -545,5 +565,20 @@ impl App {
                 self.chat_send(now);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_output_is_first_shown_up_to_a_whole_line() {
+        assert_eq!(preview("short"), "short");
+        let lines = "é line\n".repeat(2000);
+        let short = preview(&lines);
+        assert!(short.len() < lines.len() && short.ends_with("é line") && short.chars().count() <= SHOWN);
+        // one line longer than the limit is cut inside, at a character boundary
+        assert_eq!(preview(&"é".repeat(SHOWN + 10)).chars().count(), SHOWN);
     }
 }

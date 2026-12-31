@@ -528,8 +528,8 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 
 **What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown.
 
-**How to use.** Type, then **Send** or Enter (Shift+Enter: new line). *{ } State* edits the whole input as JSON. *Copy*
-takes the answer's source text; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
+**How to use.** Type, then **Send** or Enter (Shift+Enter: new line). *{ } State* edits the whole input as JSON. *Copy*, at
+the top of the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
 stay in History). Human-input questions are answered in the same box.
 
 **Settings.** *Sends as:* the state key the request goes into (automatic: a text key no node writes, else `messages`).

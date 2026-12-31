@@ -1164,6 +1164,27 @@ fn a_finished_answer_is_shown_from_its_start_and_stays_where_it_is_scrolled_to()
 }
 
 #[test]
+fn a_very_long_answer_can_be_shown_whole_and_copied_from_its_top() {
+    let mut win = chat_window();
+    let answer = format!("first line of the answer\n\n{}the very end", "a sentence of the answer\n\n".repeat(300));
+    finish_with(&mut win, &answer);
+    let at = win.at("first line of the answer");
+    let copy = win.at("Copy");
+    assert!(copy.y < at.y, "Copy is at the top of the card");
+    win.click(copy);
+    assert_eq!(win.copied.as_deref(), Some(answer.as_str()));
+    win.wheel(at, -100_000.0, 1);
+    win.settle();
+    assert!(!win.shows("the very end"));
+    let more = win.painted.iter().find(|p| p.text.starts_with("Show all (")).expect("Show all").shown.center();
+    win.click(more);
+    let below = win.painted.iter().filter(|p| p.text == "a sentence of the answer").map(|p| p.shown.center()).next().expect("the view stays where it was");
+    win.wheel(below, -100_000.0, 1);
+    win.settle();
+    assert!(win.shows("the very end") && win.shows("Show less"));
+}
+
+#[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
     assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));

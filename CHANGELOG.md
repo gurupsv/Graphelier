@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Chat: long answers can be read whole:** an answer over 6,000 characters now ends at a whole line with **Show all**,
+  and *Copy* sits at the top of the answer.
 - **Chat: read an answer from the top:** when a run finishes, or you open a saved one, the chat shows the start of the
   answer instead of its last lines. While the answer is being written it still follows the newest text.
 - **Review changes for single files:** when a `.graphelier.json` file changes outside Graphelier while you have unsaved
