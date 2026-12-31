@@ -110,6 +110,11 @@ fn cursor_to_end(ctx: &egui::Context, text: &str) {
     state.store(ctx, id);
 }
 
+/// A sentence inside the chat settings menu. The menu justifies its rows, which would pull the letters apart.
+fn menu_hint(ui: &mut Ui, text: &str) {
+    ui.with_layout(Layout::top_down(Align::Min), |ui| kit::hint(ui, text));
+}
+
 /// A heading inside the chat settings menu.
 fn menu_heading(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
@@ -622,6 +627,9 @@ impl App {
             ui.set_width(250.0);
             ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
                 menu_heading(ui, "My message goes into");
+                if inputs.is_empty() {
+                    menu_hint(ui, "No key can take a message yet. Add a text key on the State & tools tab.");
+                }
                 for k in &inputs {
                     if ui.selectable_label(Some(k) == current.as_ref(), k).clicked() {
                         picks.input = Some(k.clone());
@@ -637,10 +645,7 @@ impl App {
                         picks.memory = Some(k.clone());
                     }
                 }
-                // the menu justifies its rows, which would pull the letters of a sentence apart
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    kit::hint(ui, "Agents that keep a conversation read messages. A text key is read only by a prompt that names it, such as {state.history}.");
-                });
+                menu_hint(ui, "Agents that keep a conversation read messages. A text key is read only by a prompt that names it, such as {state.history}.");
                 menu_heading(ui, "Show as the answer");
                 if ui.selectable_label(shown.is_empty(), "Automatic: the last text written").clicked() {
                     picks.output = Some(String::new());

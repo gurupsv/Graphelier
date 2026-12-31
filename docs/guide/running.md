@@ -59,7 +59,8 @@ state* or pressing it again brings them back. A paused run brings them back too 
 | *Send earlier answers with it* | Whether, and in which key, earlier requests and answers go along. | Yes only when the message goes into `messages`. |
 | *Show as the answer* | The state key shown in the *Answer* card. | The last text a node wrote, else the last AI message. |
 
-The button reads *Set up chat* when no key can take a message yet. *{ } State* shows the whole input as JSON.
+The button reads *Set up chat* when no key can take a message yet; the menu then says to add one on the *State &
+tools* tab. *{ } State* shows the whole input as JSON.
 
 **Reuse a request.** *Edit request*, under a run, puts its text back in the box; *Send again*, under the last run,
 starts it once more. In the empty box, the Up arrow brings back what you sent earlier and Down goes forward again. A

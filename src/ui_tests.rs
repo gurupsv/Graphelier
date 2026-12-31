@@ -1452,6 +1452,16 @@ fn continue_leaves_the_keyboard_in_the_box() {
 }
 
 #[test]
+fn chat_settings_say_where_to_add_a_key_when_there_is_none() {
+    let mut win = chat_window();
+    win.app.graph = crate::model::Graph::default();
+    win.settle();
+    let set_up = win.at("Set up chat");
+    win.click(set_up);
+    assert!(win.shows("No key can take a message yet"), "the menu says what to do");
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;
