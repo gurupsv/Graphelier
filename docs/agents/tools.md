@@ -297,8 +297,9 @@ MCP servers as a tool source (2.7): `McpServer { name, transport stdio|http, com
 byte-identical), `problems` (same texts as the runtime), `vars` (for `ci::contract`, `Origin::Mcp`), `py` (the dict
 `_mcp_tools` gets).
 
-An agent's tool entry `mcp:<name>` enables the server. **A literal secret in a header or URL is refused**: `problems`
-reports it (`literal_secret` / `clean_url`; `_literal_secret` / `_url_secret` in `graphelier_run.py`, keep the two in step)
+An agent's tool entry `mcp:<name>` enables the server. **A literal secret in a header, the URL, the command or an argument is
+refused**: `problems` reports it (`literal_secret` / `clean_url` / `clean_arg`; `_literal_secret` / `_url_secret` /
+`_secret_arg` in `graphelier_run.py`, keep the two in step; the test `the_runtime_finds_the_same_secrets_in_arguments` compares them)
 and `McpServer::cleaned` removes it from everything written (`to_json`, `py`, share file, settings). Generated code:
 `tools=[..] + _mcp_tools("name", {..})` (`nodegen::MCP_HELPER`, same text in `graphelier_run.py`): lists the tools once per
 process with `langchain-mcp-adapters` and wraps each async tool in a synchronous `StructuredTool` that runs one session

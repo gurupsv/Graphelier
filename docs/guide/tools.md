@@ -214,7 +214,9 @@ reason.
 
 **Secrets.** No secret values are written. Tools and servers only name the variables they need. A literal secret in a
 header is exported as `Bearer ${AUTHORIZATION}` with a note, and a password or key in a server URL is left out. The same
-literal is reported as a problem that stops a run, and Save writes the workflow without it.
+literal is reported as a problem that stops a run, and Save writes the workflow without it. This also holds for a stdio
+server's command and arguments (`--api-key abc`, `TOKEN=abc`, `postgres://user:password@…`): name the variable under
+the variables passed on to the server instead.
 
 > [!NOTE]
 > Tool code and server arguments are exported as written. Read them before you share the file.

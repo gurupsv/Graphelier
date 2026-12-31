@@ -1359,7 +1359,8 @@ impl Graph {
 
     /// `base` made unique among the node identifiers (ignoring node `except`).
     pub fn unique_ident(&self, base: &str, except: Option<NodeId>) -> String {
-        let taken = |s: &str| self.nodes.iter().any(|n| Some(n.id) != except && n.ident == s);
+        // whatever the case: a node's files are named after it, and `Plan.py` is `plan.py` on macOS and Windows
+        let taken = |s: &str| self.nodes.iter().any(|n| Some(n.id) != except && n.ident.eq_ignore_ascii_case(s));
         let mut name = base.to_string();
         let mut k = 2;
         while taken(&name) {

@@ -81,7 +81,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | A validation rule in `model.rs` (`*_issues`) or `model::type_allowed` | `graphelier_run.py` (`*_problems`, `type_allowed`), same message text |
 | A `Kind` or `NodeCfg` setting | `schemas/graphelier.workflow.schema.json`, `project.rs` / `projectdir.rs` |
 | `Kind::label()` | `importer.rs` (`parse_marker`) |
-| `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `graphelier_run.py` |
+| `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` / `_secret_arg` in `graphelier_run.py` |
 | Which tools Package mode imports (`toolpkg::from_package`) | `graphelier_run.from_package` |
 | A tool template (`tooltpl/`) | append a revision to `tooltpl::SHIPPED` (never edit a line); `tooltpl/check.py` |
 | A file name, format or `GRAPHLR_*` lookup | go through `brand.rs`, which accepts both names; the same table in `graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |

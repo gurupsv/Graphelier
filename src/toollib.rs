@@ -184,6 +184,14 @@ impl Library {
         self.tools.iter().find(|t| t.id == id)
     }
 
+    /// The tool of another name that `id` would share a file with on macOS and Windows: the same but for the case.
+    pub fn same_file(&self, id: &str) -> Option<&LibTool> {
+        if self.get(id).is_some() {
+            return None;
+        }
+        self.tools.iter().find(|t| t.id.eq_ignore_ascii_case(id))
+    }
+
     /// Save `def` under `id`: a new tool starts at revision 1, an existing one goes up by one. Returns the saved tool.
     pub fn save(&mut self, id: &str, def: &ToolDef, requires: &[String], now: u64) -> Result<LibTool, String> {
         if !is_ident(id) {
@@ -203,6 +211,9 @@ impl Library {
         let id = t.id.clone();
         if !is_ident(&id) {
             return Err(format!("“{id}” is not a valid tool name (letters, digits and _, not starting with a digit)"));
+        }
+        if let Some(other) = self.same_file(&id) {
+            return Err(format!("the library has a tool called {}: {id} differs only in upper and lower case, which is one file on macOS and Windows", other.id));
         }
         t.def.origin = None;
         t.def.name = id.clone();
@@ -226,7 +237,7 @@ impl Library {
         let base = if is_ident(name) { name.to_string() } else { "tool".to_string() };
         let mut id = base.clone();
         let mut k = 2;
-        while self.get(&id).is_some() {
+        while self.tools.iter().any(|t| t.id.eq_ignore_ascii_case(&id)) {
             id = format!("{base}_{k}");
             k += 1;
         }
@@ -473,6 +484,10 @@ mod tests {
         assert!(lib.save("not valid", &tool("x", ""), &[], 1).is_err());
         assert_eq!(lib.free_id("read_it"), "read_it_2");
         assert_eq!(lib.free_id("fresh"), "fresh");
+        // a name that differs only in case would write over the file on macOS and Windows
+        assert!(lib.save("Read_It", &tool("x", "return 3"), &[], 300).unwrap_err().contains("read_it"));
+        assert_eq!(lib.free_id("Read_It"), "Read_It_2");
+        assert_eq!(Library::load(vec![dir.clone()]).get("read_it").unwrap().def.code, "return 2");
         lib.delete("read_it").unwrap();
         assert!(!dir.join("read_it.json").exists() && lib.get("read_it").is_none());
         let _ = std::fs::remove_dir_all(&dir);

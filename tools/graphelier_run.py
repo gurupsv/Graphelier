@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 64  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 65  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -3482,6 +3482,12 @@ def problems_of(d, check_env=True):
                 out.append(f"MCP server “{nm}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{var}}})")
         if _url_secret(m["url"]):
             out.append(f"MCP server “{nm}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)")
+        if m["transport"] != "http":
+            if Scrubber([]).prefixed.search(m["command"]):
+                out.append(f"MCP server “{nm}”: the command holds a literal secret; pass it on as a variable (it is left out of saved files)")
+            for i, arg in enumerate(m["args"]):
+                if _secret_arg(m["args"][i - 1] if i else "", arg):
+                    out.append(f"MCP server “{nm}”: argument {i + 1} holds a literal secret; pass it on as a variable (it is left out of saved files)")
         if m["transport"] == "http" and m["url"].strip():
             problem = _mcp_url_problem(m["url"])
             if problem:
@@ -3625,7 +3631,10 @@ class Scrubber:
                 n = re.sub(r"[_\-]", "", str(k)).lower()
                 out[k] = self.HIDDEN if isinstance(x, str) and x and (any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) else self.obj(x)
             return out
-        return v
+        if v is None or isinstance(v, (bool, int, float)):
+            return v
+        # a chat message or any other object: as the JSON text it becomes, or its secrets would be written after this
+        return self.obj(list(v) if isinstance(v, tuple) else _plain(v))
 
 
 _SCHEMES = ("bearer", "basic", "token", "apikey", "key", "digest", "bot")
@@ -3659,6 +3668,45 @@ def _url_secret(url):
         if v and v != "REMOVED" and (_secret_name(k) or k.lower() in ("auth", "sig", "signature")):
             return True
     return False
+
+
+_SECRET_FLAGS = ("password", "passwd", "secret", "token", "apikey", "accesskey", "privatekey", "secretkey", "authkey", "authorization")
+
+
+def _secret_flag(flag):
+    return re.sub(r"[_\-]", "", flag).lower().endswith(_SECRET_FLAGS)
+
+
+def _literal_value(value):
+    """Is it the secret itself, not a variable, the name of one, a file or a switch? The same rule as mcp.rs."""
+    v = value.strip()
+    if v in ("", "REMOVED", "true", "false") or v.startswith(("$", "/", "./", "../", "~")) or v.endswith((".json", ".pem", ".key", ".txt")):
+        return False
+    return not (_secret_name(v) and re.fullmatch(r"[A-Z0-9_]+", v))
+
+
+def _secret_arg(before, arg):
+    """A secret written out in an argument of a stdio MCP server; `before` is the argument before it. The same rule as
+    mcp.rs `clean_arg`."""
+    flag, eq, value = arg.partition("=")
+    header = arg if before in ("-H", "--header") else value if flag == "--header" else ""
+    name, colon, content = header.partition(":")
+    if colon and _literal_secret(name, content):
+        return True
+    if eq and re.fullmatch(r"[A-Za-z0-9_\-]+", flag) and _secret_flag(flag) and _literal_value(value):
+        return True
+    if before.startswith("-") and "=" not in before and not arg.startswith("-") and _secret_flag(before) and _literal_value(arg):
+        return True
+    scheme, found, rest = arg.partition("://")
+    if found:
+        user, at, _ = re.split(r"[/?#]", rest)[0].rpartition("@")
+        _, colon, password = user.partition(":")
+        web = scheme.lower().endswith(("http", "https"))
+        if at and (not password.startswith("$") if colon else web and not user.startswith("$")):
+            return True
+        if _url_secret(scheme + "://" + rest.replace(user + "@", "", 1) if at else arg):
+            return True
+    return bool(Scrubber([]).prefixed.search(arg))
 
 
 def _plain(obj):

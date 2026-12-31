@@ -8,6 +8,16 @@
   library), the classes for parameters, the *Generated Python* preview and the `python` code blocks of an answer in the
   chat.
 
+### Fixes
+
+- **Names that differ only in upper and lower case** (`Plan` and `plan`) no longer lose a prompt or a tool: on macOS and
+  Windows they are one file. Saving a project folder, saving to the tool library and importing a share file now refuse
+  the second name and say which one to change.
+- **Secrets and personal data inside chat messages** are removed from the events, the result and the run log, as they
+  already were from plain text. Update the runner of existing projects (*Export > Save and update runner*).
+- **A key written into the command or the arguments of an MCP server** (`--api-key abc`) is reported, stops a run and is
+  left out of saved files, share files and exported Python, like one in a header. Pass it on as a variable.
+
 ## 0.1.6 (31 December 2026)
 
 ### Before you upgrade
