@@ -1530,6 +1530,21 @@ fn an_answer_is_plain_text_with_its_buttons_under_it() {
 }
 
 #[test]
+fn the_caption_between_two_runs_is_centred() {
+    let mut win = chat_window();
+    for (request, remembered) in [("first", 0), ("second", 1)] {
+        let end = crate::runreport::TurnEnd::Stopped;
+        win.app.run.chat.push(crate::runreport::ChatTurn { request: request.into(), retried: None, nodes: vec![], asks: vec![], end, remembered, live: vec![] });
+    }
+    win.settle();
+    // your messages end at the right edge of the chat, the status lines start at its left one
+    let right = box_of(&win, "second").0.right();
+    let left = win.painted.iter().find(|p| p.text == "Stopped").unwrap().shown.left();
+    let caption = win.painted.iter().find(|p| p.text == "New run, sent with 1 earlier answer").unwrap().shown;
+    assert!((caption.center().x - (left + right) / 2.0).abs() < 8.0, "{caption:?} between {left} and {right}");
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;

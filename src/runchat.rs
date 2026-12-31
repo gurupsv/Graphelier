@@ -488,13 +488,15 @@ impl App {
             let turns: Vec<(&ChatTurn, bool)> = past.iter().map(|t| (t, false)).chain(live.iter().map(|t| (t, true))).collect();
             for (i, (t, current)) in turns.iter().enumerate() {
                 if i > 0 {
+                    // between two runs: what the later one was sent with
+                    let sent_with = match t.remembered {
+                        0 => "New run, no memory of the earlier one".to_string(),
+                        1 => "New run, sent with 1 earlier answer".to_string(),
+                        n => format!("New run, sent with {n} earlier answers"),
+                    };
+                    ui.add_space(8.0);
+                    ui.vertical_centered(|ui| status(ui, &sent_with));
                     ui.add_space(4.0);
-                    kit::separator(ui);
-                    match t.remembered {
-                        0 => status(ui, "New run, no memory of the earlier one"),
-                        1 => status(ui, "New run, sent with 1 earlier answer"),
-                        n => status(ui, &format!("New run, sent with {n} earlier answers")),
-                    }
                 }
                 ui.push_id(("turn", i), |ui| {
                     // the last answer's *Copy* shares the row of the run's buttons
