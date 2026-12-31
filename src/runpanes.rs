@@ -264,6 +264,9 @@ pub fn outcome_band(run: &RunState) -> Option<Band> {
     }
 }
 
+/// The most of a request a History row keeps (its hover text).
+const ASKED_CHARS: usize = 2000;
+
 impl App {
     /// Where the runs of this workflow are saved, if there is a place for them.
     pub fn runs_dir(&self) -> Option<std::path::PathBuf> {
@@ -279,11 +282,21 @@ impl App {
 
     /// Re-read the saved runs when the place they live in may have changed or a run just ended.
     pub fn refresh_past(&mut self) {
-        let key = (self.project_path.clone(), self.graph.provenance.is_some());
+        let asked_as = crate::runreport::input_key(&self.graph);
+        let key = (self.project_path.clone(), self.graph.provenance.is_some(), asked_as);
         if !self.run.past_stale && self.run.past_key.as_ref() == Some(&key) {
             return;
         }
         self.run.past = self.runs_dir().map(|d| history::list(&d)).unwrap_or_default();
+        // Worked out here, not as the rows are drawn: an input carries the conversation and can be large, and the
+        // rows are drawn every frame.
+        for p in &mut self.run.past {
+            let request = crate::runreport::request_of(&std::mem::take(&mut p.input), key.2.as_deref());
+            // an input without the request's key comes back as its JSON, which says nothing in a row
+            if !request.trim_start().starts_with('{') {
+                p.asked = request.chars().take(ASKED_CHARS).collect();
+            }
+        }
         self.run.past_key = Some(key);
         self.run.past_stale = false;
     }
@@ -375,7 +388,6 @@ impl App {
             return;
         }
         let current = self.run.viewing.as_ref().map(|v| v.0.clone());
-        let request_key = crate::runreport::input_key(&self.graph);
         let mut action: Option<(bool, std::path::PathBuf, String, String)> = None;
         for p in &past {
             let m = &p.meta;
@@ -415,10 +427,9 @@ impl App {
                     Outcome::Interrupted => "interrupted: Graphelier was closed during the run".to_string(),
                     o => format!("{} · {} · {} model / {} tool calls · {} in / {} out", o.name(), secs(m.seconds), m.llm_calls, m.tool_calls, tokens(m.tokens_in), tokens(m.tokens_out)),
                 };
-                // what was asked; an input without the request's key would only show its JSON
-                let request = crate::runreport::request_of(&p.input, request_key.as_deref());
-                if let Some(first) = request.lines().find(|l| !l.trim().is_empty()).filter(|l| !l.starts_with('{')) {
-                    ui.add(egui::Label::new(RichText::new(first).size(12.5).color(pal().ink)).truncate()).on_hover_text(&request);
+                // what was asked
+                if let Some(first) = p.asked.lines().find(|l| !l.trim().is_empty()) {
+                    ui.add(egui::Label::new(RichText::new(first).size(12.5).color(pal().ink)).truncate()).on_hover_text(&p.asked);
                 }
                 ui.label(RichText::new(facts).size(11.0).color(pal().muted));
             });

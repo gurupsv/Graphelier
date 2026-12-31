@@ -1285,14 +1285,21 @@ fn a_failed_run_shows_the_whole_error_on_request() {
 fn a_saved_run_says_what_was_asked() {
     let mut win = chat_window();
     let key = crate::runreport::input_key(&win.app.graph).expect("a key for the request");
-    let meta = crate::history::Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: crate::history::unix_now(), outcome: crate::history::Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 1, tokens_out: 1, tokens_cached: 0, profile: String::new() };
-    win.app.run.past = vec![crate::history::Past { dir: "/nowhere/run-1".into(), meta, input: format!("{{\"{key}\": \"add a --json flag\\nwith tests\"}}") }];
-    win.app.run.past_key = Some((None, false));
-    win.app.run.past_stale = false;
+    win.app.project_path = Some(crate::safefs::test_dir().join("ui-asked").join("flow.graphelier.json"));
+    let runs = win.app.runs_dir().expect("a folder for the runs");
+    let input = format!("{{\"{key}\": \"add a --json flag\\nwith tests\", \"notes\": \"other words\"}}");
+    drop(crate::history::Recorder::start(&runs, "W", true, &input).unwrap());
     win.app.run.history_open = true;
     win.settle();
     assert!(win.shows("add a --json flag"));
     assert!(!win.shows("with tests"), "the first line only");
+    let row = &win.app.run.past[0];
+    assert!(row.input.is_empty() && row.asked.ends_with("with tests"), "read once, the input not kept: {}", row.input);
+    // the rows follow the key the chat sends requests in
+    win.app.graph.state_fields.push(("notes".into(), "str".into()));
+    win.app.graph.settings.chat_input = "notes".into();
+    win.settle();
+    assert!(win.shows("other words") && !win.shows("add a --json flag"));
 }
 
 #[test]

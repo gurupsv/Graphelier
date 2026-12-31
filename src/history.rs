@@ -236,8 +236,12 @@ impl Meta {
 pub struct Past {
     pub dir: PathBuf,
     pub meta: Meta,
-    /// The input the run started with (scrubbed JSON), for showing what was asked; empty when none was recorded.
+    /// The input the run started with (scrubbed JSON); empty when none was recorded. The app takes it to work out
+    /// `asked`.
     pub input: String,
+    /// The request in that input, for the History row (only the app knows which key holds it); empty when `list` made
+    /// this or there is none to show.
+    pub asked: String,
 }
 
 /// The runs of a folder, newest first. A run without `meta.json` is listed as interrupted (its head tells
@@ -252,7 +256,7 @@ pub fn list(runs: &Path) -> Vec<Past> {
                 Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() }
             });
             let input = started_with(&dir.join(RUN_FILE));
-            Past { dir, meta, input }
+            Past { dir, meta, input, asked: String::new() }
         })
         .collect();
     out.sort_by(|a, b| b.meta.unix.cmp(&a.meta.unix).then_with(|| b.meta.id.cmp(&a.meta.id)));

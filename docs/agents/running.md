@@ -319,7 +319,8 @@ run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.grapheli
 ended, a `.gitignore` with `*` in the hidden folder), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`,
 `Outcome`, the record builders, UTC date / age text. Keeps `KEEP_RUNS` (30) runs; past 64 MB a file keeps every record
 with its texts cut to 600 characters (hard stop at 78 MB) `list` also reads each run's starting input (`Past::input`: the head's, or the `start` event's when
-personal data is removed) for the request line in the History rows.
+personal data is removed). `App::refresh_past` turns it into the request shown in a History row (`Past::asked`) and
+drops the input, and reads the runs again when the chat's request key changes.
 
 ### `src/scrub.rs`
 

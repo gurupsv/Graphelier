@@ -527,7 +527,7 @@ pub struct RunState {
     /// The saved runs of this workflow, newest first.
     pub past: Vec<history::Past>,
     /// The folder `past` was read from, and what it was worked out from (saved project, imported source).
-    pub past_key: Option<(Option<PathBuf>, bool)>,
+    pub past_key: Option<(Option<PathBuf>, bool, Option<String>)>,
     pub past_stale: bool,
     /// The run Compare measures this one against.
     pub baseline: Option<crate::runreport::Summary>,
