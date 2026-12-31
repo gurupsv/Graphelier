@@ -527,6 +527,7 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 ## Chat and final answer
 
 **What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown.
+Your messages sit on the right; answers and the workflow's questions on the left.
 
 **How to use.** Type, then **Send** or Enter (Shift+Enter: new line); *Real models* or *Mock model* beside it says what
 sending calls. *{ } State* edits the whole input as JSON. *Copy*, at

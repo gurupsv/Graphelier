@@ -21,6 +21,8 @@ const HEAD_H: f32 = 28.0;
 /// Sizes of the chat: what is read (the desktop's usual size) and what is said about it.
 const TEXT: f32 = 13.0;
 const META: f32 = 11.5;
+/// The widest one of your own messages is, as a share of the chat.
+const MINE_SHARE: f32 = 0.8;
 /// What the empty box says.
 pub(crate) const BOX_HINT: &str = "Describe what you want done. Shift+Enter adds a line.";
 const COMPOSER_H: f32 = 112.0;
@@ -162,20 +164,29 @@ fn live_card(ui: &mut Ui, id: (&str, usize, usize), node: &str, text: &str) {
     });
 }
 
-/// A bubble: the request (indented, filled) or a question / note of the run.
+/// A bubble: what you sent (filled, against the right edge) or a question of the run (outlined, on the left).
 fn bubble(ui: &mut Ui, text: &str, mine: bool) {
     if text.trim().is_empty() {
         return; // a run started without a request has nothing to show
     }
-    let width = ui.available_width();
+    let pad = egui::Margin::symmetric(11, 7);
+    let frame = egui::Frame::new().corner_radius(cr(12.0)).inner_margin(pad);
+    let label = egui::Label::new(RichText::new(text).size(TEXT).color(pal().ink)).wrap();
+    if !mine {
+        frame.fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).show(ui, |ui| ui.add(label));
+        return;
+    }
+    // Measured first, so that the bubble is as wide as its text and its lines still start at one left edge.
+    let (width, sides) = (ui.available_width(), pad.sum().x);
+    let font = egui::FontId::proportional(TEXT);
+    let text_w = ui.painter().layout(text.to_string(), font, pal().ink, width * MINE_SHARE - sides).size().x.ceil();
     ui.horizontal(|ui| {
-        if mine {
-            ui.add_space(width * 0.12);
-        }
-        ui.vertical(|ui| {
-            let fill = if mine { pal().primary_soft } else { pal().panel };
-            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(8.0)).inner_margin(egui::Margin::symmetric(9, 6)).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(text).size(TEXT).color(pal().ink)).wrap());
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space((width - text_w - sides).max(0.0));
+        frame.fill(pal().primary_soft).show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(text_w);
+                ui.add(label);
             });
         });
     });

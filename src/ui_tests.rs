@@ -1461,6 +1461,35 @@ fn chat_settings_say_where_to_add_a_key_when_there_is_none() {
     assert!(win.shows("No key can take a message yet"), "the menu says what to do");
 }
 
+/// The smallest box around a text, and the area it is clipped to.
+fn box_of(win: &Window, text: &str) -> (Rect, Rect) {
+    let at = win.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("'{text}' is not on screen")).shown;
+    let area = |b: &&(Rect, Rect)| b.0.width() * b.0.height();
+    *win.boxes.iter().filter(|b| b.0.contains_rect(at)).min_by(|a, b| area(a).total_cmp(&area(b))).expect("a box around it")
+}
+
+#[test]
+fn your_messages_sit_at_the_right_and_questions_at_the_left() {
+    let mut win = chat_window();
+    let long = "a longer request that goes on ".repeat(8);
+    for (request, asks) in [("short one", vec![("Which file?".to_string(), Some("main.rs".to_string()))]), (long.as_str(), vec![])] {
+        let end = crate::runreport::TurnEnd::Stopped;
+        win.app.run.chat.push(crate::runreport::ChatTurn { request: request.into(), retried: None, nodes: vec![], asks, end, remembered: 0, live: vec![] });
+    }
+    win.settle();
+    for mine in ["short one", "main.rs", long.as_str()] {
+        let (bubble, area) = box_of(&win, mine);
+        assert!(bubble.right() > area.right() - 16.0 && bubble.right() <= area.right(), "{mine}: {bubble:?} in {area:?}");
+        assert!(bubble.width() <= area.width() * 0.8 + 1.0, "{mine}: {bubble:?}");
+    }
+    let (short, area) = box_of(&win, "short one");
+    assert!(short.left() > area.center().x, "as wide as its text: {short:?}");
+    let (question, area) = box_of(&win, "Which file?");
+    assert!(question.left() < area.left() + 16.0 && question.right() < area.center().x, "{question:?} in {area:?}");
+    let rows = &win.painted.iter().find(|p| p.text == long).unwrap().rows;
+    assert!(rows.len() > 1 && rows.iter().all(|r| (r.left() - rows[0].left()).abs() < 1.0), "wrapped lines start at one edge: {rows:?}");
+}
+
 #[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
