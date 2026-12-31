@@ -627,7 +627,7 @@ pub fn write_dir(dir: &Path, files: &Files, previous: &BTreeSet<String>) -> Resu
     for (rel, content) in files {
         check_path(rel)?;
         let path = dir.join(rel);
-        if std::fs::read_to_string(&path).is_ok_and(|old| old.replace("\r\n", "\n") == *content) {
+        if crate::safefs::read_text(&path).is_ok_and(|old| old.replace("\r\n", "\n") == *content) {
             report.unchanged += 1;
             continue;
         }

@@ -244,16 +244,24 @@ impl Library {
         id
     }
 
-    /// Delete a tool's file (in the first folder that has it). Workflows keep their copies.
-    pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        for dir in &self.dirs {
-            let path = dir.join(format!("{id}.json"));
-            if path.is_file() {
-                std::fs::remove_file(&path).map_err(|e| format!("couldn't delete {}: {e}", path.display()))?;
-            }
+    /// Delete a tool's file in the first folder, the one saves go to. The other folders may be shared with a team, so
+    /// nothing is deleted there: a tool that is only in one of them is an error, and one that was hidden by the deleted
+    /// file is in the library from now on; its folder is returned. Workflows keep their copies.
+    pub fn delete(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
+        let file = format!("{id}.json");
+        let Some(own) = self.dirs.first() else {
+            self.tools.retain(|t| t.id != id);
+            return Ok(None);
+        };
+        let other = self.dirs[1..].iter().find(|d| d.join(&file).is_file()).cloned();
+        let path = own.join(&file);
+        match (path.is_file(), &other) {
+            (true, _) => std::fs::remove_file(&path).map_err(|e| format!("couldn't delete {}: {e}", path.display()))?,
+            (false, Some(dir)) => return Err(format!("{id} is in the library folder {}, which others may use: delete {file} there, or remove the folder from the list", dir.display())),
+            (false, None) => {} // gone already
         }
-        self.tools.retain(|t| t.id != id);
-        Ok(())
+        self.reload();
+        Ok(other.filter(|_| self.get(id).is_some()))
     }
 }
 
@@ -491,6 +499,22 @@ mod tests {
         lib.delete("read_it").unwrap();
         assert!(!dir.join("read_it.json").exists() && lib.get("read_it").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_tool_leaves_the_other_folders_alone() {
+        let (own, team) = (scratch("own"), scratch("team"));
+        Library::load(vec![team.clone()]).save("both", &tool("both", "return 'team'"), &[], 1).unwrap();
+        Library::load(vec![team.clone()]).save("theirs", &tool("theirs", "return 1"), &[], 1).unwrap();
+        Library::load(vec![own.clone()]).save("both", &tool("both", "return 'own'"), &[], 1).unwrap();
+        let mut lib = Library::load(vec![own.clone(), team.clone()]);
+        assert_eq!(lib.get("both").unwrap().def.code, "return 'own'");
+        assert_eq!(lib.delete("both").unwrap(), Some(team.clone()), "the team's tool is back");
+        assert_eq!(lib.get("both").unwrap().def.code, "return 'team'");
+        for id in ["both", "theirs"] {
+            assert!(lib.delete(id).unwrap_err().contains(&team.display().to_string()));
+            assert!(team.join(format!("{id}.json")).is_file() && lib.get(id).is_some());
+        }
     }
 
     #[test]

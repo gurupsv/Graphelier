@@ -426,7 +426,8 @@ impl App {
                         ui.label(RichText::new("Workflows keep their copies.").size(11.0).color(pal().danger));
                         if kit::small_button(ui, "Yes, delete it", "") {
                             match self.library.delete(&t.id) {
-                                Ok(()) => self.show_toast(format!("{} deleted from the library", t.id), now),
+                                Ok(None) => self.show_toast(format!("{} deleted from the library", t.id), now),
+                                Ok(Some(dir)) => self.show_toast(format!("Your {} is deleted. The library now uses the one in {}", t.id, dir.display()), now),
                                 Err(e) => self.show_toast(e, now),
                             }
                             self.tool_ui.confirm_delete = None;

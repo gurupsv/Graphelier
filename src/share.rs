@@ -201,7 +201,7 @@ pub fn read(path: &Path) -> Result<Bundle, String> {
     if len > MAX_BYTES {
         return Err(format!("{} is {} MB; a share file is much smaller than that", path.display(), len / 1_000_000));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    let text = crate::safefs::read_text_within(path, MAX_BYTES).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
     parse(&text)
 }
 
@@ -432,6 +432,13 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn only_a_regular_file_is_read() {
+        // says it is empty, never ends
+        assert!(read(Path::new("/dev/zero")).unwrap_err().contains("not a regular file"));
+    }
+
     #[test]
     fn writing_a_share_file_never_goes_through_a_link() {
         let dir = crate::safefs::test_dir().join("sharelink");

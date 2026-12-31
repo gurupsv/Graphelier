@@ -164,7 +164,7 @@ Servers have a 60-second time limit by default. Set `GRAPHLR_MCP_TIMEOUT` to a p
   *Revert*, *Show changes* and *Detach*.
 - **Workflows**, on the same page, lists saved workflows with outdated tools. *Update* and *Update all* replace the copies
   nobody edited. A workflow open in a tab is updated from its tab.
-- A folder added under *Library folders* can live in git.
+- A folder added under *Library folders* can live in git. **Delete** never removes a file from such a folder, only from your own.
 - The ready-made tools appear as read-only *Starter tools*; duplicate one to make it yours.
 
 **Package mode.** With **Tool source** (State & tools) set to *Package (graphelier_tools)*, exports, CI and runs import library
