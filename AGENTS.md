@@ -81,7 +81,7 @@ Full rule: `docs/agents/model.md`, "Environment" / "Design rule".
 | A validation rule in `model.rs` (`*_issues`) or `model::type_allowed` | `graphelier_run.py` (`*_problems`, `type_allowed`), same message text |
 | A `Kind` or `NodeCfg` setting | `schemas/graphelier.workflow.schema.json`, `project.rs` / `projectdir.rs` |
 | `Kind::label()` | `importer.rs` (`parse_marker`) |
-| `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` in `graphelier_run.py` |
+| `mcp::problems` / literal-secret checks | `_literal_secret` / `_url_secret` / `_secret_arg` in `graphelier_run.py` |
 | Which tools Package mode imports (`toolpkg::from_package`) | `graphelier_run.from_package` |
 | A tool template (`tooltpl/`) | append a revision to `tooltpl::SHIPPED` (never edit a line); `tooltpl/check.py` |
 | A file name, format or `GRAPHLR_*` lookup | go through `brand.rs`, which accepts both names; the same table in `graphelier_run.py` (`FORMATS`, `MANIFESTS`, `alias_env`) |
@@ -174,6 +174,7 @@ Other documents: `docs/guide/`, `docs/reference/environment.md` and `docs/buildi
 | `appicon.rs` | app icon that follows the appearance: window, Dock, top bar (images from `assets/icon/make.py`) |
 | `icons.rs` | painted icons |
 | `ui_kit.rs` | form widgets |
+| `highlight.rs` | colours for the Python shown in text fields |
 | `select.rs` | multi-selection, copy / paste / duplicate, find node |
 | `ui_tests.rs` | tests that click, drag and type in the whole window; layout checks |
 | `doc_check.rs` | tests that keep this file and `docs/agents/` true and the old app name out of new text |
@@ -203,7 +204,7 @@ uses `icons` and `theme`. Do not assume a module can be taken out on its own. La
 * Settings and tools: `settings_tab`, `profiles`, `toolpage`, `toolparams` -> `config`, `toollib`, `tooltpl`,
   `toolpkg`, `toolsync`.
 * Drawing: `canvas` -> `route` -> `model` (node ids only).
-* UI: `main` -> `app` -> the panels -> `model`, `theme`, `icons`, `ui_kit`.
+* UI: `main` -> `app` -> the panels -> `model`, `theme`, `icons`, `ui_kit`; `ui_kit`, `markdown` -> `highlight` -> `pysrc`, `theme`.
 
 `build_production.sh` is bash 3.2 compatible, cross builds with `cargo-zigbuild` / `cargo-xwin`, and strips through
 `CARGO_PROFILE_RELEASE_STRIP` (not `Cargo.toml`); macOS apps are stripped with `strip -x` and signed in `package_app`.

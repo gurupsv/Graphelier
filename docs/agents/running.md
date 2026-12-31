@@ -259,7 +259,13 @@ need
 
 ### `src/runner.rs`
 
-spawns tools/graphelier_runner.py (embedded with include_str!), JSON-lines events, stdin replies
+spawns tools/graphelier_runner.py (embedded with include_str!), JSON-lines events, stdin replies. The input is the first
+line of stdin (`--input -`), never an argument: other users can read a command line. No line may be lost: a
+missing `done` leaves the run on Running, as `--serve` keeps the process. So the runner moves file descriptor 1 to stderr
+before any user code runs, `Scrubber.obj` turns values `json.rs` cannot read into text (NaN, more than 60 levels), and
+`forward` replaces bytes that are not UTF-8. `Handle::stop` sends `stop`: the runner ends every program below it
+(`end_everything`; the shell tool gives a command its own session, which killing Python would leave at work), then itself,
+and is killed after `STOP_TIME` if it does not. With `--serve` the closing of its stdin does the same, for an app that is gone
 
 ### `src/runview.rs`
 

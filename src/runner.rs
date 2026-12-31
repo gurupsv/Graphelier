@@ -3,11 +3,12 @@
 //! The child is `tools/graphelier_runner.py` (embedded in the binary). It prints one JSON event per
 //! line on stdout; the workflow's own prints go to stderr. Human input is sent back on stdin.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::json::{self, Value};
 
@@ -22,10 +23,17 @@ pub enum Msg {
     Exit(Option<i32>),
 }
 
+/// How long the runner gets to end what it started before it is killed. Listing the processes takes well under this.
+const STOP_TIME: Duration = Duration::from_secs(3);
+
 pub struct Handle {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    rx: Receiver<Msg>,
+    /// `None` once the run was stopped.
+    child: Option<Child>,
+    /// Lines for the runner's stdin, written by a thread: a full pipe must not hold up the window. Dropping it closes
+    /// stdin once everything is written.
+    stdin: Option<Sender<String>>,
+    /// `None` is what each reader thread sends when its pipe closes.
+    rx: Receiver<Option<Msg>>,
     eofs: usize,
     exited: bool,
     killed: bool,
@@ -64,6 +72,33 @@ pub fn script_path() -> Result<PathBuf, String> {
     write_script(&dir, "graphelier_runner.py", RUNNER_PY)
 }
 
+/// Sends every line of `pipe`, then `None`. Bytes that are not UTF-8 are replaced: a reader that gave up on them would lose
+/// the events after them, and the process would block once the pipe is full.
+fn forward(pipe: impl Read, tx: &Sender<Option<Msg>>, message: impl Fn(String) -> Msg) {
+    let mut pipe = BufReader::new(pipe);
+    let mut bytes = vec![];
+    while pipe.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+        let line = String::from_utf8_lossy(&bytes);
+        if tx.send(Some(message(line.trim_end_matches(['\r', '\n']).to_string()))).is_err() {
+            return;
+        }
+        bytes.clear();
+    }
+    let _ = tx.send(None);
+}
+
+fn write_lines(mut stdin: ChildStdin) -> Sender<String> {
+    let (tx, rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        for line in rx {
+            if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+                return;
+            }
+        }
+    });
+    tx
+}
+
 impl Handle {
     /// `env` is added to (and overrides) the environment of the Python process.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -80,7 +115,7 @@ impl Handle {
         cmd.arg(&script)
             .arg(module)
             .arg("--input")
-            .arg(input)
+            .arg("-") // through stdin: every user of the computer can read a command line, and its length is limited
             .arg("--recursion-limit")
             .arg(recursion_limit.to_string())
             .current_dir(dir)
@@ -98,31 +133,20 @@ impl Handle {
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
             thread::spawn(move || {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    let msg = match json::parse(&line) {
-                        Ok(v) => Msg::Event(v),
-                        Err(_) => Msg::Log(line),
-                    };
-                    if tx.send(msg).is_err() {
-                        return;
-                    }
-                }
-                let _ = tx.send(Msg::Log(String::new())); // end-of-stream marker, see `poll`
+                forward(out, &tx, |line| match json::parse(&line) {
+                    Ok(v) => Msg::Event(v),
+                    Err(_) => Msg::Log(line),
+                })
             });
         }
         if let Some(err) = child.stderr.take() {
             let tx = tx.clone();
-            thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    if tx.send(Msg::Log(line)).is_err() {
-                        return;
-                    }
-                }
-                let _ = tx.send(Msg::Log(String::new()));
-            });
+            thread::spawn(move || forward(err, &tx, Msg::Log));
         }
-        let stdin = child.stdin.take();
-        Ok(Handle { child, stdin, rx, eofs: 0, exited: false, killed: false })
+        let stdin = child.stdin.take().map(write_lines);
+        let mut handle = Handle { child: Some(child), stdin, rx, eofs: 0, exited: false, killed: false };
+        handle.reply(input); // JSON: a line break in it only separates
+        Ok(handle)
     }
 
     /// Everything that arrived since the last call. Ends with `Msg::Exit` once the process is gone.
@@ -130,14 +154,15 @@ impl Handle {
         let mut out = vec![];
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                // An empty log line is the marker each reader thread sends when its pipe closes.
-                Msg::Log(l) if l.is_empty() => self.eofs += 1,
-                m => out.push(m),
+                None => self.eofs += 1,
+                // blank lines a workflow prints are not shown
+                Some(Msg::Log(l)) if l.is_empty() => {}
+                Some(m) => out.push(m),
             }
         }
         if self.eofs >= 2 && !self.exited {
             self.exited = true;
-            let code = self.child.wait().ok().and_then(|s| s.code());
+            let code = self.child.as_mut().and_then(|c| c.wait().ok()).and_then(|s| s.code());
             out.push(Msg::Exit(code));
         }
         out
@@ -150,44 +175,65 @@ impl Handle {
 
     /// Send a reply (one line) to a waiting `interrupt` / breakpoint.
     pub fn reply(&mut self, text: &str) {
-        if let Some(s) = self.stdin.as_mut() {
-            let line = text.replace(['\r', '\n', CTL], " ");
-            let _ = writeln!(s, "{line}");
-            let _ = s.flush();
-        }
+        self.send(text.replace(['\r', '\n', CTL], " "));
     }
 
     /// Send a control command (`pause`, `resume`, `retry`): one JSON object.
     pub fn control(&mut self, command: &Value) {
-        if let Some(s) = self.stdin.as_mut() {
-            let _ = writeln!(s, "{CTL}{}", json::to_string(command));
-            let _ = s.flush();
+        self.send(format!("{CTL}{}", json::to_string(command)));
+    }
+
+    fn send(&mut self, line: String) {
+        if let Some(s) = &self.stdin {
+            let _ = s.send(line); // fails when the process is gone, which `poll` reports
         }
     }
 
     /// The process is still there (it has not ended or been stopped).
     pub fn alive(&mut self) -> bool {
-        !self.killed && !self.exited && matches!(self.child.try_wait(), Ok(None))
+        !self.killed && !self.exited && matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(None)))
     }
 
+    /// Ends the run and the programs it started, without waiting for them. Only the runner knows those (a shell command has a
+    /// session of its own), so it is asked to end them and itself; one that does not answer is killed.
     pub fn stop(&mut self) {
+        if let Some(child) = self.ask_to_end() {
+            thread::spawn(move || end(child));
+        }
+    }
+
+    fn ask_to_end(&mut self) -> Option<Child> {
         self.killed = true;
+        self.control(&json::obj(vec![("cmd", json::string("stop"))]));
         self.stdin = None;
-        let _ = self.child.kill();
+        self.child.take()
     }
 }
 
+fn end(mut child: Child) {
+    let asked = Instant::now();
+    while asked.elapsed() < STOP_TIME {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Drop for Handle {
+    /// Waits, as a thread would end with the app when it closes.
     fn drop(&mut self) {
-        self.stop();
-        let _ = self.child.wait();
+        if let Some(child) = self.ask_to_end() {
+            end(child);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     fn python() -> Option<String> {
         Command::new("python3").arg("-c").arg("import langgraph").output().ok().filter(|o| o.status.success()).map(|_| "python3".into())
@@ -201,6 +247,189 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         all
+    }
+
+    /// Stop, closing the tab and the end of the app itself (its side of stdin closes) all end a command of the shell tool,
+    /// which runs in a session of its own.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_run_ends_the_programs_it_started() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("stop-children");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("long.py");
+        std::fs::write(
+            &module,
+            r#"
+import subprocess
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict, total=False):
+    note: str
+
+
+def work(state):
+    command = subprocess.Popen("sleep 61 & sleep 62; echo went on", shell=True, start_new_session=True)
+    print("group", command.pid, flush=True)
+    command.wait()
+    return {}
+
+
+builder = StateGraph(State)
+builder.add_node("work", work)
+builder.add_edge(START, "work")
+builder.add_edge("work", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let alive = |group: &str| {
+            let list = Command::new("ps").args(["-A", "-o", "pgid=,stat="]).output().unwrap();
+            String::from_utf8_lossy(&list.stdout).lines().filter_map(|l| l.trim().split_once(' ')).any(|(g, stat)| g == group && !stat.trim().starts_with('Z'))
+        };
+        let ways: [fn(Handle) -> Option<Handle>; 3] = [
+            |mut h| {
+                h.stop();
+                Some(h)
+            },
+            |h| {
+                drop(h);
+                None
+            },
+            |mut h| {
+                h.stdin = None;
+                Some(h)
+            },
+        ];
+        for (i, end_it) in ways.into_iter().enumerate() {
+            let mut h = Handle::spawn_with(&py, &module, "{}", 25, true, &[], &["--serve"]).unwrap();
+            let t = Instant::now();
+            let mut group = None;
+            while group.is_none() && t.elapsed() < Duration::from_secs(60) {
+                group = h.poll().into_iter().find_map(|m| match m {
+                    Msg::Log(l) => l.strip_prefix("group ").map(str::to_string),
+                    _ => None,
+                });
+                thread::sleep(Duration::from_millis(20));
+            }
+            let group = group.expect("the step started its command");
+            assert!(alive(&group), "way {i}");
+            let _kept = end_it(h);
+            let t = Instant::now();
+            while alive(&group) && t.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!alive(&group), "way {i}: the command is still at work");
+        }
+    }
+
+    /// The input is not on the command line, and one that is longer than a command line may be arrives whole.
+    #[test]
+    fn a_long_input_arrives_and_is_not_on_the_command_line() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("long-input");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("echo.py");
+        std::fs::write(
+            &module,
+            r#"
+import sys
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict, total=False):
+    text: str
+    size: int
+    args: str
+
+
+builder = StateGraph(State)
+builder.add_node("work", lambda state: {"text": state["text"][:6], "size": len(state["text"]), "args": " ".join(sys.argv)})
+builder.add_edge(START, "work")
+builder.add_edge("work", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let text = format!("héé\n🙂 {}", "x".repeat(3_000_000));
+        let input = format!("{{\n  \"text\": {}\n}}", json::to_string(&json::string(&text)));
+        let began = Instant::now();
+        let mut h = Handle::spawn_with(&py, &module, &input, 25, true, &[], &[]).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(2), "starting does not wait for the process to read");
+        let all = collect(&mut h);
+        let state = all.iter().find_map(|m| match m {
+            Msg::Event(e) if e.s("event") == "done" => e.get("state").cloned(),
+            _ => None,
+        });
+        let state = state.expect("the run ends");
+        assert_eq!((state.s("text").as_str(), state.f("size", 0.0) as usize), ("héé\n🙂 ", text.chars().count()));
+        assert!(!state.s("args").contains("text"), "{}", state.s("args"));
+    }
+
+    /// Whatever a step writes or returns, the events after it arrive and the run ends.
+    #[test]
+    fn odd_output_and_odd_values_lose_no_event() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("odd-output");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("odd.py");
+        std::fs::write(
+            &module,
+            r#"
+import subprocess, sys
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict, total=False):
+    score: list
+    deep: list
+    half: str
+    keys: dict
+
+
+def work(state):
+    print("one\n\n\n\ntwo", flush=True)
+    sys.stderr.buffer.write(b"not \xff utf-8\n")
+    sys.stderr.buffer.flush()
+    subprocess.run([sys.executable, "-c", "import os; os.write(1, b'\xff no line end')"])
+    deep = []
+    for _ in range(90):
+        deep = [deep]
+    return {"score": [float("nan"), float("inf"), 1.5], "deep": deep, "half": "\ud800", "keys": {(1, 2): "x"}}
+
+
+builder = StateGraph(State)
+builder.add_node("work", work)
+builder.add_edge(START, "work")
+builder.add_edge("work", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let mut h = Handle::spawn_with(&py, &module, "{}", 25, true, &[], &["--serve"]).unwrap();
+        let (mut events, mut log) = (vec![], String::new());
+        let t = Instant::now();
+        while !events.iter().any(|e: &Value| ["done", "error"].contains(&e.s("event").as_str())) && t.elapsed() < Duration::from_secs(60) {
+            for m in h.poll() {
+                match m {
+                    Msg::Event(e) => events.push(e),
+                    Msg::Log(l) => log.push_str(&(l + "\n")),
+                    Msg::Exit(_) => panic!("the process is still there"),
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let names: Vec<String> = events.iter().map(|e| e.s("event")).collect();
+        assert!(names.contains(&"node_end".to_string()), "{names:?} {log}");
+        let done = events.last().filter(|e| e.s("event") == "done").unwrap_or_else(|| panic!("{names:?} {log}"));
+        let state = done.get("state").unwrap();
+        assert_eq!(state.get("score").map(json::to_string).unwrap().replace(' ', ""), r#"["NaN","Infinity",1.5]"#);
+        assert!(log.contains("one\ntwo") && log.contains("not \u{fffd} utf-8") && log.contains("no line end"), "{log}");
+        assert!(h.alive(), "the run can be retried");
     }
 
     #[test]

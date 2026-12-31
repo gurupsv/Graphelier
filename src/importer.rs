@@ -40,6 +40,8 @@ pub struct RouterSrc {
     pub rules: Vec<Rule>,
     /// Whether the call had an explicit `path_map` (kept off when it didn't and nothing changed).
     pub had_map: bool,
+    /// The router reads its state as `state.k`: a Pydantic model or a dataclass, for which `state["k"]` fails.
+    pub attributes: bool,
 }
 
 /// Which nodes pause, as `compile()` of the imported source says it.
@@ -669,7 +671,8 @@ fn infer_kind(key: &str, hint: &str, body: &str) -> Kind {
     Kind::Tool
 }
 
-/// Rewrite `state["k"]`, `state.get("k")` and a differently named parameter into `state.k`.
+/// Rewrite `state["k"]` and a differently named parameter into `state.k`. `state.get("k")` stays as it is: `state.k`
+/// becomes `state["k"]` again, which fails while the key is not set.
 fn normalize_cond(src: &str, toks: &[Token], param: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
@@ -685,16 +688,6 @@ fn normalize_cond(src: &str, toks: &[Token], param: &str) -> String {
                     out.push_str(&format!("state.{k}"));
                     cursor = toks[i + 3].span.end;
                     i += 4;
-                    continue;
-                }
-            }
-            if let (Some(Tok::Op(".")), Some(Tok::Name(g)), Some(Tok::Op("(")), Some(Tok::Str(k)), Some(Tok::Op(")"))) =
-                (tk(i + 1), tk(i + 2), tk(i + 3), tk(i + 4), tk(i + 5))
-            {
-                if g == "get" && is_ident(k) {
-                    out.push_str(&format!("state.{k}"));
-                    cursor = toks[i + 5].span.end;
-                    i += 6;
                     continue;
                 }
             }
@@ -763,6 +756,17 @@ impl Cx<'_> {
             _ => return None,
         };
         Some((self.resolve_str(list)?, self.resolve_str(item)?, default, payload))
+    }
+
+    /// `state.k` somewhere in the router, other than a method call such as `state.get(..)`.
+    fn reads_attributes(&self, d: &DefInfo) -> bool {
+        self.lines[d.body.clone()].iter().any(|l| {
+            l.toks.iter().enumerate().any(|(i, t)| {
+                let next = |by: usize| l.toks.get(i + by).map(|t| &t.tok);
+                let starts = i == 0 || !matches!(l.toks[i - 1].tok, Tok::Op("."));
+                starts && matches!(&t.tok, Tok::Name(n) if *n == d.param) && matches!((next(1), next(2)), (Some(Tok::Op(".")), Some(Tok::Name(_)))) && !matches!(next(3), Some(Tok::Op("(")))
+            })
+        })
     }
 
     /// Read a router written as `if cond: return "a"` / `elif` / `else` / `return "b"`.
@@ -1358,6 +1362,7 @@ impl<'a, 'b> B<'a, 'b> {
                 rules: rule_list,
                 // a fan-out is always written with its map (and its lambda) again
                 had_map: map.is_some() || fan_out.is_some(),
+                attributes: def.as_ref().is_some_and(|d| self.cx.reads_attributes(d)),
             },
         );
         self.add_edge(source, 0, id, EdgeKind::Static);
@@ -3140,6 +3145,48 @@ a = A()
         assert!(out.contains("def check_stock(state: OrderState) -> dict:"), "other functions are untouched");
         // the result must still be importable and equivalent
         assert_eq!(flat_edges(&imp(&out).graph), flat_edges(&i.graph));
+    }
+
+    const TWO_RULES: &str = r#"
+from langgraph.graph import END, START, StateGraph
+
+def a(state): return {}
+def b(state): return {}
+
+def route(s):
+    if FIRST == "x":
+        return "b"
+    if SECOND > 2:
+        return "a"
+    return END
+
+g = StateGraph(dict)
+g.add_node("a", a)
+g.add_node("b", b)
+g.add_edge(START, "a")
+g.add_edge("b", END)
+g.add_conditional_edges("a", route, {"a": "a", "b": "b", END: END})
+app = g.compile()
+"#;
+
+    /// Edits the first rule of a router whose other rule is `second` in the source; gives the new module.
+    fn edit_first_rule(first: &str, second: &str) -> String {
+        let mut i = imp(&TWO_RULES.replace("FIRST", first).replace("SECOND", second));
+        let route = i.graph.nodes.iter_mut().find(|n| n.kind == Kind::Conditional).unwrap();
+        let expr = route.rules[0].expr.as_mut().unwrap();
+        *expr = expr.replace("\"x\"", "\"y\"");
+        export::patch(&i.graph, i.graph.provenance.as_deref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn editing_one_rule_keeps_how_the_others_read_the_state() {
+        let out = edit_first_rule("s[\"p\"]", "s.get(\"n\", 0)");
+        assert!(out.contains("if state[\"p\"] == \"y\":") && out.contains("if state.get(\"n\", 0) > 2:"), "{out}");
+        let out = edit_first_rule("s.get('p')", "len(s[\"list\"])");
+        assert!(out.contains("if state.get('p') == \"y\":") && out.contains("if len(state[\"list\"]) > 2:"), "{out}");
+        // the state is an object with attributes
+        let out = edit_first_rule("s.p", "s.n");
+        assert!(out.contains("if state.p == \"y\":") && out.contains("if state.n > 2:"), "{out}");
     }
 
     #[test]

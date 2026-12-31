@@ -159,6 +159,8 @@ fn clean_server(s: &McpServer, notes: &mut Vec<String>) -> McpServer {
                 format!("MCP server “{}”: the value of the header {h} was replaced by ${{{var}}}; everyone sets {var} in their own Environment", s.name)
             }
             Secret::Url => format!("MCP server “{}”: the secret in its URL was left out; everyone adds their own access", s.name),
+            Secret::Command => format!("MCP server “{}”: the secret in its command was left out; everyone adds their own access", s.name),
+            Secret::Arg(i) => format!("MCP server “{}”: the secret in its argument {i} was left out; everyone adds their own access", s.name),
         });
     }
     clean
@@ -199,7 +201,7 @@ pub fn read(path: &Path) -> Result<Bundle, String> {
     if len > MAX_BYTES {
         return Err(format!("{} is {} MB; a share file is much smaller than that", path.display(), len / 1_000_000));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    let text = crate::safefs::read_text_within(path, MAX_BYTES).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
     parse(&text)
 }
 
@@ -269,6 +271,10 @@ pub fn plan(b: &Bundle, lib: &Library, servers: &[McpServer]) -> Vec<Item> {
             Status::Invalid("listed twice in the file".into())
         } else {
             match lib.get(&t.id) {
+                None if lib.same_file(&t.id).is_some() => {
+                    let mine = lib.same_file(&t.id).map_or("", |m| m.id.as_str());
+                    Status::Invalid(format!("differs only in upper and lower case from your tool {mine}, which is one file on macOS and Windows"))
+                }
                 None => Status::New,
                 Some(mine) if mine.hash() == t.hash() && same_set(&mine.requires, &t.requires) => Status::Same,
                 Some(_) => Status::Differs,
@@ -426,6 +432,13 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn only_a_regular_file_is_read() {
+        // says it is empty, never ends
+        assert!(read(Path::new("/dev/zero")).unwrap_err().contains("not a regular file"));
+    }
+
     #[test]
     fn writing_a_share_file_never_goes_through_a_link() {
         let dir = crate::safefs::test_dir().join("sharelink");
@@ -506,6 +519,17 @@ mod tests {
         assert!(e.notes[0].contains("AUTHORIZATION"));
         // a header that already names a variable is left alone
         assert!(export(&[], &[http("g")]).notes.is_empty());
+    }
+
+    #[test]
+    fn a_tool_that_differs_only_in_case_from_mine_is_not_imported_over_it() {
+        let mut lib = Library::load(vec![]);
+        lib.put(tool("fetch", "return 'mine'")).unwrap();
+        let b = Bundle { tools: vec![tool("Fetch", "return 'theirs'")], ..Default::default() };
+        let items = plan(&b, &lib, &[]);
+        assert!(matches!(&items[0].status, Status::Invalid(why) if why.contains("your tool fetch")), "{items:?}");
+        apply(&b, &[Choice::Take], &mut lib, &mut vec![], 1);
+        assert_eq!(lib.tools.iter().map(|t| t.def.code.as_str()).collect::<Vec<_>>(), ["return 'mine'"]);
     }
 
     #[test]

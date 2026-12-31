@@ -664,7 +664,7 @@ impl App {
                 changed |= kit::field(ui, "Description (the model reads this)", &mut t.description, false);
                 changed |= crate::toolparams::ui(ui, i, &mut t.params);
                 changed |= kit::field(ui, "Returns", &mut t.returns, true);
-                changed |= kit::area(ui, "Body", &mut t.code, 6, true);
+                changed |= kit::code_area(ui, "Body", &mut t.code, 6);
                 changed |= crate::toolparams::options_ui(ui, i, t);
                 ui.horizontal(|ui| {
                     if kit::small_button(ui, "Remove tool", "Delete this tool") {
@@ -742,7 +742,9 @@ impl App {
         let plan = export::export_plan(&self.graph, &self.workflow_name, &cwd);
         kit::hint(ui, &format!("Written to {} by Export.", plan.path.display()));
         let mut code = plan.code;
-        let field = ui.add(egui::TextEdit::multiline(&mut code).font(egui::FontId::monospace(10.5)).desired_width(f32::INFINITY).desired_rows(18).interactive(true));
+        let font = egui::FontId::monospace(10.5);
+        let mut colours = crate::highlight::layouter(font.clone());
+        let field = ui.add(egui::TextEdit::multiline(&mut code).font(font).layouter(&mut colours).desired_width(f32::INFINITY).desired_rows(18).interactive(true));
         kit::name(&field, "Generated Python");
     }
 }

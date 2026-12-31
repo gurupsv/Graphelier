@@ -1048,7 +1048,7 @@ impl App {
         let returns = if self.graph.nodes[idx].cfg.goto_code { "Command" } else { "dict" };
         kit::label(ui, "Python step");
         ui.label(RichText::new(format!("def {ident}(state: State) -> {returns}:")).monospace().size(11.0).color(pal().muted));
-        let mut changed = kit::long_area(ui, "Python code of the node", false, &mut self.graph.nodes[idx].cfg.code, 10, true);
+        let mut changed = kit::long_code_area(ui, "Python code of the node", &mut self.graph.nodes[idx].cfg.code, 10);
         let c = &mut self.graph.nodes[idx].cfg;
         changed |= kit::check(ui, &mut c.goto_code, "The code picks the next node (returns Command)");
         if c.goto_code {

@@ -1917,6 +1917,24 @@ fn unset_numbers_say_default_and_a_prompt_opens_large() {
     assert!(w.app.graph.node(a).is_none(), "the keys are the graph's again");
 }
 
+/// The code of a Python step is coloured and still typed into, in the panel's large window as well.
+#[test]
+fn a_python_step_is_coloured_and_still_typed_into() {
+    let mut app = App::new();
+    let step = app.graph.add_node(Kind::Tool, pos2(96.0, 208.0));
+    app.graph.node_mut(step).unwrap().cfg.code = "return {}".into();
+    let mut w = Window::sized(app, 1440.0, 2200.0);
+    w.click(w.node(step));
+    let colour = |w: &Window, code: &str| w.painted.iter().find(|p| p.text == code).map(|p| p.color);
+    assert_eq!(colour(&w, "return {}"), Some(crate::theme::pal().blue_text), "the keyword's colour comes first");
+
+    w.click(w.at("Expand"));
+    w.send(Event::Text("  # empty".into()));
+    assert_eq!(w.app.graph.node(step).unwrap().cfg.code, "return {}  # empty");
+    assert!(w.app.unsaved);
+    assert_eq!(colour(&w, "return {}  # empty"), Some(crate::theme::pal().blue_text));
+}
+
 /// A painted control shows that it is being pressed, and no longer once it is let go.
 #[test]
 fn a_painted_button_looks_pressed_while_it_is_held() {

@@ -33,11 +33,13 @@ use crate::project::{self, Loaded};
 pub const VERSION: u32 = 2;
 /// The runtime (`graphelier_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 64;
+pub const RUNTIME: u32 = 66;
 /// The first runtime that knows the `GRAPHLR_` names of variables.
 const GRAPHLR_RUNTIME: u32 = 60;
 /// The first runtime that holds a run to the workflow's `max_concurrency` and a history to its token limit.
 const LIMITS_RUNTIME: u32 = 64;
+/// The first runtime that takes `state.get("key")` in an expression for the method call it is.
+const GET_RUNTIME: u32 = 66;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
 #[cfg(test)]
 pub const MANIFEST: &str = "graphelier.workflow.json";
@@ -152,7 +154,7 @@ pub fn schema(names: &Names) -> String {
 }
 
 /// The oldest runner this definition works with: an older one does not know the `GRAPHLR_` names of variables, would
-/// run without the workflow's parallel limit or a node's history token limit, and one from before the app's new name cannot read a subgraph saved
+/// run without the workflow's parallel limit or a node's history token limit, would misread `state.get(..)`, and one from before the app's new name cannot read a subgraph saved
 /// under the new names.
 fn needed_runtime(g: &Graph, names: &Names) -> u32 {
     let new_child = |path: &str| {
@@ -161,6 +163,13 @@ fn needed_runtime(g: &Graph, names: &Names) -> u32 {
         Names::in_dir(&dir) == Some(&brand::GRAPHELIER)
             || (at.is_file() && crate::safefs::read_text(&at).ok().and_then(|t| json::parse(&t).ok()).is_some_and(|v| v.s("format").starts_with("graphelier-")))
     };
+    let calls_get = |n: &crate::model::Node| {
+        let mut expressions = n.rules.iter().filter_map(|r| r.expr.as_deref()).chain(n.cfg.updates.iter().map(|(_, e)| e.as_str())).chain([n.cfg.map_payload.as_str()]);
+        expressions.any(|e| e.contains("state.get("))
+    };
+    if g.nodes.iter().any(calls_get) {
+        return names.runtime.max(GET_RUNTIME);
+    }
     if g.settings.max_concurrency > 0 || g.nodes.iter().any(|n| n.cfg.keep_history_tokens > 0) {
         return names.runtime.max(LIMITS_RUNTIME);
     }
@@ -206,7 +215,17 @@ pub fn to_files_as(g: &Graph, name: &str, workspace: &str, names: &Names) -> Res
     if let Some((n, _)) = shared {
         return Err(format!("two nodes are named “{}”: give each node its own name", key_base(n)));
     }
-    files_of(g, name, workspace, names)
+    let files = files_of(g, name, workspace, names)?;
+    if let Some((a, b)) = same_but_for_case(&files) {
+        return Err(format!("{a} and {b} are one file on macOS and Windows: rename one of the nodes or tools, so that they differ in more than upper and lower case"));
+    }
+    Ok(files)
+}
+
+/// Two paths that differ only in case: where the file system ignores case, writing one would replace the other.
+fn same_but_for_case(files: &Files) -> Option<(&str, &str)> {
+    let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+    files.keys().find_map(|path| seen.insert(path.to_ascii_lowercase(), path).map(|other| (other, path.as_str())))
 }
 
 /// The files of a graph for a comparison only (`Folder::merge` of a single-file workflow): nodes that share a name
@@ -608,7 +627,7 @@ pub fn write_dir(dir: &Path, files: &Files, previous: &BTreeSet<String>) -> Resu
     for (rel, content) in files {
         check_path(rel)?;
         let path = dir.join(rel);
-        if std::fs::read_to_string(&path).is_ok_and(|old| old.replace("\r\n", "\n") == *content) {
+        if crate::safefs::read_text(&path).is_ok_and(|old| old.replace("\r\n", "\n") == *content) {
             report.unchanged += 1;
             continue;
         }
@@ -869,6 +888,27 @@ mod tests {
         let b = g.nodes.iter().position(|n| n.kind == Kind::Conditional).unwrap();
         g.nodes[b].ident = g.nodes[a].ident.clone();
         assert!(to_files(&g, "x", "y").err().unwrap().contains("two nodes are named"));
+    }
+
+    /// On macOS and Windows the second file would replace the first, and one node's prompt would be lost.
+    #[test]
+    fn names_that_differ_only_in_case_are_refused_where_they_share_a_file() {
+        let mut g = Graph::default();
+        for ident in ["plan", "Plan"] {
+            let id = g.add_node(Kind::Agent, egui::pos2(0.0, 0.0));
+            let n = g.node_mut(id).unwrap();
+            n.ident = ident.into();
+            n.cfg.system_prompt = format!("The prompt\nof {ident}.");
+        }
+        let e = to_files(&g, "x", "y").unwrap_err();
+        assert!(e.contains("prompts/Plan.system.md") && e.contains("prompts/plan.system.md") && e.contains("rename"), "{e}");
+        assert_eq!(g.unique_ident("PLAN", None), "PLAN_2", "a name made by the app avoids it");
+
+        let mut g = Graph::default();
+        for name in ["fetch", "Fetch"] {
+            g.tools.push(ToolDef { name: name.into(), code: format!("return '{name}'"), ..Default::default() });
+        }
+        assert!(to_files(&g, "x", "y").unwrap_err().contains("tools/Fetch.py"));
     }
 
     #[test]

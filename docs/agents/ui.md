@@ -207,6 +207,16 @@ Ctrl+Y (not while a text field has focus: it keeps its own undo), buttons next t
 (`StatePage`, `App::state_page`, the state schema first); a tool card folds to one line
 (`App::tools_folded`, by name, `built-in:<name>` for built-ins; UI only, not saved)
 
+### `src/highlight.rs`
+
+Python colours for text fields (design: `docs/SYNTAX_HIGHLIGHT_DESIGN.md`). A code field is a `kit::code_area` or
+`kit::long_code_area`; `area` / `long_area` stay plain (monospace does not mean Python: lists use it too). `classify`
+works on `pysrc::lex` spans and takes comments from the gaps between them. `layouter` must lay text out exactly as egui's
+default one does, or the cursor drifts from the text: change colour and slant only, never weight or size. The classes are
+cached by text and colours are read every frame. Code
+that is only shown (a Python block of the final output, `markdown.rs`) is a `Label` of `highlight::label_job`. Above `LIMIT` (1,000,000 bytes) text is plain; generated modules pass
+300,000, so do not lower it without measuring.
+
 ### `src/ui_kit.rs`
 
 plain-egui form widgets used by inspector / settings / run (the canvas stays painter-drawn)

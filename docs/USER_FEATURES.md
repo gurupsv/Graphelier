@@ -442,6 +442,8 @@ instructions*, *Variables*, *Observability*, *Generated Python*.
 **State:** fields with types and reducers (chat messages, append lists, merging dicts, adding numbers). Nodes running in
 parallel that write one key need a reducer. **Checkpointer**, **recursion limit** and **parallel limit** are set here;
 the tab previews the generated Python.
+**Python colours:** keywords, text, numbers, comments and the names after `def` and `class` are coloured in a Python step
+(also in its *Expand* window), tool bodies, the classes for parameters and the *Generated Python* preview.
 **Parallel limit** caps how many branches or fan-out copies work at the same time, for example to stay under a provider's
 rate limit (`GRAPHLR_MAX_CONCURRENCY` when the workflow sets none). A limit of 1 turns off live text in runs; a Functional
 API workflow ignores the limit.
@@ -527,7 +529,7 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 
 ## Chat and final answer
 
-**What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown.
+**What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown, with Python code blocks in colour.
 Your messages sit on the right; answers and the workflow's questions on the left.
 
 **How to use.** Type, then **Send** or Enter (Shift+Enter: new line); *Real models* or *Mock model* beside it says what

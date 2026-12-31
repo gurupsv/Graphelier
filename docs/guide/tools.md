@@ -16,6 +16,8 @@ How to give agents tools: your own Python functions, Graphelier's ready-made too
 Tools are `@tool` Python functions on **State & tools > Tools**. Each parameter has an editable row: name, type and
 default. A parameter without a default is required. Tools fold to one line; *Collapse all* and *Expand all* fold the list.
 
+The Python you edit, in a tool body or a node's Python step, is coloured, and so is the generated Python preview.
+
 A tool card's **Options**:
 
 | Option | What it does |
@@ -162,7 +164,7 @@ Servers have a 60-second time limit by default. Set `GRAPHLR_MCP_TIMEOUT` to a p
   *Revert*, *Show changes* and *Detach*.
 - **Workflows**, on the same page, lists saved workflows with outdated tools. *Update* and *Update all* replace the copies
   nobody edited. A workflow open in a tab is updated from its tab.
-- A folder added under *Library folders* can live in git.
+- A folder added under *Library folders* can live in git. **Delete** never removes a file from such a folder, only from your own.
 - The ready-made tools appear as read-only *Starter tools*; duplicate one to make it yours.
 
 **Package mode.** With **Tool source** (State & tools) set to *Package (graphelier_tools)*, exports, CI and runs import library
@@ -212,7 +214,9 @@ reason.
 
 **Secrets.** No secret values are written. Tools and servers only name the variables they need. A literal secret in a
 header is exported as `Bearer ${AUTHORIZATION}` with a note, and a password or key in a server URL is left out. The same
-literal is reported as a problem that stops a run, and Save writes the workflow without it.
+literal is reported as a problem that stops a run, and Save writes the workflow without it. This also holds for a stdio
+server's command and arguments (`--api-key abc`, `TOKEN=abc`, `postgres://user:password@…`): name the variable under
+the variables passed on to the server instead.
 
 > [!NOTE]
 > Tool code and server arguments are exported as written. Read them before you share the file.

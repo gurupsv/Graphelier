@@ -110,9 +110,27 @@ pub fn write(dir: &std::path::Path, files: &BTreeMap<String, String>) -> Result<
     Ok(files.len())
 }
 
-/// Where local runs find the package: a temporary folder that is rebuilt from the library for every run.
-pub fn run_dir() -> Option<std::path::PathBuf> {
-    crate::safefs::runtime_dir().ok().map(|d| d.join("tools-pkg"))
+/// The folder where local runs find the package made of `files`: one per content, in `root`, so a run that starts never
+/// changes the package under one that is still importing it. It gets its name when it is complete.
+pub fn run_dir(root: &std::path::Path, files: &BTreeMap<String, String>) -> Result<std::path::PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static BUILDS: AtomicU32 = AtomicU32::new(0);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut hasher);
+    let dir = root.join(format!("{:016x}", hasher.finish()));
+    if dir.is_dir() {
+        return Ok(dir);
+    }
+    let building = root.join(format!("new-{}-{}", std::process::id(), BUILDS.fetch_add(1, Ordering::Relaxed)));
+    let built = write(&building, files).and_then(|_| std::fs::rename(&building, &dir).map_err(|e| format!("couldn't create {}: {e}", dir.display())));
+    if built.is_err() {
+        let _ = std::fs::remove_dir_all(&building);
+    }
+    match built {
+        Err(e) if !dir.is_dir() => Err(e),
+        _ => Ok(dir), // also when another run made the same one meanwhile
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +184,19 @@ mod tests {
         assert_eq!(needed_version(&g).as_deref(), Some("0.1.0"));
         g.tools[0].origin = Some(ToolOrigin { library: "shout".into(), version: 4, hash: String::new() });
         assert_eq!(needed_version(&g).as_deref(), Some("0.4.0"));
+    }
+
+    #[test]
+    fn a_changed_library_gets_a_folder_of_its_own_for_the_next_run() {
+        let root = crate::safefs::test_dir().join("toolpkg-runs");
+        let mut lib = library();
+        let first = run_dir(&root, &files(&lib.tools)).unwrap();
+        assert_eq!(run_dir(&root, &files(&lib.tools)).unwrap(), first);
+        lib.delete("whisper").unwrap();
+        let second = run_dir(&root, &files(&lib.tools)).unwrap();
+        assert!(first.join("graphelier_tools/whisper.py").is_file(), "a run that uses it goes on");
+        assert!(second != first && second.join("graphelier_tools/shout.py").is_file() && !second.join("graphelier_tools/whisper.py").exists());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "no half-built folder is left");
     }
 
     #[test]

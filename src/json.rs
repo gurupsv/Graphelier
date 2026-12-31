@@ -286,7 +286,8 @@ impl Parser<'_> {
                             if (0xD800..0xDC00).contains(&n) && self.b[self.i..].starts_with(b"\\u") {
                                 self.i += 2;
                                 let lo = self.hex4()?;
-                                n = 0x10000 + ((n - 0xD800) << 10) + lo.wrapping_sub(0xDC00);
+                                // a high half without its low half stands for no character
+                                n = if (0xDC00..0xE000).contains(&lo) { 0x10000 + ((n - 0xD800) << 10) + (lo - 0xDC00) } else { 0xD800 };
                             }
                             char::from_u32(n).unwrap_or('\u{fffd}')
                         }
@@ -389,6 +390,14 @@ pub fn parse(s: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_a_surrogate_pair_is_replaced_not_a_panic() {
+        for text in [r#""\ud800\u0041""#, r#""\ud800""#, r#""\udc00""#, r#""\ud800\ud800""#] {
+            assert_eq!(parse(text).unwrap(), Value::Str("\u{fffd}".into()), "{text}");
+        }
+        assert_eq!(parse(r#""\ud83d\ude00""#).unwrap(), Value::Str("😀".into()));
+    }
 
     #[test]
     fn round_trips_nested_values_and_escapes() {

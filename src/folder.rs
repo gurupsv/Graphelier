@@ -552,6 +552,7 @@ impl App {
     /// Write the project (and the runner when `runner`) into `dir` and bind this workflow to it.
     pub fn write_folder(&mut self, dir: &Path, runner: bool, now: f64) -> bool {
         let same = self.folder.as_ref().is_some_and(|f| f.dir == dir);
+        let base_before = self.graph.base_dir.clone();
         if !same {
             self.graph.base_dir = Some(dir.to_path_buf()); // subgraph paths now read from here
         }
@@ -601,6 +602,7 @@ impl App {
                 true
             }
             Err(e) => {
+                self.graph.base_dir = base_before; // the workflow still lives where it did, and so do its subgraphs
                 self.show_toast(format!("Couldn't save {}: {e}", dir_name(dir)), now);
                 false
             }
@@ -1691,6 +1693,19 @@ mod tests {
         app.watch_folder(12.0, true);
         assert!(app.toast.is_none());
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_workflow_where_it_was() {
+        let root = crate::safefs::test_dir().join("failed-save");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a-file"), "in the way").unwrap();
+        let mut app = App::new();
+        app.graph.base_dir = Some(root.join("home"));
+        assert!(!app.write_folder(&root.join("a-file/project"), false, 1.0));
+        assert_eq!(app.graph.base_dir, Some(root.join("home")));
+        assert!(app.write_folder(&root.join("project"), false, 2.0), "{:?}", app.toast.as_ref().map(|t| t.0.clone()));
+        assert_eq!(app.graph.base_dir, Some(root.join("project")));
     }
 
     #[test]

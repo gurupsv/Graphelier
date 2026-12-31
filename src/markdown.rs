@@ -25,7 +25,8 @@ pub enum Block {
     /// Indent level, the marker ("•" or "3."), the text.
     Item(usize, String, Vec<Span>),
     Quote(Vec<Span>),
-    Code(String),
+    /// The language word after the opening fence ("" when there is none), then the code.
+    Code(String, String),
     /// Rows of cells; the first is the header.
     Table(Vec<Vec<Vec<Span>>>),
     Rule,
@@ -165,13 +166,14 @@ pub fn parse(text: &str) -> Vec<Block> {
         i += 1;
         if let Some(fence) = ["```", "~~~"].into_iter().find(|f| t.starts_with(f)) {
             close(&mut open, &mut out);
+            let language = t.trim_start_matches(&fence[..1]).split_whitespace().next().unwrap_or_default();
             let mut code = vec![];
             while i < lines.len() && !lines[i].trim().starts_with(fence) {
                 code.push(lines[i]);
                 i += 1;
             }
             i += 1; // the closing fence, when there is one
-            out.push(Block::Code(code.join("\n")));
+            out.push(Block::Code(language.to_string(), code.join("\n")));
             continue;
         }
         if t.is_empty() {
@@ -331,10 +333,15 @@ pub fn show(ui: &mut Ui, text: &str) {
             Block::Quote(s) => {
                 egui::Frame::new().fill(pal().surface).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| label(ui, s, base, false));
             }
-            Block::Code(code) => {
+            Block::Code(language, code) => {
                 egui::Frame::new().fill(pal().surface).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(5.0)).inner_margin(egui::Margin::same(7)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(code).monospace().size(12.0).color(pal().ink)).wrap());
+                    let text: egui::WidgetText = if ["python", "py", "python3"].iter().any(|p| language.eq_ignore_ascii_case(p)) {
+                        crate::highlight::label_job(ui, code, &FontId::monospace(12.0)).into()
+                    } else {
+                        RichText::new(code).monospace().size(12.0).color(pal().ink).into()
+                    };
+                    ui.add(egui::Label::new(text).wrap());
                 });
             }
             Block::Table(rows) => table(ui, n, rows, base - 0.5),
@@ -367,7 +374,7 @@ mod tests {
         assert!(matches!(&b[5], Block::Quote(s) if text(s) == "noted"));
         assert_eq!(b[6], Block::Rule);
         assert!(matches!(&b[7], Block::Table(r) if r.len() == 2 && text(&r[1][0]) == "a.rs" && r[1][0][0].code));
-        assert_eq!(b[8], Block::Code("cargo test\n# not a heading".into()));
+        assert_eq!(b[8], Block::Code("bash".into(), "cargo test\n# not a heading".into()));
         assert_eq!(b.len(), 9);
     }
 
@@ -405,6 +412,43 @@ mod tests {
         }
         assert_eq!(lines.len(), 6, "{lines:?}");
         assert!(lines.iter().all(|(_, rows)| *rows == 1), "{lines:?}");
+    }
+
+    #[test]
+    fn a_fence_keeps_its_language() {
+        for (fence, language) in [("```", ""), ("```python", "python"), ("~~~~ Py", "Py"), ("````python title=x", "python")] {
+            assert_eq!(parse(&format!("{fence}\nx = 1")), [Block::Code(language.into(), "x = 1".into())], "{fence}");
+        }
+    }
+
+    /// The one text `show` paints for `md`: its size, the glyph places of each row and how many colours it has.
+    fn painted(md: &str) -> (egui::Vec2, Vec<Vec<egui::Pos2>>, usize) {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, Default::default());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 400.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| show(ui, md));
+        out.textures_delta.clear();
+        let galleys: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(galleys.len(), 1, "{md}");
+        let rows = galleys[0].rows.iter().map(|r| r.glyphs.iter().map(|g| r.pos + g.pos.to_vec2()).collect()).collect();
+        let colors: std::collections::HashSet<_> = galleys[0].job.sections.iter().map(|s| s.format.color).collect();
+        (galleys[0].size(), rows, colors.len())
+    }
+
+    #[test]
+    fn only_python_blocks_are_coloured_and_they_take_the_same_room() {
+        let code = "def long_name(value: str = 'a') -> str:  # a comment long enough to be wrapped onto a second row\n    return value";
+        let plain = painted(&format!("```text\n{code}\n```"));
+        assert!(plain.1.len() > 2, "the comment is not wrapped: {}", plain.1.len());
+        assert_eq!(plain.2, 1);
+        for language in ["python", "py", "Python3"] {
+            let coloured = painted(&format!("```{language}\n{code}\n```"));
+            assert!(coloured.2 > 3, "{language}: {} colours", coloured.2);
+            assert_eq!((coloured.0, &coloured.1), (plain.0, &plain.1), "{language}");
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //!
 //! Secrets never live here: a stdio server gets the **names** of the variables passed on to it, an HTTP server's
 //! header values may name variables (`Bearer $GITHUB_TOKEN`), expanded from the run's environment when it starts.
-//! A literal secret in a header or in the URL is a problem that stops a run (`problems`, the same rule in
+//! A literal secret in a header, the URL, the command or its arguments is a problem that stops a run (`problems`, the same rule in
 //! `graphelier_run.py`), and [`McpServer::cleaned`] keeps it out of everything that is written: project and settings
 //! files, the share file and generated Python.
 
@@ -76,6 +76,8 @@ impl McpServer {
             out.push(match s {
                 Secret::Header(h) => format!("MCP server “{n}”: header “{h}” holds a literal secret; write it as $VARIABLE (it is saved as ${{{}}})", upper_snake(&h)),
                 Secret::Url => format!("MCP server “{n}”: the URL holds a secret; pass it in a header as $VARIABLE (it is left out of saved files)"),
+                Secret::Command => format!("MCP server “{n}”: the command holds a literal secret; pass it on as a variable (it is left out of saved files)"),
+                Secret::Arg(i) => format!("MCP server “{n}”: argument {i} holds a literal secret; pass it on as a variable (it is left out of saved files)"),
             });
         }
         if self.transport == "http" && !self.url.trim().is_empty() {
@@ -87,7 +89,7 @@ impl McpServer {
     }
 
     /// The server without its literal secrets, and where they were. A header becomes `$HEADER_NAME` (a scheme word
-    /// such as `Bearer` stays); the URL loses its user and password, and secret query values.
+    /// such as `Bearer` stays); the URL loses its user and password, and secret query values; an argument keeps its flag (`--api-key=REMOVED`).
     pub fn cleaned(&self) -> (McpServer, Vec<Secret>) {
         let mut s = self.clone();
         let mut found = vec![];
@@ -105,6 +107,19 @@ impl McpServer {
         if let Some(url) = clean_url(&s.url) {
             s.url = url;
             found.push(Secret::Url);
+        }
+        if s.transport != "http" {
+            if crate::scrub::has_key_shape(&s.command) {
+                s.command = REMOVED.into();
+                found.push(Secret::Command);
+            }
+            for i in 0..self.args.len() {
+                let before = if i == 0 { "" } else { &self.args[i - 1] };
+                if let Some(clean) = clean_arg(before, &self.args[i]) {
+                    s.args[i] = clean;
+                    found.push(Secret::Arg(i + 1));
+                }
+            }
         }
         (s, found)
     }
@@ -255,7 +270,13 @@ fn http_url_problem(url: &str) -> Option<&'static str> {
 pub enum Secret {
     Header(String),
     Url,
+    Command,
+    /// Which argument, counted from 1.
+    Arg(usize),
 }
+
+/// What stands in saved files where a secret was.
+const REMOVED: &str = "REMOVED";
 
 /// Words that may stand next to a `$VARIABLE` in a secret header.
 const SCHEMES: [&str; 7] = ["bearer", "basic", "token", "apikey", "key", "digest", "bot"];
@@ -296,6 +317,68 @@ fn only_references(value: &str) -> bool {
 fn literal_secret(header: &str, value: &str) -> bool {
     let secret_header = crate::scrub::secret_name(header.trim()) || header.to_ascii_lowercase().contains("auth");
     !value.trim().is_empty() && (crate::scrub::has_key_shape(value) || secret_header && !only_references(value))
+}
+
+/// Ends of a flag or variable name whose value is a secret. Narrower than `scrub::secret_name`, which also takes
+/// `--max-tokens` and `--sort-key`: a finding here stops the run.
+const SECRET_FLAGS: [&str; 10] = ["password", "passwd", "secret", "token", "apikey", "accesskey", "privatekey", "secretkey", "authkey", "authorization"];
+
+fn secret_flag(flag: &str) -> bool {
+    let name: String = flag.chars().filter(|c| !matches!(c, '-' | '_')).flat_map(char::to_lowercase).collect();
+    SECRET_FLAGS.iter().any(|end| name.ends_with(end))
+}
+
+/// Is it the secret itself, not a variable, the name of one, a file or a switch?
+fn literal_value(value: &str) -> bool {
+    let v = value.trim();
+    let names_variable = crate::scrub::secret_name(v) && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    let elsewhere = ["$", "/", "./", "../", "~"].iter().any(|s| v.starts_with(s)) || [".json", ".pem", ".key", ".txt"].iter().any(|s| v.ends_with(s));
+    !matches!(v, "" | REMOVED | "true" | "false") && !elsewhere && !names_variable
+}
+
+/// An argument of a stdio server without its secret, or `None` when it holds none; `before` is the argument before it.
+/// `graphelier_run.py` `_secret_arg` is the same rule.
+fn clean_arg(before: &str, arg: &str) -> Option<String> {
+    let assigned = arg.split_once('=');
+    let header = match assigned {
+        _ if matches!(before, "-H" | "--header") => Some(("", arg)),
+        Some(("--header", value)) => Some(("--header=", value)),
+        _ => None,
+    };
+    if let Some((lead, (name, value))) = header.and_then(|(lead, h)| Some((lead, h.split_once(':')?))) {
+        if literal_secret(name, value) {
+            return Some(format!("{lead}{name}:${{{}}}", upper_snake(name)));
+        }
+    }
+    if let Some((flag, value)) = assigned {
+        let plain = !flag.is_empty() && flag.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        if plain && secret_flag(flag) && literal_value(value) {
+            return Some(format!("{flag}={REMOVED}"));
+        }
+    }
+    if before.starts_with('-') && !before.contains('=') && !arg.starts_with('-') && secret_flag(before) && literal_value(arg) {
+        return Some(REMOVED.into());
+    }
+    if let Some((scheme, rest)) = arg.split_once("://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if let Some((user, _)) = authority.rsplit_once('@') {
+            // `ssh://git@host` is only a user name; on the web a name alone can be a token
+            let web = ["http", "https"].iter().any(|s| scheme.to_ascii_lowercase().ends_with(s));
+            let secret = user.split_once(':').map_or(web && !user.starts_with('$'), |(_, password)| !password.starts_with('$'));
+            if secret {
+                return clean_url(arg);
+            }
+            // the rest of the address is looked at without the login, which stays
+            let lead = scheme.len() + 3 + user.len() + 1;
+            let clean = clean_url(&format!("{scheme}://{}", &arg[lead..]));
+            if let Some(clean) = clean {
+                return Some(clean.replacen("://", &format!("://{user}@"), 1));
+            }
+        } else if let Some(clean) = clean_url(arg) {
+            return Some(clean);
+        }
+    }
+    crate::scrub::has_key_shape(arg).then(|| REMOVED.to_string())
 }
 
 /// The URL without its secrets, or `None` when it holds none.
@@ -474,6 +557,64 @@ print(json.dumps([[r._mcp_url_problem(u) or "" for u in urls], [refused(u) or ""
         assert_eq!(clean.headers[0].1, "Bearer ${AUTHORIZATION}");
         assert_eq!(clean.headers[3].1, "session=${SID}");
         assert!(clean.problems().is_empty(), "{:?}", clean.problems());
+    }
+
+    /// The arguments of a server, and which of them (from 1) hold a secret.
+    const ARGS: [(&[&str], &[usize]); 20] = [
+        (&["-y", "srv", "--api-key", "abc123"], &[4]),
+        (&["--api-key=abc123", "--token=x y"], &[1, 2]),
+        (&["-e", "GITHUB_TOKEN=abc123", "image"], &[2]),
+        (&["-c", "API_KEY=abc123 npx srv"], &[2]),
+        (&["sk-abcdefghijklmnopqrstuvwx"], &[1]),
+        (&["postgres://me:pw1234@db/x"], &[1]),
+        (&["https://me@example.test/mcp?api_key=abc123"], &[1]),
+        (&["--url=https://example.test/?token=abc123"], &[1]),
+        (&["--header", "Authorization: Bearer abc123"], &[2]),
+        (&["--header=X-Api-Key: abc123"], &[1]),
+        // no secret
+        (&["--api-key", "$KEY", "--token=${TOKEN}"], &[]),
+        (&["-e", "GITHUB_TOKEN", "image"], &[]),
+        (&["--token", "GITHUB_TOKEN"], &[]),
+        (&["--max-tokens", "100", "--sort-key", "name"], &[]),
+        (&["--token", "--verbose", "--use-token", "true"], &[]),
+        (&["--private-key", "~/id.pem", "--secret=/run/secret"], &[]),
+        (&["postgres://me:$PW@db/x", "ssh://git@host/x", "postgres://me@db/x"], &[]),
+        (&["--header", "Authorization: Bearer ${AUTH}", "-v", "/a/token:/b"], &[]),
+        (&["", "-y", "@scope/server-files", "/Users/me/docs"], &[]),
+        (&["https://example.test/mcp?page=2", "--x=1"], &[]),
+    ];
+
+    #[test]
+    fn a_literal_secret_in_an_argument_is_a_problem_and_is_never_written() {
+        for (args, expected) in ARGS {
+            let mut s = McpServer { command: "npx".into(), args: args.iter().map(|a| a.to_string()).collect(), ..McpServer::new("srv") };
+            let (clean, found) = s.cleaned();
+            assert_eq!(found, expected.iter().map(|i| Secret::Arg(*i)).collect::<Vec<_>>(), "{args:?}");
+            assert_eq!(s.problems().len(), expected.len(), "{args:?}");
+            for text in [s.py(), crate::json::to_string_pretty(&s.to_json()), s.problems().join("\n")] {
+                assert!(!["abc123", "pw1234", "sk-abc", "x y"].iter().any(|secret| text.contains(secret)), "{text}");
+            }
+            assert!(clean.problems().is_empty(), "what is saved opens without a problem: {:?}", clean.args);
+            s.transport = "http".into();
+            assert!(s.cleaned().1.is_empty(), "an http server has no arguments");
+        }
+        let s = McpServer { command: "srv sk-abcdefghijklmnopqrstuvwx".into(), ..McpServer::new("srv") };
+        assert_eq!(s.cleaned().1, [Secret::Command]);
+        assert!(!s.py().contains("sk-abc"));
+    }
+
+    #[test]
+    fn the_runtime_finds_the_same_secrets_in_arguments() {
+        let py = "python3";
+        if std::process::Command::new(py).arg("--version").output().is_err() {
+            return;
+        }
+        let script = "import importlib.util, json, sys\ns = importlib.util.spec_from_file_location('r', sys.argv[1]); r = importlib.util.module_from_spec(s); s.loader.exec_module(r)\nprint(json.dumps([[i + 1 for i, a in enumerate(args) if r._secret_arg(args[i - 1] if i else '', a)] for args in json.loads(sys.argv[2])]))";
+        let given = Value::Arr(ARGS.iter().map(|(args, _)| Value::Arr(args.iter().map(|a| string(a)).collect())).collect());
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/graphelier_run.py");
+        let out = std::process::Command::new(py).args(["-B", "-c", script]).arg(runtime).arg(crate::json::to_string_pretty(&given)).output().unwrap();
+        let expected = format!("{:?}", ARGS.iter().map(|(_, found)| found.to_vec()).collect::<Vec<_>>());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected, "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

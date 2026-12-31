@@ -238,7 +238,7 @@ Graphelier reports it; put a **Merge** between the two.
 
 ### By rules
 
-Write Python conditions over `state.key`.
+Write Python conditions over `state.key`, or `state.get("key", default)` for a key that may not be set.
 
 - `status(state.test_report) == "pass"` matches the report's `STATUS:` (or `VERDICT:`) line exactly, with no model call.
   Prefer it to an LLM router when the agent is told to start its answer with such a line.

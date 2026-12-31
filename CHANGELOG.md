@@ -1,5 +1,42 @@
 # Release notes
 
+## Unreleased
+
+### Changes
+
+- **Python is coloured:** in a node's Python step and its *Expand* window, tool bodies (in a workflow and in the tool
+  library), the classes for parameters, the *Generated Python* preview and the `python` code blocks of an answer in the
+  chat.
+
+### Fixes
+
+- **Names that differ only in upper and lower case** (`Plan` and `plan`) no longer lose a prompt or a tool: on macOS and
+  Windows they are one file. Saving a project folder, saving to the tool library and importing a share file now refuse
+  the second name and say which one to change.
+- **Secrets and personal data inside chat messages** are removed from the events, the result and the run log, as they
+  already were from plain text. Update the runner of existing projects (*Export > Save and update runner*).
+- **A key written into the command or the arguments of an MCP server** (`--api-key abc`) is reported, stops a run and is
+  left out of saved files, share files and exported Python, like one in a header. Pass it on as a variable.
+- **Changing one condition of an imported router no longer changes the others.** `state.get("key")` stays as it is; it
+  became `state["key"]`, which fails while the key is not set. A router over a Pydantic or dataclass state keeps
+  `state.key`. Conditions, updates and worker inputs may use `state.get("key", default)`.
+- **Exported Python stays valid** when a workflow's description holds a backslash, or a tool's description or a router's name
+  ends with a quote.
+- Opening a Python file with a chain of thousands of calls no longer crashes the app, and names written with an escape such
+  as `\u00e9` are read as Python reads them.
+- **Deleting a library tool only deletes your own copy.** It also deleted the file from every added library folder,
+  including one a team shares.
+- The input of a run is no longer on the command line of its Python process, where other users of the computer could read it,
+  and a very long one (a long conversation) no longer keeps a run from starting.
+- Starting a run in *Package* mode no longer replaces the tool package under a run that is still using it.
+- A failed save into a new folder no longer changes where the workflow's subgraphs are looked for, combining outside edits
+  keeps empty files, and a power cut during a save no longer leaves an empty file in place of the old one.
+- **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
+  tab and quitting the app.
+- **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank
+  lines, output of a program it starts, text that is not UTF-8, `NaN` or `Infinity` (shown as text, also in `--events` and
+  `--output`), or a very deeply nested value.
+
 ## 0.1.6 (31 December 2026)
 
 ### Before you upgrade

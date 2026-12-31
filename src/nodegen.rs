@@ -24,11 +24,22 @@ pub fn py_str(s: &str) -> String {
     out
 }
 
+/// `s` as the text of a docstring, on one line.
 pub fn doc_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"").replace('\n', " ")
+    doc_lines(s).replace('\n', " ")
 }
 
-/// `state.priority == "high"` -> `state["priority"] == "high"`
+/// `s` as the text of a docstring. A quote at the end is escaped too: it would join the three that close the docstring.
+pub fn doc_lines(s: &str) -> String {
+    let text = s.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"");
+    match text.strip_suffix('"') {
+        // an odd number of backslashes: this quote is escaped already
+        Some(start) if (start.len() - start.trim_end_matches('\\').len()) % 2 == 0 => format!("{start}\\\""),
+        _ => text,
+    }
+}
+
+/// `state.priority == "high"` -> `state["priority"] == "high"`; `state.get(..)` stays the method call it is
 pub fn py_expr(expr: &str) -> String {
     let mut out = String::new();
     let mut rest = expr;
@@ -43,7 +54,7 @@ pub fn py_expr(expr: &str) -> String {
         out.push_str(&rest[..i]);
         rest = &rest[i + 6..];
         let key: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        if key.is_empty() {
+        if key.is_empty() || crate::model::is_get_call(rest) {
             out.push_str("state.");
         } else {
             out.push_str(&format!("state[\"{key}\"]"));
@@ -327,11 +338,20 @@ pub fn router_def(name: &str, state: &str, n: &Node) -> String {
     if n.cfg.llm_router && !n.rules.is_empty() {
         return llm_router_def(name, state, n, "");
     }
+    rule_router_def(name, state, n, py_expr)
+}
+
+/// A rule router over a state that is an object: `state.priority` is Python as it stands.
+pub fn attribute_router_def(name: &str, state: &str, n: &Node) -> String {
+    rule_router_def(name, state, n, status_calls)
+}
+
+fn rule_router_def(name: &str, state: &str, n: &Node, python: fn(&str) -> String) -> String {
     let mut s = format!("def {name}(state: {state}) -> str:\n    \"\"\"{}\"\"\"\n", doc_escape(&n.name));
     let last = n.rules.len().saturating_sub(1);
     for (i, r) in n.rules.iter().enumerate() {
         match &r.expr {
-            Some(e) if i != last => s.push_str(&format!("    if {}:\n        return {}\n", py_expr(e), py_str(&r.name))),
+            Some(e) if i != last => s.push_str(&format!("    if {}:\n        return {}\n", python(e), py_str(&r.name))),
             _ => s.push_str(&format!("    return {}\n", py_str(&r.name))),
         }
     }

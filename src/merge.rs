@@ -9,6 +9,8 @@
 //!
 //! Lines keep their line ending (`split_inclusive`), so joining chunks gives the exact text back.
 
+use std::collections::BTreeSet;
+
 use crate::projectdir::Files;
 
 /// Matching table cells above which a file is compared as one big change instead of line by line (memory cap).
@@ -137,6 +139,8 @@ pub struct Merge {
     pub theirs: Files,
     /// This tab's version of every file at that time.
     pub mine: Files,
+    /// Files that are there, but empty, when nothing of their text is left; any other file without text is gone.
+    kept_empty: BTreeSet<String>,
     /// A reason the combined files could not be used (shown above the buttons).
     pub error: Option<String>,
 }
@@ -151,14 +155,24 @@ impl Merge {
         paths.sort();
         paths.dedup();
         let mut files = vec![];
+        let mut kept_empty = BTreeSet::new();
         for p in paths {
+            let kept = match (mine.get(p), theirs.get(p)) {
+                (Some(_), Some(_)) => true,
+                // one side alone has it, empty: added or emptied there, unless the other side deleted the file as it was
+                (Some(only), None) | (None, Some(only)) => only.is_empty() && base.get(p) != Some(only),
+                (None, None) => false,
+            };
+            if kept {
+                kept_empty.insert(p.clone());
+            }
             let (b, m, t) = (lines(base.get(p)), lines(mine.get(p)), lines(theirs.get(p)));
             let chunks = diff3(&b, &m, &t);
             if chunks.iter().any(|c| matches!(c, Chunk::Change(_))) {
                 files.push(FileMerge { path: p.clone(), chunks });
             }
         }
-        Merge { files, theirs: theirs.clone(), mine: mine.clone(), error: None }
+        Merge { files, theirs: theirs.clone(), mine: mine.clone(), kept_empty, error: None }
     }
 
     /// Changes that still need a choice.
@@ -187,7 +201,7 @@ impl Merge {
         n
     }
 
-    /// Every file of the combined folder (a file whose text ends up empty is gone), `None` while a change has no choice.
+    /// Every file of the combined folder (a file that one side deleted is gone, an empty one is kept), `None` while a change has no choice.
     pub fn result(&self) -> Option<Files> {
         let mut out = Files::new();
         let mut paths: Vec<&String> = self.mine.keys().chain(self.theirs.keys()).collect();
@@ -198,7 +212,7 @@ impl Merge {
                 Some(f) => f.text()?,
                 None => self.mine.get(p).or_else(|| self.theirs.get(p)).cloned().unwrap_or_default(),
             };
-            if !text.is_empty() {
+            if !text.is_empty() || self.kept_empty.contains(p) {
                 out.insert(p.clone(), text);
             }
         }
@@ -344,6 +358,18 @@ mod tests {
         let m = merged("a\n\nb", "a\n\nb\n", "A\n\nb");
         assert_eq!(m.unresolved(), 0);
         assert_eq!(m.result().unwrap()["f"], "A\n\nb\n");
+    }
+
+    #[test]
+    fn an_empty_file_is_kept_and_a_deleted_one_is_not() {
+        let result = |base: &[(&str, &str)], mine: &[(&str, &str)], theirs: &[(&str, &str)]| Merge::new(&files(base), &files(mine), &files(theirs)).result().unwrap();
+        let (empty, full, none) = ([("f", "")], [("f", "x\n")], []);
+        for (base, mine, theirs) in [(&empty[..], &empty[..], &empty[..]), (&full, &empty, &full), (&full, &full, &empty), (&none, &empty, &none), (&none, &none, &empty), (&full, &empty, &none)] {
+            assert_eq!(result(base, mine, theirs), files(&empty), "{base:?} {mine:?} {theirs:?}");
+        }
+        for (base, mine, theirs) in [(&empty[..], &none[..], &empty[..]), (&empty, &empty, &none), (&full, &full, &none), (&full, &none, &full), (&full, &none, &none)] {
+            assert_eq!(result(base, mine, theirs), files(&none), "{base:?} {mine:?} {theirs:?}");
+        }
     }
 
     #[test]

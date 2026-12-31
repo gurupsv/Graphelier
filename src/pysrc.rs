@@ -191,7 +191,8 @@ fn lex_string(src: &str, start: usize, quote_at: usize, prefix: &str) -> (Tok, u
     let mut end = n;
     while i < n {
         if b[i] == b'\\' {
-            i += 2;
+            // an escaped line break may be two characters
+            i += if b[i..].starts_with(b"\\\r\n") { 3 } else { 2 };
             continue;
         }
         if triple {
@@ -222,11 +223,13 @@ fn lex_string(src: &str, start: usize, quote_at: usize, prefix: &str) -> (Tok, u
     if prefix.contains('f') || prefix.contains('b') {
         return (Tok::RawStr(text), end);
     }
-    let value = if raw { body.to_string() } else { unescape(body) };
-    (Tok::Str(value), end)
+    let value = if raw { Some(body.to_string()) } else { unescape(body) };
+    (value.map_or(Tok::RawStr(text), Tok::Str), end)
 }
 
-fn unescape(s: &str) -> String {
+/// The value of a string literal's text. `None` when only Python can tell it: a character given by name, or half a
+/// surrogate pair.
+fn unescape(s: &str) -> Option<String> {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
     while let Some(c) = it.next() {
@@ -242,6 +245,35 @@ fn unescape(s: &str) -> String {
             Some('\'') => out.push('\''),
             Some('"') => out.push('"'),
             Some('\n') => {}
+            Some('\r') if it.peek() == Some(&'\n') => {
+                it.next();
+            }
+            Some('a') => out.push('\u{7}'),
+            Some('b') => out.push('\u{8}'),
+            Some('f') => out.push('\u{c}'),
+            Some('v') => out.push('\u{b}'),
+            Some(first @ '0'..='7') => {
+                let mut code = first.to_digit(8)?;
+                for _ in 0..2 {
+                    let Some(digit) = it.peek().and_then(|c| c.to_digit(8)) else { break };
+                    code = code * 8 + digit;
+                    it.next();
+                }
+                out.push(char::from_u32(code)?);
+            }
+            Some(kind @ ('x' | 'u' | 'U')) => {
+                let digits = match kind {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
+                };
+                let mut code = 0u32;
+                for _ in 0..digits {
+                    code = code.checked_mul(16)? + it.next()?.to_digit(16)?;
+                }
+                out.push(char::from_u32(code)?);
+            }
+            Some('N') => return None,
             Some(o) => {
                 out.push('\\');
                 out.push(o);
@@ -249,7 +281,7 @@ fn unescape(s: &str) -> String {
             None => out.push('\\'),
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -382,6 +414,10 @@ fn collect_strs(e: &Expr, out: &mut Vec<String>) {
 }
 
 const KEYWORD_OPS: [&str; 10] = ["and", "or", "not", "in", "is", "if", "else", "await", "for", "async"];
+
+/// The longest chain of `.name`, `(..)` and `[..]` read after one value; one inside n brackets gets an nth of it. The tree
+/// is as deep as the chain is long, and walking or dropping one of tens of thousands would overflow the stack.
+const MAX_CHAIN: usize = 2000;
 
 pub struct Parser<'a> {
     src: &'a str,
@@ -533,8 +569,15 @@ impl<'a> Parser<'a> {
         {
             self.pos += 1;
         }
+        let start = self.pos;
         let mut e = self.atom();
+        let mut links = 0;
         loop {
+            links += 1;
+            if links > MAX_CHAIN / self.depth.max(1) {
+                // the rest is still read, but not kept: what the chain says is given as text
+                e = Expr::Other(String::new());
+            }
             if self.eat_op(".") {
                 match self.peek().cloned() {
                     Some(Tok::Name(n)) => {
@@ -553,6 +596,9 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             }
+        }
+        if links > MAX_CHAIN / self.depth.max(1) {
+            return Expr::Other(raw(self.src, &self.toks[start..self.pos]));
         }
         e
     }
@@ -902,6 +948,35 @@ mod tests {
             let _ = logical_lines(s, &toks);
             let body: Vec<Token> = toks.into_iter().filter(|t| t.tok != Tok::Newline).collect();
             let _ = parse_expr(s, &body);
+        }
+    }
+
+    #[test]
+    fn long_chains_are_bounded() {
+        for link in [".b", "(1)", "[0]", ".add_node('n', f)"] {
+            assert!(matches!(expr(&format!("a{}", link.repeat(500))), Expr::Attr(..) | Expr::Call { .. } | Expr::Subscript(..)), "{link}");
+            assert!(matches!(expr(&format!("a{}", link.repeat(50_000))), Expr::Other(_)), "{link}");
+        }
+        // chains within chains
+        let mut nested = "a".to_string();
+        for _ in 0..60 {
+            nested = format!("a({nested}){}", ".b".repeat(3000));
+        }
+        let _ = expr(&nested);
+    }
+
+    #[test]
+    fn escapes_in_strings_are_read_like_python() {
+        let value = |s: &str| match expr(s) {
+            Expr::Str(v) => Some(v),
+            _ => None,
+        };
+        assert_eq!(value(r#""caf\u00e9 \xe9 \U0001F600 \101\0 \a\b\f\v \d \8""#).as_deref(), Some("café é 😀 A\0 \u{7}\u{8}\u{c}\u{b} \\d \\8"));
+        assert_eq!(value("'one \\\r\ntwo'").as_deref(), Some("one two"));
+        assert_eq!(value(r#"r"\u00e9""#).as_deref(), Some(r"\u00e9"));
+        // only Python knows these, or they are not valid: kept as text, never a wrong value
+        for s in [r#""\N{BULLET}""#, r#""\ud83d""#, r#""\x4""#, r#""\u12""#, r#""\UFFFFFFFF""#] {
+            assert_eq!(value(s), None, "{s}");
         }
     }
 

@@ -184,6 +184,14 @@ impl Library {
         self.tools.iter().find(|t| t.id == id)
     }
 
+    /// The tool of another name that `id` would share a file with on macOS and Windows: the same but for the case.
+    pub fn same_file(&self, id: &str) -> Option<&LibTool> {
+        if self.get(id).is_some() {
+            return None;
+        }
+        self.tools.iter().find(|t| t.id.eq_ignore_ascii_case(id))
+    }
+
     /// Save `def` under `id`: a new tool starts at revision 1, an existing one goes up by one. Returns the saved tool.
     pub fn save(&mut self, id: &str, def: &ToolDef, requires: &[String], now: u64) -> Result<LibTool, String> {
         if !is_ident(id) {
@@ -203,6 +211,9 @@ impl Library {
         let id = t.id.clone();
         if !is_ident(&id) {
             return Err(format!("“{id}” is not a valid tool name (letters, digits and _, not starting with a digit)"));
+        }
+        if let Some(other) = self.same_file(&id) {
+            return Err(format!("the library has a tool called {}: {id} differs only in upper and lower case, which is one file on macOS and Windows", other.id));
         }
         t.def.origin = None;
         t.def.name = id.clone();
@@ -226,23 +237,31 @@ impl Library {
         let base = if is_ident(name) { name.to_string() } else { "tool".to_string() };
         let mut id = base.clone();
         let mut k = 2;
-        while self.get(&id).is_some() {
+        while self.tools.iter().any(|t| t.id.eq_ignore_ascii_case(&id)) {
             id = format!("{base}_{k}");
             k += 1;
         }
         id
     }
 
-    /// Delete a tool's file (in the first folder that has it). Workflows keep their copies.
-    pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        for dir in &self.dirs {
-            let path = dir.join(format!("{id}.json"));
-            if path.is_file() {
-                std::fs::remove_file(&path).map_err(|e| format!("couldn't delete {}: {e}", path.display()))?;
-            }
+    /// Delete a tool's file in the first folder, the one saves go to. The other folders may be shared with a team, so
+    /// nothing is deleted there: a tool that is only in one of them is an error, and one that was hidden by the deleted
+    /// file is in the library from now on; its folder is returned. Workflows keep their copies.
+    pub fn delete(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
+        let file = format!("{id}.json");
+        let Some(own) = self.dirs.first() else {
+            self.tools.retain(|t| t.id != id);
+            return Ok(None);
+        };
+        let other = self.dirs[1..].iter().find(|d| d.join(&file).is_file()).cloned();
+        let path = own.join(&file);
+        match (path.is_file(), &other) {
+            (true, _) => std::fs::remove_file(&path).map_err(|e| format!("couldn't delete {}: {e}", path.display()))?,
+            (false, Some(dir)) => return Err(format!("{id} is in the library folder {}, which others may use: delete {file} there, or remove the folder from the list", dir.display())),
+            (false, None) => {} // gone already
         }
-        self.tools.retain(|t| t.id != id);
-        Ok(())
+        self.reload();
+        Ok(other.filter(|_| self.get(id).is_some()))
     }
 }
 
@@ -473,9 +492,29 @@ mod tests {
         assert!(lib.save("not valid", &tool("x", ""), &[], 1).is_err());
         assert_eq!(lib.free_id("read_it"), "read_it_2");
         assert_eq!(lib.free_id("fresh"), "fresh");
+        // a name that differs only in case would write over the file on macOS and Windows
+        assert!(lib.save("Read_It", &tool("x", "return 3"), &[], 300).unwrap_err().contains("read_it"));
+        assert_eq!(lib.free_id("Read_It"), "Read_It_2");
+        assert_eq!(Library::load(vec![dir.clone()]).get("read_it").unwrap().def.code, "return 2");
         lib.delete("read_it").unwrap();
         assert!(!dir.join("read_it.json").exists() && lib.get("read_it").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_tool_leaves_the_other_folders_alone() {
+        let (own, team) = (scratch("own"), scratch("team"));
+        Library::load(vec![team.clone()]).save("both", &tool("both", "return 'team'"), &[], 1).unwrap();
+        Library::load(vec![team.clone()]).save("theirs", &tool("theirs", "return 1"), &[], 1).unwrap();
+        Library::load(vec![own.clone()]).save("both", &tool("both", "return 'own'"), &[], 1).unwrap();
+        let mut lib = Library::load(vec![own.clone(), team.clone()]);
+        assert_eq!(lib.get("both").unwrap().def.code, "return 'own'");
+        assert_eq!(lib.delete("both").unwrap(), Some(team.clone()), "the team's tool is back");
+        assert_eq!(lib.get("both").unwrap().def.code, "return 'team'");
+        for id in ["both", "theirs"] {
+            assert!(lib.delete(id).unwrap_err().contains(&team.display().to_string()));
+            assert!(team.join(format!("{id}.json")).is_file() && lib.get(id).is_some());
+        }
     }
 
     #[test]

@@ -1012,6 +1012,25 @@ except ValueError as error:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A message in the state is an object, not text: its secrets went into the events and the result in clear.
+    #[test]
+    fn secrets_and_personal_data_in_messages_stay_out_of_the_events_and_the_result() {
+        if python().is_none() {
+            return;
+        }
+        let mut g = one_tool("from langchain_core.messages import AIMessage\nreturn {\"messages\": [AIMessage(\"mail bob@example.com pw \" + os.environ[\"MY_SECRET\"])]}");
+        g.state_fields.push(("messages".into(), crate::model::MESSAGES_TYPE.into()));
+        let dir = folder(&g, "message-secret");
+        let r = run(&dir, &["run", "--mock", "--events", "events.jsonl", "--output", "final.json"], &[("MY_SECRET", "hunter2-very-secret"), ("LLM_PII_TYPES", "email")]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        for file in ["events.jsonl", "final.json"] {
+            let at = [dir.join(file), dir.join("runner").join(file)].into_iter().find(|p| p.is_file()).unwrap();
+            let text = std::fs::read_to_string(at).unwrap();
+            assert!(text.contains("mail ") && !text.contains("hunter2") && !text.contains("bob@example.com"), "{file}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_app_and_the_runtime_accept_the_same_state_types() {
         let Some(py) = python() else { return };
@@ -1065,6 +1084,23 @@ except ValueError as error:
         assert!(std::fs::read_to_string(&summary).unwrap().contains("## Test flow"), "no summary");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    /// The runtime reads and writes `state.get(..)` in an expression like the generator.
+    #[test]
+    fn a_get_call_on_the_state_is_the_same_in_both() {
+        let cases = ["state.get(\"n\", 0) > 1", "state.get( 'n' ) or state.m", "state.get(key)", "state.get", "status(state.get(\"r\")) == state.get_it", "my.state.get(\"n\")"];
+        let mut script = String::from("import json, sys\nsys.path.insert(0, 'tools')\nimport graphelier_run as r\nprint(json.dumps([[r.py_expr(e), r.state_refs(e)] for e in json.loads(sys.argv[1])]))\n");
+        script.insert_str(0, "sys = __import__('sys'); sys.dont_write_bytecode = True\n");
+        let arg = json::to_string(&json::Value::Arr(cases.iter().map(|s| json::string(s)).collect()));
+        let Ok(out) = Command::new("python3").arg("-c").arg(script).arg(arg).current_dir(env!("CARGO_MANIFEST_DIR")).output() else { return };
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let theirs = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        for (case, their) in cases.iter().zip(theirs.arr()) {
+            let keys = json::Value::Arr(crate::model::state_refs(case).iter().map(|s| json::string(s)).collect());
+            assert_eq!(json::to_string(their), json::to_string(&json::Value::Arr(vec![json::string(&crate::nodegen::py_expr(case)), keys])), "{case}");
+        }
+        assert_eq!(crate::model::state_refs(cases[1]), ["n", "m"]);
     }
 
     #[test]

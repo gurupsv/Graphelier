@@ -426,7 +426,8 @@ impl App {
                         ui.label(RichText::new("Workflows keep their copies.").size(11.0).color(pal().danger));
                         if kit::small_button(ui, "Yes, delete it", "") {
                             match self.library.delete(&t.id) {
-                                Ok(()) => self.show_toast(format!("{} deleted from the library", t.id), now),
+                                Ok(None) => self.show_toast(format!("{} deleted from the library", t.id), now),
+                                Ok(Some(dir)) => self.show_toast(format!("Your {} is deleted. The library now uses the one in {}", t.id, dir.display()), now),
                                 Err(e) => self.show_toast(e, now),
                             }
                             self.tool_ui.confirm_delete = None;
@@ -658,7 +659,7 @@ impl App {
             kit::field(ui, "Description (the model reads this)", &mut d.def.description, false);
             crate::toolparams::ui(ui, "draft", &mut d.def.params);
             kit::field(ui, "Returns", &mut d.def.returns, true);
-            kit::area(ui, "Body", &mut d.def.code, 8, true);
+            kit::code_area(ui, "Body", &mut d.def.code, 8);
             crate::toolparams::options_ui(ui, "draft", &mut d.def);
             kit::field(ui, "Environment variables it reads (comma separated)", &mut d.requires, true);
             ui.horizontal(|ui| {
