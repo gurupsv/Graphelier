@@ -2260,8 +2260,8 @@ mod tests {
         let mut run = RunState::new();
         let now = crate::history::unix_now();
         run.past = vec![
-            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, tokens_cached: 0, profile: String::new() } },
-            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() } },
+            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, tokens_cached: 0, profile: String::new() }, input: String::new() },
+            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() }, input: String::new() },
         ];
         run.past_key = Some((None, false));
         run.past_stale = false;

@@ -375,6 +375,7 @@ impl App {
             return;
         }
         let current = self.run.viewing.as_ref().map(|v| v.0.clone());
+        let request_key = crate::runreport::input_key(&self.graph);
         let mut action: Option<(bool, std::path::PathBuf, String, String)> = None;
         for p in &past {
             let m = &p.meta;
@@ -414,6 +415,11 @@ impl App {
                     Outcome::Interrupted => "interrupted: Graphelier was closed during the run".to_string(),
                     o => format!("{} · {} · {} model / {} tool calls · {} in / {} out", o.name(), secs(m.seconds), m.llm_calls, m.tool_calls, tokens(m.tokens_in), tokens(m.tokens_out)),
                 };
+                // what was asked; an input without the request's key would only show its JSON
+                let request = crate::runreport::request_of(&p.input, request_key.as_deref());
+                if let Some(first) = request.lines().find(|l| !l.trim().is_empty()).filter(|l| !l.starts_with('{')) {
+                    ui.add(egui::Label::new(RichText::new(first).size(11.5).color(pal().ink)).truncate()).on_hover_text(&request);
+                }
                 ui.label(RichText::new(facts).size(10.5).color(pal().muted));
             });
         }

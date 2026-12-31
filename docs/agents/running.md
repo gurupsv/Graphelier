@@ -316,7 +316,8 @@ images never loaded.
 run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.graphelier/runs/run-<unix>/`, a `meta.json` once it
 ended, a `.gitignore` with `*` in the hidden folder), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`,
 `Outcome`, the record builders, UTC date / age text. Keeps `KEEP_RUNS` (30) runs; past 64 MB a file keeps every record
-with its texts cut to 600 characters (hard stop at 78 MB)
+with its texts cut to 600 characters (hard stop at 78 MB) `list` also reads each run's starting input (`Past::input`: the head's, or the `start` event's when
+personal data is removed) for the request line in the History rows.
 
 ### `src/scrub.rs`
 

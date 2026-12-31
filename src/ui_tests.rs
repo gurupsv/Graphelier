@@ -1270,6 +1270,20 @@ fn a_failed_run_shows_the_whole_error_on_request() {
 }
 
 #[test]
+fn a_saved_run_says_what_was_asked() {
+    let mut win = chat_window();
+    let key = crate::runreport::input_key(&win.app.graph).expect("a key for the request");
+    let meta = crate::history::Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: crate::history::unix_now(), outcome: crate::history::Outcome::Finished, seconds: 1.0, llm_calls: 1, tool_calls: 0, tokens_in: 1, tokens_out: 1, tokens_cached: 0, profile: String::new() };
+    win.app.run.past = vec![crate::history::Past { dir: "/nowhere/run-1".into(), meta, input: format!("{{\"{key}\": \"add a --json flag\\nwith tests\"}}") }];
+    win.app.run.past_key = Some((None, false));
+    win.app.run.past_stale = false;
+    win.app.run.history_open = true;
+    win.settle();
+    assert!(win.shows("add a --json flag"));
+    assert!(!win.shows("with tests"), "the first line only");
+}
+
+#[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
     assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));

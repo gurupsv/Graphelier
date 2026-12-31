@@ -148,7 +148,7 @@ header chooses whose address and keys are read. Langfuse v4 servers in events-on
 
 The last 30 runs are saved, after the scrubber, in a hidden `.graphelier/runs` folder next to the project (a project with runs saved under
 an older name keeps using its old folder; see [Upgrading from the earlier name](upgrading.md#what-keeps-working)). The folder ignores
-itself in git.
+itself in git. Each run in *History* shows the first line of what was asked.
 
 - **Open** shows a saved run as if it had just run.
 - **Compare** measures the run on screen against it: totals, per node and final state. A node's time leaves out the time it

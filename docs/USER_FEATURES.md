@@ -568,7 +568,7 @@ which profile's address and keys are used (the tab's profile until you pick one;
 Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched. A pass's
 duration leaves out the time it waited for your reply; that wait is shown apart as *Waited for a reply* in its details and
 in the activity list.
-**History** (beside *Run options* above the chat, folded until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git): *Open*, *Compare*,
+**History** (beside *Run options* above the chat, folded until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git), each with the first line of what was asked: *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `GRAPHLR_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
 
