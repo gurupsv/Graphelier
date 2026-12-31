@@ -1220,6 +1220,13 @@ fn chat_settings_are_chosen_in_one_menu_and_the_answer_is_labelled_plainly() {
     win.click(none);
     assert_eq!(win.app.graph.settings.chat_memory, crate::runreport::MEMORY_OFF);
     assert!(win.shows("Show as the answer"), "the menu stays open for the next choice");
+    // with more keys the last section is still on screen: the menu takes the height the window has
+    win.app.graph.state_fields.extend((1..=3).map(|n| (format!("extra_{n}"), "str".into())));
+    // a number: offered only under "Show as the answer"
+    win.app.graph.state_fields.push(("retry_count".into(), "int".into()));
+    win.settle();
+    win.settle();
+    assert!(win.painted.iter().any(|p| p.text == "retry_count" && p.shown.height() > 8.0), "the choices of what to show are cut off");
 }
 
 #[test]

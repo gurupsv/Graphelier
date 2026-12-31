@@ -579,11 +579,14 @@ impl App {
         let memory = runreport::memory_key(&self.graph);
         let shown = &self.graph.settings.chat_output;
         // without a key a message has nowhere to go: the button says so
-        let label = if current.is_some() { RichText::new("Chat settings").color(pal().ink) } else { RichText::new("Set up chat").color(pal().danger) };
-        let button = egui::Button::new(label.size(11.5)).min_size(egui::vec2(0.0, crate::theme::CONTROL_H));
+        let label = if current.is_some() { RichText::new("Chat settings").color(pal().muted) } else { RichText::new("Set up chat").color(pal().danger) };
+        // shaped like the State button beside it
+        let button = egui::Button::new(label.size(11.5)).fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(11.0)).min_size(egui::vec2(0.0, crate::theme::CONTROL_H));
+        // the menu opens above the box, so it may take most of the window's height before it has to scroll
+        let room = (ui.ctx().content_rect().height() - 140.0).max(200.0);
         MenuButton::from_button(button).config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside)).ui(ui, |ui| {
             ui.set_width(250.0);
-            ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
                 menu_heading(ui, "My message goes into");
                 for k in &inputs {
                     if ui.selectable_label(Some(k) == current.as_ref(), k).clicked() {
@@ -600,7 +603,10 @@ impl App {
                         picks.memory = Some(k.clone());
                     }
                 }
-                kit::hint(ui, "Agents that keep a conversation read messages. A text key is read only by a prompt that names it, such as {state.history}.");
+                // the menu justifies its rows, which would pull the letters of a sentence apart
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    kit::hint(ui, "Agents that keep a conversation read messages. A text key is read only by a prompt that names it, such as {state.history}.");
+                });
                 menu_heading(ui, "Show as the answer");
                 if ui.selectable_label(shown.is_empty(), "Automatic: the last text written").clicked() {
                     picks.output = Some(String::new());
