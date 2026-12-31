@@ -1086,6 +1086,23 @@ except ValueError as error:
         let _ = std::fs::remove_dir_all(&dir2);
     }
 
+    /// The runtime reads and writes `state.get(..)` in an expression like the generator.
+    #[test]
+    fn a_get_call_on_the_state_is_the_same_in_both() {
+        let cases = ["state.get(\"n\", 0) > 1", "state.get( 'n' ) or state.m", "state.get(key)", "state.get", "status(state.get(\"r\")) == state.get_it", "my.state.get(\"n\")"];
+        let mut script = String::from("import json, sys\nsys.path.insert(0, 'tools')\nimport graphelier_run as r\nprint(json.dumps([[r.py_expr(e), r.state_refs(e)] for e in json.loads(sys.argv[1])]))\n");
+        script.insert_str(0, "sys = __import__('sys'); sys.dont_write_bytecode = True\n");
+        let arg = json::to_string(&json::Value::Arr(cases.iter().map(|s| json::string(s)).collect()));
+        let Ok(out) = Command::new("python3").arg("-c").arg(script).arg(arg).current_dir(env!("CARGO_MANIFEST_DIR")).output() else { return };
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let theirs = json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        for (case, their) in cases.iter().zip(theirs.arr()) {
+            let keys = json::Value::Arr(crate::model::state_refs(case).iter().map(|s| json::string(s)).collect());
+            assert_eq!(json::to_string(their), json::to_string(&json::Value::Arr(vec![json::string(&crate::nodegen::py_expr(case)), keys])), "{case}");
+        }
+        assert_eq!(crate::model::state_refs(cases[1]), ["n", "m"]);
+    }
+
     #[test]
     fn graph_and_validate_work_without_langgraph_and_a_newer_definition_is_refused() {
         let g = Graph::sample();

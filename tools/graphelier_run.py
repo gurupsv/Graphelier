@@ -50,7 +50,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-RUNTIME_VERSION = 65  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
+RUNTIME_VERSION = 66  # bump with every change of this file (and projectdir::RUNTIME in Graphelier when a definition needs it)
 # The names of the files and formats, the ones that win first: Graphelier was called Relay, both are read (src/brand.rs).
 FORMATS = ("graphelier-project", "relay-project")
 SINGLE_FORMATS = ("graphelier-workflow", "relay-workflow")  # a workflow saved as one file (project.rs), e.g. a subgraph's child
@@ -454,12 +454,15 @@ def load_definition(arg):
 
 # ---- state schema (src/model.rs: state_refs, all_state_fields, infer_type, default_input_json) ----
 
-_STATE_REF = re.compile(r"(?<![\w.])state\.(\w+)")
+_STATE_REF = re.compile(r"(?<![\w.])state\.(?!get\()(\w+)")
+# the same with the key of `state.get("key")`
+_STATE_KEY = re.compile(r"(?<![\w.])state\.(?:get\(\s*([\"'])([A-Za-z_][A-Za-z0-9_]*)\1|(?!get\()(\w+))")
 
 
 def state_refs(text):
     keys = []
-    for k in _STATE_REF.findall(text or ""):
+    for _, got, k in _STATE_KEY.findall(text or ""):
+        k = got or k
         if k not in keys:
             keys.append(k)
     return keys

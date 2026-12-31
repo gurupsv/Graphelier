@@ -33,11 +33,13 @@ use crate::project::{self, Loaded};
 pub const VERSION: u32 = 2;
 /// The runtime (`graphelier_run.py`) a definition needs at least. Bump it, together with the runtime's own
 /// version, whenever a change to the definition's meaning needs a newer runtime.
-pub const RUNTIME: u32 = 65;
+pub const RUNTIME: u32 = 66;
 /// The first runtime that knows the `GRAPHLR_` names of variables.
 const GRAPHLR_RUNTIME: u32 = 60;
 /// The first runtime that holds a run to the workflow's `max_concurrency` and a history to its token limit.
 const LIMITS_RUNTIME: u32 = 64;
+/// The first runtime that takes `state.get("key")` in an expression for the method call it is.
+const GET_RUNTIME: u32 = 66;
 /// The names a new folder gets (`brand::WRITE`), for the tests.
 #[cfg(test)]
 pub const MANIFEST: &str = "graphelier.workflow.json";
@@ -152,7 +154,7 @@ pub fn schema(names: &Names) -> String {
 }
 
 /// The oldest runner this definition works with: an older one does not know the `GRAPHLR_` names of variables, would
-/// run without the workflow's parallel limit or a node's history token limit, and one from before the app's new name cannot read a subgraph saved
+/// run without the workflow's parallel limit or a node's history token limit, would misread `state.get(..)`, and one from before the app's new name cannot read a subgraph saved
 /// under the new names.
 fn needed_runtime(g: &Graph, names: &Names) -> u32 {
     let new_child = |path: &str| {
@@ -161,6 +163,13 @@ fn needed_runtime(g: &Graph, names: &Names) -> u32 {
         Names::in_dir(&dir) == Some(&brand::GRAPHELIER)
             || (at.is_file() && crate::safefs::read_text(&at).ok().and_then(|t| json::parse(&t).ok()).is_some_and(|v| v.s("format").starts_with("graphelier-")))
     };
+    let calls_get = |n: &crate::model::Node| {
+        let mut expressions = n.rules.iter().filter_map(|r| r.expr.as_deref()).chain(n.cfg.updates.iter().map(|(_, e)| e.as_str())).chain([n.cfg.map_payload.as_str()]);
+        expressions.any(|e| e.contains("state.get("))
+    };
+    if g.nodes.iter().any(calls_get) {
+        return names.runtime.max(GET_RUNTIME);
+    }
     if g.settings.max_concurrency > 0 || g.nodes.iter().any(|n| n.cfg.keep_history_tokens > 0) {
         return names.runtime.max(LIMITS_RUNTIME);
     }

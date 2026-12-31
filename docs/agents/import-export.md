@@ -36,7 +36,7 @@ The importer never executes Python. `import_python(src, path) -> Result<Imported
 7. `Provenance` (stored in `Graph.provenance`) keeps what Export needs: the full source, the byte spans
    of the wiring statements, the builder expression (`builder`), indentation, `defs_at` (where new
    functions may be inserted), the verbatim `add_node(...)` argument text per node (`NodeSrc.args`),
-   per-router info (`RouterSrc`: callable, def span, original rules, `had_map`), `uses_start` /
+   per-router info (`RouterSrc`: callable, def span, original rules, `had_map`, `attributes`: the state is an object, so conditions keep `state.k`), `uses_start` /
    `uses_end`, `module_level`, and a `blocker` string when in-place patching is unsafe.
    If no `StateGraph` builder exists, `import_workflow_framework` reads a `Workflow(agents=[..], routes={..})`
    object instead (agents -> `Agent` nodes via `node=`/`name=`, `route(fn, "a", "b")` -> router, `END` -> edge to

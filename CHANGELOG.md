@@ -17,6 +17,9 @@
   already were from plain text. Update the runner of existing projects (*Export > Save and update runner*).
 - **A key written into the command or the arguments of an MCP server** (`--api-key abc`) is reported, stops a run and is
   left out of saved files, share files and exported Python, like one in a header. Pass it on as a variable.
+- **Changing one condition of an imported router no longer changes the others.** `state.get("key")` stays as it is; it
+  became `state["key"]`, which fails while the key is not set. A router over a Pydantic or dataclass state keeps
+  `state.key`. Conditions, updates and worker inputs may use `state.get("key", default)`.
 - **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
   tab and quitting the app.
 - **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank

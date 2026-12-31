@@ -1076,7 +1076,20 @@ pub fn shared_file_issue(path: &str) -> Option<String> {
     outside.then(|| format!("The shared instructions file must be a path inside the project folder, not “{}”", path.trim()))
 }
 
-/// Distinct `state.<key>` references in `text` (rule expressions and `{state.key}` placeholders).
+/// Whether what follows `state.` calls the state's `get` method.
+pub fn is_get_call(after: &str) -> bool {
+    after.starts_with("get(")
+}
+
+/// The key in `get("key"..`, when it is written out.
+fn key_of_get(after: &str) -> Option<&str> {
+    let arg = after.strip_prefix("get(")?.trim_start();
+    let quote = arg.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (key, _) = arg[1..].split_once(quote)?;
+    is_py_ident(key).then_some(key)
+}
+
+/// Distinct `state.<key>` and `state.get("<key>")` references in `text` (rule expressions and `{state.key}` placeholders).
 pub fn state_refs(text: &str) -> Vec<String> {
     let mut keys: Vec<String> = vec![];
     let mut rest = text;
@@ -1086,7 +1099,11 @@ pub fn state_refs(text: &str) -> Vec<String> {
         if !boundary_ok {
             continue;
         }
-        let key: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let key: String = if is_get_call(rest) {
+            key_of_get(rest).unwrap_or_default().to_string()
+        } else {
+            rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+        };
         if !key.is_empty() && !keys.contains(&key) {
             keys.push(key);
         }

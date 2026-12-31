@@ -459,7 +459,9 @@ fn prepare(g: &Graph, p: &Provenance, allow_delete: bool) -> Prepared {
                 } else {
                     fresh_name(&p.source, &taken, &format!("{}_graphelier", n.ident))
                 };
-                out.new_defs.push_str(&format!("{}\n\n", nodegen::router_def_in(g, &name, state, &g.resolved(n))));
+                let n = g.resolved(n);
+                let def = if rs.attributes && !n.cfg.llm_router && !n.maps() { nodegen::attribute_router_def(&name, state, &n) } else { nodegen::router_def_in(g, &name, state, &n) };
+                out.new_defs.push_str(&format!("{def}\n\n"));
                 taken.insert(name.clone());
                 out.router_name.insert(n.id, name);
             }
@@ -777,6 +779,7 @@ mod tests {
         assert_eq!(py_expr("state.priority == \"high\""), "state[\"priority\"] == \"high\"");
         // not a `state` identifier
         assert_eq!(py_expr("mystate.x == 1"), "mystate.x == 1");
+        assert_eq!(py_expr("state.get(\"n\", 0) > state.get"), "state.get(\"n\", 0) > state[\"get\"]");
         assert_eq!(py_expr("len(state.items) > 2"), "len(state[\"items\"]) > 2");
     }
 
