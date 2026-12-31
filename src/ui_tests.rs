@@ -1206,6 +1206,23 @@ fn focus_chat_gives_the_chat_the_whole_tab_until_the_log_is_asked_for() {
 }
 
 #[test]
+fn chat_settings_are_chosen_in_one_menu_and_the_answer_is_labelled_plainly() {
+    let mut win = chat_window();
+    finish_with(&mut win, "the answer");
+    assert!(win.shows("Answer · ") && !win.shows("Final output"), "the card is called Answer");
+    assert!(!win.shows("Sends as") && !win.shows("Memory:") && !win.shows("Shows:"));
+    let settings = win.at("Chat settings");
+    win.click(settings);
+    for heading in ["My message goes into", "Send earlier answers with it", "Show as the answer"] {
+        assert!(win.shows(heading), "{heading}");
+    }
+    let none = win.at("No, each message starts fresh");
+    win.click(none);
+    assert_eq!(win.app.graph.settings.chat_memory, crate::runreport::MEMORY_OFF);
+    assert!(win.shows("Show as the answer"), "the menu stays open for the next choice");
+}
+
+#[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
     assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));
@@ -1237,14 +1254,18 @@ fn a_second_message_is_sent_with_the_first_answer_until_cleared() {
     win.settle();
     assert!(win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
     assert!(win.shows("New run, sent with 1 earlier answer"), "separator");
-    assert!(win.shows("Memory: messages"), "menu");
+    let settings = win.at("Chat settings");
+    win.click(settings);
+    assert!(win.shows("Yes, as a conversation (messages)"), "menu");
+    win.key(Key::Escape, Modifiers::NONE);
+    win.settle();
     let clear = win.at("Clear");
     win.click(clear);
     assert!(!win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
 }
 
 #[test]
-fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
+fn the_composer_buttons_never_cover_each_other_in_a_narrow_pane() {
     let mut win = chat_window();
     win.app.graph.settings.chat_memory = "messages".into();
     win.app.graph.state_fields.push(("messages".into(), "list".into()));
@@ -1253,9 +1274,8 @@ fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
         win.settle();
         win.settle();
         let rect = |start: &str| win.painted.iter().find(|p| p.text.starts_with(start)).unwrap_or_else(|| panic!("{start} at {split}")).shown;
-        let (sends, memory, state, send) = (rect("Sends as"), rect("Memory:"), rect("{ } State"), rect("Send"));
-        let send = if send == sends { win.painted.iter().find(|p| p.text == "Send").expect("Send button").shown } else { send };
-        assert!(sends.right() <= memory.left() && memory.right() <= state.left() && state.right() <= send.left(), "{split}: {sends:?} {memory:?} {state:?} {send:?}");
+        let (settings, state, send) = (rect("Chat settings"), rect("{ } State"), rect("Send"));
+        assert!(settings.right() <= state.left() && state.right() <= send.left(), "{split}: {settings:?} {state:?} {send:?}");
     }
 }
 

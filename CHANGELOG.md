@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Chat: one settings menu:** *Sends as*, *Memory* and *Shows* are now **Chat settings**, worded in plain language, and
+  the result card is titled **Answer** instead of the state key.
 - **Chat: more room:** the chat column is wider and grows with the window, the divider has a grip you can see, *History*
   and *Run options* share one row, and **Focus chat** gives the chat the whole Run tab.
 - **Chat: long answers can be read whole:** an answer over 6,000 characters now ends at a whole line with **Show all**,

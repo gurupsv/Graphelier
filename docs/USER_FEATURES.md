@@ -533,11 +533,11 @@ the top of the answer, takes its source text; a very long answer is opened with 
 stay in History). Human-input questions are answered in the same box. Drag the grip beside the chat to widen it, or press *Focus chat*
 to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run).
 
-**Settings.** *Sends as:* the state key the request goes into (automatic: a text key no node writes, else `messages`).
-*Shows:* the key taken as the answer (automatic: the last text a node wrote, else the last AI message). Both are saved
-with the workflow. *Memory:* the key that gets the earlier requests and answers with each new message: `messages`
-(read by agents that keep conversation history and by Model blocks) or a text key a prompt names, such as
-`{state.history}`. Automatic: on only when the request goes into `messages`. *Clear* forgets them.
+**Settings.** One *Chat settings* menu under the box, saved with the workflow. *My message goes into:* the state key
+(automatic: a text key no node writes, else `messages`). *Send earlier answers with it:* no, as a conversation in
+`messages` (read by agents that keep conversation history and by Model blocks) or as text in a key a prompt names, such
+as `{state.history}`; automatic: yes only when the message goes into `messages`. *Show as the answer:* the key shown in
+the *Answer* card (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages.
 
 While a run goes, the answering node's reply appears in the chat as it is written; a finished answer is shown from its
 start.

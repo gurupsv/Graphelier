@@ -50,13 +50,15 @@ typed in the box.
 the log to resize them. *Focus chat* gives the chat the whole tab, without the log and the figures; *Show log*, *Full
 state* or pressing it again brings them back, and so does a paused run.
 
-| Setting | What it chooses | Automatic choice |
-| --- | --- | --- |
-| *Sends as:* | The state key your text fills. | A text key no node writes, else `messages`. |
-| *Shows:* | The state key shown as the answer. | The last text a node wrote, else the last AI message. |
-| *Memory:* | The key that gets earlier requests and answers. | On only when the request goes into `messages`. |
+*Chat settings*, under the box, holds three choices, saved with the workflow:
 
-These choices are saved with the workflow. *{ } State* shows the whole input as JSON.
+| Choice | What it means | Automatic choice |
+| --- | --- | --- |
+| *My message goes into* | The state key your text fills. | A text key no node writes, else `messages`. |
+| *Send earlier answers with it* | Whether, and in which key, earlier requests and answers go along. | Yes only when the message goes into `messages`. |
+| *Show as the answer* | The state key shown in the *Answer* card. | The last text a node wrote, else the last AI message. |
+
+The button reads *Set up chat* when no key can take a message yet. *{ } State* shows the whole input as JSON.
 
 Each message is a new run. `messages` is read by agents that keep conversation history and by Model blocks. A text key is
 read only by a prompt that names it, such as `{state.history}`. *Clear* forgets what was said.

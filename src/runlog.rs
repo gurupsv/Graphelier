@@ -1412,7 +1412,7 @@ impl App {
                         ScrollArea::vertical().id_salt("run_result").auto_shrink([false, false]).show(&mut child, |ui| {
                             ui.set_width(width);
                             for (i, a) in answers.iter().enumerate() {
-                                crate::runchat::answer_card(ui, ("result", i, 0), a, "");
+                                crate::runchat::answer_card(ui, ("result", i, 0), &format!("Final output · {}", a.key), a, "");
                                 ui.add_space(8.0);
                             }
                             result_content(ui, &self.run);

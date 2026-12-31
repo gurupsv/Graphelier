@@ -301,7 +301,8 @@ transcript and the composer. It takes `CHAT_SHARE` of the tab until its divider 
 *Focus chat* (`chat_focus`) hides the figures and the right pane, except while a run is paused; whatever opens a view of
 the right pane clears it. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
 and `graphelier_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
-`answer_cache`; `Settings::chat_input` / `chat_output` override both choices. A finished run becomes a `ChatTurn`
+`answer_cache`; `Settings::chat_input` / `chat_output` override both choices, set in the *Chat settings* menu
+(`chat_settings`) together with `chat_memory`. A finished run becomes a `ChatTurn`
 (`archive_turn`, built from scrubbed data only) before `RunState` is replaced: `start_run`, `retry_from`, `open_past`.
 Memory between messages is the chat's too: `runreport::memory_key` /
 `exchanges` / `with_history`, kept as `RunState::sent_memory` and laid over the input by `refresh_input`. The live reply
