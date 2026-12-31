@@ -1305,7 +1305,9 @@ fn a_saved_run_can_be_continued_with_its_conversation() {
     win.app.run.viewing = Some(("run-1".into(), "2 h ago · Mock".into()));
     win.settle();
     assert!(!win.shows("the first question"), "a saved run is shown alone");
-    let go_on = win.at("Continue");
+    // also in the banner, so that it is in reach above a long answer
+    let close = win.at("Close");
+    let go_on = win.painted.iter().filter(|p| p.text == "Continue").map(|p| p.shown.center()).find(|c| (c.y - close.y).abs() < 4.0).expect("Continue beside Close");
     win.click(go_on);
     assert!(win.app.run.viewing.is_none());
     win.settle();

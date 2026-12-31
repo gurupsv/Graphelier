@@ -1191,9 +1191,14 @@ impl App {
             if kit::small_button(&mut child, "Close", "Leave the saved run and empty the Run tab") {
                 close = true;
             }
-            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 100.0), 12.0, W::Medium, false, pal().primary);
+            // also under the answer in the chat; a long answer puts that one out of sight
+            let go_on = kit::small_button(&mut child, "Continue", "Carry on this conversation: the next message is sent with it");
+            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 180.0), 12.0, W::Medium, false, pal().primary);
             if close {
                 self.run.clear_view();
+            } else if go_on {
+                self.continue_saved(now);
+                ui.memory_mut(|m| m.request_focus(egui::Id::unique("run_chat_box")));
             }
             top += 34.0 + 10.0;
         }

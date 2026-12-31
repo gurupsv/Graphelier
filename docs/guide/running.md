@@ -152,7 +152,7 @@ The last 30 runs are saved, after the scrubber, in a hidden `.graphelier/runs` f
 an older name keeps using its old folder; see [Upgrading from the earlier name](upgrading.md#what-keeps-working)). The folder ignores
 itself in git. Each run in *History* shows the first line of what was asked.
 
-- **Open** shows a saved run as if it had just run. *Continue*, under it in the chat, carries on that conversation: the
+- **Open** shows a saved run as if it had just run. *Continue*, in the banner above and under the answer, carries on that conversation: the
   earlier messages are rebuilt from the run and your next one is sent with them (when *Send earlier answers with it* is
   on). It replaces the transcript on screen.
 - **Compare** measures the run on screen against it: totals, per node and final state. A node's time leaves out the time it
