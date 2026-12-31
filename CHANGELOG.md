@@ -12,6 +12,7 @@
 
 ### Changes
 
+- **App icon:** the one at the top left is larger, and pointing at it shows the name and version.
 - **New *First steps* guide:** Python, the virtual environment, API keys and a first run, in one place
   ([docs/guide/first-steps.md](docs/guide/first-steps.md)). The other guides point to it.
 - **Chat: your messages on the right:** what you send sits against the right edge, with **Edit request** under it.

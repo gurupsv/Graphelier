@@ -86,12 +86,13 @@ impl App {
         p.rect_filled(r, 0.0, pal().surface);
         let cy = r.center().y;
 
-        let mark = Rect::from_center_size(pos2(r.left() + 23.0, cy), vec2(22.0, 22.0));
+        let mark = Rect::from_center_size(pos2(r.left() + 23.0, cy), vec2(34.0, 34.0));
         if let Some(logo) = crate::appicon::logo(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark) {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(logo.id(), mark, uv, egui::Color32::WHITE);
         }
-        let tabs_left = r.left() + 42.0;
+        ui.interact(mark, ui.scope_id().with("app_mark"), egui::Sense::hover()).on_hover_text(crate::brand::version_line());
+        let tabs_left = r.left() + 46.0;
 
         // The buttons at the right are measured first: the tabs get what is left.
         let icons_only = r.width() < ICON_BUTTONS_BELOW;

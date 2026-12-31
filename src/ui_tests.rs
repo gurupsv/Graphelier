@@ -833,6 +833,18 @@ fn the_general_settings_page_shows_the_app_version() {
 }
 
 #[test]
+fn hovering_the_app_icon_names_the_app_and_its_version() {
+    let mut w = Window::new(App::new());
+    assert!(!w.shows(&crate::brand::version_line()));
+    // near the edge of the icon, where the smaller one did not reach
+    w.frame(vec![Event::PointerMoved(pos2(8.0, 8.0))], Modifiers::NONE);
+    for _ in 0..10 {
+        w.settle();
+    }
+    assert!(w.shows(&crate::brand::version_line()), "the app icon has no tooltip");
+}
+
+#[test]
 fn a_new_version_is_announced_and_leads_to_the_settings_page() {
     let mut app = App::new();
     app.config.update_latest = "999.0.0".into();

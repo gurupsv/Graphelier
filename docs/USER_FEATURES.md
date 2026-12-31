@@ -22,7 +22,7 @@ step-by-step instructions from it.
 **What it is for.** Working in a dark or a light window, or matching the rest of the computer.
 
 **How to use.** Settings (the **Settings** button, or `Ctrl/Cmd+,`) > **Appearance** > *Theme*: *Auto*, *Light* or *Dark*. It applies at once to every screen, the
-Run viewer included, and to the app icon (window, macOS Dock, the logo at the top left), which has a light and a dark version.
+Run viewer included, and to the app icon (window, macOS Dock, the logo at the top left), which has a light and a dark version. Pointing at the logo shows the name and version.
 *Auto* follows the system's setting and changes with it while Graphelier is open. The same page has
 *Tint*: *Violet* (the standard), *Cream* (warm paper, blue accent), *Apricot* (orange), *Ocean* (blue), *Rose* or *Graphite* (grey). It
 colours the whole interface and the Run viewer, in light and dark; the app icon stays the same. Below it is

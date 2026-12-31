@@ -143,7 +143,7 @@ they are installed. A folding section comes from `ui_kit::fold`, which wraps its
 
 the app icon in the current appearance. `sync` (from `App::app_ui`, after `theme::apply`) sends `ViewportCommand::Icon`
 (Windows, X11) and, on macOS, sets the Dock tile's content view (safe API; `setApplicationIconImage` is `unsafe`, so
-the app switcher keeps the dark launch icon). `logo` is the texture at the top left. The PNGs and `AppIcon.icns` (bundle, dark
+the app switcher keeps the dark launch icon). `logo` is the texture at the top left (34 pt, its tooltip is `brand::version_line`). The PNGs and `AppIcon.icns` (bundle, dark
 only, copied by `build_production.sh`) are generated: change `assets/icon/make.py`, never the images.
 
 ### Window title
