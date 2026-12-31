@@ -17,6 +17,9 @@ const KEEP_TURNS: usize = 50;
 /// Characters of a long final output drawn until *Show all* is pressed.
 const SHOWN: usize = 6000;
 const HEAD_H: f32 = 28.0;
+/// Sizes of the chat: what is read (the desktop's usual size) and what is said about it.
+const TEXT: f32 = 13.0;
+const META: f32 = 11.5;
 /// What the empty box says.
 pub(crate) const BOX_HINT: &str = "Describe what you want done. Shift+Enter adds a line.";
 const COMPOSER_H: f32 = 112.0;
@@ -55,7 +58,7 @@ pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), title: &str, a: &Answe
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let extra = if figures.is_empty() { String::new() } else { format!(" · {figures}") };
-                        let named = egui::Label::new(RichText::new(format!("{title}{extra}")).size(10.5).color(pal().primary)).truncate();
+                        let named = egui::Label::new(RichText::new(format!("{title}{extra}")).size(META).color(pal().primary)).truncate();
                         let named = ui.add(named);
                         if !a.key.is_empty() {
                             named.on_hover_text(format!("From the state key {}", a.key));
@@ -81,7 +84,7 @@ pub fn answer_card(ui: &mut Ui, id: (&str, usize, usize), title: &str, a: &Answe
 /// A heading inside the chat settings menu.
 fn menu_heading(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
-    ui.label(RichText::new(text).size(11.0).color(pal().muted));
+    ui.label(RichText::new(text).size(META).color(pal().muted));
 }
 
 /// What the chat sends, remembers and shows, as the settings menu has changed it.
@@ -95,11 +98,11 @@ struct Picks {
 /// Why a run failed: its first line, the rest on request, and all of it to copy.
 fn failure(ui: &mut Ui, id: usize, error: &str) {
     let first = error.lines().next().unwrap_or_default();
-    ui.add(egui::Label::new(RichText::new(format!("Failed: {first}")).size(12.0).color(pal().danger)).wrap());
+    ui.add(egui::Label::new(RichText::new(format!("Failed: {first}")).size(TEXT).color(pal().danger)).wrap());
     let open_id = ui.scope_id().with(("error", id));
     let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     if open {
-        ui.add(egui::Label::new(RichText::new(preview(error)).monospace().size(11.0).color(pal().ink)).wrap());
+        ui.add(egui::Label::new(RichText::new(preview(error)).monospace().size(12.0).color(pal().ink)).wrap());
     }
     ui.horizontal_wrapped(|ui| {
         if error.trim_end().contains('\n') && kit::small_button(ui, if open { "Hide details" } else { "Show details" }, "The whole error message") {
@@ -111,11 +114,16 @@ fn failure(ui: &mut Ui, id: usize, error: &str) {
     });
 }
 
+/// A line about the conversation: what a run is doing, how it ended, what was sent with it.
+fn status(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).size(META).color(pal().muted)).wrap());
+}
+
 /// The reply of a node while it is still being written.
 fn live_card(ui: &mut Ui, id: (&str, usize, usize), node: &str, text: &str) {
     egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(8.0)).inner_margin(egui::Margin::same(9)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(format!("Answering · {node}")).size(10.5).color(pal().muted)).truncate());
+        ui.add(egui::Label::new(RichText::new(format!("Answering · {node}")).size(META).color(pal().muted)).truncate());
         ui.push_id(id, |ui| crate::markdown::show(ui, text));
     });
 }
@@ -133,7 +141,7 @@ fn bubble(ui: &mut Ui, text: &str, mine: bool) {
         ui.vertical(|ui| {
             let fill = if mine { pal().primary_soft } else { pal().panel };
             egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(8.0)).inner_margin(egui::Margin::symmetric(9, 6)).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal().ink)).wrap());
+                ui.add(egui::Label::new(RichText::new(text).size(TEXT).color(pal().ink)).wrap());
             });
         });
     });
@@ -371,7 +379,7 @@ impl App {
         let to_end = !answered && live.is_some() && !self.run.chat_followed;
         scrolled(ui, body, "run_chat", !answered, |ui| {
             if past.is_empty() && live.is_none() {
-                kit::hint(ui, "Type what the workflow should do. The answer appears here; the log on the right shows how it got there.");
+                status(ui, "Type what the workflow should do. The answer appears here; the log on the right shows how it got there.");
                 return;
             }
             let turns: Vec<(&ChatTurn, bool)> = past.iter().map(|t| (t, false)).chain(live.iter().map(|t| (t, true))).collect();
@@ -380,20 +388,20 @@ impl App {
                     ui.add_space(4.0);
                     kit::separator(ui);
                     match t.remembered {
-                        0 => kit::hint(ui, "New run, no memory of the earlier one"),
-                        1 => kit::hint(ui, "New run, sent with 1 earlier answer"),
-                        n => kit::hint(ui, &format!("New run, sent with {n} earlier answers")),
+                        0 => status(ui, "New run, no memory of the earlier one"),
+                        1 => status(ui, "New run, sent with 1 earlier answer"),
+                        n => status(ui, &format!("New run, sent with {n} earlier answers")),
                     }
                 }
                 ui.push_id(("turn", i), |ui| {
                     match &t.retried {
-                        Some(node) => kit::hint(ui, &format!("Retried from {node}")),
+                        Some(node) => status(ui, &format!("Retried from {node}")),
                         None => bubble(ui, &t.request, true),
                     }
                     if !t.nodes.is_empty() {
                         let skip = t.nodes.len().saturating_sub(12);
                         let trail = format!("{}{}", if skip > 0 { "… · " } else { "" }, t.nodes[skip..].join(" · "));
-                        ui.add(egui::Label::new(RichText::new(trail).size(10.5).color(pal().muted)).wrap());
+                        ui.add(egui::Label::new(RichText::new(trail).size(META).color(pal().muted)).wrap());
                     }
                     for (question, reply) in &t.asks {
                         bubble(ui, question, false);
@@ -403,18 +411,18 @@ impl App {
                     }
                     match &t.end {
                         TurnEnd::Running(what) => {
-                            kit::hint(ui, what);
+                            status(ui, what);
                             for (n, (node, text)) in t.live.iter().enumerate() {
                                 live_card(ui, ("live", i, n), node, text);
                             }
                         }
-                        TurnEnd::Waiting => kit::hint(ui, "Waiting for your answer"),
-                        TurnEnd::Paused => kit::hint(ui, "Paused"),
-                        TurnEnd::Stopped => kit::hint(ui, "Stopped"),
+                        TurnEnd::Waiting => status(ui, "Waiting for your answer"),
+                        TurnEnd::Paused => status(ui, "Paused"),
+                        TurnEnd::Stopped => status(ui, "Stopped"),
                         TurnEnd::Failed(e) => failure(ui, i, e),
                         TurnEnd::Finished(answers, figures) => {
                             if answers.is_empty() {
-                                kit::hint(ui, &format!("Finished · {figures}. No text output; see the full state."));
+                                status(ui, &format!("Finished · {figures}. No text output; see the full state."));
                             }
                             for (n, a) in answers.iter().enumerate() {
                                 if n == 0 && *current && to_answer {
@@ -627,7 +635,7 @@ impl App {
                             if kit::toggle_chip(ui, "Reject", c.approve == Some(false)) {
                                 c.approve = Some(false);
                             }
-                            ui.add(egui::Label::new(RichText::new(format!("{}. {} {}", i + 1, c.name, c.args)).size(11.0).color(pal().muted)).truncate()).on_hover_text(&c.args);
+                            ui.add(egui::Label::new(RichText::new(format!("{}. {} {}", i + 1, c.name, c.args)).size(META).color(pal().muted)).truncate()).on_hover_text(&c.args);
                         });
                     }
                 }
@@ -635,7 +643,7 @@ impl App {
                     .id(id)
                     .hint_text(hint)
                     .frame(egui::Frame::NONE)
-                    .font(egui::FontId::proportional(12.5))
+                    .font(egui::FontId::proportional(TEXT))
                     .text_color(pal().ink)
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
@@ -680,7 +688,7 @@ impl App {
                 // what pressing it costs, where there is room to say so
                 let (says, tip) = if self.run.mock { ("Mock model", "No model is called. Change this under Run options.") } else { ("Real models", "Sending calls the real models, which can cost money. Change this under Run options.") };
                 if ui.available_width() >= 80.0 {
-                    ui.add(egui::Label::new(RichText::new(says).size(11.0).color(pal().muted)).truncate()).on_hover_text(tip);
+                    ui.add(egui::Label::new(RichText::new(says).size(META).color(pal().muted)).truncate()).on_hover_text(tip);
                 }
             }
         });

@@ -399,7 +399,7 @@ impl App {
                         resp.on_disabled_hover_text("This run is still being recorded");
                     }
                     ui.label(RichText::new("●").size(11.0).color(outcome_color(m.outcome)));
-                    ui.label(RichText::new(&label).size(11.5).color(pal().ink)).on_hover_text(history::utc(m.unix));
+                    ui.label(RichText::new(&label).size(12.0).color(pal().ink)).on_hover_text(history::utc(m.unix));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if kit::small_button(ui, "Compare", "Compare this run (or the one on screen) with that one") {
                             action = Some((false, p.dir.clone(), m.id.clone(), label.clone()));
@@ -418,9 +418,9 @@ impl App {
                 // what was asked; an input without the request's key would only show its JSON
                 let request = crate::runreport::request_of(&p.input, request_key.as_deref());
                 if let Some(first) = request.lines().find(|l| !l.trim().is_empty()).filter(|l| !l.starts_with('{')) {
-                    ui.add(egui::Label::new(RichText::new(first).size(11.5).color(pal().ink)).truncate()).on_hover_text(&request);
+                    ui.add(egui::Label::new(RichText::new(first).size(12.5).color(pal().ink)).truncate()).on_hover_text(&request);
                 }
-                ui.label(RichText::new(facts).size(10.5).color(pal().muted));
+                ui.label(RichText::new(facts).size(11.0).color(pal().muted));
             });
         }
         if let Some((open, dir, id, label)) = action {
