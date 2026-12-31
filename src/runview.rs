@@ -476,6 +476,10 @@ pub struct RunState {
     pub retried_from: Option<String>,
     /// "Clear" took this run out of the transcript.
     pub turn_hidden: bool,
+    /// The chat has scrolled down to this run, and from then on follows its text.
+    pub chat_followed: bool,
+    /// The chat has jumped to the start of this run's answer (once: the reader scrolls from there).
+    pub answer_shown: bool,
     /// The final output, worked out for the output key in the first field.
     pub answer_cache: Option<(String, Vec<crate::runreport::Answer>)>,
     /// Scroll the log to its end on the next frame ("Jump to latest").
@@ -587,6 +591,8 @@ impl RunState {
             saved_input: String::new(),
             retried_from: None,
             turn_hidden: false,
+            chat_followed: false,
+            answer_shown: false,
             answer_cache: None,
             jump_latest: false,
             pending: HashMap::new(),
@@ -664,6 +670,8 @@ impl RunState {
         self.saved_input.clear();
         self.retried_from = None;
         self.turn_hidden = false;
+        self.chat_followed = false;
+        self.answer_shown = false;
         self.memory_used = 0;
         self.answer_cache = None;
         self.reply.clear();

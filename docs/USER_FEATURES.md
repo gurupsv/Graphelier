@@ -538,7 +538,8 @@ with the workflow. *Memory:* the key that gets the earlier requests and answers 
 (read by agents that keep conversation history and by Model blocks) or a text key a prompt names, such as
 `{state.history}`. Automatic: on only when the request goes into `messages`. *Clear* forgets them.
 
-While a run goes, the answering node's reply appears in the chat as it is written.
+While a run goes, the answering node's reply appears in the chat as it is written; a finished answer is shown from its
+start.
 
 **Limits.** Each message is a new run. Only runs that ended with an answer are remembered, for as long as the app is
 open. Live text needs a model that streams (not Mock). It is off while a guardrail names personal data to redact.

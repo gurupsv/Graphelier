@@ -1,6 +1,7 @@
 //! The Run tab's left pane: History and Run options (folded), the chat transcript and the box a request is typed
 //! into. The rules (which key, which answer, what a run looks like) are pure functions in `runreport.rs`.
 
+use egui::style::ScrollAnimation;
 use egui::{pos2, Align, Align2, Id, Key, KeyboardShortcut, Layout, Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder};
 
 use crate::app::App;
@@ -267,6 +268,10 @@ impl App {
             clear = kit::small_button(&mut top, "Clear", "Empty this transcript; the next message starts afresh. Saved runs stay in History.");
             body.min.y = row.bottom() + 2.0;
         }
+        // A new run is scrolled to once and followed while it writes; a finished answer is shown from its start.
+        let answered = matches!(&live, Some(t) if matches!(&t.end, TurnEnd::Finished(a, _) if !a.is_empty()));
+        let to_answer = answered && !self.run.answer_shown;
+        let to_end = !answered && live.is_some() && !self.run.chat_followed;
         scrolled(ui, body, "run_chat", true, |ui| {
             if past.is_empty() && live.is_none() {
                 kit::hint(ui, "Type what the workflow should do. The answer appears here; the log on the right shows how it got there.");
@@ -317,6 +322,9 @@ impl App {
                                 kit::hint(ui, &format!("Finished · {figures}. No text output; see the full state."));
                             }
                             for (n, a) in answers.iter().enumerate() {
+                                if n == 0 && *current && to_answer {
+                                    ui.scroll_to_cursor_animation(Some(Align::TOP), ScrollAnimation::none());
+                                }
                                 answer_card(ui, ("chat", i, n), a, if n == 0 { figures } else { "" });
                             }
                         }
@@ -346,7 +354,14 @@ impl App {
                     }
                 });
             }
+            if to_end {
+                ui.scroll_to_cursor_animation(Some(Align::BOTTOM), ScrollAnimation::none());
+            }
         });
+        if live.is_some() {
+            self.run.chat_followed = true;
+            self.run.answer_shown |= answered;
+        }
         match act {
             Some(Act::Log) => self.run.view = RunView::Log,
             Some(Act::State) => self.run.view = RunView::Result,

@@ -1126,6 +1126,43 @@ fn a_question_of_the_run_is_answered_in_the_chat() {
     assert!(win.app.run.lines.iter().any(|l| l.title == "You replied" && l.body == "yes"));
 }
 
+/// Gives the chat a finished run that answered with `text`.
+fn finish_with(win: &mut Window, text: &str) {
+    let r = &mut win.app.run;
+    r.status = crate::runview::RunStatus::Finished;
+    r.started = Some(0.0);
+    r.finished = Some(1.0);
+    r.answer_cache = Some((String::new(), vec![crate::runreport::Answer { key: "out".into(), text: text.into() }]));
+    win.settle();
+}
+
+fn long_answer() -> String {
+    let lines: Vec<String> = (1..=80).map(|n| format!("point number {n}")).collect();
+    format!("first line of the answer\n\n{}\n\nlast line of the answer", lines.join("\n\n"))
+}
+
+#[test]
+fn a_finished_answer_is_shown_from_its_start_and_stays_where_it_is_scrolled_to() {
+    let mut win = chat_window();
+    // as while it runs: the chat follows the end of the text
+    win.app.run.status = crate::runview::RunStatus::Running;
+    win.app.run.started = Some(0.0);
+    win.settle();
+    finish_with(&mut win, &long_answer());
+    assert!(win.shows("first line of the answer") && !win.shows("last line of the answer"));
+    let at = win.at("first line of the answer");
+    win.wheel(at, -4000.0, 1);
+    win.settle();
+    win.settle();
+    assert!(win.shows("last line of the answer") && !win.shows("first line of the answer"), "scrolling is not undone");
+    // the next message is followed again
+    win.app.run.draft = "and another thing".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    assert!(win.shows("and another thing"), "the new run is scrolled to");
+}
+
 #[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();

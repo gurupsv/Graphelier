@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Chat: read an answer from the top:** when a run finishes, or you open a saved one, the chat shows the start of the
+  answer instead of its last lines. While the answer is being written it still follows the newest text.
 - **Review changes for single files:** when a `.graphelier.json` file changes outside Graphelier while you have unsaved
   changes, **Review changes…** now combines both sides, as it does for a project folder.
 - **History token limit:** *History token limit* on an agent or Model node (or `LLM_HISTORY_TOKENS`) trims

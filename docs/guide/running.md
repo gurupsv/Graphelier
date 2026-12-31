@@ -41,7 +41,8 @@ run and check the network or the address: calls to such a server can wait for mi
 ## Chat and final answer
 
 The left side of the Run tab is a chat. Type what you want done and press *Send* (Enter; Shift+Enter for a new line). The
-answer appears there as formatted Markdown. Links show their address and are not opened; images are not loaded. *Copy*
+answer appears there as formatted Markdown. While it is written the chat follows the newest text; when the run
+finishes, or you open a saved run, the chat shows the answer from its start. Links show their address and are not opened; images are not loaded. *Copy*
 gives the source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
 typed in the box.
 
