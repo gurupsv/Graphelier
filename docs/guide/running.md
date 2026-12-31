@@ -46,6 +46,10 @@ finishes, or you open a saved run, the chat shows the answer from its start. Lin
 answer is shown up to a point, with *Show all* below it. *Copy*, at the top of the answer, gives the whole source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
 typed in the box.
 
+*History* (earlier runs) and *Run options* sit above the chat, one open at a time. Drag the grip between the chat and
+the log to resize them. *Focus chat* gives the chat the whole tab, without the log and the figures; *Show log*, *Full
+state* or pressing it again brings them back, and so does a paused run.
+
 | Setting | What it chooses | Automatic choice |
 | --- | --- | --- |
 | *Sends as:* | The state key your text fills. | A text key no node writes, else `messages`. |

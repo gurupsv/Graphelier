@@ -448,8 +448,10 @@ pub struct RunState {
     /// Keep the log scrolled to the newest line.
     pub follow: bool,
     pub view: RunView,
-    /// Width of the left (input) pane.
-    pub split: f32,
+    /// Width of the chat pane as dragged; `None` takes its share of the window.
+    pub split: Option<f32>,
+    /// *Focus chat*: the chat has the whole tab, without the log and the figures (kept between runs).
+    pub chat_focus: bool,
     pub input_open: bool,
     // ---- chat pane (see `runchat.rs`; kept between runs) ----
     /// Earlier runs of this session, oldest first.
@@ -577,7 +579,8 @@ impl RunState {
             turns_all: std::collections::HashSet::new(),
             follow: true,
             view: RunView::Log,
-            split: 420.0,
+            split: None,
+            chat_focus: false,
             input_open: false,
             chat: vec![],
             draft: String::new(),
@@ -1571,6 +1574,7 @@ impl RunState {
         self.follow = old.follow;
         self.view = old.view;
         self.split = old.split;
+        self.chat_focus = old.chat_focus;
         self.input_open = old.input_open;
         self.chat = std::mem::take(&mut old.chat);
         self.draft = std::mem::take(&mut old.draft);

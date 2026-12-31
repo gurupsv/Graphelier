@@ -110,8 +110,8 @@ fn head(ui: &mut Ui, rect: Rect, id: &str, title: &str, note: &str, open: bool) 
     p.rect_stroke(rect, cr(6.0), Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
     crate::runlog::chevron(&p, pos2(rect.left() + 12.0, rect.center().y), open, pal().muted);
     let t = text(&p, pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, title, 11.5, W::Bold, false, pal().ink);
-    if !note.is_empty() {
-        let room = rect.right() - t.right() - 16.0;
+    let room = rect.right() - t.right() - 16.0;
+    if !note.is_empty() && room >= 40.0 {
         let note = crate::runlog::fit(&p, note, 11.0, false, room);
         text(&p, pos2(t.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, &note, 11.0, W::Regular, false, pal().muted);
     }
@@ -222,14 +222,27 @@ impl App {
     pub(crate) fn chat_pane(&mut self, ui: &mut Ui, left: Rect, now: f64) {
         self.refresh_past();
         let mut y = left.top();
-        let row = |y: f32| Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), y + HEAD_H));
-        let open_count = (self.run.history_open as u8 + self.run.options_open as u8).max(1);
-        let cap = (left.height() * if open_count == 2 { 0.3 } else { 0.55 }).max(80.0);
+        let cap = (left.height() * 0.5).max(80.0);
 
-        // ---- History ------------------------------------------------------------------------------
+        // ---- History and Run options share a row, one open at a time; Focus chat ends it --------------
+        let row = Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), y + HEAD_H));
+        let mut end = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
+        if kit::toggle_chip(&mut end, "Focus chat", self.run.chat_focus) {
+            self.run.chat_focus = !self.run.chat_focus;
+        }
+        let room = end.min_rect().left() - 6.0 - left.left();
+        let history = Rect::from_min_size(row.min, egui::vec2(((room - 6.0) * 0.4).clamp(108.0, 180.0), HEAD_H));
+        let options = Rect::from_min_max(pos2(history.right() + 6.0, y), pos2(left.left() + room, y + HEAD_H));
         let title = format!("History ({})", self.run.past.len());
-        if head(ui, row(y), "history_head", &title, "", self.run.history_open) {
+        if head(ui, history, "history_head", &title, "", self.run.history_open) {
             self.run.history_open = !self.run.history_open;
+            self.run.options_open &= !self.run.history_open;
+        }
+        let n_env = self.effective_env().len();
+        let note = format!("{} · {n_env} variable{}", if self.run.mock { "Mock" } else { "Live" }, if n_env == 1 { "" } else { "s" });
+        if head(ui, options, "options_head", "Run options", &note, self.run.options_open) {
+            self.run.options_open = !self.run.options_open;
+            self.run.history_open &= !self.run.options_open;
         }
         y += HEAD_H + 6.0;
         if self.run.history_open {
@@ -237,14 +250,6 @@ impl App {
             let h = scrolled(ui, body, "run_history", false, |ui| self.history_list(ui, now));
             y += h + 8.0;
         }
-
-        // ---- Run options --------------------------------------------------------------------------
-        let n_env = self.effective_env().len();
-        let note = format!("{} · {n_env} variable{}", if self.run.mock { "Mock" } else { "Live" }, if n_env == 1 { "" } else { "s" });
-        if head(ui, row(y), "options_head", "Run options", &note, self.run.options_open) {
-            self.run.options_open = !self.run.options_open;
-        }
-        y += HEAD_H + 6.0;
         if self.run.options_open {
             let body = Rect::from_min_max(pos2(left.left(), y), pos2(left.right(), y + cap));
             let h = scrolled(ui, body, "run_options", false, |ui| self.run_options(ui));
@@ -382,10 +387,12 @@ impl App {
             self.run.chat_followed = true;
             self.run.answer_shown |= answered;
         }
-        match act {
-            Some(Act::Log) => self.run.view = RunView::Log,
-            Some(Act::State) => self.run.view = RunView::Result,
-            None => {}
+        if let Some(a) = act {
+            self.run.view = match a {
+                Act::Log => RunView::Log,
+                Act::State => RunView::Result,
+            };
+            self.run.chat_focus = false; // what was asked for is beside the chat
         }
         if let Some(k) = key_pick {
             if k != self.graph.settings.chat_output {

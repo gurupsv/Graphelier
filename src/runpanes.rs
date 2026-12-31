@@ -315,6 +315,7 @@ impl App {
             Ok(r) => {
                 self.run.baseline = Some(r.summary(label, now));
                 self.run.view = RunView::Compare;
+                self.run.chat_focus = false;
             }
             Err(e) => self.show_toast(format!("Couldn't open the saved run: {e}"), now),
         }
@@ -498,6 +499,7 @@ impl App {
     /// Switch to the log, only this node, with its latest execution open.
     pub fn show_node_in_log(&mut self, node: &str) {
         self.run.view = RunView::Log;
+        self.run.chat_focus = false;
         self.run.node_filter = Some(node.to_string());
         if let Some(g) = self.run.groups.iter_mut().rev().find(|g| !g.intro && g.node == node) {
             g.open = Some(true);

@@ -530,7 +530,8 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 
 **How to use.** Type, then **Send** or Enter (Shift+Enter: new line). *{ } State* edits the whole input as JSON. *Copy*, at
 the top of the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
-stay in History). Human-input questions are answered in the same box.
+stay in History). Human-input questions are answered in the same box. Drag the grip beside the chat to widen it, or press *Focus chat*
+to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run).
 
 **Settings.** *Sends as:* the state key the request goes into (automatic: a text key no node writes, else `messages`).
 *Shows:* the key taken as the answer (automatic: the last text a node wrote, else the last AI message). Both are saved
@@ -563,7 +564,7 @@ which profile's address and keys are used (the tab's profile until you pick one;
 Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched. A pass's
 duration leaves out the time it waited for your reply; that wait is shown apart as *Waited for a reply* in its details and
 in the activity list.
-**History** (folded on the left until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git): *Open*, *Compare*,
+**History** (beside *Run options* above the chat, folded until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git): *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `GRAPHLR_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
 

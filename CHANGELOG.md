@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Chat: more room:** the chat column is wider and grows with the window, the divider has a grip you can see, *History*
+  and *Run options* share one row, and **Focus chat** gives the chat the whole Run tab.
 - **Chat: long answers can be read whole:** an answer over 6,000 characters now ends at a whole line with **Show all**,
   and *Copy* sits at the top of the answer.
 - **Chat: read an answer from the top:** when a run finishes, or you open a saved one, the chat shows the start of the

@@ -1185,6 +1185,27 @@ fn a_very_long_answer_can_be_shown_whole_and_copied_from_its_top() {
 }
 
 #[test]
+fn focus_chat_gives_the_chat_the_whole_tab_until_the_log_is_asked_for() {
+    let mut win = chat_window();
+    finish_with(&mut win, "the answer");
+    assert!(win.shows("Model calls") && win.shows("Collapse all"));
+    let send_at = win.at("Send");
+    let focus = win.at("Focus chat");
+    win.click(focus);
+    assert!(!win.shows("Model calls") && !win.shows("Collapse all"), "no figures and no log");
+    assert!(win.at("Send").x > send_at.x + 200.0, "the chat is wider");
+    let log = win.at("Show log");
+    win.click(log);
+    assert!(!win.app.run.chat_focus && win.shows("Collapse all"));
+    // a paused run is stepped from under the log
+    win.app.run.chat_focus = true;
+    win.app.run.status = crate::runview::RunStatus::Waiting;
+    win.app.run.paused = true;
+    win.settle();
+    assert!(win.shows("Collapse all"));
+}
+
+#[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
     assert!(!win.shows("Pause after each step") && !win.shows("Refresh"));
@@ -1194,6 +1215,7 @@ fn history_and_run_options_are_folded_until_clicked() {
     let history = win.at("History (0)");
     win.click(history);
     assert!(win.app.run.history_open && win.shows("Every run is saved here"));
+    assert!(!win.app.run.options_open && !win.shows("Pause after each step"), "one is open at a time");
 }
 
 #[test]
@@ -1227,7 +1249,7 @@ fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
     win.app.graph.settings.chat_memory = "messages".into();
     win.app.graph.state_fields.push(("messages".into(), "list".into()));
     for split in [0.0, 420.0, 5000.0] {
-        win.app.run.split = split;
+        win.app.run.split = Some(split);
         win.settle();
         win.settle();
         let rect = |start: &str| win.painted.iter().find(|p| p.text.starts_with(start)).unwrap_or_else(|| panic!("{start} at {split}")).shown;
