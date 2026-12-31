@@ -268,9 +268,16 @@ impl App {
         self.run.memory_used = was.memory_used;
         self.run.turn_hidden = was.turn_hidden;
         self.run.typed = was.typed;
+        self.scroll_chat_again();
         if !self.run.active() {
             self.refresh_input();
         }
+    }
+
+    /// After turns were put back above the one on screen: the old scroll position would show the oldest of them, so the
+    /// chat scrolls to the latest once more.
+    fn scroll_chat_again(&mut self) {
+        (self.run.chat_followed, self.run.answer_shown) = (false, false);
     }
 
     /// *Continue* on a saved run: it becomes the run on screen of this session, and the transcript is rebuilt from
@@ -296,6 +303,7 @@ impl App {
         self.run.sent = None;
         self.run.sent_memory = None;
         self.run.turn_hidden = false;
+        self.scroll_chat_again();
         if memory.is_none() {
             self.show_toast("The conversation is shown but not sent along. To send it, choose Send earlier answers with it in Chat settings.", now);
         }

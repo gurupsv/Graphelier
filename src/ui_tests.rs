@@ -1351,6 +1351,32 @@ fn a_continued_run_does_not_offer_to_run_again_with_another_input() {
 }
 
 #[test]
+fn continue_and_undo_clear_show_the_latest_answer_not_the_oldest() {
+    let mut win = chat_window();
+    win.app.graph.settings.chat_memory = "messages".into();
+    win.app.graph.state_fields.push(("messages".into(), "list".into()));
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let earlier: Vec<(String, String)> = (1..=12).map(|n| (format!("question {n}"), format!("reply {n}"))).collect();
+    let input = crate::runreport::with_request("{}", &key, "newest question").unwrap();
+    let input = crate::runreport::with_history(&input, "messages", &earlier, key == "messages").unwrap();
+    finish_with(&mut win, "the newest reply");
+    win.app.run.run_input = input;
+    win.app.run.viewing = Some(("run-1".into(), "2 h ago".into()));
+    win.settle();
+    let exactly = |win: &Window, text: &str| win.painted.iter().any(|p| p.text == text);
+    let go_on = win.at("Continue");
+    win.click(go_on);
+    win.settle();
+    assert!(win.shows("the newest reply") && !exactly(&win, "question 1"), "after Continue");
+    let clear = win.at("Clear");
+    win.click(clear);
+    let undo = win.at("Undo clear");
+    win.click(undo);
+    win.settle();
+    assert!(win.shows("the newest reply") && !exactly(&win, "question 1"), "after Undo clear");
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;
