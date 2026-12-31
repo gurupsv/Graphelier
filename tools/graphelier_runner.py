@@ -76,6 +76,8 @@ import argparse
 import importlib.util
 import json
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -156,14 +158,54 @@ def pending_nodes(app, config):
         return []
 
 
+def end_everything():
+    """Ends this process and every program it started. The shell tool starts commands in a session of their own, so ending
+    this process alone would leave them at work: a deletion or a deployment would go on after Stop."""
+    if os.name != "posix":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(os.getpid())], capture_output=True)
+        os._exit(1)
+    for _ in range(5):  # again, as a program may start another while the list is read
+        found = started_programs()
+        if not found:
+            break
+        for pid in found:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+    os._exit(1)
+
+
+def started_programs():
+    """The process ids below this process, and those that share a process group with one of them."""
+    try:
+        ps = subprocess.Popen(["/bin/ps" if os.path.exists("/bin/ps") else "ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        listing = ps.communicate(timeout=5)[0]
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    rows = [line.split() for line in listing.splitlines()]
+    # one that has ended (Z) stays in the list until this process asks for its result
+    rows = [(int(r[0]), int(r[1]), int(r[2])) for r in rows if len(r) == 4 and not r[3].startswith("Z") and int(r[0]) != ps.pid]
+    me, ours = os.getpid(), os.getpgrp()
+    found, size = set(), -1
+    while len(found) != size:
+        size = len(found)
+        groups = {group for pid, _, group in rows if pid in found} - {ours}
+        found.update(pid for pid, parent, group in rows if pid != me and (parent == me or parent in found or group in groups))
+    return found
+
+
 CTL = "\x1e"  # lines on stdin that start with this carry a JSON control command, all others are replies
 
 
 class Control:
-    """Reads stdin on a thread: `pause` takes effect at once, everything else is queued for the main thread."""
+    """Reads stdin on a thread: `pause` and `stop` take effect at once, everything else is queued for the main thread.
+    `serve`: the app holds the other end, so its closing means that the app is gone, and the run ends with it."""
 
-    def __init__(self, step):
+    def __init__(self, step, serve=False):
         import queue
+
+        self.serve = serve
 
         self.q = queue.Queue()
         self.hold = bool(step)
@@ -180,6 +222,8 @@ class Control:
                         continue
                     if isinstance(cmd, dict) and cmd.get("cmd") == "pause":
                         self.hold = True
+                    elif isinstance(cmd, dict) and cmd.get("cmd") == "stop":
+                        end_everything()
                     elif isinstance(cmd, dict):
                         self.q.put(("cmd", cmd))
                 else:
@@ -188,6 +232,8 @@ class Control:
                     except ValueError:
                         self.q.put(("reply", line))
         finally:
+            if self.serve:
+                end_everything()
             self.q.put(("eof", None))
 
     def get(self, kinds):
@@ -380,7 +426,7 @@ def main():
     ap.add_argument("--step", action="store_true", help="hold the run before every step")
     ap.add_argument("--serve", action="store_true", help="stay alive after the run and wait for `retry` commands")
     args = ap.parse_args()
-    ctl = Control(args.step)
+    ctl = Control(args.step, args.serve)
     if _scrubber.pii:  # streamed text arrives in pieces, which a redactor cannot check: the answer comes once, cleaned
         os.environ["GRAPHLR_STREAM_TOKENS"] = "0"
     # Checkpoints hold raw state the scrubber has not seen: Graphelier's own runs keep them in memory, never in a store.

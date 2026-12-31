@@ -17,6 +17,8 @@
   already were from plain text. Update the runner of existing projects (*Export > Save and update runner*).
 - **A key written into the command or the arguments of an MCP server** (`--api-key abc`) is reported, stops a run and is
   left out of saved files, share files and exported Python, like one in a header. Pass it on as a variable.
+- **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
+  tab and quitting the app.
 - **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank
   lines, output of a program it starts, text that is not UTF-8, `NaN` or `Infinity` (shown as text, also in `--events` and
   `--output`), or a very deeply nested value.

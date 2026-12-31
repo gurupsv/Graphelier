@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::json::{self, Value};
 
@@ -22,8 +23,12 @@ pub enum Msg {
     Exit(Option<i32>),
 }
 
+/// How long the runner gets to end what it started before it is killed. Listing the processes takes well under this.
+const STOP_TIME: Duration = Duration::from_secs(3);
+
 pub struct Handle {
-    child: Child,
+    /// `None` once the run was stopped.
+    child: Option<Child>,
     stdin: Option<ChildStdin>,
     /// `None` is what each reader thread sends when its pipe closes.
     rx: Receiver<Option<Msg>>,
@@ -125,7 +130,7 @@ impl Handle {
             thread::spawn(move || forward(err, &tx, Msg::Log));
         }
         let stdin = child.stdin.take();
-        Ok(Handle { child, stdin, rx, eofs: 0, exited: false, killed: false })
+        Ok(Handle { child: Some(child), stdin, rx, eofs: 0, exited: false, killed: false })
     }
 
     /// Everything that arrived since the last call. Ends with `Msg::Exit` once the process is gone.
@@ -141,7 +146,7 @@ impl Handle {
         }
         if self.eofs >= 2 && !self.exited {
             self.exited = true;
-            let code = self.child.wait().ok().and_then(|s| s.code());
+            let code = self.child.as_mut().and_then(|c| c.wait().ok()).and_then(|s| s.code());
             out.push(Msg::Exit(code));
         }
         out
@@ -171,27 +176,49 @@ impl Handle {
 
     /// The process is still there (it has not ended or been stopped).
     pub fn alive(&mut self) -> bool {
-        !self.killed && !self.exited && matches!(self.child.try_wait(), Ok(None))
+        !self.killed && !self.exited && matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(None)))
     }
 
+    /// Ends the run and the programs it started, without waiting for them. Only the runner knows those (a shell command has a
+    /// session of its own), so it is asked to end them and itself; one that does not answer is killed.
     pub fn stop(&mut self) {
+        if let Some(child) = self.ask_to_end() {
+            thread::spawn(move || end(child));
+        }
+    }
+
+    fn ask_to_end(&mut self) -> Option<Child> {
         self.killed = true;
+        self.control(&json::obj(vec![("cmd", json::string("stop"))]));
         self.stdin = None;
-        let _ = self.child.kill();
+        self.child.take()
     }
 }
 
+fn end(mut child: Child) {
+    let asked = Instant::now();
+    while asked.elapsed() < STOP_TIME {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Drop for Handle {
+    /// Waits, as a thread would end with the app when it closes.
     fn drop(&mut self) {
-        self.stop();
-        let _ = self.child.wait();
+        if let Some(child) = self.ask_to_end() {
+            end(child);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     fn python() -> Option<String> {
         Command::new("python3").arg("-c").arg("import langgraph").output().ok().filter(|o| o.status.success()).map(|_| "python3".into())
@@ -205,6 +232,82 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         all
+    }
+
+    /// Stop, closing the tab and the end of the app itself (its side of stdin closes) all end a command of the shell tool,
+    /// which runs in a session of its own.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_run_ends_the_programs_it_started() {
+        let Some(py) = python() else { return };
+        let dir = crate::safefs::test_dir().join("stop-children");
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("long.py");
+        std::fs::write(
+            &module,
+            r#"
+import subprocess
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+
+class State(TypedDict, total=False):
+    note: str
+
+
+def work(state):
+    command = subprocess.Popen("sleep 61 & sleep 62; echo went on", shell=True, start_new_session=True)
+    print("group", command.pid, flush=True)
+    command.wait()
+    return {}
+
+
+builder = StateGraph(State)
+builder.add_node("work", work)
+builder.add_edge(START, "work")
+builder.add_edge("work", END)
+graph = builder.compile()
+"#,
+        )
+        .unwrap();
+        let alive = |group: &str| {
+            let list = Command::new("ps").args(["-A", "-o", "pgid=,stat="]).output().unwrap();
+            String::from_utf8_lossy(&list.stdout).lines().filter_map(|l| l.trim().split_once(' ')).any(|(g, stat)| g == group && !stat.trim().starts_with('Z'))
+        };
+        let ways: [fn(Handle) -> Option<Handle>; 3] = [
+            |mut h| {
+                h.stop();
+                Some(h)
+            },
+            |h| {
+                drop(h);
+                None
+            },
+            |mut h| {
+                h.stdin = None;
+                Some(h)
+            },
+        ];
+        for (i, end_it) in ways.into_iter().enumerate() {
+            let mut h = Handle::spawn_with(&py, &module, "{}", 25, true, &[], &["--serve"]).unwrap();
+            let t = Instant::now();
+            let mut group = None;
+            while group.is_none() && t.elapsed() < Duration::from_secs(60) {
+                group = h.poll().into_iter().find_map(|m| match m {
+                    Msg::Log(l) => l.strip_prefix("group ").map(str::to_string),
+                    _ => None,
+                });
+                thread::sleep(Duration::from_millis(20));
+            }
+            let group = group.expect("the step started its command");
+            assert!(alive(&group), "way {i}");
+            let _kept = end_it(h);
+            let t = Instant::now();
+            while alive(&group) && t.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!alive(&group), "way {i}: the command is still at work");
+        }
     }
 
     /// Whatever a step writes or returns, the events after it arrive and the run ends.
