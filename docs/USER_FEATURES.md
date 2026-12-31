@@ -527,18 +527,30 @@ Needs `langgraph`, `langchain` and the provider package. Human input and approva
 ## Chat and final answer
 
 **What.** The Run tab's left side takes a request as plain text and shows the workflow's answer, formatted as Markdown.
+Your messages sit on the right; answers and the workflow's questions on the left.
 
-**How to use.** Type, then **Send** or Enter (Shift+Enter: new line). *{ } State* edits the whole input as JSON. *Copy*
-takes the answer's source text; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
-stay in History). Human-input questions are answered in the same box.
+**How to use.** Type, then **Send** or Enter (Shift+Enter: new line); *Real models* or *Mock model* beside it says what
+sending calls. *{ } State* edits the whole input as JSON. *Copy*, under
+the answer, takes its source text; a very long answer is opened with *Show all*; *Show log* and *Full state* open the detail; *Clear* empties the transcript (saved runs
+stay in History). Human-input questions are answered in the same box. Drag the grip beside the chat to widen it, or press *Focus chat*
+to give it the whole tab (the log returns with *Show log*, *Full state*, a second press, or a paused run, which ends *Focus chat*).
 
-**Settings.** *Sends as:* the state key the request goes into (automatic: a text key no node writes, else `messages`).
-*Shows:* the key taken as the answer (automatic: the last text a node wrote, else the last AI message). Both are saved
-with the workflow. *Memory:* the key that gets the earlier requests and answers with each new message: `messages`
-(read by agents that keep conversation history and by Model blocks) or a text key a prompt names, such as
-`{state.history}`. Automatic: on only when the request goes into `messages`. *Clear* forgets them.
+**Settings.** One *Chat settings* menu under the box, saved with the workflow. *My message goes into:* the state key
+(automatic: a text key no node writes, else `messages`). *Send earlier answers with it:* no, as a conversation in
+`messages` (read by agents that keep conversation history and by Model blocks) or as text in a key a prompt names, such
+as `{state.history}`; automatic: yes only when the message goes into `messages`. *Show as the answer:* the key shown in
+the *Answer* (automatic: the last text a node wrote, else the last AI message). *Clear* forgets earlier messages (*Undo clear* brings them back until the next run).
 
-While a run goes, the answering node's reply appears in the chat as it is written.
+**Continue.** A saved run opened from History has *Continue*: its conversation is rebuilt in the chat, and the next
+message is sent with it if earlier answers are sent (*Chat settings*). Nothing extra is stored for this; only what the
+run was sent with can be rebuilt. A continued run offers *Send again*, not *Run again*.
+
+**Again.** *Edit request*, under a message, puts it back in the box, *Send again* repeats the last one, and the Up and
+Down arrows walk through what was sent (from an empty box). A failed run shows its first error line, *Show details* and
+*Copy error*.
+
+While a run goes, the answering node's reply appears in the chat as it is written; a finished answer is shown from its
+start, with your message above it when that is short.
 
 **Limits.** Each message is a new run. Only runs that ended with an answer are remembered, for as long as the app is
 open. Live text needs a model that streams (not Mock). It is off while a guardrail names personal data to redact.
@@ -562,7 +574,7 @@ which profile's address and keys are used (the tab's profile until you pick one;
 Langfuse v4 servers in events-only mode as well as older ones. A spinner shows while runs are being fetched. A pass's
 duration leaves out the time it waited for your reply; that wait is shown apart as *Waited for a reply* in its details and
 in the activity list.
-**History** (folded on the left until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git): *Open*, *Compare*,
+**History** (beside *Run options* above the chat, folded until clicked): the last 30 runs, in `.graphelier/runs` next to the project (`.relay/runs` when it has runs from before) (scrubbed, ignored by git), each with the first line of what was asked: *Open*, *Compare*,
 delete. **Timeline:** a lane per node; *Export trace* (structure only, as JSON). Run files can be large;
 `GRAPHLR_EVENT_CHARS` sets the text kept by runs of a project folder (600 by default, 0 = all).
 

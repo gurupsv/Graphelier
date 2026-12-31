@@ -40,21 +40,36 @@ run and check the network or the address: calls to such a server can wait for mi
 
 ## Chat and final answer
 
-The left side of the Run tab is a chat. Type what you want done and press *Send* (Enter; Shift+Enter for a new line). The
-answer appears there as formatted Markdown. Links show their address and are not opened; images are not loaded. *Copy*
-gives the source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
+The left side of the Run tab is a chat. Type what you want done and press *Send* (Enter; Shift+Enter for a new line). Beside the button, *Real models* or
+*Mock model* says what sending calls. While a run is going, what you type stays in the box. Your
+messages sit on the right; the answers, and the questions of a workflow, on the left. The answer appears as formatted Markdown. While it is written the chat follows the newest text; when the run
+finishes, or you open a saved run, the chat shows the answer from its start (also after *Continue* and *Undo clear*), with your message above it
+when that is short. Links show their address and are not opened; images are not loaded. A very long
+answer is shown up to a point, with *Show all* below it. *Copy*, under the answer, gives the whole source text. *Run workflow*, above, starts a run too, but with the input state as it stands, not with what is
 typed in the box.
 
-| Setting | What it chooses | Automatic choice |
-| --- | --- | --- |
-| *Sends as:* | The state key your text fills. | A text key no node writes, else `messages`. |
-| *Shows:* | The state key shown as the answer. | The last text a node wrote, else the last AI message. |
-| *Memory:* | The key that gets earlier requests and answers. | On only when the request goes into `messages`. |
+*History* (earlier runs) and *Run options* sit above the chat, one open at a time. Drag the grip between the chat and
+the log to resize them. *Focus chat* gives the chat the whole tab, without the log and the figures; *Show log*, *Full
+state* or pressing it again brings them back. A paused run brings them back too and ends *Focus chat*.
 
-These choices are saved with the workflow. *{ } State* shows the whole input as JSON.
+*Chat settings*, under the box, holds three choices, saved with the workflow:
+
+| Choice | What it means | Automatic choice |
+| --- | --- | --- |
+| *My message goes into* | The state key your text fills. | A text key no node writes, else `messages`. |
+| *Send earlier answers with it* | Whether, and in which key, earlier requests and answers go along. | Yes only when the message goes into `messages`. |
+| *Show as the answer* | The state key shown as the *Answer*. | The last text a node wrote, else the last AI message. |
+
+The button reads *Set up chat* when no key can take a message yet; the menu then says to add one on the *State &
+tools* tab. *{ } State* shows the whole input as JSON.
+
+**Reuse a request.** *Edit request*, under your message, puts its text back in the box; *Send again*, under the last
+answer, starts it once more. In the empty box, the Up arrow brings back what you sent earlier and Down goes forward again. A
+failed run shows the first line of its error, with *Show details* for the rest and *Copy error*.
 
 Each message is a new run. `messages` is read by agents that keep conversation history and by Model blocks. A text key is
-read only by a prompt that names it, such as `{state.history}`. *Clear* forgets what was said.
+read only by a prompt that names it, such as `{state.history}`. *Clear* forgets what was said; *Undo clear* brings it back until
+the next run.
 
 Questions from a Human input block, and tool approvals, are answered in the same box.
 
@@ -137,9 +152,12 @@ header chooses whose address and keys are read. Langfuse v4 servers in events-on
 
 The last 30 runs are saved, after the scrubber, in a hidden `.graphelier/runs` folder next to the project (a project with runs saved under
 an older name keeps using its old folder; see [Upgrading from the earlier name](upgrading.md#what-keeps-working)). The folder ignores
-itself in git.
+itself in git. Each run in *History* shows the first line of what was asked.
 
-- **Open** shows a saved run as if it had just run.
+- **Open** shows a saved run as if it had just run. *Continue*, in the banner above and under the answer, carries on that conversation: the
+  earlier messages are rebuilt from the run and your next one is sent with them (when *Send earlier answers with it* is
+  on). It replaces the transcript on screen. A continued run has no *Run again*, because it ran with its own input: use *Send
+  again* in the chat.
 - **Compare** measures the run on screen against it: totals, per node and final state. A node's time leaves out the time it
   waited for your reply, so a slow answer does not read as a slower node; the total time still counts the wait.
 - **Delete** removes ticked runs from the disk for good.

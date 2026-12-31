@@ -311,7 +311,7 @@ fn table(ui: &mut Ui, n: usize, rows: &[Vec<Vec<Span>>], size: f32) {
 
 /// Draw `text` as Markdown.
 pub fn show(ui: &mut Ui, text: &str) {
-    let base = 12.0;
+    let base = 13.0; // the desktop's usual text size
     for (n, block) in parse(text).iter().enumerate() {
         match block {
             Block::Heading(level, s) => {
@@ -334,7 +334,7 @@ pub fn show(ui: &mut Ui, text: &str) {
             Block::Code(code) => {
                 egui::Frame::new().fill(pal().surface).stroke(Stroke::new(1.0, pal().border)).corner_radius(cr(5.0)).inner_margin(egui::Margin::same(7)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(code).monospace().size(11.0).color(pal().ink)).wrap());
+                    ui.add(egui::Label::new(RichText::new(code).monospace().size(12.0).color(pal().ink)).wrap());
                 });
             }
             Block::Table(rows) => table(ui, n, rows, base - 0.5),

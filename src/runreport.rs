@@ -493,6 +493,50 @@ pub fn exchanges<'a>(turns: impl Iterator<Item = &'a ChatTurn>) -> Vec<(String, 
     out
 }
 
+/// The exchanges a run was sent with, read back from its input (what `with_history` put into `key`). Anything in the
+/// key that is not such a history gives nothing.
+///
+/// The text form marks a turn only with a line that starts "User: ", which a request or an answer may hold too. Such
+/// a line is kept, so that what is sent again is the same text, but after the first exchange it lands in the answer
+/// above it.
+pub fn history_of(input: &str, key: &str) -> Vec<(String, String)> {
+    let Ok(Some(value)) = json::parse(input).map(|v| v.get(key).cloned()) else { return vec![] };
+    let mut out: Vec<(String, String)> = vec![];
+    match value {
+        Value::Arr(messages) => {
+            let mut asked = None;
+            for m in &messages {
+                match m.s("role").as_str() {
+                    "user" | "human" => asked = Some(message_text(m.get("content"))),
+                    "assistant" | "ai" => out.extend(asked.take().map(|q| (q, message_text(m.get("content"))))),
+                    _ => {}
+                }
+            }
+        }
+        Value::Str(text) => {
+            let Some(text) = text.strip_prefix("User: ") else { return out };
+            // what stands before the first answer can only belong to the first request
+            let mut opening = String::new();
+            for part in text.split("\n\nUser: ") {
+                match (part.split_once("\nAssistant: "), out.last_mut()) {
+                    (Some((q, a)), _) => out.push((std::mem::take(&mut opening) + q, a.to_string())),
+                    // those words stood inside an answer
+                    (None, Some(last)) => {
+                        last.1.push_str("\n\nUser: ");
+                        last.1.push_str(part);
+                    }
+                    (None, None) => {
+                        opening.push_str(part);
+                        opening.push_str("\n\nUser: ");
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The request in a run's input, else the input itself on one line.
 pub fn request_of(input: &str, key: Option<&str>) -> String {
     let found = key.zip(json::parse(input).ok()).and_then(|(k, v)| {
@@ -675,7 +719,8 @@ impl RunState {
             }
             RunStatus::Failed if self.stopped => TurnEnd::Stopped,
             RunStatus::Failed => {
-                let error = self.lines.iter().rev().find(|l| l.kind == LineKind::Error).map(|l| l.body.lines().next().unwrap_or(&l.title).to_string());
+                // all of it: the chat shows the first line and opens the rest
+                let error = self.lines.iter().rev().find(|l| l.kind == LineKind::Error).map(|l| if l.body.trim().is_empty() { l.title.clone() } else { l.body.trim_end().to_string() });
                 TurnEnd::Failed(error.unwrap_or_else(|| "The run failed.".to_string()))
             }
             _ => {
@@ -696,6 +741,25 @@ impl RunState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_history_is_read_back_as_it_was_written() {
+        let past = vec![("first".to_string(), "one\n\nUser: not a turn".to_string()), ("second".to_string(), "two".to_string())];
+        for key in ["messages", "history"] {
+            let written = super::with_history("{\"messages\": [{\"role\": \"user\", \"content\": \"now\"}]}", key, &past, key == "messages").unwrap();
+            assert_eq!(super::history_of(&written, key), past, "{key}");
+        }
+        // a line that starts "User: " inside a request loses nothing: whole in the first one, and in a later one the
+        // text that is sent again is still the same
+        let first = vec![("Explain this log:\n\nUser: bob failed".to_string(), "it failed".to_string())];
+        let written = super::with_history("{}", "history", &first, false).unwrap();
+        assert_eq!(super::history_of(&written, "history"), first);
+        let later = [past[1].clone(), first[0].clone()];
+        let written = super::with_history("{}", "history", &later, false).unwrap();
+        assert_eq!(super::with_history("{}", "history", &super::history_of(&written, "history"), false).unwrap(), written);
+        assert!(super::history_of("{\"history\": \"notes\"}", "history").is_empty());
+        assert!(super::history_of("not json", "history").is_empty());
+    }
+
     use super::*;
     use crate::model::{Graph, Kind};
 

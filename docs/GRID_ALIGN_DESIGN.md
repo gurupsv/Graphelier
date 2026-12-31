@@ -161,7 +161,7 @@ Steps 1 and 2 belong in one change: either alone leaves lines off the grid.
 
 ## Limits
 
-* "Asks" and handoff lines are straight slanted lines that the router does not handle, so they stay off the grid (P49 in
+* "Asks" and handoff lines are straight slanted lines that the router does not handle, so they stay off the grid (P20 in
   `PENDING_WORK.md`).
 * The line being dragged from a port follows the pointer; it goes onto the grid when it is dropped.
 * The grid stays at 16 px. A choice of size would break the port and line spacing above.

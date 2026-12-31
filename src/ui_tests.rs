@@ -1086,7 +1086,7 @@ fn approvals_are_answered_with_buttons() {
 fn a_request_typed_into_the_chat_starts_a_run_with_it() {
     let mut win = chat_window();
     win.app.graph.env.push(crate::env::EnvVar::new("API_TOKEN", "hunter2-hunter2", true));
-    let at = win.at("Describe what you want done");
+    let at = win.at(crate::runchat::BOX_HINT);
     win.click(at);
     win.send(Event::Text("add a flag with hunter2-hunter2".into()));
     let send = win.at("Send");
@@ -1126,6 +1126,466 @@ fn a_question_of_the_run_is_answered_in_the_chat() {
     assert!(win.app.run.lines.iter().any(|l| l.title == "You replied" && l.body == "yes"));
 }
 
+/// Gives the chat a finished run that answered with `text`.
+fn finish_with(win: &mut Window, text: &str) {
+    let r = &mut win.app.run;
+    r.status = crate::runview::RunStatus::Finished;
+    r.started = Some(0.0);
+    r.finished = Some(1.0);
+    r.answer_cache = Some((String::new(), vec![crate::runreport::Answer { key: "out".into(), text: text.into() }]));
+    win.settle();
+}
+
+fn long_answer() -> String {
+    let lines: Vec<String> = (1..=80).map(|n| format!("point number {n}")).collect();
+    format!("first line of the answer\n\n{}\n\nlast line of the answer", lines.join("\n\n"))
+}
+
+#[test]
+fn a_finished_answer_is_shown_from_its_start_and_stays_where_it_is_scrolled_to() {
+    let mut win = chat_window();
+    // as while it runs: the chat follows the end of the text
+    win.app.run.status = crate::runview::RunStatus::Running;
+    win.app.run.started = Some(0.0);
+    win.settle();
+    finish_with(&mut win, &long_answer());
+    assert!(win.shows("first line of the answer") && !win.shows("last line of the answer"));
+    let at = win.at("first line of the answer");
+    win.wheel(at, -4000.0, 1);
+    win.settle();
+    win.settle();
+    assert!(win.shows("last line of the answer") && !win.shows("first line of the answer"), "scrolling is not undone");
+    // the next message is followed again
+    win.app.run.draft = "and another thing".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    assert!(win.shows("and another thing"), "the new run is scrolled to");
+}
+
+#[test]
+fn a_very_long_answer_can_be_shown_whole_and_copied() {
+    let mut win = chat_window();
+    let answer = format!("first line of the answer\n\n{}the very end", "a sentence of the answer\n\n".repeat(300));
+    finish_with(&mut win, &answer);
+    let at = win.at("first line of the answer");
+    win.wheel(at, -100_000.0, 1);
+    win.settle();
+    assert!(!win.shows("the very end"));
+    // under the shown part: the whole source, not only what is shown
+    let copy = win.at("Copy");
+    win.click(copy);
+    assert_eq!(win.copied.as_deref(), Some(answer.as_str()));
+    let more = win.painted.iter().find(|p| p.text.starts_with("Show all (")).expect("Show all").shown.center();
+    win.click(more);
+    let below = win.painted.iter().filter(|p| p.text == "a sentence of the answer").map(|p| p.shown.center()).next().expect("the view stays where it was");
+    win.wheel(below, -100_000.0, 1);
+    win.settle();
+    assert!(win.shows("the very end") && win.shows("Show less"));
+}
+
+#[test]
+fn focus_chat_gives_the_chat_the_whole_tab_until_the_log_is_asked_for() {
+    let mut win = chat_window();
+    finish_with(&mut win, "the answer");
+    assert!(win.shows("Model calls") && win.shows("Collapse all"));
+    let send_at = win.at("Send");
+    let focus = win.at("Focus chat");
+    win.click(focus);
+    assert!(!win.shows("Model calls") && !win.shows("Collapse all"), "no figures and no log");
+    assert!(win.at("Send").x > send_at.x + 200.0, "the chat is wider");
+    let log = win.at("Show log");
+    win.click(log);
+    assert!(!win.app.run.chat_focus && win.shows("Collapse all"));
+    // a paused run is stepped from under the log
+    win.app.run.chat_focus = true;
+    win.app.run.status = crate::runview::RunStatus::Waiting;
+    win.app.run.paused = true;
+    win.settle();
+    assert!(win.shows("Collapse all"));
+    // and it stays while the step that follows runs
+    win.app.run.status = crate::runview::RunStatus::Running;
+    win.app.run.paused = false;
+    win.settle();
+    assert!(!win.app.run.chat_focus && win.shows("Collapse all"), "no flicker while stepping");
+}
+
+#[test]
+fn chat_settings_are_chosen_in_one_menu_and_the_answer_is_labelled_plainly() {
+    let mut win = chat_window();
+    finish_with(&mut win, "the answer");
+    assert!(win.shows("Answer · ") && !win.shows("Final output"), "it is called Answer");
+    assert!(!win.shows("Sends as") && !win.shows("Memory:") && !win.shows("Shows:"));
+    let settings = win.at("Chat settings");
+    win.click(settings);
+    for heading in ["My message goes into", "Send earlier answers with it", "Show as the answer"] {
+        assert!(win.shows(heading), "{heading}");
+    }
+    let none = win.at("No, each message starts fresh");
+    win.click(none);
+    assert_eq!(win.app.graph.settings.chat_memory, crate::runreport::MEMORY_OFF);
+    assert!(win.shows("Show as the answer"), "the menu stays open for the next choice");
+    // with more keys the last section is still on screen: the menu takes the height the window has
+    win.app.graph.state_fields.extend((1..=3).map(|n| (format!("extra_{n}"), "str".into())));
+    // a number: offered only under "Show as the answer"
+    win.app.graph.state_fields.push(("retry_count".into(), "int".into()));
+    win.settle();
+    win.settle();
+    assert!(win.painted.iter().any(|p| p.text == "retry_count" && p.shown.height() > 8.0), "the choices of what to show are cut off");
+}
+
+#[test]
+fn an_earlier_request_can_be_edited_recalled_or_sent_again() {
+    let mut win = chat_window();
+    for request in ["first thing", "second thing"] {
+        win.app.run.draft = request.into();
+        win.app.chat_send(win.time);
+        win.app.stop_run(win.time);
+    }
+    win.settle();
+    // Up in the empty box walks back, Down returns
+    let at = win.at(crate::runchat::BOX_HINT);
+    win.click(at);
+    for (key, shows) in [(Key::ArrowUp, "second thing"), (Key::ArrowUp, "first thing"), (Key::ArrowUp, "first thing"), (Key::ArrowDown, "second thing"), (Key::ArrowDown, "")] {
+        win.key(key, Modifiers::NONE);
+        assert_eq!(win.app.run.draft, shows);
+    }
+    // the older turn's button fills the box
+    let edit = win.painted.iter().filter(|p| p.text == "Edit request").map(|p| p.shown.center()).min_by(|a, b| a.y.total_cmp(&b.y)).expect("Edit request");
+    win.click(edit);
+    assert_eq!(win.app.run.draft, "first thing");
+    // the last one can be sent once more, and what is half typed stays
+    win.app.run.draft = "half typed".into();
+    win.settle();
+    let again = win.at("Send again");
+    win.click(again);
+    win.app.stop_run(win.time);
+    assert_eq!(win.app.run.sent.as_ref().map(|s| s.1.as_str()), Some("second thing"));
+    assert_eq!(win.app.run.draft, "half typed");
+}
+
+#[test]
+fn a_failed_run_shows_the_whole_error_on_request() {
+    let mut win = chat_window();
+    let r = &mut win.app.run;
+    r.status = crate::runview::RunStatus::Failed;
+    r.started = Some(0.0);
+    r.apply_event(&crate::json::parse(r#"{"event":"error","message":"ValueError: first line\nsecond line of the trace"}"#).unwrap(), 1.0);
+    win.settle();
+    assert!(win.shows("Failed: ValueError: first line"), "the first line");
+    let details = win.at("Show details");
+    win.click(details);
+    assert!(win.shows("second line of the trace"));
+    let copy = win.at("Copy error");
+    win.click(copy);
+    assert!(win.copied.as_deref().is_some_and(|t| t.contains("second line of the trace")));
+}
+
+#[test]
+fn a_saved_run_says_what_was_asked() {
+    let mut win = chat_window();
+    let key = crate::runreport::input_key(&win.app.graph).expect("a key for the request");
+    win.app.project_path = Some(crate::safefs::test_dir().join("ui-asked").join("flow.graphelier.json"));
+    let runs = win.app.runs_dir().expect("a folder for the runs");
+    let input = format!("{{\"{key}\": \"add a --json flag\\nwith tests\", \"notes\": \"other words\"}}");
+    drop(crate::history::Recorder::start(&runs, "W", true, &input).unwrap());
+    win.app.run.history_open = true;
+    win.settle();
+    assert!(win.shows("add a --json flag"));
+    assert!(!win.shows("with tests"), "the first line only");
+    let row = &win.app.run.past[0];
+    assert!(row.input.is_empty() && row.asked.ends_with("with tests"), "read once, the input not kept: {}", row.input);
+    // the rows follow the key the chat sends requests in
+    win.app.graph.state_fields.push(("notes".into(), "str".into()));
+    win.app.graph.settings.chat_input = "notes".into();
+    win.settle();
+    assert!(win.shows("other words") && !win.shows("add a --json flag"));
+}
+
+#[test]
+fn a_saved_run_can_be_continued_with_its_conversation() {
+    let mut win = chat_window();
+    win.app.graph.settings.chat_memory = "messages".into();
+    win.app.graph.state_fields.push(("messages".into(), "list".into()));
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let earlier = vec![("the first question".to_string(), "the first reply".to_string())];
+    let input = crate::runreport::with_request("{}", &key, "the second question").unwrap();
+    let input = crate::runreport::with_history(&input, "messages", &earlier, key == "messages").unwrap();
+    // as a saved run that was opened
+    finish_with(&mut win, "the second reply");
+    win.app.run.run_input = input;
+    win.app.run.viewing = Some(("run-1".into(), "2 h ago · Mock".into()));
+    win.settle();
+    assert!(!win.shows("the first question"), "a saved run is shown alone");
+    // also in the banner, so that it is in reach above a long answer
+    let close = win.at("Close");
+    let go_on = win.painted.iter().filter(|p| p.text == "Continue").map(|p| p.shown.center()).find(|c| (c.y - close.y).abs() < 4.0).expect("Continue beside Close");
+    win.click(go_on);
+    assert!(win.app.run.viewing.is_none());
+    win.settle();
+    for said in ["the first question", "the first reply", "the second question", "the second reply"] {
+        assert!(win.shows(said), "{said}");
+    }
+    win.app.run.draft = "and the third".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    for said in ["the first reply", "the second reply", "and the third"] {
+        assert!(win.app.run.input.contains(said), "{said}: {}", win.app.run.input);
+    }
+}
+
+#[test]
+fn a_continued_run_does_not_offer_to_run_again_with_another_input() {
+    let mut win = chat_window();
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let r = &mut win.app.run;
+    r.status = crate::runview::RunStatus::Failed;
+    r.started = Some(0.0);
+    r.apply_event(&crate::json::parse(r#"{"event":"error","message":"boom"}"#).unwrap(), 1.0);
+    r.run_input = format!("{{\"{key}\": \"the saved question\"}}");
+    r.viewing = Some(("run-1".into(), "2 h ago · Mock".into()));
+    win.settle();
+    assert!(!win.shows("Run again"), "a saved run");
+    let go_on = win.at("Continue");
+    win.click(go_on);
+    assert!(!win.shows("Run again"), "its input is not the app's");
+    // the request itself can be sent once more
+    let again = win.at("Send again");
+    win.click(again);
+    win.app.stop_run(win.time);
+    assert!(win.app.run.run_input.contains("the saved question"), "{}", win.app.run.run_input);
+    // a run of this session offers it again
+    win.app.run.status = crate::runview::RunStatus::Failed;
+    win.app.run.stopped = false;
+    win.app.run.apply_event(&crate::json::parse(r#"{"event":"error","message":"boom"}"#).unwrap(), 2.0);
+    win.settle();
+    assert!(win.shows("Run again"));
+}
+
+#[test]
+fn continue_and_undo_clear_show_the_latest_answer_not_the_oldest() {
+    let mut win = chat_window();
+    win.app.graph.settings.chat_memory = "messages".into();
+    win.app.graph.state_fields.push(("messages".into(), "list".into()));
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let earlier: Vec<(String, String)> = (1..=12).map(|n| (format!("question {n}"), format!("reply {n}"))).collect();
+    let input = crate::runreport::with_request("{}", &key, "newest question").unwrap();
+    let input = crate::runreport::with_history(&input, "messages", &earlier, key == "messages").unwrap();
+    finish_with(&mut win, "the newest reply");
+    win.app.run.run_input = input;
+    win.app.run.viewing = Some(("run-1".into(), "2 h ago".into()));
+    win.settle();
+    let exactly = |win: &Window, text: &str| win.painted.iter().any(|p| p.text == text);
+    let go_on = win.at("Continue");
+    win.click(go_on);
+    win.settle();
+    assert!(win.shows("the newest reply") && !exactly(&win, "question 1"), "after Continue");
+    let clear = win.at("Clear");
+    win.click(clear);
+    let undo = win.at("Undo clear");
+    win.click(undo);
+    win.settle();
+    assert!(win.shows("the newest reply") && !exactly(&win, "question 1"), "after Undo clear");
+}
+
+#[test]
+fn a_request_is_reused_as_the_run_on_screen_shows_it() {
+    let mut win = chat_window();
+    win.app.graph.env.push(crate::env::EnvVar::new("API_TOKEN", "hunter2-hunter2", true));
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    let last_edit = |win: &Window| win.painted.iter().filter(|p| p.text == "Edit request").map(|p| p.shown.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect("Edit request");
+    win.app.run.draft = "use hunter2-hunter2 here".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    // what was typed, not the scrubbed text of the transcript
+    let at = last_edit(&win);
+    win.click(at);
+    assert_eq!(win.app.run.draft, "use hunter2-hunter2 here");
+    // the state is edited and run: that request is the one shown, and the one to reuse
+    win.app.run.draft.clear();
+    win.app.run.input = format!("{{\"{key}\": \"edited in the state\"}}");
+    win.app.run.input_auto = false;
+    assert!(win.app.start_run(win.time));
+    win.app.stop_run(win.time);
+    win.settle();
+    let at = last_edit(&win);
+    win.click(at);
+    assert_eq!(win.app.run.draft, "edited in the state");
+}
+
+#[test]
+fn typing_goes_on_after_a_recalled_or_edited_request() {
+    let mut win = chat_window();
+    win.app.run.draft = "abc".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    let at = win.at(crate::runchat::BOX_HINT);
+    win.click(at);
+    win.key(Key::ArrowUp, Modifiers::NONE);
+    win.send(Event::Text("d".into()));
+    assert_eq!(win.app.run.draft, "abcd", "after Up");
+    win.app.run.draft.clear();
+    win.settle();
+    let edit = win.at("Edit request");
+    win.click(edit);
+    win.send(Event::Text("e".into()));
+    assert_eq!(win.app.run.draft, "abce", "after Edit request");
+}
+
+#[test]
+fn continue_leaves_the_keyboard_in_the_box() {
+    // the button in the banner, then the one under the answer
+    for banner in [true, false] {
+        let mut win = chat_window();
+        finish_with(&mut win, "the answer");
+        win.app.run.viewing = Some(("run-1".into(), "2 h ago".into()));
+        win.settle();
+        let close = win.at("Close");
+        let button = win.painted.iter().filter(|p| p.text == "Continue").map(|p| p.shown.center()).find(|c| ((c.y - close.y).abs() < 4.0) == banner).expect("Continue");
+        win.click(button);
+        win.settle();
+        win.send(Event::Text("go on".into()));
+        assert_eq!(win.app.run.draft, "go on", "banner: {banner}");
+    }
+}
+
+#[test]
+fn chat_settings_say_where_to_add_a_key_when_there_is_none() {
+    let mut win = chat_window();
+    win.app.graph = crate::model::Graph::default();
+    win.settle();
+    let set_up = win.at("Set up chat");
+    win.click(set_up);
+    assert!(win.shows("No key can take a message yet"), "the menu says what to do");
+}
+
+/// The smallest box around a text, and the area it is clipped to.
+fn box_of(win: &Window, text: &str) -> (Rect, Rect) {
+    let at = win.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("'{text}' is not on screen")).shown;
+    let area = |b: &&(Rect, Rect)| b.0.width() * b.0.height();
+    *win.boxes.iter().filter(|b| b.0.contains_rect(at)).min_by(|a, b| area(a).total_cmp(&area(b))).expect("a box around it")
+}
+
+#[test]
+fn your_messages_sit_at_the_right_and_questions_at_the_left() {
+    let mut win = chat_window();
+    let long = "a longer request that goes on ".repeat(8);
+    for (request, asks) in [("short one", vec![("Which file?".to_string(), Some("main.rs".to_string()))]), (long.as_str(), vec![])] {
+        let end = crate::runreport::TurnEnd::Stopped;
+        win.app.run.chat.push(crate::runreport::ChatTurn { request: request.into(), retried: None, nodes: vec![], asks, end, remembered: 0, live: vec![] });
+    }
+    win.settle();
+    for mine in ["short one", "main.rs", long.as_str()] {
+        let (bubble, area) = box_of(&win, mine);
+        assert!(bubble.right() > area.right() - 16.0 && bubble.right() <= area.right(), "{mine}: {bubble:?} in {area:?}");
+        assert!(bubble.width() <= area.width() * 0.8 + 1.0, "{mine}: {bubble:?}");
+    }
+    // room for the scroll bar at the right edge of the chat, which the Clear button marks
+    let edge = box_of(&win, "Clear").0.right();
+    let bar = win.ctx.global_style().spacing.scroll.bar_width;
+    assert!(box_of(&win, "short one").0.right() <= edge - bar, "not under the scroll bar");
+    let (short, area) = box_of(&win, "short one");
+    assert!(short.left() > area.center().x, "as wide as its text: {short:?}");
+    let (question, area) = box_of(&win, "Which file?");
+    assert!(question.left() < area.left() + 16.0 && question.right() < area.center().x, "{question:?} in {area:?}");
+    let rows = &win.painted.iter().find(|p| p.text == long).unwrap().rows;
+    assert!(rows.len() > 1 && rows.iter().all(|r| (r.left() - rows[0].left()).abs() < 1.0), "wrapped lines start at one edge: {rows:?}");
+}
+
+#[test]
+fn edit_request_is_under_your_message_on_the_right() {
+    let mut win = chat_window();
+    let end = crate::runreport::TurnEnd::Stopped;
+    win.app.run.chat.push(crate::runreport::ChatTurn { request: "an earlier one".into(), retried: None, nodes: vec!["writer".into()], asks: vec![], end, remembered: 0, live: vec![] });
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    win.app.run.run_input = crate::runreport::with_request("{}", &key, "the last one").unwrap();
+    finish_with(&mut win, "the answer");
+    for request in ["an earlier one", "the last one"] {
+        let (bubble, _) = box_of(&win, request);
+        let under = win.painted.iter().filter(|p| p.text == "Edit request").map(|p| p.shown).filter(|r| r.top() >= bubble.bottom()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("Edit request under it");
+        assert!(under.top() - bubble.bottom() < 16.0 && (bubble.right() - under.right()).abs() < 16.0, "{request}: {under:?} by {bubble:?}");
+    }
+    let last = win.at("Send again").y;
+    assert!(win.painted.iter().filter(|p| p.text == "Edit request").all(|p| p.shown.center().y < last), "not in the row of the answer's buttons");
+}
+
+#[test]
+fn an_answer_is_plain_text_with_its_buttons_under_it() {
+    let mut win = chat_window();
+    let end = crate::runreport::TurnEnd::Finished(vec![crate::runreport::Answer { key: "out".into(), text: "an earlier answer".into() }], String::new());
+    win.app.run.chat.push(crate::runreport::ChatTurn { request: "first".into(), retried: None, nodes: vec![], asks: vec![], end, remembered: 0, live: vec![] });
+    let key = crate::runreport::input_key(&win.app.graph).unwrap();
+    win.app.run.run_input = crate::runreport::with_request("{}", &key, "second").unwrap();
+    finish_with(&mut win, "the last answer");
+    let copies: Vec<Pos2> = win.painted.iter().filter(|p| p.text == "Copy").map(|p| p.shown.center()).collect();
+    for text in ["an earlier answer", "the last answer"] {
+        let at = win.painted.iter().find(|p| p.text == text).unwrap().shown;
+        // no card around it: the only boxes that hold it are whole panes
+        let (around, _) = box_of(&win, text);
+        assert!(around.height() > 200.0, "{text} is in no box of its own: {around:?}");
+        assert!(copies.iter().any(|c| c.y > at.bottom() && c.y - at.bottom() < 30.0), "Copy under {text}: {copies:?}");
+    }
+    let copy = win.painted.iter().filter(|p| p.text == "Copy").map(|p| p.shown.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    assert!((win.at("Send again").y - copy.y).abs() < 2.0 && (win.at("Show log").y - copy.y).abs() < 2.0, "one row of buttons");
+    win.click(copy);
+    assert_eq!(win.copied.as_deref(), Some("the last answer"));
+}
+
+#[test]
+fn the_caption_between_two_runs_is_centred() {
+    let mut win = chat_window();
+    for (request, remembered) in [("first", 0), ("second", 1)] {
+        let end = crate::runreport::TurnEnd::Stopped;
+        win.app.run.chat.push(crate::runreport::ChatTurn { request: request.into(), retried: None, nodes: vec![], asks: vec![], end, remembered, live: vec![] });
+    }
+    win.settle();
+    // your messages end at the right edge of the chat, the status lines start at its left one
+    let right = box_of(&win, "second").0.right();
+    let left = win.painted.iter().find(|p| p.text == "Stopped").unwrap().shown.left();
+    let caption = win.painted.iter().find(|p| p.text == "New run, sent with 1 earlier answer").unwrap().shown;
+    assert!((caption.center().x - (left + right) / 2.0).abs() < 8.0, "{caption:?} between {left} and {right}");
+}
+
+#[test]
+fn a_short_message_stays_in_view_above_a_long_answer() {
+    let tall = vec!["one line of a long request"; 20].join("\n");
+    for (request, short) in [("what is it", true), (tall.as_str(), false)] {
+        let mut win = chat_window();
+        let end = crate::runreport::TurnEnd::Finished(vec![crate::runreport::Answer { key: "out".into(), text: long_answer() }], String::new());
+        win.app.run.chat.push(crate::runreport::ChatTurn { request: "an earlier one".into(), retried: None, nodes: vec![], asks: vec![], end, remembered: 0, live: vec![] });
+        let key = crate::runreport::input_key(&win.app.graph).unwrap();
+        win.app.run.run_input = crate::runreport::with_request("{}", &key, request).unwrap();
+        finish_with(&mut win, &format!("the answer starts here\n\n{}", long_answer()));
+        assert!(win.shows("the answer starts here"), "short: {short}");
+        assert_eq!(win.painted.iter().any(|p| p.text == request), short, "the message above it");
+    }
+}
+
+#[test]
+fn send_says_when_it_can_be_used_and_what_it_calls() {
+    let mut win = chat_window();
+    win.app.run.mock = false;
+    win.settle();
+    assert!(win.shows("Real models") && !win.shows("Mock model"));
+    // an empty box: the button does nothing
+    let send = win.at("Send");
+    win.click(send);
+    assert!(!win.app.run.active() && win.app.run.status == crate::runview::RunStatus::Idle);
+    win.app.run.mock = true;
+    win.settle();
+    assert!(win.shows("Mock model") && !win.shows("Real models"));
+    // Enter while a run is going says why nothing happens
+    win.app.run.status = crate::runview::RunStatus::Running;
+    win.app.run.started = Some(0.0);
+    win.app.run.draft = "next".into();
+    win.app.chat_send(win.time);
+    win.settle();
+    assert!(win.shows("A run is going"));
+    assert_eq!(win.app.run.draft, "next", "what was typed stays");
+}
+
 #[test]
 fn history_and_run_options_are_folded_until_clicked() {
     let mut win = chat_window();
@@ -1136,6 +1596,7 @@ fn history_and_run_options_are_folded_until_clicked() {
     let history = win.at("History (0)");
     win.click(history);
     assert!(win.app.run.history_open && win.shows("Every run is saved here"));
+    assert!(!win.app.run.options_open && !win.shows("Pause after each step"), "one is open at a time");
 }
 
 #[test]
@@ -1157,25 +1618,42 @@ fn a_second_message_is_sent_with_the_first_answer_until_cleared() {
     win.settle();
     assert!(win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
     assert!(win.shows("New run, sent with 1 earlier answer"), "separator");
-    assert!(win.shows("Memory: messages"), "menu");
+    let settings = win.at("Chat settings");
+    win.click(settings);
+    assert!(win.shows("Yes, as a conversation (messages)"), "menu");
+    win.key(Key::Escape, Modifiers::NONE);
+    win.settle();
     let clear = win.at("Clear");
     win.click(clear);
     assert!(!win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
+    assert!(!win.shows("the first answer"));
+    let undo = win.at("Undo clear");
+    win.click(undo);
+    assert!(win.app.run.input.contains("the first answer"), "{}", win.app.run.input);
+    win.settle();
+    assert!(win.shows("New run, sent with 1 earlier answer") && !win.shows("Undo clear"));
+    // the next run ends the chance to undo
+    let clear = win.at("Clear");
+    win.click(clear);
+    win.app.run.draft = "third".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    assert!(!win.shows("Undo clear") && !win.shows("the first answer"));
 }
 
 #[test]
-fn the_composer_menus_never_cover_the_buttons_in_a_narrow_pane() {
+fn the_composer_buttons_never_cover_each_other_in_a_narrow_pane() {
     let mut win = chat_window();
     win.app.graph.settings.chat_memory = "messages".into();
     win.app.graph.state_fields.push(("messages".into(), "list".into()));
     for split in [0.0, 420.0, 5000.0] {
-        win.app.run.split = split;
+        win.app.run.split = Some(split);
         win.settle();
         win.settle();
         let rect = |start: &str| win.painted.iter().find(|p| p.text.starts_with(start)).unwrap_or_else(|| panic!("{start} at {split}")).shown;
-        let (sends, memory, state, send) = (rect("Sends as"), rect("Memory:"), rect("{ } State"), rect("Send"));
-        let send = if send == sends { win.painted.iter().find(|p| p.text == "Send").expect("Send button").shown } else { send };
-        assert!(sends.right() <= memory.left() && memory.right() <= state.left() && state.right() <= send.left(), "{split}: {sends:?} {memory:?} {state:?} {send:?}");
+        let (settings, state, send) = (rect("Chat settings"), rect("{ } State"), rect("Send"));
+        assert!(settings.right() <= state.left() && state.right() <= send.left(), "{split}: {settings:?} {state:?} {send:?}");
     }
 }
 

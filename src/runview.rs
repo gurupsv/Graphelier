@@ -448,8 +448,10 @@ pub struct RunState {
     /// Keep the log scrolled to the newest line.
     pub follow: bool,
     pub view: RunView,
-    /// Width of the left (input) pane.
-    pub split: f32,
+    /// Width of the chat pane as dragged; `None` takes its share of the window.
+    pub split: Option<f32>,
+    /// *Focus chat*: the chat has the whole tab, without the log and the figures (kept between runs).
+    pub chat_focus: bool,
     pub input_open: bool,
     // ---- chat pane (see `runchat.rs`; kept between runs) ----
     /// Earlier runs of this session, oldest first.
@@ -458,6 +460,10 @@ pub struct RunState {
     pub draft: String,
     /// The last request the chat sent (key, text): laid over the defaults while the input follows the schema.
     pub sent: Option<(String, String)>,
+    /// The requests sent from the chat, as typed, newest last (memory only: Up in the empty box brings them back),
+    /// and the one the box shows.
+    pub typed: Vec<String>,
+    pub recall: Option<usize>,
     /// The earlier exchanges that went with it: the state key and (request, answer) pairs.
     pub sent_memory: Option<(String, Vec<(String, String)>)>,
     /// How many of them the run on screen was given.
@@ -474,8 +480,17 @@ pub struct RunState {
     saved_input: String,
     /// The node this run was retried from.
     pub retried_from: Option<String>,
+    /// A saved run that *Continue* made the one on screen: it ran with its own input, not the app's, so *Run again*
+    /// is not offered for it.
+    pub continued: bool,
     /// "Clear" took this run out of the transcript.
     pub turn_hidden: bool,
+    /// What *Clear* emptied, until the next run: *Undo clear* puts it back.
+    pub cleared: Option<Box<crate::runchat::Cleared>>,
+    /// The chat has scrolled down to this run, and from then on follows its text.
+    pub chat_followed: bool,
+    /// The chat has jumped to the start of this run's answer (once: the reader scrolls from there).
+    pub answer_shown: bool,
     /// The final output, worked out for the output key in the first field.
     pub answer_cache: Option<(String, Vec<crate::runreport::Answer>)>,
     /// Scroll the log to its end on the next frame ("Jump to latest").
@@ -512,7 +527,7 @@ pub struct RunState {
     /// The saved runs of this workflow, newest first.
     pub past: Vec<history::Past>,
     /// The folder `past` was read from, and what it was worked out from (saved project, imported source).
-    pub past_key: Option<(Option<PathBuf>, bool)>,
+    pub past_key: Option<(Option<PathBuf>, bool, Option<String>)>,
     pub past_stale: bool,
     /// The run Compare measures this one against.
     pub baseline: Option<crate::runreport::Summary>,
@@ -573,11 +588,14 @@ impl RunState {
             turns_all: std::collections::HashSet::new(),
             follow: true,
             view: RunView::Log,
-            split: 420.0,
+            split: None,
+            chat_focus: false,
             input_open: false,
             chat: vec![],
             draft: String::new(),
             sent: None,
+            typed: vec![],
+            recall: None,
             sent_memory: None,
             memory_used: 0,
             history_open: false,
@@ -586,7 +604,11 @@ impl RunState {
             personal_data: false,
             saved_input: String::new(),
             retried_from: None,
+            continued: false,
             turn_hidden: false,
+            cleared: None,
+            chat_followed: false,
+            answer_shown: false,
             answer_cache: None,
             jump_latest: false,
             pending: HashMap::new(),
@@ -663,7 +685,11 @@ impl RunState {
         self.personal_data = false;
         self.saved_input.clear();
         self.retried_from = None;
+        self.continued = false;
         self.turn_hidden = false;
+        self.cleared = None;
+        self.chat_followed = false;
+        self.answer_shown = false;
         self.memory_used = 0;
         self.answer_cache = None;
         self.reply.clear();
@@ -1563,10 +1589,12 @@ impl RunState {
         self.follow = old.follow;
         self.view = old.view;
         self.split = old.split;
+        self.chat_focus = old.chat_focus;
         self.input_open = old.input_open;
         self.chat = std::mem::take(&mut old.chat);
         self.draft = std::mem::take(&mut old.draft);
         self.sent = old.sent.take();
+        self.typed = std::mem::take(&mut old.typed);
         self.sent_memory = old.sent_memory.take();
         self.history_open = old.history_open;
         self.options_open = old.options_open;

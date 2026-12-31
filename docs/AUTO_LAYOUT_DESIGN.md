@@ -184,4 +184,4 @@ graphs as fixtures. Keep the existing no-overlap and no-hang tests.
   position (`projectdir.rs`), which can still overlap hand-placed ones.
 * Left to right must be handled by the same code with swapped axes, as now.
 * Update `docs/agents/ui.md`, `import-export.md`, `gaps.md`, `README.md` and `docs/USER_FEATURES.md` with the code.
-  Waypoint dragging (P23 in `PENDING_WORK.md`) stays a separate item and would sit on top of the router.
+  Waypoint dragging (P21 in `PENDING_WORK.md`) stays a separate item and would sit on top of the router.

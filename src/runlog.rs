@@ -207,6 +207,9 @@ pub fn alert(run: &RunState, now: f64) -> Option<Alert> {
     None
 }
 
+/// The chat's share of the Run tab until its divider is dragged, and its widest when it has the tab to itself.
+const CHAT_SHARE: f32 = 0.42;
+const FOCUS_W: f32 = 900.0;
 const KPI_H: f32 = 58.0;
 
 /// Draws the tiles and returns where each one is.
@@ -1138,12 +1141,19 @@ impl App {
         let x = r.left() + 24.0;
         self.refresh_input();
 
+        // A paused run is stepped from under the log, so the log comes back for it, and stays: hiding it again while
+        // each step runs would make the tab flicker.
+        if self.run.status == RunStatus::Waiting && (self.run.paused || self.run.prompt.starts_with("Paused before")) {
+            self.run.chat_focus = false;
+        }
+        let focus = self.run.chat_focus;
+
         // ---- panes ----------------------------------------------------------------------------
         // No headline here: the Total run time tile and the dot on the Run tab say how the run is going.
         let mut top = r.top() + 12.0;
         let bottom = r.bottom() - 16.0;
         // No figures before there is a run: six tiles of zeros say nothing.
-        if self.run.status != RunStatus::Idle {
+        if self.run.status != RunStatus::Idle && !focus {
             let tiles = kpis(&self.run, now);
             let spots = kpi_strip(&p, Rect::from_min_max(pos2(x, top), pos2(r.right() - 24.0, top + KPI_H)), &tiles);
             for (k, spot) in tiles.iter().zip(spots) {
@@ -1184,9 +1194,14 @@ impl App {
             if kit::small_button(&mut child, "Close", "Leave the saved run and empty the Run tab") {
                 close = true;
             }
-            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 100.0), 12.0, W::Medium, false, pal().primary);
+            // also under the answer in the chat; a long answer puts that one out of sight
+            let go_on = kit::small_button(&mut child, "Continue", "Carry on this conversation: the next message is sent with it");
+            text(&p, pos2(band.left() + 12.0, band.center().y), Align2::LEFT_CENTER, &fit(&p, &format!("Showing a saved run ({label}). Its input is not used; Run workflow starts a new run."), 12.0, false, band.width() - 180.0), 12.0, W::Medium, false, pal().primary);
             if close {
                 self.run.clear_view();
+            } else if go_on {
+                self.continue_saved(now);
+                crate::runchat::focus_box(ui.ctx());
             }
             top += 34.0 + 10.0;
         }
@@ -1196,12 +1211,21 @@ impl App {
             top += 34.0 + 10.0;
         }
         let total_w = r.right() - 24.0 - x;
-        let min_left = 280.0_f32.min(total_w * 0.4);
-        self.run.split = self.run.split.clamp(min_left, (total_w * 0.6).max(min_left));
-        let left = Rect::from_min_max(pos2(x, top), pos2(x + self.run.split, bottom));
+        if focus {
+            // a readable column in the middle, not lines as wide as the window
+            let column = Rect::from_center_size(pos2(x + total_w / 2.0, (top + bottom) / 2.0), vec2(total_w.min(FOCUS_W), bottom - top));
+            self.chat_pane(ui, column, now);
+            return;
+        }
+        let min_left = 320.0_f32.min(total_w * 0.4);
+        let width = self.run.split.unwrap_or(total_w * CHAT_SHARE).clamp(min_left, (total_w * 0.6).max(min_left));
+        if self.run.split.is_some() {
+            self.run.split = Some(width);
+        }
+        let left = Rect::from_min_max(pos2(x, top), pos2(x + width, bottom));
         let right = Rect::from_min_max(pos2(left.right() + 24.0, top), pos2(r.right() - 24.0, bottom));
 
-        // The divider between the panes.
+        // The divider between the panes, with a grip that says it can be dragged.
         let handle = Rect::from_min_max(pos2(left.right() + 4.0, top), pos2(left.right() + 20.0, bottom));
         // dragged only: the keyboard has nothing to do on it, so Tab does not stop there
         let hr = ui.interact(handle, ui.scope_id().with("run_split"), Sense::DRAG);
@@ -1209,9 +1233,11 @@ impl App {
         if hr.hovered() || hr.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             p.rect_filled(Rect::from_center_size(handle.center(), vec2(3.0, (handle.height() - 24.0).max(10.0))), cr(1.5), if hr.dragged() { pal().primary } else { pal().label_border });
+        } else {
+            p.rect_filled(Rect::from_center_size(handle.center(), vec2(4.0, 44.0)), cr(2.0), pal().field_border);
         }
         if hr.dragged() {
-            self.run.split += hr.drag_delta().x;
+            self.run.split = Some(width + hr.drag_delta().x);
         }
 
         self.chat_pane(ui, left, now);
@@ -1394,7 +1420,7 @@ impl App {
                         ScrollArea::vertical().id_salt("run_result").auto_shrink([false, false]).show(&mut child, |ui| {
                             ui.set_width(width);
                             for (i, a) in answers.iter().enumerate() {
-                                crate::runchat::answer_card(ui, ("result", i, 0), a, "");
+                                crate::runchat::answer_card(ui, ("result", i, 0), &format!("Final output · {}", a.key), a);
                                 ui.add_space(8.0);
                             }
                             result_content(ui, &self.run);
@@ -2009,7 +2035,7 @@ mod tests {
         app.run.view = RunView::Log;
         // narrow window and extreme split positions
         for split in [0.0, 360.0, 5000.0] {
-            app.run.split = split;
+            app.run.split = Some(split);
             render(&mut app, 1100.0, 640.0);
         }
         app.run = RunState::new();
@@ -2242,10 +2268,11 @@ mod tests {
         let mut run = RunState::new();
         let now = crate::history::unix_now();
         run.past = vec![
-            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, tokens_cached: 0, profile: String::new() } },
-            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() } },
+            Past { dir: "/x/run-1".into(), meta: Meta { id: "run-1".into(), workflow: "W".into(), mock: true, unix: now - 7200, outcome: Outcome::Finished, seconds: 4.5, llm_calls: 2, tool_calls: 1, tokens_in: 51_630, tokens_out: 900, tokens_cached: 0, profile: String::new() }, input: String::new(), asked: String::new() },
+            Past { dir: "/x/run-0".into(), meta: Meta { id: "run-0".into(), workflow: "W".into(), mock: false, unix: now - 90_000, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() }, input: String::new(), asked: String::new() },
         ];
-        run.past_key = Some((None, false));
+        // what `refresh_past` sees for the app drawn here, so that the list above is not read again
+        run.past_key = Some((None, false, crate::runreport::input_key(&crate::app::App::new().graph)));
         run.past_stale = false;
         run.history_open = true;
         let t = strings(run);

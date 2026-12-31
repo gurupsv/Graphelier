@@ -296,14 +296,23 @@ Run tab panes of phase 3: `timeline_view`, `compare_view`, `App::history_list` (
 
 ### `src/runchat.rs`, `src/markdown.rs`
 
-The left pane: History and Run options (folded, `RunState::history_open` / `options_open`), the transcript and the
-composer. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
-and `graphelier_run.py` know nothing of it. The answer is `runreport::final_output` over the node results, cached in
-`answer_cache`; `Settings::chat_input` / `chat_output` override both choices. A finished run becomes a `ChatTurn`
+The left pane: History and Run options (folded, one open at a time, `RunState::history_open` / `options_open`), the
+transcript and the composer. It takes `CHAT_SHARE` of the tab until its divider is dragged (`RunState::split`).
+*Focus chat* (`chat_focus`) hides the figures and the right pane; a paused run clears it, and so does whatever opens a
+view of the right pane. The chat only writes one key into `RunState::input` (`runreport::input_key` / `with_request`), so the runner
+and `graphelier_run.py` know nothing of it. In the transcript only what was sent is in a box (`bubble`: yours against the right edge, a question of the run on the
+left); answers are plain text (`answer_card`, the boxed form, is for the Result view). The answer is `runreport::final_output` over the node results, cached in
+`answer_cache`; `Settings::chat_input` / `chat_output` override both choices, set in the *Chat settings* menu
+(`chat_settings`) together with `chat_memory`. A finished run becomes a `ChatTurn`
 (`archive_turn`, built from scrubbed data only) before `RunState` is replaced: `start_run`, `retry_from`, `open_past`.
 Memory between messages is the chat's too: `runreport::memory_key` /
 `exchanges` / `with_history`, kept as `RunState::sent_memory` and laid over the input by `refresh_input`. The live reply
-is `ChatTurn::live`, from `RunState::streaming` (scrubbed). A saved run on screen is shown alone. `markdown.rs` is a dependency-free reader and painter: links are never opened,
+is `ChatTurn::live`, from `RunState::streaming` (scrubbed). The transcript sticks to its end, but each run is scrolled
+to once (`RunState::chat_followed`) and a finished answer is jumped to from its start once (`answer_shown`), or from the top of its run when what stands
+above the answer takes a third of the transcript or less; *Continue* and *Undo clear* reset both (`scroll_chat_again`), since they put turns above the one on screen. A saved run on screen is shown alone, until *Continue* (`continue_saved`) makes
+it this session's run and rebuilds the transcript from its input (`runreport::history_of`, the reverse of
+`with_history`); `RunState::continued` then keeps *Run again* away, which would run the app's input, not that one. The requests as typed are kept in memory only (`RunState::sent`, `typed`, `recall`) for *Send again* and
+the arrow keys (`sent` stands in for the transcript's text only while its scrubbed form is what is shown); the transcript and the history file hold the scrubbed text. `markdown.rs` is a dependency-free reader and painter: links are never opened,
 images never loaded.
 
 ### `src/history.rs`
@@ -311,7 +320,9 @@ images never loaded.
 run history on disk: `Recorder` (one `run.jsonl` per run in `<project>/.graphelier/runs/run-<unix>/`, a `meta.json` once it
 ended, a `.gitignore` with `*` in the hidden folder), `list`, `delete` (by id, only `run-…` folders that `list` shows), `Meta`,
 `Outcome`, the record builders, UTC date / age text. Keeps `KEEP_RUNS` (30) runs; past 64 MB a file keeps every record
-with its texts cut to 600 characters (hard stop at 78 MB)
+with its texts cut to 600 characters (hard stop at 78 MB). `list` also reads each run's starting input (`Past::input`: the head's, or the `start` event's when
+personal data is removed). `App::refresh_past` turns it into the request shown in a History row (`Past::asked`) and
+drops the input, and reads the runs again when the chat's request key changes.
 
 ### `src/scrub.rs`
 

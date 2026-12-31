@@ -236,6 +236,12 @@ impl Meta {
 pub struct Past {
     pub dir: PathBuf,
     pub meta: Meta,
+    /// The input the run started with (scrubbed JSON); empty when none was recorded. The app takes it to work out
+    /// `asked`.
+    pub input: String,
+    /// The request in that input, for the History row (only the app knows which key holds it); empty when `list` made
+    /// this or there is none to show.
+    pub asked: String,
 }
 
 /// The runs of a folder, newest first. A run without `meta.json` is listed as interrupted (its head tells
@@ -249,7 +255,8 @@ pub fn list(runs: &Path) -> Vec<Past> {
                 let head = first_line(&dir.join(RUN_FILE)).and_then(|l| json::parse(&l).ok()).unwrap_or(Value::Null);
                 Meta { id: id.clone(), workflow: head.s("workflow"), mock: head.b("mock"), unix: head.f("unix", 0.0) as u64, outcome: Outcome::Interrupted, seconds: 0.0, llm_calls: 0, tool_calls: 0, tokens_in: 0, tokens_out: 0, tokens_cached: 0, profile: String::new() }
             });
-            Past { dir, meta }
+            let input = started_with(&dir.join(RUN_FILE));
+            Past { dir, meta, input, asked: String::new() }
         })
         .collect();
     out.sort_by(|a, b| b.meta.unix.cmp(&a.meta.unix).then_with(|| b.meta.id.cmp(&a.meta.id)));
@@ -269,6 +276,27 @@ pub fn delete(runs: &Path, ids: &[String]) -> (usize, Vec<String>) {
         }
     }
     (gone, failed)
+}
+
+/// The input a run file starts with: the one in its head, or, for a run that removes personal data (its head has
+/// none), the cleaned one in the runner's `start` event. Only the first records are read.
+fn started_with(path: &Path) -> String {
+    use std::io::{BufRead, Read};
+    if fs::metadata(path).map_or(true, |m| !m.is_file()) {
+        return String::new();
+    }
+    let Ok(file) = fs::File::open(path) else { return String::new() };
+    for line in std::io::BufReader::new(file.take(crate::safefs::MAX_TEXT)).lines().take(40) {
+        let Some(record) = line.ok().and_then(|l| json::parse(&l).ok()) else { break };
+        if record.s("k") == "head" && !record.s("input").is_empty() {
+            return record.s("input");
+        }
+        let event = record.get("e").filter(|e| e.s("event") == "start");
+        if let Some(input) = event.and_then(|e| e.get("input")) {
+            return json::to_string(input);
+        }
+    }
+    String::new()
 }
 
 /// The first line of a run file, without reading the rest.
@@ -486,5 +514,19 @@ pub mod tests {
         fs::write(&blocker, "x").unwrap();
         assert!(Recorder::start(&blocker.join("runs"), "x", true, "{}").is_err());
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_listed_run_tells_what_it_started_with() {
+        let base = crate::safefs::test_dir().join("history-input");
+        let runs = base.join(".relay").join("runs");
+        Recorder::start(&runs, "Demo", true, "{\"request\": \"add a flag\"}").unwrap();
+        assert!(list(&runs)[0].input.contains("add a flag"));
+        // with personal data to remove, the head has none and the runner's `start` event has the cleaned one
+        let cleaned = base.join("cleaned").join(".relay").join("runs");
+        let mut r = Recorder::start(&cleaned, "Demo", true, "").unwrap();
+        r.write(&rec_intro("Run started", "x"));
+        r.write(&rec_event(0.0, &json::parse(r#"{"event":"start","input":{"request":"mail [email]"}}"#).unwrap()));
+        assert!(list(&cleaned)[0].input.contains("mail [email]"));
     }
 }
