@@ -81,8 +81,11 @@ import threading
 import time
 import traceback
 
-# Keep the real stdout for events; anything the workflow prints goes to stderr.
-_out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+# Keep the real stdout for events; anything the workflow prints goes to stderr. The file descriptor is moved too: a program
+# the workflow starts writes to that one, and its output would land in the middle of an event. Half a surrogate pair is
+# written as its JSON escape, as UTF-8 has no form for it.
+_out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8", errors="backslashreplace")
+os.dup2(2, 1)
 sys.stdout = sys.stderr
 
 # Everything that is not about the GUI protocol (the tracer that makes the detail events, the offline model, the

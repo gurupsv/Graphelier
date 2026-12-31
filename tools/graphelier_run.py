@@ -3620,21 +3620,29 @@ class Scrubber:
             s = redact(s)
         return s
 
-    def obj(self, v):
+    def obj(self, v, levels=60):
+        """`v` cleaned, and as JSON every reader takes: NaN and Infinity as text, what is nested deeper than `levels` as text
+        too. Graphelier reads 64 levels (`json.rs`) and plain JSON: an event it cannot read is lost, and a lost `done` leaves
+        the run on Running."""
         if isinstance(v, str):
             return self.clean(v)
+        if levels == 0 and isinstance(v, (list, tuple, dict)):
+            return self.clean(_clip(v, 0))
         if isinstance(v, list):
-            return [self.obj(x) for x in v]
+            return [self.obj(x, levels - 1) for x in v]
         if isinstance(v, dict):
             out = {}
             for k, x in v.items():
                 n = re.sub(r"[_\-]", "", str(k)).lower()
-                out[k] = self.HIDDEN if isinstance(x, str) and x and (any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) else self.obj(x)
+                k = k if k is None or isinstance(k, (str, int, float)) else str(k)  # JSON has no other keys
+                out[k] = self.HIDDEN if isinstance(x, str) and x and (any(w in n for w in SECRET_ENV_WORDS) or (n.endswith("key") and len(n) > 3)) else self.obj(x, levels - 1)
             return out
+        if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+            return "NaN" if v != v else "Infinity" if v > 0 else "-Infinity"
         if v is None or isinstance(v, (bool, int, float)):
             return v
         # a chat message or any other object: as the JSON text it becomes, or its secrets would be written after this
-        return self.obj(list(v) if isinstance(v, tuple) else _plain(v))
+        return self.obj(list(v), levels) if isinstance(v, tuple) else self.obj(_plain(v), levels)
 
 
 _SCHEMES = ("bearer", "basic", "token", "apikey", "key", "digest", "bot")
@@ -4594,7 +4602,7 @@ def cmd_run(args):
             cmd = Command(resume=next(iter(resume.values())) if len(resume) == 1 or None in resume else resume)
         final, status, code = last, "succeeded", 0
         emit(event="done", state=final)
-        text = json.dumps(rep.scrub.obj(final), default=_plain, indent=2, ensure_ascii=False) + "\n"
+        text = json.dumps(rep.scrub.obj(final, 300), default=_plain, indent=2, ensure_ascii=False) + "\n"
         if args.output:
             Path(args.output).write_text(text, encoding="utf-8")
         else:
