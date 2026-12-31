@@ -1482,6 +1482,10 @@ fn your_messages_sit_at_the_right_and_questions_at_the_left() {
         assert!(bubble.right() > area.right() - 16.0 && bubble.right() <= area.right(), "{mine}: {bubble:?} in {area:?}");
         assert!(bubble.width() <= area.width() * 0.8 + 1.0, "{mine}: {bubble:?}");
     }
+    // room for the scroll bar at the right edge of the chat, which the Clear button marks
+    let edge = box_of(&win, "Clear").0.right();
+    let bar = win.ctx.global_style().spacing.scroll.bar_width;
+    assert!(box_of(&win, "short one").0.right() <= edge - bar, "not under the scroll bar");
     let (short, area) = box_of(&win, "short one");
     assert!(short.left() > area.center().x, "as wide as its text: {short:?}");
     let (question, area) = box_of(&win, "Which file?");

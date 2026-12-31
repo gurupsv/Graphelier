@@ -221,8 +221,12 @@ fn head(ui: &mut Ui, rect: Rect, id: &str, title: &str, note: &str, open: bool) 
 fn scrolled(ui: &mut Ui, rect: Rect, id: &str, stick: bool, add: impl FnOnce(&mut Ui)) -> f32 {
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
-    let out = ScrollArea::vertical().id_salt(id).max_height(rect.height()).stick_to_bottom(stick).show(&mut child, |ui| {
-        ui.set_width(rect.width() - 8.0);
+    // The scroll bar floats over the content while the pointer is near it: it gets a gutter of its own at the right
+    // edge, or it would cover what is aligned there.
+    let gutter = child.spacing().scroll.bar_width + 2.0;
+    let area = ScrollArea::vertical().id_salt(id).max_height(rect.height()).auto_shrink([false, true]).stick_to_bottom(stick);
+    let out = area.show(&mut child, |ui| {
+        ui.set_width(rect.width() - gutter);
         add(ui);
     });
     out.content_size.y.min(rect.height())
