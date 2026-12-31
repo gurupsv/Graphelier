@@ -22,6 +22,8 @@
   `state.key`. Conditions, updates and worker inputs may use `state.get("key", default)`.
 - **Exported Python stays valid** when a workflow's description holds a backslash, or a tool's description or a router's name
   ends with a quote.
+- Opening a Python file with a chain of thousands of calls no longer crashes the app, and names written with an escape such
+  as `\u00e9` are read as Python reads them.
 - **Stop ends the programs a run started too**, such as a command of the shell tool, which used to go on. So do closing the
   tab and quitting the app.
 - **Runs no longer stay on *Running*, freeze the window or lose steps** because of what a step prints or returns: blank
