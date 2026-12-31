@@ -1198,7 +1198,7 @@ impl App {
                 self.run.clear_view();
             } else if go_on {
                 self.continue_saved(now);
-                ui.memory_mut(|m| m.request_focus(egui::Id::unique("run_chat_box")));
+                crate::runchat::focus_box(ui.ctx());
             }
             top += 34.0 + 10.0;
         }

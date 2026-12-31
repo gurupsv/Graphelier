@@ -1403,6 +1403,43 @@ fn a_request_is_reused_as_the_run_on_screen_shows_it() {
 }
 
 #[test]
+fn typing_goes_on_after_a_recalled_or_edited_request() {
+    let mut win = chat_window();
+    win.app.run.draft = "abc".into();
+    win.app.chat_send(win.time);
+    win.app.stop_run(win.time);
+    win.settle();
+    let at = win.at(crate::runchat::BOX_HINT);
+    win.click(at);
+    win.key(Key::ArrowUp, Modifiers::NONE);
+    win.send(Event::Text("d".into()));
+    assert_eq!(win.app.run.draft, "abcd", "after Up");
+    win.app.run.draft.clear();
+    win.settle();
+    let edit = win.at("Edit request");
+    win.click(edit);
+    win.send(Event::Text("e".into()));
+    assert_eq!(win.app.run.draft, "abce", "after Edit request");
+}
+
+#[test]
+fn continue_leaves_the_keyboard_in_the_box() {
+    // the button in the banner, then the one under the answer
+    for banner in [true, false] {
+        let mut win = chat_window();
+        finish_with(&mut win, "the answer");
+        win.app.run.viewing = Some(("run-1".into(), "2 h ago".into()));
+        win.settle();
+        let close = win.at("Close");
+        let button = win.painted.iter().filter(|p| p.text == "Continue").map(|p| p.shown.center()).find(|c| ((c.y - close.y).abs() < 4.0) == banner).expect("Continue");
+        win.click(button);
+        win.settle();
+        win.send(Event::Text("go on".into()));
+        assert_eq!(win.app.run.draft, "go on", "banner: {banner}");
+    }
+}
+
+#[test]
 fn send_says_when_it_can_be_used_and_what_it_calls() {
     let mut win = chat_window();
     win.app.run.mock = false;

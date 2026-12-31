@@ -3,6 +3,7 @@
 
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::style::ScrollAnimation;
+use egui::text::{CCursor, CCursorRange};
 use egui::{pos2, Align, Align2, Id, Key, KeyboardShortcut, Layout, Modifiers, PopupCloseBehavior, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder};
 
 use crate::app::App;
@@ -88,6 +89,25 @@ pub struct Cleared {
     memory_used: usize,
     turn_hidden: bool,
     typed: Vec<String>,
+}
+
+/// Where `focus_box` leaves its wish until the box is drawn.
+fn focus_wish() -> Id {
+    Id::unique("run_chat_box_focus")
+}
+
+/// Give the request box the keyboard when it is next drawn. Asking memory for it at once does not work from a button:
+/// the box, drawn later in the same frame, sees a click elsewhere and lets the focus go again.
+pub(crate) fn focus_box(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(focus_wish(), true));
+}
+
+/// Put the cursor of the request box after `text`, as a shell does with a recalled line.
+fn cursor_to_end(ctx: &egui::Context, text: &str) {
+    let id = Id::unique("run_chat_box");
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::end_of_str(text))));
+    state.store(ctx, id);
 }
 
 /// A heading inside the chat settings menu.
@@ -534,10 +554,11 @@ impl App {
                 self.run.chat_focus = false; // what was asked for is beside the chat
             }
             Some(Act::Edit(request)) => {
+                cursor_to_end(ui.ctx(), &request);
                 self.run.draft = request;
                 self.run.recall = None;
                 self.run.input_open = false;
-                ui.memory_mut(|m| m.request_focus(Id::unique("run_chat_box")));
+                focus_box(ui.ctx());
             }
             Some(Act::Again(request)) => {
                 // what is half typed in the box stays there
@@ -551,7 +572,7 @@ impl App {
             Some(Act::Continue) => {
                 let now = ui.input(|i| i.time);
                 self.continue_saved(now);
-                ui.memory_mut(|m| m.request_focus(Id::unique("run_chat_box")));
+                focus_box(ui.ctx());
             }
             None => {}
         }
@@ -581,6 +602,7 @@ impl App {
         };
         run.draft = next.map(|i| run.typed[i].clone()).unwrap_or_default();
         run.recall = next;
+        cursor_to_end(ui.ctx(), &run.draft);
     }
 
     /// *Chat settings*: which state key the message goes into, what is kept of earlier ones, and what is shown.
@@ -645,6 +667,7 @@ impl App {
         let asked = self.run.status == RunStatus::Waiting && !paused;
         let active = self.run.active();
         let mut send = false;
+        let wanted = ui.data_mut(|d| d.remove_temp::<bool>(focus_wish())).is_some();
 
         if self.run.input_open && !asked {
             let mut reset = false;
@@ -707,7 +730,10 @@ impl App {
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
-                ui.add_enabled(!paused, edit);
+                let edit = ui.add_enabled(!paused, edit);
+                if wanted {
+                    edit.request_focus();
+                }
             });
             send = enter && !paused;
         }
